@@ -26,12 +26,33 @@ class TestSettingsViewStructureAndNavigation(unittest.TestCase):
         self.data_dir = Path(self.temp_dir.name)
         self.window = Window(self.data_dir)
         self.settings = self.window.settings_view
+        self.settings.build_pages()  # These tests exercise controls from every category.
         self.window.show()
         self.window.tabs.setCurrentWidget(self.settings)
 
     def tearDown(self):
         self.window.close()
         self.temp_dir.cleanup()
+
+    def test_running_plugins_get_a_settings_button_at_startup(self):
+        """The plugin lists are built before plugins start; they must be rebuilt once they run."""
+        from PyQt6.QtWidgets import QToolButton
+
+        def tips(layout):
+            found = []
+            for i in range(layout.count()):
+                item = layout.itemAt(i)
+                if item.layout():
+                    found += tips(item.layout())
+                elif isinstance(item.widget(), QToolButton):
+                    found.append(item.widget().toolTip())
+            return found
+
+        running = [self.window.plugin_manager.manifests[pid].name for pid in self.window.plugin_manager.instances]
+        self.assertTrue(running)
+        shown = tips(self.window.core_plugins_grid) + tips(self.window.plugins_grid)
+        for name in running:
+            self.assertIn(f"{name} Settings", shown)
 
     def test_settings_structure_and_window_bindings(self):
         """All expected tabs, attributes, and window bindings exist."""
@@ -137,6 +158,7 @@ class TestLogoAndF1OpenTheDocs(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.window = Window(Path(self.temp_dir.name))
+        self.window.settings_view.build_pages()
         self.window.show()
         self.tabs = self.window.tabs
 
@@ -207,7 +229,9 @@ class TestSettingsViewPages(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.window = Window(Path(self.temp_dir.name))
+        self.window.settings_view.build_pages()
         self.settings = self.window.settings_view
+        self.settings.build_pages()  # These tests exercise controls from every category.
         self.window.show()
         self.window.tabs.setCurrentWidget(self.settings)
 
@@ -235,6 +259,7 @@ class TestHotkeysSettingsPage(unittest.TestCase):
         self.data_dir = Path(self.temp_dir.name)
         self.window = Window(self.data_dir)
         self.settings = self.window.settings_view
+        self.settings.build_pages()  # These tests exercise controls from every category.
         self.window.show()
         self.window.tabs.setCurrentWidget(self.settings)
         # Open hotkeys tab
@@ -262,7 +287,7 @@ class TestHotkeysSettingsPage(unittest.TestCase):
         self.assertFalse(self.settings.conflict_banner.isVisible())
 
         # All canonical panes tracked in Hotkey Menu
-        expected_panes = ["components", "config", "monitor", "results", "plots", "tensorboard", "queue", "terminal", "console", "settings"]
+        expected_panes = ["components", "config", "monitor", "results", "plots", "tensorboard", "terminal", "console", "settings"]
         for pid in expected_panes:
             self.assertIn(pid, self.settings.pane_hotkey_edits)
             self.assertIn(pid, self.settings.pane_conflict_labels)

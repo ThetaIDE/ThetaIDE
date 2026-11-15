@@ -122,6 +122,7 @@ pip install -e ".[gui]"</code></pre>
 <pre><code>source venv/bin/activate          # Windows: .\venv\Scripts\Activate.ps1
 python -m frontend</code></pre>
 <p>That is the only command. The app composes configs in-process and runs training itself; there is no server to start first. The status bar shows <b>Pipeline ready</b> once the pipeline has loaded.</p>
+<p>The active experiment opens first; other saved config tabs load their forms when selected. You can edit while the active experiment validates. <b>Run</b> stays disabled until that experiment passes validation and the local runner connects. Run summaries load in the background; Settings categories, terminal shells, and the text editor renderer initialize when opened.</p>
 
 <h3>3. Install Components</h3>
 <p>The base IDE does not include research algorithms, experiment recipes, trained results, or domain environments. Open the <b>Theta Hub</b> from the <a href="ide://components">Components</a> tab and install the components required by your experiment. Components are installed into the workspace and can provide their own runners, environments, hooks, dependencies, and configuration.</p>
@@ -1167,7 +1168,7 @@ python run_pipeline.py &lt;group&gt;/&lt;experiment&gt; dry_run=true
 
 # Replace with an experiment supplied by your installed components
 python run_pipeline.py <group>/<experiment></code></pre>
-<p>Each command-line run writes its results under the recipe's <code>experiment_id</code>, replacing the previous run with that ID; pass <code>experiment_id=&lt;new name&gt;</code> to keep both. In the IDE, enable Timestamp experiment to give reruns a timestamped ID and keep previous results. Run <code>python run_pipeline.py --help</code> for the full list of orchestration overrides.</p>
+<p>Each command-line run writes its results under the recipe's <code>experiment_id</code>, replacing the previous run with that ID; pass <code>experiment_id=&lt;new name&gt;</code> to keep both. In the IDE, enable Timestamp experiment to save each launch in a timestamped folder inside its experiment ID and keep previous results. Run <code>python run_pipeline.py --help</code> for the full list of orchestration overrides.</p>
 
 <h3>Common Overrides</h3>
 <table border="1" cellpadding="8" cellspacing="0" style="border-collapse: collapse; width: 100%; border-color: rgba(255,255,255,0.15);">

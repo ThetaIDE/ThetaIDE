@@ -425,6 +425,8 @@ class JobManager(QObject):
                               *request.get("overrides", [])])
         process.setWorkingDirectory(str(self.project_root))
         env = QProcessEnvironment.systemEnvironment()
+        for name in ("THETA_MCP_URL", "THETA_MCP_TOKEN"):  # runs get no access to an MCP server's tools
+            env.remove(name)
         from src.app.workspace import WorkspacePaths
         for key, value in WorkspacePaths(self.project_root).process_environment().items():
             env.insert(key, value)
@@ -685,7 +687,8 @@ class JobManager(QObject):
             if feed is None:
                 feed_path = run_dir / agent_dir
                 self._feeds[(job_id, label)] = feed = AgentFeed(feed_path, version=version or None)
-            records, reset = feed.read()
+            limits = getattr(self, "_telemetry_read_limits", None)
+            records, reset = feed.read(**limits) if limits else feed.read()
             if not records and not reset:
                 continue
             # A telemetry run owns its resource policy, even when it deliberately
