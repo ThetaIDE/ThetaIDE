@@ -69,8 +69,13 @@ video = [
 tensorboard = [
     "tensorboard>=2.12",
 ]
+# The terminal dashboard (python -m frontend.tui), the Textual port of tui/
+tui = [
+    "textual>=8.2,<9",
+    "httpx>=0.28,<1",
+]
 all = [
-    "theta-ide[dev,gui,video,tensorboard,optuna]",
+    "theta-ide[dev,gui,video,tensorboard,optuna,tui]",
 ]
 
 # ── Package discovery ────────────────────────────────────────

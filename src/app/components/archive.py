@@ -94,7 +94,7 @@ def validate_native_package(meta, source):
         if not any(file == root or file.is_relative_to(root) for root in declared):
             raise ValueError(f"Entry point is outside declared payload: {entry}")
         from src.app.core.provider_catalog import kind_name
-        if kind_name(cap['kind']) not in {'site','monitor','model','algorithm','env','datamodule','evaluator','plotter','tuner','objective','component','plugin','run_logger'}:
+        if kind_name(cap['kind']) not in {'site','monitor','model','algorithm','env','datamodule','evaluator','plotter','tuner','objective','component','plugin','run_logger','headless'}:
             raise ValueError(f"Unknown capability kind: {cap['kind']}")
         if file.suffix == '.json' and cap['kind'] != 'objective':
             raise ValueError('Only objective capabilities use JSON entry points')

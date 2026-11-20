@@ -59,6 +59,15 @@ from .editor_service import EditorService
 from .hub import HubClient, HubDialog
 from .job_manager import JobManager
 from .live_run import LiveRun, LiveRunCache
+from .launching import (
+    composed_facts,
+    config_from_experiment,
+    config_with_facts,
+    next_experiment_id,
+    plan_queue,
+    queued_run,
+    record_variant,
+)
 from .local_backend import LocalBackend
 from .model import (
     BASE_EXPERIMENT,
@@ -1817,20 +1826,9 @@ class Window(QMainWindow):
 
     def config(self):
         if hasattr(self, "config_viewer") and getattr(self.config_viewer, "raw_data", None):
-            d = self.config_viewer.raw_data
-            exp_id = d.get("experiment_id") or (self.config_viewer.current_path.stem if getattr(self.config_viewer, "current_path", None) else "default_experiment")
-            seed = int(d.get("seed") if d.get("seed") is not None else 42)
-            steps = int(d.get("total_timesteps") or 10000)
-            tb = bool(d.get("tensorboard", False))
-            methods = d.get("methods", {})
-            method_name, method = next(iter(methods.items()), ("method", {})) if isinstance(methods, dict) else ("method", {})
-            method = method if isinstance(method, dict) else {}
-            lr = float(method.get("lr") or 0.0003)
-            batch = int(method.get("batch_size") or 64)
-            gamma = float(method.get("gamma") or 0.99)
-            return Config(name=str(exp_id), method_name=str(method_name), agent=str(method.get("agent") or ""),
-                          model=str(method.get("model") or ""), seed=seed, total_timesteps=steps, lr=lr,
-                          batch_size=batch, gamma=gamma, tensorboard=tb)
+            viewer = self.config_viewer
+            stem = viewer.current_path.stem if getattr(viewer, "current_path", None) else "default_experiment"
+            return config_from_experiment(viewer.raw_data, stem)
         return Config()
 
     def update_config(self, *_):
@@ -1916,14 +1914,7 @@ class Window(QMainWindow):
         # environment and method declared by the composed experiment.
         self.composed_config = data.get("config") if isinstance(data.get("config"), dict) else None
         if self.composed_config is not None:
-            composed = self.composed_config
-            env = composed.get("env")
-            self.composed_facts = {
-                "env": env.get("name") if isinstance(env, dict) else env,
-                "seed": composed.get("seed"),
-                "total_timesteps": composed.get("total_timesteps"),
-                "paradigm": composed.get("paradigm"),
-            }
+            self.composed_facts = composed_facts(self.composed_config)
         if data["valid"]:
             self.compose_error = None
             self.preview_status.setText("Resolved config • ✓ valid for the training pipeline")
@@ -2236,12 +2227,7 @@ class Window(QMainWindow):
         self.config() is the experiment builder's record. An experiment launched
         from the tree may not have populated it, so use facts from composition.
         """
-        from dataclasses import replace
-
-        facts = getattr(self, "composed_facts", None) or {}
-        known = {key: value for key, value in facts.items()
-                 if key != "paradigm" and value is not None}
-        return replace(config, **known) if known else config
+        return config_with_facts(config, getattr(self, "composed_facts", None))
 
     def launch_finished(self, config, job, error):
         if error:
@@ -2478,17 +2464,9 @@ class Window(QMainWindow):
     def unique_experiment_id(self, name, is_recover=False):
         """<name>/<date>-<time>, with a counter for jobs in the same second.
         When recovering a checkpoint (is_recover=True), preserves the exact experiment name."""
-        if is_recover:
-            return name
-        from src.app.pipeline.result_paths import saved_run_id
         from src.app.services import LOGS_DIR
         group = getattr(self, "current_experiment", "").split("/")[0] if getattr(self, "current_experiment", None) else None
-        base = saved_run_id(name, f"_{datetime.now():%Y%m%d-%H%M%S}")
-        experiment_id, n = base, 2
-        while experiment_id in self.issued_ids or (group and (LOGS_DIR / group / experiment_id).exists()):
-            experiment_id, n = f"{base}-{n}", n + 1
-        self.issued_ids.add(experiment_id)
-        return experiment_id
+        return next_experiment_id(name, group=group, issued=self.issued_ids, logs_dir=LOGS_DIR, is_recover=is_recover)
 
     def add_to_queue(self, *, start=False):
         Window.queue_current(self, start=start)
@@ -2532,29 +2510,20 @@ class Window(QMainWindow):
             is_recover = bool(self.config_viewer.raw_data.get("recover", False))
         timestamp = bool(getattr(getattr(self, "config_viewer", None), "chk_timestamp_experiment", None)
                          and self.config_viewer.chk_timestamp_experiment.isChecked())
-        from src.app.pipeline.result_paths import result_identity
-        _, result_id = result_identity(exp_target, experiment_id=config.name)
-        label = str(label or "").strip()
-        if label:
-            slug = "".join(c if c.isalnum() or c in "-_." else "-" for c in label).strip("-.") or "variant"
-            experiment_id = self.unique_experiment_id(f"{result_id}-{slug}")
-        else:
-            experiment_id = self.unique_experiment_id(result_id, is_recover=is_recover) if timestamp else result_id
-        extra = [str(o) for o in extra_overrides or ()]
-        overrides = [] if hasattr(self, "config_viewer") else config.overrides()
-        overrides = [o for o in [*overrides, *extra] if not o.startswith("++experiment_id=")] + [f"++experiment_id='{experiment_id}'"]
-        self.log(f"Queuing {experiment_id}:\n  python run_pipeline.py {exp_target} {' '.join(overrides)}")
+        plan = plan_queue(exp_target, config.name,
+                          base_overrides=[] if hasattr(self, "config_viewer") else config.overrides(),
+                          extra_overrides=extra_overrides, label=label, timestamp=timestamp, is_recover=is_recover,
+                          unique_id=lambda name, **kw: self.unique_experiment_id(name, **kw))
+        self.log(f"Queuing {plan.experiment_id}:\n  {plan.command}")
         try:
-            job = self.jobs.launch(exp_target, overrides, queue=True, overwrite=not (timestamp or label))
+            job = self.jobs.launch(plan.experiment, plan.overrides, queue=True, overwrite=plan.overwrite)
         except LaunchError as exc:
             if strict:
                 raise
             self.queued(config, None, str(exc))
             return None
         run = self.queued(config, job, None)
-        if run is not None and (extra or label):
-            run["overrides"] = extra
-            run["label"] = label or None
+        if run is not None and record_variant(run, plan):
             self.persist(run)
         if start and run is not None:
             self.open_job(job["job_id"])
@@ -2569,12 +2538,8 @@ class Window(QMainWindow):
             self.log(f"Could not add to queue: {error}")
             self.statusBar().showMessage("Could not add to queue; see the console.", 8000)
             return
-        run = new_run(self.config_for_run(config), simulated=False)
-        run["description"] = self.experiment_description()
-        run["paradigm"] = (getattr(self, "composed_facts", None) or {}).get("paradigm")
-        run.update(status="queued", log_since=0, metrics_since=0, metrics_byte=0, queue_position=job.get("position"), backend={
-            key: job.get(key) for key in ("job_id", "experiment", "group", "experiment_id", "agents", "total_timesteps",
-                                          "effective_timesteps")})
+        run = queued_run(self.config_for_run(config), job, description=self.experiment_description(),
+                         paradigm=(getattr(self, "composed_facts", None) or {}).get("paradigm"))
         if not self.persist(run):
             return
         self.runs.insert(0, run)

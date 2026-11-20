@@ -14,6 +14,7 @@ Documentation is organized by purpose and shared by human contributors and codin
 - [Configure local training resources](guides/TRAINING_RESOURCES.md)
 - [Run and sync cluster jobs](guides/CLUSTER_JOBS.md)
 - [Ask the AI Assistant about runs](guides/AI_ASSISTANT.md)
+- [Watch runs and agents from the ThetaIDE TUI](guides/THETA_TUI.md) — the Ink TUI in `tui/` and its Textual port in `frontend/tui/`.
 
 ## Reference
 
@@ -22,6 +23,7 @@ Documentation is organized by purpose and shared by human contributors and codin
 - [Saved result layout](reference/RESULT_STORAGE.md) — experiment folders, unique runs, and legacy compatibility.
 - [Pipeline and component service API](reference/API.md)
 - [Provider packages, storage, and ownership](reference/PLUGIN_STORAGE.md)
+- [Headless plugins: the daemon host contract](reference/HEADLESS_PLUGINS.md) — how a plugin runs in `python -m frontend.daemon` without a window.
 - [Data loader ownership and selection](reference/DATA_LOADER_CONTRACT.md)
 - [Experiment monitor contract](reference/MONITOR_CONTRACT.md) — declarations, hover descriptions, nested chart sections, and stream selection.
 - [Configuration parameter form conventions](reference/CONFIG_PARAMETER_FORMS.md)

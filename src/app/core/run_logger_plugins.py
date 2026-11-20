@@ -93,7 +93,7 @@ def _provider_for(backend_id: str, discovered) -> Callable | None:
     return provider
 
 
-def _plugin_enabled(plugin_id: str) -> bool:
+def plugin_enabled(plugin_id: str) -> bool:
     """Honor the IDE's plugin toggle in child runs and standalone CLI runs."""
     env_state = os.environ.get("THETA_ENABLED_PLUGINS")
     if env_state is not None:
@@ -139,7 +139,7 @@ def create_run_loggers(cfg, context: RunLoggerContext) -> list:
         from src.app.core.provider_catalog import get_catalog
         selected = get_catalog().resolve("run_logger", backend_id)
         activation = selected[1].metadata.get("activation_plugin") if selected else None
-        if activation and not _plugin_enabled(activation):
+        if activation and not plugin_enabled(activation):
             continue
         provider = _provider_for(backend_id, discovered)
         if provider is None:
