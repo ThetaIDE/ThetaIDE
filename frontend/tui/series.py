@@ -1,7 +1,7 @@
 """Metric curves from the server, and how the Monitor names, groups and combines them.
 
 Names and formats come from frontend/results/metrics_catalog.py, so the TUI reads like the window's Training
-Monitor (the Ink TUI kept a copy of it).
+Monitor.
 """
 from __future__ import annotations
 

@@ -2,7 +2,7 @@
 
 Line art: the icon's rounded tile as a one-pixel outline around its bracket theta, on a 20 x 20 grid kept here
 as text ('#' drawn, '.' left transparent). Everything is drawn in the terminal's own text colour, so the logo
-follows light and dark themes. Kept in step with tui/src/ui/Logo.tsx. Each terminal row draws two grid rows with
+follows light and dark themes. Each terminal row draws two grid rows with
 half blocks, so pixels come out about square.
 """
 from __future__ import annotations

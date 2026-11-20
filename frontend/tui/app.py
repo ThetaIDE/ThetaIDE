@@ -414,7 +414,7 @@ class ThetaApp(App):
         self._banner_timer = self.set_timer(timeout, lambda: set_text(banner, ""))
 
     def _draw_topbar(self) -> None:
-        """One line, as the Ink TUI: the tabs on the left (the current one underlined), the server on the right."""
+        """One line: the tabs on the left (the current one underlined), the server on the right."""
         left = Text(no_wrap=True, overflow="ellipsis")
         right = Text(no_wrap=True, overflow="ellipsis", justify="right")
         if self.phase == "online" and self.candidate:

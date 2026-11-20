@@ -141,3 +141,7 @@ temp/
 
 # Documentation is versioned; allow its media directory despite the general assets/ rule.
 !/docs/assets/
+
+# Per-machine agent config the Theta MCP plugin writes, and the AI Assistant eval harness output
+/.mcp.json
+/evals.json

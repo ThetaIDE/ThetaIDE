@@ -14,7 +14,7 @@ Documentation is organized by purpose and shared by human contributors and codin
 - [Configure local training resources](guides/TRAINING_RESOURCES.md)
 - [Run and sync cluster jobs](guides/CLUSTER_JOBS.md)
 - [Ask the AI Assistant about runs](guides/AI_ASSISTANT.md)
-- [Watch runs and agents from the ThetaIDE TUI](guides/THETA_TUI.md) — the Ink TUI in `tui/` and its Textual port in `frontend/tui/`.
+- [Watch runs and agents from the ThetaIDE TUI](guides/THETA_TUI.md) — `theta-tui`, the terminal dashboard in `frontend/tui/`.
 
 ## Reference
 
