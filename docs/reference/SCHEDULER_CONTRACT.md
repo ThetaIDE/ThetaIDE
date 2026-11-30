@@ -56,7 +56,7 @@ Receipts live in `src/usr/results/sites/<execution>` for every scheduler. Each r
 
 ## Installing a scheduler
 
-Install **Slurm scheduler** from Components → Hub, or install a locally built archive (built in theta-plugins with `scripts/package_plugins.py --only slurm`):
+Match the scheduler API in your IDE to the scheduler package. Slurm 3.0.1 on Theta Hub requires scheduler API 3. For the SDK 3.5 IDE revision that uses scheduler API 2, build Slurm 3.0.0 from theta-plugins revision `45c6a60` with `scripts/package_plugins.py --only slurm`, then install the archive:
 
 ```bash
 venv/bin/python run_pipeline.py component --root WORKSPACE install slurm-3.0.0.zip

@@ -13,12 +13,13 @@ Documentation is organized by purpose and shared by human contributors and codin
 - [Run THEMES/AL experiments](guides/THEMES_AL.md)
 - [Run Lunar Lander BlendRL experiments](guides/LUNARLANDER_BLENDRL.md) — local Box2D provider, rule controls, environment-count pilot, boundary-refined 8/16/32-env DNN → BlendRL → feature tuning and held-out ablations.
 - [Configure local training resources](guides/TRAINING_RESOURCES.md)
+- [Run local PPO tuning examples](guides/LOCAL_RL_TUNING.md) — DEHB budgets, scripted PPO schedule replay, and synchronous PBT.
 - [Run and sync cluster jobs](guides/CLUSTER_JOBS.md)
 - [Create figures and write discussions](guides/DISCUSSION.md)
 
 ## Reference
 
-- [Theta SDK](reference/SDK.md) — SDK 3.4: the supported `src.app.api` import surface for components and app plugins, the `PluginContext` host facade, SDK version checks and boundary enforcement.
+- [Theta SDK](reference/SDK.md) — SDK 3.5: the supported `src.app.api` import surface for components and app plugins, the `PluginContext` host facade, SDK version checks and boundary enforcement.
 - [Discussion figure contract](reference/FIGURE_CONTRACT.md) — Vega-Lite plot components, live parameters, regeneration and storage.
 - [Layer ownership and configuration provenance](reference/LAYER_BOUNDARIES.md) — active architecture contract, source-aware resolution, the exception register and inventory command.
 - [Method execution contract v1](reference/EXECUTION_CONTRACT.md) — provider features, resource hints and tuner objective/pruning compatibility.
@@ -26,9 +27,8 @@ Documentation is organized by purpose and shared by human contributors and codin
 - [Extension contributions and readiness v1](reference/EXTENSION_CONTRIBUTIONS.md) — metadata-only discovery, enablement, lifecycle cleanup and tuner controls/monitor availability.
 - [Scheduler component contract v1](reference/SCHEDULER_CONTRACT.md) — explicit `site.scheduler` selection, runtime methods, receipt ownership and installing the optional Slurm component.
 - [Portable tuner execution contract v1](reference/TUNER_EXECUTION_CONTRACT.md) — explicit provider selection, launch bindings, state snapshots, continuation, dependency pins, headless summaries and receipts.
-- [Local PPO tuning examples](guides/LOCAL_RL_TUNING.md) — DEHB budgets, scripted PPO schedule replay, and synchronous PBT.
 - [What a launch fixes at start](reference/LAUNCHES.md) — the config snapshot every trial composes from, seeds drawn once per launch, and reproducing a run.
-- [Saved result layout](reference/RESULT_STORAGE.md) — experiment folders, unique runs, and legacy compatibility.
+- [Saved result layout](reference/RESULT_STORAGE.md) — experiment folders, saved runs, and recorded tuning parameters.
 - [Pipeline and component service API](reference/API.md)
 - [Provider packages, storage, and ownership](reference/PLUGIN_STORAGE.md) — package format v3, profile resolution and declared cross-package exports.
 - [Data loader ownership and selection](reference/DATA_LOADER_CONTRACT.md)
@@ -39,8 +39,8 @@ Documentation is organized by purpose and shared by human contributors and codin
 
 ## Development
 
-- [Layer boundary implementation status](development/LAYER_BOUNDARY_IMPLEMENTATION_STATUS.md) — current state only: per-phase progress (0–7 implemented), what still has more than one home, repositories and test conventions.
-- [Layer boundary handoff prompt](development/LAYER_BOUNDARY_HANDOFF.md) — prompt for a new agent session: publication, the remaining one-home settings, constraints and testing.
+- [Layer boundary implementation status](development/LAYER_BOUNDARY_IMPLEMENTATION_STATUS.md) — November 2026 closeout, repository revisions and verification.
+- [Layer boundary handoff prompt](development/LAYER_BOUNDARY_HANDOFF.md) — historical handoff for the November 2026 refactor.
 - [Config panel implementation and extension guide](development/CONFIG_PANEL_IMPLEMENTATION_STATUS.md) — shared document, rows, regions, section adapters, verification and remaining integration gates.
 - [Measure startup and understand deferred services](development/STARTUP_PERFORMANCE.md)
 - [Author component plugins](development/COMPONENT_PLUGIN_GUIDE.md)
@@ -73,6 +73,8 @@ These documents describe proposals, intended behavior, or remaining work. Consul
 - [Mechanistic monitoring roadmap](plans/MECHANISTIC_MONITORS_ROADMAP.md) — remaining work after the initial foundation.
 
 ## Reports
+
+- [PPO tuning Hub release](reports/PPO_TUNING_HUB_RELEASE_20261130.md) — five production releases, live verification, and remaining release work.
 
 - [MountainCar PPO parameter transfer test](reports/MOUNTAINCAR_PPO_CROSS_TEST_20261119.md) — held-out 2 × 2 cross-test of the DNN and BlendRL sweep winners, with matched seeds and paired inference.
 

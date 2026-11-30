@@ -1,6 +1,6 @@
 # Layer boundary implementation status
 
-Current state of the [layer boundary plan](../plans/LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md) as of 2026-11-16. This page describes only what is true now and what is left; replace its contents as work lands. Dated evidence for phases 0–4 is in the [implementation history](../reports/LAYER_BOUNDARY_HISTORY_20261115.md). The [handoff prompt](LAYER_BOUNDARY_HANDOFF.md) lists the next work.
+This page records the closeout of the [layer boundary plan](../plans/LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md) on 2026-11-16. For the current contracts and release procedure, see the [documentation index](../README.md). Evidence for phases 0–4 is in the [implementation history](../reports/LAYER_BOUNDARY_HISTORY_20261115.md).
 
 ## Progress
 
@@ -17,7 +17,7 @@ All phases (0–7) and the [compatibility requirements plan](../plans/COMPATIBIL
 
 Gates: the real cluster smoke run is not a gate and is not run (user decision, 2026-11-15). The desktop is accepted as working; the interactive items at the end are unchecked.
 
-## Repositories
+## Repositories at closeout
 
 - **IDE:** `main` includes the whole refactor. `implement/layer-boundaries` is pushed and equal to it.
 - **Hub:** ThetaHub `main` is `570d30c` (34 listings, SDK 3.1). Package sources are theta-plugins `main` at `cf27f57`. The local `../theta-plugins-v3` and `../theta-hub-v3` worktrees (branch `v3-republish`) are the working copies; `../theta-plugins` and `../theta-hub` hold the user's own uncommitted work and are untouched.

@@ -4,10 +4,10 @@ Use this procedure when a request includes publishing a component to the product
 
 ## Prepare the release
 
-1. Inspect the current hub remote, branch, status, and the latest production commit. `../theta-hub` may be behind production and may contain unrelated user changes. Preserve them; a fresh temporary clone of the current remote is useful for an isolated release. Check the actual remote and workflows rather than assuming the repository URL or deployment process is unchanged.
+1. Check `DEFAULT_REGISTRY_URL` and the live repository it points to. Inspect the remote production branch, deployment workflow, and local checkout status. A fresh temporary clone of the production branch isolates the release from work in sibling checkouts.
 2. Identify the authoritative source for the component and compare it with the latest published archive. Preserve existing behavior and user changes. Choose a new version greater than the current live version; do not overwrite an existing release archive. Keep the package manifest, archive name, registry version, release URL, and hash consistent.
 3. Check the component's config defaults, runtime consumers, and manifest schema together. For UI issues, inspect the IDE renderer as well: a manifest cannot fix unsupported or incorrect core rendering. Describe any IDE change and how users will obtain it separately. For multiple config profiles, provide profile-specific schemas using `x-theta-config-schemas` where appropriate. Avoid inventing bounds, choices, or types that runtime behavior does not support.
-4. Build the archive with the expected layout, including `.theta_component.json`, required source files, and config profiles. Check its contents, manifest, version, and SHA-256; ensure its registry URL points to the exact published archive. Retain existing release entries unless there is a specific reason to change them. Run relevant component and IDE tests, and report missing dependencies or skipped coverage.
+4. Build the archive with the expected layout, including `.theta_component.json`, required source files, and config profiles. Check its contents, manifest, version, and SHA-256. Test with a committed IDE revision that the intended users can access, including dependency installs and representative runtime paths. Record that revision and the package source revision. Retain existing release entries when adding the new archive. Check the generated registry entries explicitly because the Hub's `add_releases.py` replaces the release map.
 
 ## Publish and verify
 

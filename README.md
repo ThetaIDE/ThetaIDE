@@ -7,7 +7,7 @@
 [![Types: mypy](https://img.shields.io/badge/types-mypy-blue)](https://github.com/ThetaIDE/ThetaIDE/actions/workflows/ci.yml)
 [![pre-commit](https://img.shields.io/badge/pre--commit-enabled-FAB040?logo=pre-commit)](./.pre-commit-config.yaml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE.md)
-[![Python 3.10–3.13](https://img.shields.io/badge/python-3.10--3.13-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.11](https://img.shields.io/badge/python-3.11-blue.svg)](https://www.python.org/downloads/)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23537094.svg)](https://doi.org/10.5281/zenodo.23537094)
 
 
@@ -30,12 +30,12 @@ scores across repeated training seeds. See [Editable objectives](docs/guides/CUS
 
 ## Install
 
-Python 3.10–3.13 is required. Python 3.14 is not supported yet: Hydra 1.3 fails on it at startup.
+Use Python 3.11, the version used in CI. See the [installation guide](docs/guides/INSTALL.md#1-requirements) for version requirements.
 
 ```bash
 git clone https://github.com/ThetaIDE/ThetaIDE.git Theta-IDE
 cd Theta-IDE
-python3 -m venv venv
+python3.11 -m venv venv
 source venv/bin/activate          # Windows: .\venv\Scripts\Activate.ps1
 pip install -e ".[dev,gui]"
 ```
@@ -54,9 +54,9 @@ pip install -e ".[dev,gui]"
    python -m frontend
    ```
 
-2. In the **Components** tab, open the Hub (the globe button at the top) and install **ThetaIDE Basics**. It
-   brings Stable-Baselines3, Gymnasium classic control and the basic network models.
-3. In the **Experiment** tab, open `thetaide/cartpole_ppo_reference` and press **F5** to launch it.
+2. In the **Components** tab, open the Hub (the globe button at the top) and install **Theta Validation Suite**.
+   It depends on **ThetaIDE Basics**, which provides the CartPole environment, SB3 algorithms, and network models.
+3. In the **Experiment** tab, open `theta_validation/success/online_smoke` and press **F5** to launch it.
 4. Watch it train in the **Monitor** tab, then compare runs in **Results**.
 
 Press **F1** for the built-in documentation, or **Ctrl+Space** to jump to any panel, plugin or command.
@@ -82,17 +82,18 @@ YAML file under `src/usr/config/experiment/`:
 
 ```bash
 # Train an experiment (install its components from the Hub first)
-python run_pipeline.py thetaide/cartpole_ppo_reference
+python run_pipeline.py theta_validation/success/online_smoke
 
 # Hydra overrides go after the name
-python run_pipeline.py thetaide/cartpole_ppo_reference total_timesteps=2000 seed=1
+python run_pipeline.py theta_validation/success/online_smoke total_timesteps=2000 seed=1
 
 # Validate the config without training
-python run_pipeline.py thetaide/cartpole_ppo_reference dry_run=true
+python run_pipeline.py theta_validation/success/online_smoke dry_run=true
 ```
 
-Each command-line run writes its results under the recipe's `experiment_id`, replacing the previous run with
-that ID. Pass `experiment_id=<new name>` to keep both. (In the IDE, enable Timestamp experiment to give reruns a timestamped ID and keep previous results.)
+Command-line runs that use the same result ID replace that run's artifacts. Pass `experiment_id=<new name>`
+to keep a separate result. Repeated-seed runs get their own stamped folder automatically. In the IDE,
+enable **Timestamp experiment** to save each launch in a separate folder.
 
 `python run_pipeline.py --help` lists the orchestration overrides (`plot_only`, `no_plot`,
 `no_online`, `no_offline` and more).
@@ -130,11 +131,12 @@ plot_overrides:
 
 `data_module` and `evaluator` also accept a registered name as a string. `plots` selects figures as a list or mapping; `plot_overrides` adjusts a figure's parameters without changing that selection. Existing `plots.<figure>` options still work. Evaluators can implement Lightning's `Callback`, the `evaluate(model, data_source, cfg)` protocol, or the evaluation hook methods `on_eval_start`, `evaluate_step`, and `on_eval_end`. Evaluator parameters can include `enabled: false`; `frequency: 2` runs evaluation hooks every second validation epoch.
 
-Plots and reports are generated automatically at the end of a run. To regenerate them, pass the run's ID,
-which is its folder name under `src/usr/results/logs/<group>/`:
+Plots and reports are generated at the end of a run when plotting is enabled. To regenerate them for a
+stamped save, pass the run's full path relative to `src/usr/results/logs/` and the recipe name. See the
+[saved result layout](docs/reference/RESULT_STORAGE.md).
 
 ```bash
-python -m src.app.core.plotting.manager thetaide/cartpole_ppo_baseline --wipe
+python -m src.app.core.plotting.manager '<group>/<experiment>/<run>' --experiment '<group>/<experiment>'
 ```
 
 ## Project layout
@@ -171,7 +173,7 @@ python -m src.app.core.plotting.manager thetaide/cartpole_ppo_baseline --wipe
 - [CONTRIBUTING.md](CONTRIBUTING.md): development workflow, tests and code style.
 - [Component Plugin Authoring Guide](docs/development/COMPONENT_PLUGIN_GUIDE.md): writing algorithms, models,
   environments and IDE plugins.
-- [Native provider storage](docs/reference/PLUGIN_STORAGE.md): ownership, version 2 archives, workers and rollback.
+- [Native provider storage](docs/reference/PLUGIN_STORAGE.md) covers ownership, package format v3, workers and rollback.
 - [Component development](docs/guides/COMPONENT_DEVELOPMENT.md): GUI/terminal copying, editing, validation and storage.
 - [Pipeline interface](docs/reference/API.md): shared services and desktop execution.
 - [Archived workflow notes](docs/archive/WORKFLOW_GUIDE.md): historical BlendRL commands; use the CLI section above for current commands.

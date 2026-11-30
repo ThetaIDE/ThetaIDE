@@ -1,6 +1,6 @@
 # Layer boundary handoff prompt
 
-Paste the prompt below into a new agent session in this repository to continue the layer boundary refactor. Update it when the state it describes changes.
+This is the handoff from the November 2026 layer boundary refactor. Use the [documentation index](../README.md) for current contracts and the [Theta Hub release workflow](THETA_HUB_RELEASE_WORKFLOW.md) for new releases.
 
 ---
 

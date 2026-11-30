@@ -1203,13 +1203,13 @@ python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</c
 <p>The <a href="ide://results">Results</a> pane (<code>Action + 4</code>) shows everything your runs produced, from every logged value to every file, whichever engine trained them and however they were launched (Theta-IDE, the command line, or Slurm). It reads <code>src/usr/results/</code> directly; the refresh button re-reads it.</p>
 
 <h3>Choosing Runs</h3>
-<p>The tree on the left lists every run in <code>src/usr/results/logs</code>: group &rarr; experiment &rarr; agent. Tick a group, an experiment or an agent; ticking a parent ticks everything under it. When an agent has several <b>versions</b> (repeated runs, e.g. seeds, stored as <code>version_N</code> folders) they appear as children, with the newest ticked. Use the filter box to find runs by name.</p>
+<p>The tree groups saved runs by experiment. A stamped launch appears under its experiment, with methods and any recorded seeds or trial versions beneath the run. Check the rows you want to compare. Use the filter box to find runs by name.</p>
 
 <h3>Monitors</h3>
-<p>The Monitors page combines saved metric curves and diagnostics. Charts use the same renderer as the live Monitor. Saved curves have no corner value readout or Hide button; use <b>Plots ▾</b> to choose visible metrics. Axis, smoothing, version aggregation and export controls remain available. Diagnostics appear only when the selected completed run has diagnostic snapshots.</p>
+<p>Monitors shows saved metric curves. Use <b>Plots ▾</b> to choose visible metrics and the chart controls to adjust axes, smoothing, and aggregation or export data. Open Diagnostics for saved diagnostic snapshots.</p>
 <p>Running experiments appear in the tree and their generated artifacts are refreshed while Results is visible. Their Monitors page says <b>In progress — see Monitor</b>; it does not stream live curves. The Sweeps tab appears only for runs with sweep artifacts.</p>
-<h3>Files, Reports and Config</h3>
-<p>Files shows the selected experiment's contents directly and previews tables, images and text. Reports contains rendered reports. Config shows the saved experiment YAML without an extra file tree or title. Finished-run curves remain snapshots until refreshed. Export offers CSV data and chart images.</p>
+<h3>Files and Config</h3>
+<p>Files lists the selected run's artifacts and previews supported files, including tables, images and text. Config shows the saved experiment and resolved configuration.</p>
 
 """,
     ),
@@ -1221,7 +1221,7 @@ python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</c
         keywords=["tensorboard", "logs", "dashboard", "scalars", "webengine", "browser"],
         html_content=r"""
 <h2>TensorBoard Tab</h2>
-<p>Runs with <b>Log to TensorBoard</b> turned on write event logs to <code>src/usr/results/tensorboard/</code>. Add the option from the <b>+</b> beside the Experiment heading or set <code>tensorboard: true</code> in YAML. The <a href="ide://tensorboard">TensorBoard</a> tab runs a server over that folder. It is hidden by default; open it with <code>Action + 6</code> or <i>View &rarr; TensorBoard</i>. It comes from the TensorBoard core plugin in <i>Settings &rarr; Core Plugins</i>. Turning that plugin off removes its pane and Experiment control, and disables TensorBoard logging for runs launched by Theta-IDE.</p>
+<p>Enable the TensorBoard core plugin in <i>Settings &rarr; Core Plugins</i>, then turn on <b>Log to TensorBoard</b> in the experiment or set <code>logging.backends.tensorboard.enabled: true</code> using the nested <code>logging</code> mapping in YAML. Event logs go under <code>src/usr/results/tensorboard/</code>. Open the <a href="ide://tensorboard">TensorBoard</a> tab from the View menu to serve those logs.</p>
 
 <h3>How It Works</h3>
 <ul>

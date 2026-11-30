@@ -7,9 +7,8 @@ both work. For a tour of the IDE once it is running, press **F1** inside it.
 
 ## 1. Requirements
 
-- **Python 3.10, 3.11, 3.12 or 3.13.** Python 3.14 is not supported yet: Hydra 1.3 fails on it with
-  `ValueError: badly formed help string` as soon as training starts. If your system Python is 3.14 (current
-  Arch and Fedora), install an older one with your package manager, `pyenv` or `uv` (see below).
+- **Python 3.11–3.13.** CI uses 3.11. The runtime imports `tomllib` from the standard library, which was introduced in 3.11.
+  Hydra 1.3 fails on Python 3.14 with `ValueError: badly formed help string` when training starts.
 - **Git.**
 - **Disk space for the environment:** about 7 GB with the default CUDA build of PyTorch on Linux, or about 2 GB
   with the [CPU-only build](#cpu-only-pytorch).
@@ -31,7 +30,7 @@ both work. For a tour of the IDE once it is running, press **F1** inside it.
 ```bash
 git clone https://github.com/ThetaIDE/ThetaIDE.git Theta-IDE
 cd Theta-IDE
-python3 -m venv venv
+python3.11 -m venv venv
 source venv/bin/activate
 pip install --upgrade pip
 pip install -e ".[dev,gui]"
@@ -189,7 +188,7 @@ test. Use the reported skip/failure reason when diagnosing a result rather than 
 is installed in. Activate it, reinstall with `pip install -e ".[dev,gui]"`, and start the IDE again.
 
 **Training fails with `ValueError: badly formed help string`.** You are on Python 3.14. Recreate the
-environment with Python 3.10–3.13.
+environment with Python 3.11–3.13.
 
 **A run fails because an agent, model or environment is missing.** Install it from the Hub (step 4). The
 experiment's recipe names what it needs under `methods:`.
