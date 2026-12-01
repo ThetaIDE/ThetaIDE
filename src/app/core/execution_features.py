@@ -6,9 +6,11 @@ from the rest of an experiment is a compatibility rule (src/app/core/requirement
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-from collections.abc import Mapping
 import math
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+
+from src.app.transition_datasets import TRANSITIONS_CONTRACT
 
 
 @dataclass(frozen=True)
@@ -16,6 +18,9 @@ class ExecutionFeatures:
     evaluation: str = "provider"
     resume_modes: tuple[str, ...] = ()
     checkpoint_formats: tuple[str, ...] = ()
+    dataset_formats: tuple[str, ...] = ()
+    # Inputs: configuration key -> the artifact formats the algorithm reads there.
+    accepts: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     tuning: bool = False
     winner_promotion: bool = False
     episode_outcomes: bool = False
@@ -30,12 +35,19 @@ class ExecutionFeatures:
         if unknown:
             raise ValueError(f"Unknown execution features: {sorted(unknown)}")
         values = dict(values)
-        for name in ("resume_modes", "checkpoint_formats"):
+        for name in ("resume_modes", "checkpoint_formats", "dataset_formats"):
             if name in values:
                 items = values[name]
                 if not isinstance(items, (list, tuple)) or any(not isinstance(x, str) or not x for x in items):
                     raise ValueError(f"execution_features.{name} must be a list of nonempty strings")
                 values[name] = tuple(items)
+        if "accepts" in values:
+            accepts = values["accepts"]
+            if not isinstance(accepts, Mapping) or any(
+                    not isinstance(key, str) or not key or not isinstance(formats, (list, tuple)) or not formats
+                    or any(not isinstance(x, str) or not x for x in formats) for key, formats in accepts.items()):
+                raise ValueError("execution_features.accepts must map configuration keys to nonempty lists of formats")
+            values["accepts"] = {key: tuple(formats) for key, formats in accepts.items()}
         for name in ("tuning", "winner_promotion", "episode_outcomes", "intermediate_values"):
             if name in values and type(values[name]) is not bool:
                 raise ValueError(f"execution_features.{name} must be a boolean")
@@ -52,6 +64,8 @@ class ExecutionFeatures:
             raise ValueError(f"{owner}: runner owns native evaluation; configured evaluator providers are unsupported")
         if any(cfg.get(key) for key in ("resume", "recover", "resume_from")) and "training" not in self.resume_modes:
             raise ValueError(f"{owner}: exact training resume is unsupported; consult the provider's inference reload modes")
+        if cfg.get("save_dataset") and TRANSITIONS_CONTRACT not in self.dataset_formats:
+            raise ValueError(f"{owner}: save_dataset needs an algorithm that writes {TRANSITIONS_CONTRACT} datasets")
         if tuning_enabled(cfg) and not (self.tuning and self.winner_promotion):
             raise ValueError(f"{owner}: tuning/winner-promotion is unsupported for this execution provider")
 

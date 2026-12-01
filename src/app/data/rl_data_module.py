@@ -5,11 +5,12 @@ import torch
 from torch.utils.data import DataLoader, Dataset
 
 from src.app.core.interfaces import BaseDataModule
-from src.app.dataset_utils import DatasetReader
+from src.app.dataset_utils import DatasetReader, open_replay_dataset
+from src.app.transition_datasets import TransitionReader
 
 
 class OfflineDataset(Dataset):
-    def __init__(self, reader: DatasetReader):
+    def __init__(self, reader: DatasetReader | TransitionReader):
         self.reader = reader
 
     def __len__(self):
@@ -23,8 +24,8 @@ class RLDataModule(L.LightningDataModule, BaseDataModule):
     def __init__(self, cfg: Any = None):
         super().__init__()
         self.cfg = cfg
-        self.reader: DatasetReader | None = None
-        self.val_reader: DatasetReader | None = None
+        self.reader: DatasetReader | TransitionReader | None = None
+        self.val_reader: DatasetReader | TransitionReader | None = None
         self.train_dataset: Dataset | None = None
         self.val_dataset: Dataset | None = None
 
@@ -64,7 +65,7 @@ class RLDataModule(L.LightningDataModule, BaseDataModule):
 
                     subprocess.run([sys.executable, "-m", "src.app.pipeline.resource_worker", str(preprocess_script)], check=True)
 
-            full_reader = DatasetReader(self.cfg.dataset_path)
+            full_reader = open_replay_dataset(self.cfg.dataset_path)
 
             # Determine if validation split should be enabled
             val_split = self.cfg.get("val_split", None)

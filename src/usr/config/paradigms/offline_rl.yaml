@@ -9,5 +9,6 @@ training:
 runner: OfflineRLRunner
 default_data_module: RLReplayBufferDataModule
 eval_protocol: OfflineRLEvalProtocol
+allows_eval_episodes: true
 default_callbacks:
   - ModelCheckpointCallback

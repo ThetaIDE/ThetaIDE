@@ -70,6 +70,9 @@ COMPONENT_MANIFEST_SCHEMA: Dict[str, Any] = {
                                    "evaluation": {"enum": ["provider", "configured", "both"]},
                                    "resume_modes": {"type": "array", "items": {"enum": ["training", "inference"]}},
                                    "checkpoint_formats": {"type": "array", "items": {"type": "string", "minLength": 1}},
+                                   "dataset_formats": {"type": "array", "items": {"type": "string", "minLength": 1}},
+                                   "accepts": {"type": "object", "additionalProperties": {
+                                       "type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}},
                                    "tuning": {"type": "boolean"}, "winner_promotion": {"type": "boolean"},
                                    "episode_outcomes": {"type": "boolean"},
                                    "intermediate_values": {"type": "boolean"},

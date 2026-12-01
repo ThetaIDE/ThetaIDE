@@ -22,8 +22,8 @@ The paradigm chooses the lifecycle runner. The selected algorithm capability own
 `backend` and integer `execution_contract` metadata. Metadata decides the backend;
 an explicit config `backend`, where supplied, must agree. Backend labels are provider-defined; core does not maintain an adapter allowlist.
 Lightning is the retained core executor. All other labels invoke the selected
-algorithm adapter. Current adapters are the Hub packages `sb3-suite` 2.1 (`sb3/*`) and
-`d3rlpy-suite` 2.1 (`d3rlpy/*`, encoder model `d3rlpy/vector`), and the numerical THEMES adapter in `themes-dev`. Algorithm-free neural paradigms
+algorithm adapter. Current adapters are the packages `sb3-suite` 2.4 (`sb3/*`) and
+`d3rlpy-suite` 2.2 (`d3rlpy/*`, encoder model `d3rlpy/vector`), and the numerical THEMES adapter in `themes-dev`. Algorithm-free neural paradigms
 use Lightning. Unknown algorithms, unresolved runners and incompatible selected
 algorithm capabilities fail before fitting. Unselected historical packages remain
 browsable. Capability `entry_point` is import metadata and remains supported.
@@ -59,11 +59,42 @@ Worker checkpoints/configs remain within the assigned method directory. Trial
 winner promotion remains coordinator-owned.
 
 The d3rlpy backend has an independently selected encoder model
-`d3rlpy/vector`. It records training losses from a static transition dataset;
-these are not held-out scores or simulator performance. Its initial budget must
-be divisible by `n_steps_per_epoch`. IQL and TD3+BC require continuous actions.
+`d3rlpy/vector`. It records training losses from a `theta.transitions/v1` dataset.
+With an [environment evaluation](#environment-evaluation) in the experiment it also
+evaluates in the dataset's environment. Its budget `n_steps` must be divisible by
+`n_steps_per_epoch`. IQL and TD3+BC require continuous actions.
 The current Optuna winner promotion supports `.ckpt`/`.zip`; `.d3` promotion is a
 remaining integration gate, so a d3rlpy tuning run is not yet supported.
+
+## Experience datasets
+
+An algorithm that declares `execution_features.dataset_formats: ["theta.transitions/v1"]`
+records the run's training experience when the experiment sets `save_dataset: true`.
+Selecting `save_dataset` with any other algorithm fails before fitting. The dataset lives in
+the run's artifact directory, at `src.app.api.data.dataset_dir(context.artifacts)` (its
+`dataset/` folder), and the run reports it in `RunResult.artifacts` as
+`{"kind": "dataset", "format": "theta.transitions/v1", "path": ..., "transitions": N}`.
+Adapters write it with `TransitionWriter`, one `add` per vector step, and `close` it only
+when the run completes: a dataset without its manifest is incomplete and unreadable. The
+format is described in the [data loader contract](DATA_LOADER_CONTRACT.md#transition-datasets).
+SB3 2.4 records every algorithm's experience as it stepped the environment.
+
+## Environment evaluation
+
+The experiment defines an evaluation: the environment (`env.env_id`), `eval_episodes` and
+`eval_freq_steps` (transitions of experience between evaluations). The offline RL paradigm
+accepts `eval_episodes` too. A backend without its own simulator evaluation passes its policy,
+`act(obs) -> action`, to `src.app.api.evaluation.EnvironmentEvaluator`, which runs the episodes,
+logs `eval/reward` and `eval/reward_std` at the step and transition count it is given, and appends
+`evaluation_events.jsonl`. Its seeds follow the online adapters' rule: the launch's evaluation seed,
+else `variability.evaluation_seed`, else 10000000, plus the event index. Online and offline runs
+therefore evaluate on the same episode starts at the same event index.
+
+d3rlpy 2.2 evaluates at 0, every `eval_freq_steps` and at the whole dataset. At each point `k` a
+fresh learner with the same initialization trains `n_steps` updates on the first `k` transitions
+the producer experienced, so its `eval/reward` at `transitions = k` compares with an online run's
+evaluation after `k` transitions. Point 0 is the untrained learner. The dataset's environment must be
+the experiment's.
 
 Explicit preprocessing resources retain package loading/leases in `resource_worker`.
 They are not selectable normal training entrypoints. General workflows remain deferred.
@@ -98,6 +129,8 @@ validated by the manifest schema and at selection time:
     "evaluation": "provider",
     "resume_modes": ["inference"],
     "checkpoint_formats": ["example.native/v1"],
+    "dataset_formats": ["theta.transitions/v1"],
+    "accepts": {"dataset_path": ["theta.transitions/v1"]},
     "tuning": false,
     "winner_promotion": false,
     "episode_outcomes": false,
@@ -112,9 +145,12 @@ validated by the manifest schema and at selection time:
 requires the `training` resume mode; inference reload is separately advertised.
 Tuning requires both `tuning` and `winner_promotion`. Checkpoint formats describe
 native artifacts; the declaration does not add a converter or promotion adapter.
+Dataset formats name the experience datasets the algorithm writes on `save_dataset`.
+`accepts` maps a configuration key to the artifact formats the algorithm reads there; d3rlpy
+reads `theta.transitions/v1` at `dataset_path`.
 Episode outcome consumers read the feature flag without executing provider code.
 
-Which inputs an algorithm accepts (`data_module`, `dataset_path`, paradigms) is
+Whether a configuration is allowed at all (a `data_module`, a paradigm) is
 declared with [compatibility requirements](COMPATIBILITY_REQUIREMENTS.md), not
 execution features. Absent features default conservatively: configured evaluation,
 and no training resume, tuning/promotion or episode outcomes.

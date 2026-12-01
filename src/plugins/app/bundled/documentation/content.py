@@ -332,37 +332,17 @@ python -m frontend</code></pre>
 </table>
 <p>The rules live in the <code>paradigms/&lt;name&gt;.yaml</code> profiles (override one by saving a copy in <code>src/usr/config/paradigms/</code>): what each method needs, the training budget, the default data module and callbacks, and the constraints the pre-flight check enforces before a run starts.</p>
 
-<h3>Transition Dataset Schema</h3>
-<p>When online agents collect experience or offline datasets are loaded into replay buffers, transitions adhere to standard Gym / Gymnasium conventions:</p>
-
-<h4>1. Core Standard RL Fields (Required &amp; Native)</h4>
-<p>All standard Gym / Gymnasium environments and baseline offline datasets produce and consume the clean standard RL 5-tuple:</p>
-<pre><code>{
-  "obs": np.ndarray,            # Primary observation vector or image tensor
-  "action": int | np.ndarray,   # Selected discrete action index or continuous action vector
-  "reward": float,              # Scalar transition reward
-  "next_obs": np.ndarray,       # Subsequent observation state
-  "done": bool                  # Episode termination flag
-}</code></pre>
-
-<h4>2. Optional Domain-Specific Extensions</h4>
-<p>Theta-IDE's open architecture allows community plugins and custom models (such as neurosymbolic hybrids, goal-conditioned agents, or multi-modal policies) to store or consume optional auxiliary fields via dataset adapters:</p>
-<pre><code>{
-  "logic_obs": np.ndarray,      # Optional: symbolic facts for logic reasoner plugins (e.g. BlendRL)
-  "next_logic_obs": np.ndarray, # Optional: subsequent symbolic facts
-  "info": dict                  # Optional: environment metadata or diagnostic flags
-}</code></pre>
-
-<div style="background-color: rgba(69, 133, 136, 0.12); border-left: 4px solid #458588; padding: 10px 14px; margin: 12px 0; border-radius: 4px;">
-  <b>Standard Environments vs. Plugin Extensions:</b>
-  <ul style="margin: 6px 0 0 0; padding-left: 18px;">
-    <li><b>Standard environments do NOT emit domain-specific logic natively:</b> Gym, Gymnasium, and standard benchmark environments produce clean observation vectors or images.</li>
-    <li><b>Pure neural algorithms:</b> Baseline algorithms like PPO, IQL, and CQL train strictly on the core 5 fields and completely ignore auxiliary fields.</li>
-    <li><b>Extensible adapters:</b> Specialized plugins (such as hybrid reasoners) compute relational groundings or custom representations on the fly via their own internal wrappers, leaving the core dataset schema clean and universal.</li>
-  </ul>
-</div>
-
-<p>Online dataset generation via <code>DatasetWriter</code> automatically writes chunked <code>.pkl</code> archives (typically 100,000 transitions per chunk) accompanied by a <code>dataset_manifest.json</code> capturing git provenance, random seed, transition count, and environment metadata.</p>
+<h3>Transition Datasets</h3>
+<p>Online and offline RL exchange experience as <code>theta.transitions/v1</code> datasets. An online run writes its training experience when the experiment sets <code>save_dataset: true</code> and its algorithm declares the format; the dataset lives in the run's own <code>dataset/</code> folder beside its checkpoints, so the run implies its address. An offline method reads one through <code>dataset_path</code>.</p>
+<p>A dataset is a folder of <code>.npz</code> chunks with a <code>manifest.json</code> written last. A folder without its manifest is incomplete and is never read. Each transition holds:</p>
+<pre><code>obs          # observation before the action
+action       # the action the environment received
+reward       # scalar reward
+next_obs     # observation after the action, before any automatic reset
+terminated   # the environment reached a terminal state
+truncated    # a time limit, or the producer stopped recording mid-episode
+timestep     # the producer's transition index when the step happened</code></pre>
+<p>Episodes are stored contiguously. The manifest records the environment (<code>env_id</code>), observation and action shapes, the producing run and the transition count. Selecting <code>timestep &lt; n</code> gives exactly what the producer had experienced after <code>n</code> transitions; an episode cut there ends in a truncation.</p>
 """,
     ),
     DocArticle(

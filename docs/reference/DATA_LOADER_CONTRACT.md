@@ -30,6 +30,26 @@ A data module is a `datamodule` capability. Algorithms and models state which da
 
 Components a model consumes, such as BlendRL's symbolic state builder, are [component-reference parameters](COMPATIBILITY_REQUIREMENTS.md#component-references) of that model (`model.symbolic_state`), not experiment slots. The model loads its selection with `load_selected`.
 
+## Transition datasets
+
+Offline RL methods read `theta.transitions/v1` datasets through `dataset_path`. An online
+run writes one in its own `dataset/` folder with `save_dataset: true` (see
+[experience datasets](EXECUTION_CONTRACT.md#experience-datasets)); the producing run implies
+the address. To train on the recorded data, set `dataset_path` to that directory.
+
+A dataset is a folder of `.npz` chunks and a `manifest.json` written last. Each transition has
+`obs`, `action`, `reward`, `next_obs` (before any automatic reset), `terminated`, `truncated` and
+`timestep`, the producer's transition index. Episodes are stored contiguously; an episode still
+running when recording stopped ends in a truncation. The manifest records the contract, the
+environment (`env_id`), observation and action shape and dtype, the producing run, chunk names and
+the transition and episode counts.
+
+`src.app.api.data.TransitionReader(path)` reads one or more datasets recorded in the same environment
+and rejects a missing or foreign manifest and a chunk count that disagrees with it. It exposes
+`obs`, `actions`, `rewards`, `next_obs`, `dones` (every episode end), `terminals`, `timeouts`,
+`timesteps` and `environment`. `prefix(n)` keeps the transitions with `timestep < n`, what the producer
+had experienced after `n` transitions, and truncates the episodes it cuts.
+
 ## Numerical trajectory providers
 
 The apprenticeship runner consumes `themes.trajectories/v1` from a training
