@@ -45,6 +45,18 @@ def collect(root, *, apply=False, temporary_only=False):
         return {'apply': apply, 'candidates': result, **inventory(root)}
 
 
-def active_leases(root):
-    return [path for path in (results_root(root) / 'sites/.sync').glob('*/.theta-managed.json')
-            if read_json(path).get('expires_at', 0) >= time.time()]
+def active_leases(root, execution_id=None):
+    """Live transfer leases that pin `execution_id`'s publication, or any publication when None.
+
+    A lease names the executions whose published files its listing offered; a lease that names
+    none pins every publication.
+    """
+    leases = []
+    for path in (results_root(root) / 'sites/.sync').glob('*/.theta-managed.json'):
+        lease = read_json(path)
+        if lease.get('expires_at', 0) < time.time():
+            continue
+        pinned = lease.get('executions')
+        if execution_id is None or pinned is None or execution_id in pinned:
+            leases.append(path)
+    return leases

@@ -362,7 +362,7 @@ class Publisher:
         from .maintenance import active_leases
         try:
             with transfer_lock(control):
-                if active_leases(control): return
+                if active_leases(control, self.record['execution_id']): return
                 referenced = {chunk['source'] for item in self.entries.values() for chunk in item['chunks']}
                 referenced.update(chunk['source'] for item in self.pending.values() for chunk in item['chunks'])
                 removed = 0

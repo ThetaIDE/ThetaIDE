@@ -323,8 +323,6 @@ def _index(root, mode, execution_id=None, diagnostics=False, *, experiment=None,
     generation = uuid.uuid4().hex
     cache = results_root(root) / 'sites/.sync' / generation
     cache.mkdir(parents=True, exist_ok=True)
-    write_json(cache / '.theta-managed.json', {'project_id': workspace_id(root), 'expires_at': __import__('time').time() + 7200},
-               durable=False)
     try:
         launches = set()  # launch folders whose shared files are listed
         log_hooks = {}
@@ -437,6 +435,12 @@ def _index(root, mode, execution_id=None, diagnostics=False, *, experiment=None,
                 files.append({'path': relative, 'source': source, 'size': info.st_size,
                               'sha256': expected, 'execution_id': record['execution_id'],
                               'finalized': bool(finalized and relative in known_files)})
+        # The lease pins only the publications this listing offers; the project lock covers
+        # the listing itself, so cleanup cannot run before the lease exists.
+        pinned = [record['execution_id'] for record in records
+                  if record.get('execution_policy') and not record.get('remote_cleaned_at')]
+        write_json(cache / '.theta-managed.json', {'project_id': workspace_id(root),
+                   'expires_at': __import__('time').time() + 7200, 'executions': pinned}, durable=False)
         return {'project_id': workspace_id(root), 'executions': records, 'known': stubs, 'files': files,
                 'generation': generation}
     except BaseException:
@@ -785,7 +789,8 @@ def _clean_remote(root, execution_id, manifest_sha256, records, *, preview=False
                 'note': 'Active transfer leases and remote integrity are checked again before deletion'}
     if record.get('execution_policy'):
         from .maintenance import active_leases
-        if active_leases(root): raise ValueError('Active transfer lease pins publication; retry after release/expiry')
+        if active_leases(root, execution_id):
+            raise ValueError('A transfer lease pins this publication; the next sync retries after its release or expiry')
         work = Path(record['execution_policy']['work_root'])
         published = results_root(work) / 'sites' / execution_id
         if published.exists() and published.is_symlink(): raise ValueError('Invalid publication ownership')

@@ -218,3 +218,23 @@ def test_a_sync_drops_file_lists_from_every_profiles_status(site):
     transfer.sync(local, 'cluster', 'metrics')
     state = read_json(local / '.thetaide/site_sync.json')
     assert state['cluster/other']['executions'] == [{'execution_id': 'b' * 32, 'publication_manifest': {'sealed': True}}]
+
+
+def test_a_lease_pins_only_the_publications_its_listing_offered(site):
+    remote, local, _ = site
+    from src.app.sites.maintenance import active_leases
+    finished, running = 'a' * 32, 'b' * 32
+    managed(remote, finished)
+    managed(remote, running, state='running', sealed=False)
+    # A transfer still downloading the running execution, from another machine.
+    listing = transfer.index(remote, 'results', known=[finished])
+    lease = read_json(results_root(remote) / 'sites/.sync' / listing['generation'] / '.theta-managed.json')
+    assert lease['executions'] == [running]
+    assert active_leases(remote, running) and not active_leases(remote, finished)
+    # A lease from before leases named executions pins every publication.
+    write_json(results_root(remote) / 'sites/.sync' / ('c' * 32) / '.theta-managed.json',
+               {'project_id': workspace_id(remote), 'expires_at': 4e9})
+    assert active_leases(remote, finished)
+    (results_root(remote) / 'sites/.sync' / ('c' * 32) / '.theta-managed.json').unlink()
+    result = transfer.sync(local, 'cluster', 'results')
+    assert [item['execution_id'] for item in result['cleaned']] == [finished]
