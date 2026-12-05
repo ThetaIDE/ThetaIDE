@@ -91,6 +91,213 @@ def test_missing_history_cannot_be_overwritten_by_empty_summary(tmp_path):
     assert not (tmp_path / run['id'] / 'record.json').exists()
 
 
+def test_live_saves_coalesce_and_keep_the_latest_final_record(app, tmp_path, monkeypatch):
+    from frontend.run_history import RunHistoryLoader
+
+    store = Store(tmp_path)
+    worker = RunHistoryLoader(store)
+    original = store._save_run
+    entered, release = threading.Event(), threading.Event()
+    saved, outcomes = [], []
+
+    def write(snapshot):
+        saved.append((snapshot["status"], len(snapshot["metrics"])))
+        if len(saved) == 1:
+            entered.set()
+            assert release.wait(3)
+        original(snapshot)
+
+    monkeypatch.setattr(store, "_save_run", write)
+    run = new_run(Config())
+    run["status"] = "running"
+    run["metrics"].append({"step": 1, "reward": 3})
+    worker.save_run(run, outcomes.append)
+    try:
+        assert entered.wait(2)
+        run["metrics"].append({"step": 2, "reward": 4})
+        worker.save_run(run, outcomes.append)
+        run["status"] = "completed"
+        run["metrics"].append({"step": 3, "reward": 6})
+        worker.save_run(run, outcomes.append)
+    finally:
+        release.set()
+    pump(app, lambda: not worker.saving)
+    record = json.loads((tmp_path / run["id"] / "record.json").read_text())
+    assert saved == [("running", 1), ("completed", 3)]
+    assert record["status"] == "completed" and record["metrics"] == run["metrics"]
+    assert outcomes == [None, None]
+    worker.shutdown()
+
+
+def test_live_checkpoints_append_recover_and_keep_final_exports(tmp_path):
+    store = Store(tmp_path)
+    run = new_run(Config(), simulated=False)
+    store.save(run)
+    folder = tmp_path / run["id"]
+    original_record = (folder / "record.json").read_bytes()
+    points = run["metrics"]
+    points.append({"step": 1, "reward": 2})
+    store.checkpoint_live(run, points, len(points), store.reserve_save(run["id"]))
+    marker = json.loads((folder / "live.json").read_text())
+    journal = folder / marker["file"]
+    with journal.open("ab") as stream:
+        stream.write(b'{"interrupted":')
+    restored = Store(tmp_path).load_summaries()[0][0]
+    assert restored["_metric_summary"]["count"] == 1
+    assert load_run_metrics(restored) == points
+
+    points.append({"step": 2, "reward": 4})
+    store.checkpoint_live(run, points, len(points), store.reserve_save(run["id"]))
+    assert (folder / "record.json").read_bytes() == original_record
+    assert [json.loads(line) for line in journal.read_bytes().splitlines()] == points
+    assert Store(tmp_path).load()[0][0]["metrics"] == points
+
+    run["metrics"] = [{"step": 1, "reward": 7}]
+    store.checkpoint_live(run, run["metrics"], 1, store.reserve_save(run["id"]))
+    assert Store(tmp_path).load()[0][0]["metrics"] == run["metrics"]
+    run["status"] = "completed"
+    store.save(run)
+    assert not (folder / "live.json").exists()
+    assert json.loads((folder / "record.json").read_text())["metrics"] == run["metrics"]
+    assert (folder / "metrics.csv").read_text().splitlines()[-1] == "1,7"
+
+
+def test_runner_heartbeat_leaves_an_unchanged_snapshot_unwritten(app, tmp_path, monkeypatch):
+    from frontend.job_runner import StatePublisher
+
+    monkeypatch.setattr("frontend.job_manager.subprocess.Popen", Mock())
+    manager = JobManager(store_path=tmp_path / "jobs.db", async_snapshots=True)
+    manager.timer.stop()
+    publisher = StatePublisher(manager.ipc_dir)
+    state = snapshot([{"job_id": "one", "status": "queued"}])
+    publisher.publish(state)
+    path = manager.ipc_dir / "state-v2.json"
+    stamp = path.stat().st_ino, path.stat().st_mtime_ns
+    publisher.publish()
+    assert (path.stat().st_ino, path.stat().st_mtime_ns) == stamp
+
+    reply = manager._readiness_request.with_suffix(".reply")
+    reply.write_text(json.dumps({"result": {**state, "snapshot_owner": publisher.owner}}))
+    manager._poll()
+    assert not manager.ready
+    pump(app, lambda: manager.ready)
+    manager._poll()
+    pump(app, lambda: manager._snapshot_revision == 1)
+    manager._poll()
+    assert manager._snapshot_pending is None
+    state["jobs"][0]["status"] = "completed"
+    state["updated"] = time.time()
+    publisher.publish(state)
+    manager._poll()
+    pump(app, lambda: manager.job("one")["status"] == "completed")
+    manager.shutdown()
+
+
+def test_runner_applies_only_delta_jobs_and_recovers_after_the_history_expires(app, tmp_path, monkeypatch):
+    from frontend.job_runner import StatePublisher, write_json
+
+    monkeypatch.setattr("frontend.job_manager.subprocess.Popen", Mock())
+    manager = JobManager(store_path=tmp_path / "jobs.db", async_snapshots=True)
+    manager.timer.stop()
+    publisher = StatePublisher(manager.ipc_dir)
+    jobs = [{"job_id": "archive", "status": "completed"}, {"job_id": "active", "status": "running"}]
+    state = snapshot(jobs)
+
+    def handshake():
+        publisher.publish(state, compatibility=False)
+        reply = manager._readiness_request.with_suffix(".reply")
+        write_json(reply, {"result": {**state, "snapshot_owner": publisher.owner,
+                                      "snapshot_revision": publisher.revision}})
+        manager._poll()
+        pump(app, lambda: manager.ready)
+        manager.timer.stop()
+
+    handshake()
+    archived = manager.jobs["archive"]
+    jobs[1]["step"] = 1
+    publisher.publish(state, compatibility=False)
+    jobs[1]["step"] = 2
+    publisher.publish(state, compatibility=False)
+    newest = json.loads(publisher.delta_path(manager.ipc_dir, publisher.revision).read_text())
+    assert newest["jobs"] == [jobs[1]]
+    assert not (manager.ipc_dir / "state-v2.json").exists()
+    manager._poll()
+    pump(app, lambda: manager._snapshot_revision == publisher.revision)
+    assert manager.jobs["archive"] is archived and manager.jobs["active"]["step"] == 2
+
+    for step in range(3, 4 + publisher.HISTORY):
+        jobs[1]["step"] = step
+        publisher.publish(state, compatibility=False)
+    manager._poll()
+    pump(app, lambda: not manager.ready)
+    manager.timer.stop()
+    assert manager.jobs["active"]["step"] == 2
+    handshake()
+    assert manager.jobs["active"]["step"] == 3 + publisher.HISTORY
+    manager.shutdown()
+
+
+def test_results_watcher_detects_new_branches_and_atomic_replacements(app, tmp_path):
+    from frontend.results.watch import ResultWatch
+    from src.app.workspace import WorkspacePaths
+
+    workspace = WorkspacePaths(tmp_path)
+    group = workspace.results / "logs" / "g"
+    group.mkdir(parents=True)
+    backend = LocalBackend(workspace=workspace)
+    watcher = ResultWatch(backend)
+    changes = []
+    watcher.changed.connect(lambda targets, branches: changes.append((targets, branches)))
+    pump(app, lambda: str(group) in watcher.watcher.directories())
+
+    run = group / "nested" / "new"
+    run.mkdir(parents=True)
+    config = run / "config.yaml"
+    config.write_text("seed: 1\n")
+    # Drive the Qt notification explicitly because macOS sandboxing can
+    # suppress filesystem events even after addPaths succeeds.
+    watcher._changed(str(group))
+    pump(app, lambda: any("g/nested" in branches for _, branches in changes))
+    key = ("g", "nested/new")
+    watcher.configure([key], [key])
+    pump(app, lambda: str(config) in watcher.watcher.files())
+
+    for seed in (2, 3):
+        changes.clear()
+        temporary = run / ".replacement"
+        temporary.write_text(f"seed: {seed}\n")
+        temporary.replace(config)
+        watcher._changed(str(config))
+        pump(app, lambda: any(key in targets for targets, _ in changes))
+        pump(app, lambda: str(config) in watcher.watcher.files())
+    backend.shutdown()
+
+
+def test_shared_inventory_coalesces_reads_and_updates_only_named_runs(app, tmp_path, monkeypatch):
+    from src.app.workspace import WorkspacePaths
+
+    reads, replies = [], []
+
+    def catalog_read(*, workspace, completed_only=False, targets=None):
+        reads.append(targets)
+        if targets:
+            return [{"group": "g", "experiment_id": "one", "finished": True}]
+        return [{"group": "g", "experiment_id": name, "finished": False} for name in ("one", "two")]
+
+    monkeypatch.setattr("frontend.local_backend.catalog.list_runs", catalog_read)
+    backend = LocalBackend(workspace=WorkspacePaths(tmp_path))
+    done = lambda data, error: replies.append(data["runs"])
+    backend.list_runs(done)
+    backend.list_runs(done)
+    pump(app, lambda: len(replies) == 2)
+    assert reads == [None]
+    backend.refresh_run_listing([("g", "one")], done)
+    pump(app, lambda: len(replies) == 3)
+    assert reads[-1] == {("g", "one")}
+    assert {item["experiment_id"]: item["finished"] for item in replies[-1]} == {"one": True, "two": False}
+    backend.shutdown()
+
+
 def test_obsolete_queued_compositions_never_execute_and_late_results_are_dropped(app, monkeypatch):
     backend = LocalBackend()
     blocked, release = threading.Event(), threading.Event()
@@ -355,6 +562,7 @@ def test_terminal_initial_shell_is_not_created_twice_during_reentrant_show(app, 
     class Terminal(QWidget):
         session_started = pyqtSignal()
         session_exited = pyqtSignal(int)
+        close_requested = pyqtSignal()
         def __init__(self, *, parent=None, **kwargs):
             super().__init__(parent)
             creations.append(self)
@@ -429,7 +637,9 @@ def test_final_live_tail_drains_across_bounded_batches(app, tmp_path, monkeypatc
     data = snapshot([{'job_id': 'live', 'status': 'completed', 'started': 1}])
     (manager.ipc_dir / 'state.json').write_text(json.dumps(data))
     calls = []
-    def scan(job_id):
+    drained = []
+    manager.job_tail_drained.connect(drained.append)
+    def scan(job_id, deadline=None):
         calls.append(job_id)
         manager._telemetry_pending[job_id] = len(calls) == 1
     monkeypatch.setattr(manager, '_scan_metrics', scan)
@@ -440,6 +650,31 @@ def test_final_live_tail_drains_across_bounded_batches(app, tmp_path, monkeypatc
     assert 'live' in manager._finished_scanned
     manager._poll()
     assert calls == ['live', 'live']
+    assert drained == ['live']
+    manager.shutdown()
+
+
+def test_budgeted_source_reads_finish_initial_resets_before_delivering_metrics(app, tmp_path, monkeypatch):
+    from frontend.runner_manager import JobManager as RunnerManager
+
+    monkeypatch.setattr("frontend.job_manager.subprocess.Popen", Mock())
+    manager = JobManager(store_path=tmp_path / "jobs.db")
+    manager.timer.stop()
+    manager.jobs["live"] = {"job_id": "live"}
+    manager._runner_sources["live"] = [(name, str(tmp_path), name, "", "running") for name in ("a", "b")]
+    actions = []
+    manager.job_metrics.connect(lambda _, name, _rows, reset: actions.append(("reset", name)) if reset else None)
+
+    def read(client, job, sources):
+        [source] = sources
+        actions.append(("read", source[0]))
+        client._feeds[(job, source[0])] = SimpleNamespace(pending=False)
+
+    monkeypatch.setattr(RunnerManager, "_scan_metrics", read)
+    for _ in range(4):
+        manager._scan_metrics("live", deadline=0)
+    assert actions == [("reset", "a"), ("reset", "b"), ("read", "a"), ("read", "b")]
+    assert not manager._telemetry_pending["live"]
     manager.shutdown()
 
 

@@ -74,3 +74,41 @@ def test_the_gui_can_import_the_schedule_without_lightning():
     code = "import sys, src.app.pipeline.validation; print('lightning' in sys.modules)"
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
     assert out.strip() == "False"  # importing Lightning (and torch) added ~6 s to the IDE's startup
+
+
+def test_save_models_must_be_a_boolean_and_excludes_periodic_checkpoints():
+    from src.app.core.checkpoints import checkpoint_errors, saves_models
+    assert saves_models({}) and saves_models({"save_models": True}) and not saves_models({"save_models": False})
+    assert checkpoint_errors({"save_models": False, "paradigm": "online_rl"}) == []
+    assert "true or false" in checkpoint_errors({"save_models": "no"})[0]
+    (problem,) = checkpoint_errors({"save_models": False, "num_checkpoints": 4, "paradigm": "online_rl"})
+    assert "save_models" in problem
+
+
+def test_discard_models_deletes_reported_checkpoints_but_keeps_training_state_and_records(tmp_path):
+    import pytest
+    from src.app.core.checkpoints import discard_models
+    (tmp_path / "best_model.zip").write_text("b")
+    (tmp_path / "latest_model.zip").write_text("f")
+    (tmp_path / "ppo_training.pt").write_text("s")
+    (tmp_path / "execution.json").write_text("{}")
+    (tmp_path / "periodic").mkdir()
+    (tmp_path / "periodic" / "step_000000010.zip").write_text("p")
+    artifacts = [{"path": str(tmp_path / "best_model.zip"), "kind": "checkpoint", "role": "best"},
+                 {"path": str(tmp_path / "latest_model.zip"), "kind": "checkpoint", "role": "final"},
+                 {"path": str(tmp_path / "periodic"), "kind": "checkpoint"},
+                 {"path": str(tmp_path / "ppo_training.pt"), "kind": "checkpoint", "role": "training_state"},
+                 {"path": str(tmp_path / "dataset"), "kind": "dataset"}]
+    kept = discard_models(artifacts, tmp_path)
+    assert [a["kind"] for a in kept] == ["checkpoint", "dataset"] and kept[0]["role"] == "training_state"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["execution.json", "ppo_training.pt"]
+    with pytest.raises(ValueError, match="outside"):
+        discard_models([{"path": str(tmp_path.parent / "x.zip"), "kind": "checkpoint"}], tmp_path)
+
+
+def test_discard_models_keeps_records_when_the_artifact_directory_itself_is_reported(tmp_path):
+    from src.app.core.checkpoints import discard_models
+    (tmp_path / "best_model.ckpt").write_text("b")
+    (tmp_path / "execution.json").write_text("{}")
+    assert discard_models([{"path": str(tmp_path), "kind": "checkpoint", "format": "lightning"}], tmp_path) == []
+    assert [p.name for p in tmp_path.iterdir()] == ["execution.json"]

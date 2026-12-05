@@ -135,7 +135,8 @@ The parent version's `execution.json` links to this manifest. The queue and
 monitor follow the individual seed sources while training is in progress;
 completed seeds leave the live monitor while their artifacts remain on disk.
 After training, the parent version contains `objective.json` with the resolved parameters,
-seed plan, all run statuses and data, score, and diagnostics. Its scalar appears
+seed plan, each run's status, final metrics and artifact paths, score, and diagnostics. A run's
+event stream stays in its own log folder (`artifacts.logs`) and is not copied into the record. Its scalar appears
 in Monitor/Results as `objective/<component>`. Tuning summaries link to the
 objective artifact. A winning seed panel retains all checkpoints and selects
 the configuration; it does not choose or promote an arbitrary sample model.

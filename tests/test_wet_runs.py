@@ -129,7 +129,7 @@ def test_preflight_blocks_supervised_without_dataset():
     """A component-free supervised config reports a missing dataset path."""
     config = {
         "paradigm": "supervised",
-        "env": {"dataset_name": "nonexistent_data.npz"},
+        "dataset_path": "src/usr/datasets/nonexistent_data.npz",
         "methods": {"test": {"model": "mlp_classifier"}},
     }
     missing = find_missing_components(config)

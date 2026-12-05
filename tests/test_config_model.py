@@ -149,17 +149,18 @@ def test_paradigm_permits_environments_of_its_source_or_undeclared():
 # ---------------------------------------------------------- field enabling
 
 
-def test_eval_episodes_enabled_for_online_rl(tree):
-    assert tree.field_enabled("online_rl", "eval_episodes")
+@pytest.mark.parametrize("paradigm", ["online_rl", "offline_rl"])
+def test_eval_episodes_enabled_where_a_policy_can_roll_out(tree, paradigm):
+    """offline_rl evaluates its learners in the experiment's environment, like online_rl."""
+    assert tree.field_enabled(paradigm, "eval_episodes")
 
 
-@pytest.mark.parametrize("paradigm", ["offline_rl", "supervised"])
-def test_eval_episodes_disabled_without_rollouts(tree, paradigm):
-    assert not tree.field_enabled(paradigm, "eval_episodes")
+def test_eval_episodes_disabled_without_rollouts(tree):
+    assert not tree.field_enabled("supervised", "eval_episodes")
 
 
 def test_disabled_field_explains_itself(tree):
-    reason = tree.paradigms["offline_rl"].disabled_reason("eval_episodes")
+    reason = tree.paradigms["supervised"].disabled_reason("eval_episodes")
     assert reason and "eval_episodes" in reason
 
 
@@ -215,7 +216,7 @@ def test_scalars_render_when_set():
 
 
 def test_forbidden_scalar_dropped_when_tree_supplied(tree):
-    selection = Selection(experiment="tests/mimic", paradigm="offline_rl", eval_episodes=10)
+    selection = Selection(experiment="tests/mimic", paradigm="supervised", eval_episodes=10)
     assert not any(o.startswith("eval_episodes=") for o in selection.to_overrides(tree))
 
 

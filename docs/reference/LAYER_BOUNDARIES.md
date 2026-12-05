@@ -1,6 +1,6 @@
 # Layer ownership contract
 
-This is the active ownership contract for the [implementation plan](../plans/LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md). The on-disk package format is described in [Plugin storage](PLUGIN_STORAGE.md).
+This is the active ownership contract for the [implementation plan](../archive/plans/LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md). The on-disk package format is described in [Plugin storage](PLUGIN_STORAGE.md).
 
 | Layer | Responsibility | Dependencies |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ Packages import host code only from the versioned [Theta SDK](SDK.md) (`src.app.
 | Root launchers `run_pipeline.py` and `frontend/__main__.py` | Modules of the installed `theta` and `theta-ide` entry points; workers and remote bundles start `run_pipeline.py` by path | Supported; they select a workspace and dispatch, nothing else |
 | Direct host imports in Hub package releases published before package format v3 | Written before the SDK covered model registration, objective results and execution | Same objects as the SDK exports. The v3 releases (prepared in unit 4g, not yet published) import only the SDK; the row is removed when they are published |
 
-Package format/API versions and workspace layout versions are separate contracts. The table lists every remaining exception; a compatibility path that is not in the table is a bug. There are no compatibility adapters or readers for earlier layouts, receipts, bundles or import paths. Old inputs are rejected by ordinary validation (unknown key, unsupported version, missing file); no code recognizes or names an old pattern ([confirmed decisions](../plans/LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md#confirmed-decisions)). Remote bundles carry a versioned manifest with exactly one supported version. Moving the user's workspace must account for every file, including ignored ones, stop on conflicting files, preserve bytes, modes and symlinks, and keep a timestamped backup. No automatic conflict winner, symlink shortcut, archive rewrite or destructive research-workspace migration is allowed.
+Package format/API versions and workspace layout versions are separate contracts. The table lists every remaining exception; a compatibility path that is not in the table is a bug. There are no compatibility adapters or readers for earlier layouts, receipts, bundles or import paths. Old inputs are rejected by ordinary validation (unknown key, unsupported version, missing file); no code recognizes or names an old pattern ([confirmed decisions](../archive/plans/LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md#confirmed-decisions)). Remote bundles carry a versioned manifest with exactly one supported version. Moving the user's workspace must account for every file, including ignored ones, stop on conflicting files, preserve bytes, modes and symlinks, and keep a timestamped backup. No automatic conflict winner, symlink shortcut, archive rewrite or destructive research-workspace migration is allowed.
 
 ## Reproducible inventory
 

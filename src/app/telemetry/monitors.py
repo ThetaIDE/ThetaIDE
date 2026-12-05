@@ -172,7 +172,8 @@ def system_monitors(cfg=None) -> list[MonitorSpec]:
         ids = devices if isinstance(devices, list) else range(devices if isinstance(devices, int) and devices > 0 else 1)
         for device in ids:
             fields += [(f"gpu{device}_mem_allocated_mb", f"GPU {device} allocated memory (MB)"),
-                       (f"gpu{device}_mem_reserved_mb", f"GPU {device} reserved memory (MB)")]
+                       (f"gpu{device}_mem_reserved_mb", f"GPU {device} reserved memory (MB)"),
+                       (f"gpu{device}_utilization_percent", f"GPU {device} engine utilization (%)")]
     return [MonitorSpec("system/" + name, title, "System resources") for name, title in fields]
 
 

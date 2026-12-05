@@ -11,10 +11,10 @@
     html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
                  font-family: -apple-system, "Segoe UI", sans-serif; }
     #figure { position: absolute; inset: 12px; }
-    #figure.hidden { visibility: hidden; }
     /* vega-embed styles its target as an inline block; the layer must fill the figure for "container" sizes.
        Faceted figures have fixed panel sizes and scroll when larger than the card. */
     #figure > .layer { position: absolute !important; inset: 0; display: block !important; overflow: auto; }
+    #figure > .layer[hidden] { display: none !important; }
     #message { position: absolute; inset: 12px; display: flex; align-items: center; justify-content: center;
                text-align: center; white-space: pre-wrap; font-size: 13px; }
     #busy { position: absolute; top: 8px; right: 12px; font-size: 12px; padding: 3px 8px; border-radius: 4px; }
@@ -28,32 +28,48 @@
   <div id="busy" hidden>Regenerating…</div>
   <script>
     let bridge = null;
-    let view = null;
     let theme = {};
-    let generation = 0;
-    let pendingParams = new Map();
-    let appliedParams = new Map();  // live values set since the last render, replayed by a reset
-    let lastSpec = null;
-    let rendering = false;
+    let selected = "";
+    const displays = new Map();
+    const pending = new Map();
     const figure = document.getElementById("figure");
     const message = document.getElementById("message");
     const busy = document.getElementById("busy");
 
     function showMessage(text) {
-      if (view) { view.finalize(); view = null; }
-      figure.replaceChildren();
-      figure.classList.add("hidden");
       message.textContent = text;
-      message.hidden = false;
+      message.hidden = !text;
     }
 
-    async function render(specJson, replay) {
-      const current = ++generation;
-      lastSpec = specJson;
-      pendingParams = new Map(replay || []);
-      appliedParams = new Map(replay || []);
-      rendering = true;
-      // Embed into a hidden layer in place, so "container" sizes resolve, then swap it in.
+    function showSelected() {
+      for (const [key, entry] of displays) entry.layer.hidden = key !== selected;
+      const entry = displays.get(selected);
+      if (entry && (entry.width !== figure.clientWidth || entry.height !== figure.clientHeight)) {
+        entry.width = figure.clientWidth;
+        entry.height = figure.clientHeight;
+        entry.view.resize().runAsync().catch(() => {});
+      }
+    }
+
+    function select(key) {
+      selected = key;
+      showMessage("");
+      showSelected();
+    }
+
+    function discard(key) {
+      pending.delete(key);
+      const entry = displays.get(key);
+      if (!entry) return;
+      displays.delete(key);
+      entry.finalize();
+      entry.layer.remove();
+    }
+
+    async function render(key, specJson, replay) {
+      const params = new Map(replay || []);
+      const request = {params};
+      pending.set(key, request);
       const layer = document.createElement("div");
       layer.className = "layer";
       layer.style.visibility = "hidden";
@@ -63,48 +79,54 @@
         embedded = await vegaEmbed(layer, JSON.parse(specJson),
                                    {actions: false, renderer: "svg", config: theme.config || {},
                                     tooltip: {theme: "custom", offsetX: 12, offsetY: 12}});
+        if (pending.get(key) !== request) return;
+        const view = embedded.view;
+        let applied;
+        do {
+          applied = new Map(params);
+          for (const [name, value] of applied) view.signal(name, value);
+          await view.resize().runAsync();
+          if (pending.get(key) !== request) return;
+        } while ([...params].some(([name, value]) => applied.get(name) !== value));
+        discard(key);
+        displays.set(key, {view, layer, params, specJson, finalize: embedded.finalize,
+                           width: figure.clientWidth, height: figure.clientHeight});
+        layer.style.visibility = "";
+        showSelected();
+        if (key === selected) {
+          showMessage("");
+          bridge.rendered();
+        }
       } catch (err) {
-        layer.remove();
-        if (current === generation) {
-          rendering = false;
+        if (pending.get(key) === request && key === selected) {
+          discard(key);
           showMessage(String(err && err.message || err));
           bridge.reportError(String(err && err.message || err));
         }
-        return;
-      }
-      if (current !== generation) { embedded.finalize(); layer.remove(); return; }
-      if (view) view.finalize();
-      view = embedded.view;
-      rendering = false;
-      try {
-        for (const [name, value] of pendingParams) view.signal(name, value);
-        await view.resize().runAsync();
-      } catch (err) {
-        if (current === generation) {
-          showMessage(String(err && err.message || err));
-          bridge.reportError(String(err && err.message || err));
+      } finally {
+        if (pending.get(key) === request) pending.delete(key);
+        if (displays.get(key)?.layer !== layer) {
+          if (embedded) embedded.finalize();
+          layer.remove();
         }
-        return;
       }
-      if (current !== generation) return;
-      for (const child of [...figure.children]) if (child !== layer) child.remove();
-      layer.style.visibility = "";
-      figure.classList.remove("hidden");
-      message.hidden = true;
-      bridge.rendered();
     }
 
     async function setParam(name, valueJson) {
+      const key = selected;
       const value = JSON.parse(valueJson);
-      pendingParams.set(name, value);
-      appliedParams.set(name, value);
-      if (!view || rendering) return;
+      const request = pending.get(key);
+      if (request) request.params.set(name, value);
+      const entry = displays.get(key);
+      if (!entry || request) return;
+      entry.params.set(name, value);
       try {
-        // A live change can move the title or legend, so autosize is recomputed.
-        await view.signal(name, value).resize().runAsync();
+        await entry.view.signal(name, value).resize().runAsync();
       } catch (err) {
-        showMessage(String(err && err.message || err));
-        bridge.reportError(String(err && err.message || err));
+        if (key === selected && displays.get(key) === entry) {
+          showMessage(String(err && err.message || err));
+          bridge.reportError(String(err && err.message || err));
+        }
       }
     }
 
@@ -121,26 +143,32 @@
     }
 
     function resetView() {
-      if (lastSpec !== null) render(lastSpec, appliedParams);
+      const entry = displays.get(selected);
+      if (entry) render(selected, entry.specJson, entry.params);
     }
 
     async function requestImage(scale) {
-      if (!view) { bridge.imageReady(""); return; }
+      const key = selected;
+      const entry = displays.get(key);
+      if (!entry) { bridge.imageReady(""); return; }
       try {
-        bridge.imageReady(await view.toImageURL("png", scale));
+        const url = await entry.view.toImageURL("png", scale);
+        if (key === selected && displays.get(key) === entry) bridge.imageReady(url);
       } catch (err) {
-        bridge.imageReady("");
+        if (key === selected) bridge.imageReady("");
       }
     }
 
-    window.addEventListener("resize", () => { if (view) view.resize().runAsync(); });
+    window.addEventListener("resize", showSelected);
 
     new QWebChannel(qt.webChannelTransport, channel => {
       bridge = channel.objects.bridge;
       bridge.themeRequested.connect(applyTheme);
-      bridge.renderRequested.connect(render);
+      bridge.selectRequested.connect(select);
+      bridge.discardRequested.connect(discard);
+      bridge.renderRequested.connect(spec => render(selected, spec));
       bridge.paramRequested.connect(setParam);
-      bridge.errorRequested.connect(text => { generation++; showMessage(text); });
+      bridge.errorRequested.connect(showMessage);
       bridge.busyRequested.connect(on => { busy.hidden = !on; });
       bridge.resetRequested.connect(resetView);
       bridge.imageRequested.connect(requestImage);

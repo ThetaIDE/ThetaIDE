@@ -41,6 +41,15 @@ def _setup_output_dirs(cfg, *, paths=None) -> None:
         return
     if cfg.get("recover", False) or tuning_enabled(cfg):
         return
+    from src.app.pipeline.config import site_method_dir
+    method = site_method_dir(cfg, paths=paths)
+    if method is not None:
+        # One job of a shared launch folder prepares only its own method folder.
+        for base in ((paths.results / "checkpoints"), (paths.results / "logs")):
+            run_dir = base / str(cfg.group) / str(cfg.experiment_id) / method
+            fast_purge_dir(run_dir)
+            run_dir.mkdir(parents=True, exist_ok=True)
+        return
 
     from src.app.pipeline.result_paths import nested_run_names
     saved = nested_run_names((paths.results / "logs") / cfg.group / cfg.experiment_id)
@@ -237,6 +246,10 @@ def run_plotting_phase(cfg, context) -> None:
     # Replicate plotting is deferred to the variability coordinator, which runs
     # this phase once after all workers finish and the aggregate is complete.
     if cfg.get("variability_run_id") or not should_run_plotting(cfg):
+        return
+    if cfg.get("theta_site_method") is not None:
+        # A launch split into one job per method is plotted once its jobs are synced together;
+        # one job's plots would show only its own method.
         return
     from src.app.pipeline.datasets import run_plotting
 

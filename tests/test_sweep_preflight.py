@@ -97,3 +97,18 @@ def test_sweep_accepts_optional_agent_parameter_declared_by_method():
         _validate_tuning(cfg)
 
 
+
+
+def test_single_seed_trials_are_flagged():
+    (notice,) = _validate_tuning(config())
+    assert "one training seed" in notice and "variability.training_runs" in notice
+    cfg = config()
+    cfg["variability"] = {"training_runs": 1}
+    assert _validate_tuning(cfg) == [notice]
+
+
+@pytest.mark.parametrize("variability", [{"training_runs": 4}, {"training_seeds": [11, 70000]}])
+def test_multi_seed_trials_pass_without_notice(variability):
+    cfg = config()
+    cfg["variability"] = variability
+    assert _validate_tuning(cfg) == []

@@ -149,17 +149,31 @@ class TestConfigTree(unittest.TestCase):
         self.assertEqual(len(selected), 1)
         self.assertEqual(selected[0][1], "experiment/cartpole/exp1.yaml")
 
-    def test_click_selects_and_double_click_opens_a_new_tab(self):
-        selected, opened = [], []
+    def test_click_opens_and_double_click_adds_nothing(self):
+        selected, requested = [], []
         self.tree_widget.file_selected.connect(lambda path, rel: selected.append(rel))
-        self.tree_widget.file_opened.connect(lambda path, rel: opened.append(rel))
+        self.tree_widget.file_open_requested.connect(lambda path, rel, target: requested.append((rel, target)))
         self.tree_widget.select_file("experiment/cartpole/exp1.yaml", emit_signal=False)
         item = self.tree_widget.tree.currentItem()
         self.tree_widget._on_item_clicked(item, 0)
         self.assertEqual(selected, ["experiment/cartpole/exp1.yaml"])
         self.tree_widget._on_item_double_clicked(item, 0)
-        self.tree_widget._on_item_double_clicked(item, 0)
-        self.assertEqual(opened, ["experiment/cartpole/exp1.yaml"] * 2)
+        self.assertEqual((selected, requested), (["experiment/cartpole/exp1.yaml"], []))
+
+    def test_option_click_middle_click_and_menu_request_new_tabs_and_panes(self):
+        requested = []
+        self.tree_widget.file_open_requested.connect(lambda path, rel, target: requested.append(target))
+        self.tree_widget.select_file("experiment/cartpole/exp1.yaml", emit_signal=False)
+        item = self.tree_widget.tree.currentItem()
+        alt, shift = Qt.KeyboardModifier.AltModifier, Qt.KeyboardModifier.ShiftModifier
+        for modifiers in (alt, alt | shift):
+            with patch.object(QApplication, "keyboardModifiers", return_value=modifiers):
+                self.tree_widget._on_item_clicked(item, 0)
+        self.tree_widget.tree.last_click_button = Qt.MouseButton.MiddleButton
+        self.tree_widget._on_item_clicked(item, 0)
+        self.assertEqual(self.tree_widget.tree.last_click_button, Qt.MouseButton.LeftButton)
+        self.tree_widget.open_item(item, "split")
+        self.assertEqual(requested, ["tab", "split", "tab", "split"])
 
     def test_filter_tree(self):
         self.tree_widget.filter_tree("exp1")
@@ -353,6 +367,8 @@ class TestConfigTree(unittest.TestCase):
         (self.root / "hydra" / "sweeper" / "grid.yaml").write_text("n_trials: 10\n", encoding="utf-8")
         tree = ConfigTreeWidget(root_dir=self.root, mode="components")
         try:
+            hydra = tree._directory_item("hydra")
+            hydra.setExpanded(True)
             sweeper_items = []
             def find_sweepers(parent):
                 count = parent.childCount() if isinstance(parent, QTreeWidgetItem) else parent.topLevelItemCount()
@@ -363,6 +379,29 @@ class TestConfigTree(unittest.TestCase):
                     find_sweepers(child)
             find_sweepers(tree.tree)
             self.assertEqual(len(sweeper_items), 1)
+        finally:
+            tree.close()
+
+    def test_search_materializes_matching_collapsed_branch_and_rename_reuses_neighbors(self):
+        group = self.root / "experiment" / "cartpole"
+        for name in ("hidden/target.yaml", "hidden/neighbor.yaml", "other/untouched.yaml"):
+            path = group / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("experiment_id: example\n")
+        tree = ConfigTreeWidget(root_dir=self.root, mode="experiments")
+        try:
+            branch = tree._directory_item("experiment/cartpole/hidden")
+            other = tree._directory_item("experiment/cartpole/other")
+            assert branch.childCount() == other.childCount() == 0
+            tree.search.setText("target")
+            assert tree.find_file_item("experiment/cartpole/hidden/target.yaml") is not None
+            assert other.childCount() == 0
+            tree.search.clear()
+            neighbor = tree.find_file_item("experiment/cartpole/hidden/neighbor.yaml")
+            path, error = tree.rename_config("experiment/cartpole/hidden/target.yaml", "renamed")
+            assert error is None and path.endswith("renamed.yaml")
+            assert tree.find_file_item("experiment/cartpole/hidden/neighbor.yaml") is neighbor
+            assert tree._directory_item("experiment/cartpole/other") is other
         finally:
             tree.close()
 

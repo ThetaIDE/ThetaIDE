@@ -1,6 +1,6 @@
 # Layer boundary handoff prompt
 
-Paste the prompt below into a new agent session in this repository to continue the layer boundary refactor. Update it when the state it describes changes.
+This is the handoff from the November 2026 layer boundary refactor. Use the [documentation index](../README.md) for current contracts and the [Theta Hub release workflow](THETA_HUB_RELEASE_WORKFLOW.md) for new releases.
 
 ---
 
@@ -12,7 +12,7 @@ Uncommitted files from separate user tasks may be present (`frontend/components_
 
 **Read first, in this order:**
 1. `AGENTS.md` and `docs/README.md`.
-2. `docs/plans/LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md`. Its "Confirmed decisions" win over anything else.
+2. `docs/archive/plans/LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md`. Its "Confirmed decisions" win over anything else.
 3. `docs/development/LAYER_BOUNDARY_IMPLEMENTATION_STATUS.md`: current state, repositories, and test conventions.
 4. `docs/reference/COMPATIBILITY_REQUIREMENTS.md`: how components declare compatibility.
 5. `docs/reference/LAYER_BOUNDARIES.md` (contract and exception register), `docs/reference/SDK.md` (including Enforcement), `docs/reference/SCHEDULER_CONTRACT.md` (bundles) and `docs/reference/PLUGIN_STORAGE.md`.

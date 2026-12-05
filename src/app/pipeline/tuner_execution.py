@@ -98,7 +98,7 @@ class TunerLaunchBindings:
                for arg in self.overrides):
             raise ValueError('Tuner launch bindings may only assign tuning runtime settings')
         protected = {'PYTHONPATH', 'THETA_WORKSPACE', 'THETA_DATA_DIR', 'THETA_OUTPUT_ROOT',
-                     'THETA_EXECUTION_ID', 'THETA_MANAGED_THREADS', 'THETA_MANAGED_SERIAL',
+                     'THETA_EXECUTION_ID', 'THETA_MANAGED_THREADS', 'THETA_MANAGED_SERIAL', 'THETA_ALLOCATION_SEED_WORKERS',
                      'THETA_RESOURCE_POOL', 'THETA_RESOURCE_QUEUE_PARENT', 'THETAIDE_SETTINGS_FILE',
                      'THETA_PYTHON_EXECUTABLE', 'OMP_NUM_THREADS', 'MKL_NUM_THREADS',
                      'OPENBLAS_NUM_THREADS', 'NUMEXPR_NUM_THREADS'}

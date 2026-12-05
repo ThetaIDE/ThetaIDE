@@ -6,9 +6,10 @@ from pathlib import Path
 import re
 import socket
 import sys
+from threading import Thread
 from typing import Optional
 
-from PyQt6.QtCore import QObject, QProcess, pyqtSignal
+from PyQt6.QtCore import QCoreApplication, QObject, QProcess, QTimer, pyqtSignal
 
 from src.app.api.execution import kill_process_tree
 
@@ -104,8 +105,11 @@ class TensorBoardServer(QObject):
             self.ready.emit(self.url)
 
     def _on_error(self, error) -> None:
-        if error == QProcess.ProcessError.FailedToStart:
-            self.stopped.emit(f"Could not start TensorBoard: {self.process.errorString()}")
+        if error == QProcess.ProcessError.FailedToStart and self.process is not None:
+            process, self.process = self.process, None
+            self.url = None
+            process.deleteLater()
+            self.stopped.emit("" if self._stopping else f"Could not start TensorBoard: {process.errorString()}")
 
     def _on_finished(self, *_) -> None:
         error = "" if self._stopping else (self._output.strip().splitlines() or ["TensorBoard exited"])[-1]
@@ -117,18 +121,26 @@ class TensorBoardServer(QObject):
 
     def stop(self) -> None:
         """Terminate the running server and all its child processes."""
-        if not self.is_running():
+        if not self.is_running() or self._stopping:
             return
         self._stopping = True
-        try:
-            pid = int(self.process.processId())
-            if pid > 0:
+        process = self.process
+        process.setParent(QCoreApplication.instance())
+        process.finished.connect(process.deleteLater)
+        fallback = QTimer(process)
+        fallback.setSingleShot(True)
+        fallback.timeout.connect(process.kill)
+        fallback.start(2500)
+        pid = int(process.processId())
+        if pid <= 0:
+            process.started.connect(process.kill)
+            process.kill()
+            return
+
+        def terminate():
+            try:
                 kill_process_tree(pid)
-        except Exception:
-            pass
-        if self.process is not None:
-            if self.process.state() != QProcess.ProcessState.NotRunning:
-                self.process.kill()
-                self.process.waitForFinished(2000)
-            if self.url is not None:
-                self._on_finished()
+            except (OSError, RuntimeError):
+                pass  # The Qt timer also handles a failed process-tree stop.
+
+        Thread(target=terminate, name="tensorboard-stop", daemon=True).start()

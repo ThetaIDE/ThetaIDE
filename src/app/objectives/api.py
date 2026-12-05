@@ -48,7 +48,7 @@ class RunResult:
         points = {}
         for event in self.events:
             data = event.get("data", {})
-            if event.get("metric") == metric and event.get("episode_outcomes"):
+            if (event.get("metric") == metric or metric in event.get("metric_aliases", ())) and event.get("episode_outcomes"):
                 values = event["episode_outcomes"]
                 value = sum(values) / len(values)
             else:
@@ -225,8 +225,8 @@ def validate_objective(cfg, *, workspace=None, paths=None):
     spec = cfg.get("objective")
     if not hasattr(spec, "get") or not spec.get("component"):
         raise ValueError("objective requires a component and optional params")
-    if cfg.get("recover") or cfg.get("workflow"):
-        raise ValueError("Objective sampling does not yet support recovery or workflow launches")
+    if cfg.get("recover"):
+        raise ValueError("Objective sampling does not yet support recovery")
     from src.app.pipeline.tuning_features import validate_tuning_compatibility
     from src.app.workspace import WorkspacePaths
     paths = paths or (WorkspacePaths(workspace) if workspace is not None else WorkspacePaths.for_process())

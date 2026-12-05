@@ -1,8 +1,9 @@
 """What the standard figures share: loading a target's runs, method styles, labels and layers."""
 
 import math
+import re
 
-from src.app.api.plotting import (NUMBER_FORMAT, QUALITATIVE_PALETTE, auto_text, color_encoding, hover_opacity,
+from src.app.api.plotting import (NUMBER_FORMAT, QUALITATIVE_PALETTE, auto_text, color_encoding, format_run_path, hover_opacity,
                                   hover_param, legend_opacity, legend_param, load_selected_metrics, zoom_param)
 
 
@@ -18,7 +19,28 @@ def load_runs(plotter, exp_id: str, params: dict) -> tuple[str, dict]:
 
 
 def data_title(exp_id: str, params: dict) -> str:
-    return "Selected results" if params.get("sources") else exp_id
+    return "Selected results" if params.get("sources") else format_run_path(exp_id)
+
+
+def source_label(key: str, keys: list) -> str:
+    """Name a selected method alone, or by the shortest end of its result path that tells it apart.
+
+    A one-job-per-method result ends in an execution ID, which is left out so that the label
+    names the experiment, for example ``BlendRL · Incomplete Rules``.
+    """
+    def parts(target):
+        segments = target.split("/")
+        return segments[:-1] if len(segments) > 1 and re.fullmatch(r"[0-9a-f]{32}", segments[-1]) else segments
+
+    target, _, method = key.rpartition("/")
+    peers = [other.rpartition("/")[0] for other in keys if other.rpartition("/")[2] == method]
+    if len(peers) == 1:
+        return method
+    for depth in range(1, max(len(parts(peer)) for peer in peers) + 1):
+        names = ["/".join(parts(peer)[-depth:]) for peer in peers]
+        if len(set(names)) == len(names):
+            return f"{method} · {format_run_path('/'.join(parts(target)[-depth:]))}"
+    return f"{method} · {format_run_path(target)}"
 
 
 def method_styles(plotter, exp_id: str, group: str, methods: list, *, sources=()) -> dict:
@@ -26,8 +48,7 @@ def method_styles(plotter, exp_id: str, group: str, methods: list, *, sources=()
     if sources:
         styles = {}
         for index, key in enumerate(methods):
-            target, _, method = key.rpartition("/")
-            styles[key] = {"label": f"{method} · {target}",
+            styles[key] = {"label": source_label(key, methods),
                            "color": QUALITATIVE_PALETTE[index % len(QUALITATIVE_PALETTE)]}
         return styles
     experiment = plotter.get_experiment_config(exp_id)

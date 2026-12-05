@@ -60,6 +60,36 @@ def test_execution_isolated_and_failures_retained(tmp_path, monkeypatch):
     assert all(any(arg.startswith("++experiment_id=") for arg in call) for call in calls)
 
 
+def test_allocation_seed_workers_require_scheduler_grant(monkeypatch):
+    from threading import Barrier, Lock
+
+    cfg, ctx = config(), context()
+    ctx["methods"].pop("second")
+    plan = make_plan(cfg, ctx)
+    monkeypatch.setenv("THETA_IN_ALLOCATION", "1")
+    monkeypatch.delenv("THETA_ALLOCATION_SEED_WORKERS", raising=False)
+    lock, barrier = Lock(), Barrier(2, timeout=5)
+    active = peak = 0
+
+    def dispatch(child, run, on_start, on_wait):
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        if peak_check:
+            barrier.wait()
+        with lock:
+            active -= 1
+
+    peak_check = False
+    run_execution(cfg, ctx, plan, dispatch=dispatch)
+    assert peak == 1
+    peak_check = True
+    monkeypatch.setenv("THETA_ALLOCATION_SEED_WORKERS", "2")
+    run_execution(cfg, ctx, plan, dispatch=dispatch)
+    assert peak == 2
+
+
 def test_evaluation_event_records_episode_outcomes(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from src.app.core.callbacks import EnvironmentEvaluatorCallback

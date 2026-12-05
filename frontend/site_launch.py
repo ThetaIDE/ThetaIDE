@@ -9,7 +9,8 @@ from src.app.sites import transfer
 def launch(window):
     from src.app.sites import site_name
     if not getattr(window, 'compose_valid', False):
-        QMessageBox.warning(window, 'Site launch', 'Resolve experiment validation errors before launching.')
+        error = getattr(window, 'compose_error', None) or 'Resolve experiment validation errors before launching.'
+        QMessageBox.warning(window, 'Site launch', error)
         return
     try:
         paths = window.workspace_paths
@@ -19,15 +20,25 @@ def launch(window):
         if viewer and viewer.is_dirty and not viewer.save_to_disk(show_error=True):
             return
         from src.app.core.contributions import ContributionRegistry
-        if not ContributionRegistry(paths).contributions('commands.site', config=window.composed_config):
+        from src.app.core.provider_catalog import get_catalog
+        from src.app.sites.scheduler_api import get_scheduler, scheduler_selector
+        cfg = window.composed_config
+        selected = get_catalog(paths).resolve('scheduler', scheduler_selector(cfg=cfg))
+        if selected is None or not any(
+            (item.package, item.capability) == selected
+            for item in ContributionRegistry(paths).contributions('commands.site', config=cfg)
+        ):
             raise ValueError('The selected site provider is unavailable, disabled or needs configuration')
-        config = transfer.connection(paths.root, site)
+        provider = get_scheduler(cfg=cfg, paths=paths)
+        if not callable(getattr(provider, 'launch_in_terminal', None)):
+            raise ValueError('The selected scheduler does not support launching in a terminal')
+        copy_command = getattr(provider, 'submission_command', None)
+        if callable(copy_command):
+            config = transfer.connection(paths.root, site)
+            QApplication.clipboard().setText(copy_command(config, experiment, site))
         command = [sys.executable, '-u', '-m', 'src.app.sites', 'launch', '--root', str(paths.root),
                    site, '--experiment', experiment]
-        from src.app.sites.scheduler_api import get_scheduler
-        provider = get_scheduler(cfg=window.composed_config, paths=paths)
-        QApplication.clipboard().setText(provider.submission_command(config, experiment, site))
-        terminal = window.terminal_panel.new_shell(command=command, cwd=str(paths.root))
+        terminal = window.terminal_panel.new_shell(command=command, cwd=str(paths.root), one_shot=True)
         window.tabs.setCurrentWidget(window.terminal_panel)
         terminal.focus_terminal()
     except Exception as exc:

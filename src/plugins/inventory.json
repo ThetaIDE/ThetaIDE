@@ -50,6 +50,12 @@
       "version": "1.0.0"
     },
     {
+      "id": "zotero",
+      "root": "src/plugins/app/bundled/zotero",
+      "kind": "plugin",
+      "version": "1.0.0"
+    },
+    {
       "id": "tensorboard_logger",
       "root": "src/plugins/components/bundled/tensorboard_logger",
       "kind": "package",

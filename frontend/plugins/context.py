@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple, Un
 
 import re
 
-from PyQt6.QtCore import QObject, QProcess, Qt
+from PyQt6.QtCore import QCoreApplication, QObject, QProcess, Qt
 from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import QDockWidget, QMainWindow, QWidget
 
@@ -616,8 +616,10 @@ class PluginContext:
                     pass
             try:
                 if proc.state() != QProcess.ProcessState.NotRunning:
+                    if proc.parent() is not self._window and proc.parent() is not QCoreApplication.instance():
+                        proc.setParent(QCoreApplication.instance())
+                        proc.finished.connect(proc.deleteLater)
                     proc.kill()
-                proc.waitForFinished(3000)
             except Exception as exc:
                 self.log(f"Error terminating child process via Qt: {exc}")
         self._tracked_processes.clear()

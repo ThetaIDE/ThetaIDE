@@ -169,3 +169,14 @@ def test_sb3_resource_hook_matches_native_policy_and_explicit_cpu():
     cfg = {'agent': 'sb3-dev/ppo', 'model': {'sb3_native_policy': True}}
     assert uses_accelerator(cfg)
     assert not uses_accelerator({**cfg, 'trainer': {'accelerator': 'cpu'}})
+
+
+def test_save_dataset_needs_a_declared_transition_writer():
+    plain = ExecutionFeatures.from_metadata({'execution_features': {}})
+    with pytest.raises(ValueError, match='save_dataset needs an algorithm that writes theta.transitions/v1'):
+        plain.validate({'save_dataset': True}, owner='probe')
+    writes = ExecutionFeatures.from_metadata({'execution_features': {'dataset_formats': ['theta.transitions/v1']}})
+    writes.validate({'save_dataset': True}, owner='probe')
+    plain.validate({'save_dataset': False}, owner='probe')
+    with pytest.raises(ValueError, match='nonempty strings'):
+        ExecutionFeatures.from_metadata({'execution_features': {'dataset_formats': 'theta.transitions/v1'}})

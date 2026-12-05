@@ -141,6 +141,87 @@ def tag():
     return uuid.uuid4().hex[:6]
 
 
+def test_delayed_desktop_command_acknowledges_once(tmp_path, monkeypatch):
+    from PyQt6.QtCore import QObject, QTimer
+    from frontend.job_runner import write_json
+
+    manager = JobManager.__new__(JobManager)
+    QObject.__init__(manager)
+    manager._command = None
+    manager._command_timer = QTimer(manager)
+    manager.ready = True
+    path = tmp_path / "move.request"
+    path.touch()
+    monkeypatch.setattr(manager, "_send_request", lambda *args: path)
+    outcomes, delays = [], []
+    done = lambda result, error: outcomes.append((result, error))
+    manager.submit_command("move", "job", 0, done=done, delayed=delays.append)
+    assert outcomes == []
+    _, deadline, _, _ = manager._command
+    monkeypatch.setattr(time, "monotonic", lambda: deadline + 1)
+    manager._poll_command()
+    manager._poll_command()
+    assert len(delays) == 1 and not outcomes
+    manager.submit_command("move", "job", 1, done=done)
+    assert "awaiting confirmation" in outcomes.pop()[1]
+
+    write_json(path.with_suffix(".reply"), {"result": 0})
+    path.unlink()
+    manager._poll_command()
+    manager._poll_command()
+    assert outcomes == [(0, None)]
+
+
+def test_tray_stop_all_uses_the_existing_detached_runner_commands():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from frontend.tray import TrayController
+
+    commands = []
+    window = SimpleNamespace(
+        _submit_queue_command=lambda method, *args, done: commands.append((method, args, done)),
+        _queue_action_result=Mock(),
+    )
+    TrayController.stop_all(SimpleNamespace(window=window))
+    assert [command[:2] for command in commands] == [("pause_queue", ())]
+    commands[-1][2]({}, None)
+    assert commands[-1][:2] == ("snapshot", ())
+    commands[-1][2]({"jobs": [
+        {"status": "completed", "job_id": "done"},
+        {"status": "running", "job_id": "first"},
+        {"status": "running", "job_id": "second"},
+    ]}, None)
+    assert commands[-1][:2] == ("cancel", ("first",))
+    commands[-1][2](None, "First cancel failed")
+    assert commands[-1][:2] == ("cancel", ("second",))
+    commands[-1][2]({}, None)
+    window._queue_action_result.assert_called_once_with("Stop all", "First cancel failed")
+
+
+def test_runner_recovers_legacy_queued_job_and_replays_launch_receipt(tmp_path):
+    from frontend.runner_manager import JobManager as Runner
+
+    db = tmp_path / "jobs.db"
+    JobStore(db).save_job({"job_id": "request-id", "experiment_id": "exp", "status": "queued"})
+    runner = Runner(store_path=db, project_root=tmp_path)
+    assert runner.queue_order == ["request-id"]
+    receipt = runner.launch("unused", queue=True, _request_id="request-id")
+    assert receipt["job_id"] == "request-id" and receipt["position"] == 0
+    assert runner.queue_order == ["request-id"]
+
+
+def test_desktop_cancel_acknowledges_and_the_runner_publishes_the_new_queue(jobs):
+    job = jobs.launch(f"async_cancel_{tag()}", queue=True)
+    results = []
+    jobs.manager.submit_command("cancel", job["job_id"], done=lambda result, error: results.append((result, error)))
+    assert not results
+    pump(lambda: results)
+    [(result, error)] = results
+    assert error is None and result["status"] == "cancelled"
+    pump(lambda: not jobs.manager.queue_state()["queued"])
+
+
 def test_cached_snapshot_cannot_replace_a_newer_rpc_snapshot(tmp_path, monkeypatch):
     from PyQt6.QtCore import QObject
 

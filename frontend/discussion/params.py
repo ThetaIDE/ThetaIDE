@@ -62,7 +62,83 @@ def _clear(layout: QLayout):
             child.deleteLater()
 
 
-class ParametersBox(ConfigBox):
+class RenamableTitle:
+    """A ConfigBox whose title renames what it shows: click the title to edit it in place.
+
+    Enter or leaving the field emits ``rename_requested`` with the new name; Escape cancels;
+    ``rename_failed`` keeps the field open with the reason. Subclasses define
+    ``rename_requested``, ``RENAME_TIP``, ``RENAME_ACCESSIBLE`` and ``rename_value()``, keep
+    ``self.header`` (the title row) and call ``make_title_renamable()`` after each header build.
+    """
+
+    RENAME_TIP = ""
+    RENAME_ACCESSIBLE = "Name"
+
+    def rename_value(self) -> str:
+        raise NotImplementedError
+
+    def make_title_renamable(self):
+        self.name_editor = None
+        self.title_label.setToolTip(self.RENAME_TIP)
+        self.title_label.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.title_label.installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        if (watched is self.title_label and event.type() == QEvent.Type.MouseButtonRelease
+                and event.button() == Qt.MouseButton.LeftButton):
+            self.start_rename()
+            return True
+        if watched is self.name_editor and event.type() == QEvent.Type.KeyPress \
+                and event.key() == Qt.Key.Key_Escape:
+            self.cancel_rename()
+            return True
+        return super().eventFilter(watched, event)
+
+    def start_rename(self):
+        """Edit the name in place of the title. Enter or leaving the field commits it; Escape cancels."""
+        if self.name_editor is not None:
+            self.name_editor.setFocus()
+            return
+        editor = QLineEdit(self.rename_value())
+        editor.setObjectName("titleEditor")
+        editor.setAccessibleName(self.RENAME_ACCESSIBLE)
+        editor.setStyleSheet("font-size: 20px; font-weight: 600; padding: 2px 8px; border-radius: 4px;")
+        editor.setMinimumWidth(200)
+        editor.setMaximumWidth(400)
+        editor.installEventFilter(self)
+        editor.editingFinished.connect(self._commit_rename)  # Enter or leaving the field
+        self.header.insertWidget(self.header.indexOf(self.title_label), editor)
+        self.title_label.hide()
+        self.name_editor = editor
+        editor.selectAll()
+        editor.setFocus()
+
+    def _commit_rename(self):
+        editor = self.name_editor
+        if editor is None:
+            return
+        name = editor.text().strip()
+        if not name or name == self.rename_value():
+            self.cancel_rename()
+            return
+        self.rename_requested.emit(name)
+
+    def rename_failed(self, message):
+        """Keep the editor open with the reason, as invalid parameter drafts do."""
+        if self.name_editor is not None:
+            set_error(self.name_editor, message)
+
+    def cancel_rename(self):
+        editor, self.name_editor = self.name_editor, None
+        if editor is None:
+            return
+        editor.blockSignals(True)
+        editor.hide()
+        editor.deleteLater()
+        self.title_label.show()
+
+
+class ParametersBox(RenamableTitle, ConfigBox):
     """Edits one FigureDoc.
 
     ``metric_choices`` and ``method_choices`` are offered for ``x-theta-metric`` and
@@ -74,6 +150,8 @@ class ParametersBox(ConfigBox):
     regenerate_needed = pyqtSignal()
     rename_requested = pyqtSignal(str)
     collapsed_changed = pyqtSignal(object)
+    RENAME_TIP = RENAME_TIP
+    RENAME_ACCESSIBLE = "Figure name"
 
     def __init__(self, doc, *, metric_choices=(), method_choices=(), collapsed=None, parent=None):
         super().__init__(parent=parent, section="figure")
@@ -87,6 +165,9 @@ class ParametersBox(ConfigBox):
         self._render_pending = False
         QApplication.instance().focusChanged.connect(self._focus_changed)
         self.render()
+
+    def rename_value(self) -> str:
+        return self.doc.name
 
     # ── Rendering ────────────────────────────────────────────────────────────
 
@@ -113,9 +194,7 @@ class ParametersBox(ConfigBox):
                                        allow_custom=False)
         add.setProperty("parameterPath", "")
         self.header = self.set_header(self.doc.name, add=add)
-        self.title_label.setToolTip(RENAME_TIP)
-        self.title_label.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.title_label.installEventFilter(self)
+        self.make_title_renamable()
 
         ungrouped, grouped = [], {}
         for key in shown:
@@ -207,63 +286,6 @@ class ParametersBox(ConfigBox):
             self._render_pending = True
         else:
             QTimer.singleShot(0, self.render)
-
-    # ── Renaming ─────────────────────────────────────────────────────────────
-
-    def eventFilter(self, watched, event):
-        if (watched is self.title_label and event.type() == QEvent.Type.MouseButtonRelease
-                and event.button() == Qt.MouseButton.LeftButton):
-            self.start_rename()
-            return True
-        if watched is self.name_editor and event.type() == QEvent.Type.KeyPress \
-                and event.key() == Qt.Key.Key_Escape:
-            self.cancel_rename()
-            return True
-        return super().eventFilter(watched, event)
-
-    def start_rename(self):
-        """Edit the figure's name in place of the title. Enter or leaving the field commits it;
-        Escape cancels."""
-        if self.name_editor is not None:
-            self.name_editor.setFocus()
-            return
-        editor = QLineEdit(self.doc.name)
-        editor.setObjectName("titleEditor")
-        editor.setAccessibleName("Figure name")
-        editor.setStyleSheet("font-size: 20px; font-weight: 600; padding: 2px 8px; border-radius: 4px;")
-        editor.setMinimumWidth(200)
-        editor.setMaximumWidth(400)
-        editor.installEventFilter(self)
-        editor.editingFinished.connect(self._commit_rename)  # Enter or leaving the field
-        self.header.insertWidget(self.header.indexOf(self.title_label), editor)
-        self.title_label.hide()
-        self.name_editor = editor
-        editor.selectAll()
-        editor.setFocus()
-
-    def _commit_rename(self):
-        editor = self.name_editor
-        if editor is None:
-            return
-        name = editor.text().strip()
-        if not name or name == self.doc.name:
-            self.cancel_rename()
-            return
-        self.rename_requested.emit(name)
-
-    def rename_failed(self, message):
-        """Keep the editor open with the reason, as invalid parameter drafts do."""
-        if self.name_editor is not None:
-            set_error(self.name_editor, message)
-
-    def cancel_rename(self):
-        editor, self.name_editor = self.name_editor, None
-        if editor is None:
-            return
-        editor.blockSignals(True)
-        editor.hide()
-        editor.deleteLater()
-        self.title_label.show()
 
     # ── Edits ────────────────────────────────────────────────────────────────
 

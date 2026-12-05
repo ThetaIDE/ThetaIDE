@@ -26,6 +26,144 @@ def no_ssh(monkeypatch):
     monkeypatch.setattr(subprocess, 'run', guarded)
 
 
+def test_one_batch_job_per_enabled_method(tmp_path, monkeypatch):
+    from src.app.pipeline.config import parse_methods_dict, select_site_method
+    from src.app.sites import scheduler_api
+
+    cfg = OmegaConf.create({
+        "one_job_per_method": True, "group": "demo", "experiment_id": "exp",
+        "methods": {"params": {"gamma": .98}, "first method": {"model": "dnn"},
+                    "disabled": {"enabled": False, "model": "dnn"}, "second": {"model": "dnn"}},
+    })
+    recipe = tmp_path / "src/usr/config/experiment/demo/exp.yaml"
+    recipe.parent.mkdir(parents=True)
+    recipe.write_text("methods: {}\n")
+    submitted, launches = [], []
+
+    def submit_child(root, experiment, args, child, *, launch):
+        flag, name = args[-1].split("=", 1)
+        assert flag == "++theta_site_method" and args[0] == "seed=73"
+        name = json.loads(name)
+        recomposed = cfg.copy()
+        select_site_method(recomposed, name)
+        assert list(parse_methods_dict(child)) == list(parse_methods_dict(recomposed)) == [name]
+        assert child.methods.params.gamma == .98
+        submitted.append(name)
+        launches.append(launch)
+        return {"job_id": str(len(submitted))}
+
+    monkeypatch.setattr(scheduler_api, "get_scheduler", lambda **_: SimpleNamespace(submit=submit_child))
+    assert execution.submit(tmp_path, "demo/exp", ["seed=73"], cfg) == [{"job_id": "1"}, {"job_id": "2"}]
+    assert submitted == ["first method", "second"]
+    assert list(cfg.methods) == ["params", "first method", "disabled", "second"]
+    # One launch: every job names the same result folder and owns its own method folder there.
+    launch_id = launches[0]["id"]
+    assert [launch["id"] for launch in launches] == [launch_id, launch_id]
+    assert [launch["method_dir"] for launch in launches] == ["first method", "second"]
+    assert all(launch["methods"] == ["first method", "second"] for launch in launches)
+    # The launch's recipe and full configuration are saved there once, at submission.
+    folder = tmp_path / "src/usr/results/logs/demo/exp" / launch_id
+    assert (folder / "experiment.yaml").read_text() == "methods: {}\n"
+    saved = OmegaConf.load(folder / "config.yaml")
+    assert saved.experiment_id == f"exp/{launch_id}" and list(saved.methods) == list(cfg.methods)
+
+
+def test_single_job_launch_names_its_result_folder(tmp_path, monkeypatch):
+    from src.app.sites import scheduler_api
+
+    cfg = OmegaConf.create({"group": "demo", "experiment_id": "exp", "methods": {"only": {"model": "dnn"}}})
+    received = []
+    monkeypatch.setattr(scheduler_api, "get_scheduler", lambda **_: SimpleNamespace(
+        submit=lambda root, experiment, args, child, *, launch: received.append(launch) or {"job_id": "1"}))
+    assert execution.submit(tmp_path, "demo/exp", [], cfg) == {"job_id": "1"}
+    assert list(received[0]) == ["id"] and len(received[0]["id"]) == 32
+    assert not (tmp_path / "src/usr/results").exists()
+
+
+def test_scheduler_owns_method_split_validation(tmp_path):
+    from src.app.pipeline.exceptions import ConfigurationError
+
+    cfg = OmegaConf.create({"one_job_per_method": True, "site": {"interactive_allocation": {}},
+                            "methods": {"first": {"model": "dnn"}, "second": {"model": "dnn"}}})
+    paths = WorkspacePaths(tmp_path)
+    assert execution.methods_for_split(cfg, paths=paths, scheduler=SimpleNamespace()) == ("first", "second")
+
+    def reject_split(config):
+        assert config is cfg
+        raise ConfigurationError("fixture declines split")
+
+    with pytest.raises(ConfigurationError, match="fixture declines split"):
+        execution.methods_for_split(cfg, paths=paths, scheduler=SimpleNamespace(validate_method_split=reject_split))
+
+
+def test_incremental_sync_includes_declared_submission_files(tmp_path):
+    value, _, _ = record(tmp_path, state='running')
+    receipt = execution.receipt_path(tmp_path, value['execution_id'])
+    (receipt.parent / 'job.batch').write_text('submission script\n')
+    (receipt.parent / 'unlisted.batch').write_text('other attachment\n')
+    value['submission_files'] = ['job.batch']
+    write_json(receipt, value)
+    listing = transfer.index(tmp_path, 'metrics')
+    names = {Path(item['path']).name for item in listing['files']}
+    assert 'job.batch' in names
+    assert 'unlisted.batch' not in names
+    transfer.release(tmp_path, listing['generation'])
+
+
+def test_managed_sync_previews_provider_named_logs(tmp_path):
+    value, _, _ = record(tmp_path, state='running')
+    receipt = execution.receipt_path(tmp_path, value['execution_id'])
+    value['execution_policy'] = {'work_root': str(tmp_path / 'work')}
+    write_json(receipt, value)
+    payload = b'prefix' + b'a' * 65536
+    (receipt.parent / 'queue-output.txt').write_bytes(payload)
+    listing = transfer.index(tmp_path, 'metrics')
+    preview, = listing['executions'][0]['scheduler_log_previews']
+    assert preview['truncated_bytes'] == len(b'prefix')
+    entry, = [item for item in listing['files'] if item['path'] == preview['path']]
+    assert (tmp_path / entry['source']).read_bytes() == payload[-65536:]
+    transfer.release(tmp_path, listing['generation'])
+
+
+def test_launch_jobs_own_only_their_method(tmp_path):
+    """Two jobs of one launch share a result folder; each owns its method folder and seed manifests."""
+    project(tmp_path)
+    folder = 'exp/' + 'c' * 32
+    results = tmp_path / 'src/usr/results'
+    records = []
+    for index, method in enumerate(('first method', 'second')):
+        directory = method
+        execution_id = str(index + 1) * 32
+        records.append({'schema_version': 1, 'scheduler_component': 'batch', 'tuner_execution': None,
+                        'execution_id': execution_id, 'project_id': workspace_id(tmp_path), 'group': 'demo',
+                        'result_experiment_id': folder, 'state': 'running', 'scheduler_state': 'running',
+                        'launch': {'id': 'c' * 32, 'method': method, 'method_dir': directory,
+                                   'methods': ['first method', 'second']}})
+        write_json(execution.receipt_path(tmp_path, execution_id), records[-1])
+        (results / 'logs/demo' / folder / directory / 'version_0').mkdir(parents=True)
+        (results / 'logs/demo' / folder / directory / 'version_0/metrics.csv').write_text('step\n1\n')
+        write_json(results / 'executions/demo' / folder / ('e' + str(index)) / 'manifest.json',
+                   {'runs': [{'method': method, 'status': 'running'}]})
+    for name in ('config.yaml', 'experiment.yaml'):
+        (results / 'logs/demo' / folder / name).write_text('launch\n')
+
+    def owned(record):
+        return sorted(path.relative_to(results).as_posix() for path in execution.owned_files(tmp_path, record)
+                      if path.is_relative_to(results / 'logs') or path.is_relative_to(results / 'executions'))
+
+    assert owned(records[0]) == [f'executions/demo/{folder}/e0/manifest.json',
+                                 f'logs/demo/{folder}/first method/version_0/metrics.csv']
+    assert owned(records[1]) == [f'executions/demo/{folder}/e1/manifest.json',
+                                 f'logs/demo/{folder}/second/version_0/metrics.csv']
+    assert [path.name for path in execution.launch_files(tmp_path, records[0])] == ['config.yaml', 'experiment.yaml']
+    # The site index lists the launch's own files once, for the whole launch.
+    listing = transfer.index(tmp_path, 'results')
+    launch_paths = [item['path'] for item in listing['files'] if item['path'].endswith(('config.yaml', 'experiment.yaml'))]
+    assert sorted(launch_paths) == [f'src/usr/results/logs/demo/{folder}/config.yaml',
+                                    f'src/usr/results/logs/demo/{folder}/experiment.yaml']
+    transfer.release(tmp_path, listing['generation'])
+
+
 def project(root):
     (root / 'src/app').mkdir(parents=True)
     (root / 'src/app/worker.py').write_text('print("original")\n')
@@ -85,6 +223,29 @@ def test_explicit_scheduler_and_packaged_profiles(tmp_path):
     with pytest.raises(ValueError): scheduler({'site': {'scheduler': ' '}})
     paths = WorkspacePaths(tmp_path)
     assert 'local/default' in profiles(paths)
+
+
+@pytest.mark.parametrize('control_python', [None, '.thetaide/control/bin/python3', '/opt/python311/bin/python3'])
+def test_remote_site_helpers_use_the_control_interpreter(tmp_path, monkeypatch, control_python):
+    from src.app.sites import catalog
+
+    site_config = {'execution': {'runtime': 'scratch'}, 'connection': {
+        'host': 'fake-cluster', 'remote_root': '/home/test/workspace',
+        'python': 'venv/bin/python3', 'control_python': control_python,
+    }}
+    monkeypatch.setattr(catalog, 'load', lambda *_: site_config)
+    config = transfer.connection(tmp_path, 'cluster')
+    assert config['python'] == '/home/test/workspace/venv/bin/python3'
+    expected = str(Path('/home/test/workspace') / control_python) if control_python else config['python']
+
+    def ssh(_, args, **kwargs):
+        assert args[:3] == [expected, '-m', 'src.app.sites']
+        return __import__('gzip').compress(b'{}') if kwargs.get('binary') else '{}'
+
+    monkeypatch.setattr(transfer, 'ssh', ssh)
+    transfer.remote(tmp_path, 'cluster', '_index', '--mode', 'results')
+    transfer.remote(tmp_path, 'cluster', '_renew', 'generation')
+    transfer.remote(tmp_path, 'cluster', '_release', 'generation')
 
 
 CLUSTER = OmegaConf.create({'group': 'demo', 'experiment_id': 'test', 'site': {'name': 'cluster', 'scheduler': 'batch',
@@ -180,7 +341,7 @@ def test_cleanup_requires_all_verified_artifacts(tmp_path, monkeypatch):
     transfer.sync(local_root, 'cluster', 'metrics')
     with pytest.raises(FileNotFoundError): transfer.clean(local_root, 'cluster', value['execution_id'])
     transfer.sync(local_root, 'cluster', 'results')
-    monkeypatch.setattr(transfer, 'remote', lambda root, site, cmd, eid, input: transfer.clean_remote(remote_root, eid, json.loads(input)))
+    monkeypatch.setattr(transfer, 'remote', lambda root, site, cmd, input: transfer.clean_remote(remote_root, json.loads(input)))
     result = transfer.clean(local_root, 'cluster', value['execution_id'])
     assert result['removed'] > 0
     assert not checkpoint.exists()

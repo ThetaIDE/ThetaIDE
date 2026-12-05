@@ -32,6 +32,9 @@ from ..widgets import ComboBox as BaseComboBox
 from ..widgets import label
 
 CONTENT_WIDTH = 960
+# Margins and spacing of a page of ConfigBox cards (Experiment, Discussion, Workflows).
+PAGE_MARGINS = (12, 10, 12, 16)
+PAGE_SPACING = 14
 NUMBER_FIELD_WIDTH = 140
 TEXT_FIELD_WIDTH = 220
 HIERARCHY_INDENT = 12

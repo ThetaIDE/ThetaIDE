@@ -1,7 +1,22 @@
 """Lifecycle for the host-rendered, capability-driven tuning monitor slot."""
+from copy import deepcopy
+from functools import lru_cache
+from pathlib import Path
+
+import yaml
+
 from src.app.core.contributions import ContributionRegistry, ContributionScope
 from src.app.core.provider_catalog import get_catalog
 from src.app.core.provider_discovery import provider_discovery_snapshot
+
+
+@lru_cache(maxsize=16)
+def _saved_config(path, stamp):
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def monitoring_config(run, lives, folder=None):
@@ -17,14 +32,15 @@ def monitoring_config(run, lives, folder=None):
     if hasattr(config, 'get') and 'tuning' in config:
         return config
     if folder is not None:
-        from pathlib import Path
-        import yaml
+        path = Path(folder) / "config.yaml"
         try:
-            saved = yaml.safe_load((Path(folder) / 'config.yaml').read_text(encoding='utf-8'))
-            if isinstance(saved, dict):
-                return saved
-        except (OSError, ValueError, yaml.YAMLError):
+            info = path.stat()
+        except OSError:
             pass
+        else:
+            saved = _saved_config(path, (info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size))
+            if saved is not None:
+                return saved
     return config if hasattr(config, 'get') else {}
 
 
@@ -34,6 +50,7 @@ class TuningMonitorSlot:
         self.scope = ContributionScope(self._mount)
         self.mounted = set()
         self.workspace = None
+        self._discovery = None
 
     def _mount(self, contribution):
         panel = self.panel
@@ -57,6 +74,7 @@ class TuningMonitorSlot:
             for button in (panel.method_button, panel.trial_button):
                 button.menu().close()
                 button.menu().clear()
+                button.menu()._monitor_entries = None
             panel.trial_button.hide()
             if self.mounted:
                 return
@@ -92,32 +110,50 @@ class TuningMonitorSlot:
         tuning = config.get('tuning') or {}
         selected = tuning.get('component') if hasattr(tuning, 'get') else None
         components = {study.get('component') or selected for _, study in studies}
+        unidentified = None in components
         if selected:
             components.add(selected)
         components.discard(None)
+        revision = getattr(self.panel.host, "_config_fingerprint", None)
+        key = revision, selected, frozenset(components), unidentified, config
+        if revision is not None and self._discovery is not None and self._discovery[0] == key:
+            _, supported, reason = self._discovery
+            return [(method, study) for method, study in studies
+                    if (study.get('component') or selected) in supported], reason
         desired = []
         supported = set()
         reasons = []
-        if None in {study.get('component') or selected for _, study in studies}:
+        if unidentified:
             reasons.append('Saved tuning results do not identify their provider; restore tuning.component in the recipe')
-        with provider_discovery_snapshot():
-            registry = ContributionRegistry(paths)
-            catalog = get_catalog(paths)
-            contributions = registry.contributions('monitor.tuning', config=config)
-            for name in sorted(components):
-                owner = catalog.resolve('tuner', name)
-                matches = [item for item in contributions if item.capability.kind == 'tuner'
-                           and item.status.state == 'ready'
-                           and owner == (item.package, item.capability)]
-                if matches:
-                    desired.extend(item for item in matches if item.key not in {d.key for d in desired})
-                    supported.add(name)
-                else:
-                    status = registry.status('tuner', name, config=config)
-                    reasons.append(status.reason or f'Tuner {name!r} does not contribute a tuning monitor')
+        if components:
+            with provider_discovery_snapshot():
+                desired, supported, unavailable = self._resolve(paths, config, components)
+                reasons.extend(unavailable)
         self.scope.reconcile(desired)
-        return ([(method, study) for method, study in studies if (study.get('component') or selected) in supported],
-                '; '.join(reasons))
+        reason = '; '.join(reasons)
+        if revision is not None:
+            self._discovery = deepcopy(key), supported, reason
+        return [(method, study) for method, study in studies
+                if (study.get('component') or selected) in supported], reason
+
+    def _resolve(self, paths, config, components):
+        desired, supported, reasons = [], set(), []
+        registry = ContributionRegistry(paths)
+        catalog = get_catalog(paths)
+        contributions = registry.contributions('monitor.tuning', config=config)
+        for name in sorted(components):
+            owner = catalog.resolve('tuner', name)
+            matches = [item for item in contributions if item.capability.kind == 'tuner'
+                       and item.status.state == 'ready'
+                       and owner == (item.package, item.capability)]
+            if matches:
+                desired.extend(item for item in matches if item.key not in {d.key for d in desired})
+                supported.add(name)
+            else:
+                status = registry.status('tuner', name, config=config)
+                reasons.append(status.reason or f'Tuner {name!r} does not contribute a tuning monitor')
+        return desired, supported, reasons
 
     def close(self):
+        self._discovery = None
         self.scope.close()

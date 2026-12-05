@@ -173,9 +173,11 @@ class LiveRunCache:
     when changed because training tools can rewrite its history, even with an unchanged header.
     """
 
-    def __init__(self):
+    def __init__(self, *, snapshots=False):
         self._entries: dict[tuple, tuple[tuple, LiveRun]] = {}
         self._feeds: dict[tuple, Any] = {}
+        self._snapshots = snapshots
+        self._monitor_selection = None
 
     def _load_entry(self, key, feed, version_dir):
         stamp = (str(version_dir), *(_file_stamp(version_dir / name) for name in ("events.jsonl", "metrics.csv")))
@@ -193,6 +195,19 @@ class LiveRunCache:
         if append:
             feed = previous_feed
         records, reset = feed.read()
+        if self._snapshots and (not append or reset):
+            live = LiveRun()
+            live._rows_identity = object()
+        elif self._snapshots and records:
+            # The UI may still be drawing the prior snapshot. Row dictionaries
+            # are append-only, so only copy the mutable containers.
+            from copy import copy
+            live = copy(live)
+            for name in ("rows", "system", "events", "artifacts", "config", "best", "_progress"):
+                setattr(live, name, copy(getattr(live, name)))
+        if self._snapshots and append and not records and not reset:
+            self._entries[key] = (stamp, live)
+            return live
         live.add(records, reset=reset, now=_file_time(version_dir))
         self._entries[key] = (stamp, live)
         if feed.kind == "stream":
@@ -200,6 +215,10 @@ class LiveRunCache:
         else:
             self._feeds.pop(key, None)
         return live
+
+    def clear(self):
+        self._entries.clear()
+        self._feeds.clear()
 
     def load_version(self, agent_dir, version):
         """Read a specific trial's telemetry without switching to a newer trial."""
@@ -236,6 +255,47 @@ class LiveRunCache:
             key = (str(logs_dir), group, experiment_id, agent)
             lives[agent] = self._load_entry(key, feed, version_dir)
         return lives
+
+
+def load_monitor_history(cache, paths, logs_dir, run, job):
+    """Discover studies and load the selected disk-backed run on the history worker."""
+    from src.app.pipeline.execution_data import study_execution_states, synced_execution_sources
+    from src.app.pipeline.tuning_monitor import local_study_summaries, study_summaries
+
+    backend = run.get("backend") or {}
+    group, experiment = backend.get("group"), backend.get("experiment_id")
+    selection = (group, experiment, (run.get("remote") or {}).get("execution_id"), job is not None)
+    if selection != cache._monitor_selection:
+        cache.clear()
+        cache._monitor_selection = selection
+    if not group or not experiment:
+        return [], {}
+    if job is not None:
+        folder = logs_dir / group / experiment
+        studies = [(method, study_execution_states(summary, folder, summary.get("log_method") or method))
+                   for method, summary in local_study_summaries(paths.root, group, experiment,
+                                                               started=job.get("started"))]
+        return studies, {}  # The desktop already follows this job's telemetry.
+    studies = study_summaries(paths.root, run, paths=paths)
+    if run.get("remote"):
+        found, sources = synced_execution_sources(paths.root, group, experiment)
+        if found:
+            lives = {}
+            for label, directory, version in sources:
+                live = cache.load_version(directory, version)
+                if live and (live.start or live.rows) and not live.is_finished():
+                    lives[label] = live
+            return studies, lives
+    lives = {}
+    for method, study in studies:
+        for trial in study.get("trials", []):
+            version = trial.get("log_version")
+            if trial.get("state") != "running" or not version:
+                continue
+            live = cache.load_version(logs_dir / group / experiment / (study.get("log_method") or method), version)
+            if live is not None:
+                lives[f"{method} · {study['study']} · trial {trial['id']}"] = live
+    return studies, lives or cache.load(logs_dir, group, experiment, backend.get("agents") or [])
 
 
 def _file_stamp(path) -> tuple:

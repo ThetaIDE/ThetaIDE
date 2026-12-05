@@ -23,10 +23,11 @@ A tuning trial with any failed or incomplete training replicate fails before its
 The desktop and fresh terminal launches save by default under the experiment's group and recipe path. Within the `logs` and `checkpoints` roots, a training worker writes to
 
 ```text
+<group>/<recipe path>/<experiment>/<stamp>/<method>/seed_<training seed>/
 <group>/<recipe path>/<experiment>/<stamp>/<method>/trial_<number>/seed_<training seed>/
 ```
 
-An unswept method uses `trial_0`. A sweep uses the tuner's trial number. Trial scores and objective records are saved at the trial level, and the launch recipe and resolved config are saved at the stamp level. Scheduler launches use their execution ID as the stamp.
+An unswept method writes its seeds directly below the method (the first form), and an untuned objective saves its score and objective record at the method level. A sweep nests each seed inside the tuner's trial (the second form), and trial scores and objective records are saved at the trial level. The launch recipe and resolved config are saved at the stamp level. Scheduler launches use their execution ID as the stamp.
 
 The Results browser also reads the legacy directory layout in place. Turning off **Timestamp experiment**, supplying an explicit terminal `experiment_id`, recovering a checkpoint, or resuming a study lets a launch reuse its named result directory.
 
@@ -53,6 +54,10 @@ Draws use the operating system's secure generator (`secrets`). Each draw is belo
 A method worker started on its own (`python -m src.app.train ...`, as component tests do) is a launch of one run: with `seed` unset it draws one the same way and records it in its effective config.
 
 Implementation: `src/app/pipeline/seeds.py`.
+
+### Tuning trials
+
+Every trial of a sweep is scored on the same drawn training and evaluation seeds, so differences between trials come from their settings rather than their seeds. Score each trial on several seeds: with `variability.training_runs` at 1 the tuner picks settings that suit one seed's luck, and validation prints a tuning warning. Three to five training runs per trial is a reasonable start; `parallel_runs` sets how many of them train at once. When trials run concurrently, keep the tuner's concurrency low enough that it still learns from finished trials between suggestions (with Optuna's TPE, a few concurrent trials of several seeds each rather than many one-seed trials).
 
 ### Held-out RL comparisons
 

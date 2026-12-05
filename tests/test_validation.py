@@ -93,15 +93,10 @@ def test_unknown_paradigm(mock_yaml, mock_cfg_online):
 
 
 @patch("src.app.pipeline.validation._load_raw_experiment_yaml", return_value={})
-def test_eval_episodes_offline_rl(mock_yaml, mock_cfg_offline):
-    mock_cfg_offline.merge_with({
-        "paradigm": "offline_rl",
-        "eval_episodes": 100,
-        "group": "",
-        "experiment_id": "",
-    })
+def test_eval_episodes_need_a_paradigm_that_allows_them(mock_yaml, mock_cfg_supervised):
+    mock_cfg_supervised.merge_with({"eval_episodes": 100, "group": "", "experiment_id": ""})
     with pytest.raises(ConfigurationError, match="disables simulated gym rollouts"):
-        validate_experiment_config(mock_cfg_offline, "test_exp")
+        validate_experiment_config(mock_cfg_supervised, "test_exp")
 
 
 @patch("src.app.pipeline.validation._load_raw_experiment_yaml", return_value={})
@@ -134,13 +129,10 @@ def test_successful_validation_online_rl(mock_yaml, mock_cfg_online, _declare_te
 
 
 @patch("src.app.pipeline.validation._load_raw_experiment_yaml", return_value={"eval_episodes": 5})
-def test_explicit_eval_episodes_in_raw_yaml(mock_yaml, mock_cfg_offline):
-    mock_cfg_offline.merge_with({
-        "paradigm": "offline_rl",
-        "group": "",
-        "experiment_id": "",
-    })
-    with pytest.raises(ConfigurationError, match="disables simulated gym rollouts"):
+def test_offline_rl_accepts_an_environment_evaluation(mock_yaml, mock_cfg_offline):
+    mock_cfg_offline.merge_with({"paradigm": "offline_rl", "group": "", "experiment_id": ""})
+    # The evaluation passes; validation goes on to the missing dataset.
+    with pytest.raises(ConfigurationError, match="requires a valid dataset"):
         validate_experiment_config(mock_cfg_offline, "test_exp")
 
 

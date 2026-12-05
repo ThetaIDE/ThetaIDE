@@ -90,7 +90,11 @@ The figure view loads pinned local Vega 6.4.0, Vega-Lite 6.5.0 and Vega-Embed 7.
 
 The view always enables the Vega tooltip handler, styled with the app theme; providers add only `tooltip` encodings. Double-clicking a zoomed chart, or **Reset view** in the Figure card, restores the original scales.
 
+LaTeX documents in Discussion include figures as vector PDFs. The host builds the spec with the figure's current values (live parameters included). It then lays the spec out for print: `"container"` widths and heights become a 480 × 270 px plot area with autosize `pad`, so axes, titles and legends grow the drawing instead of being clipped. Legends oriented `top` or `bottom` without `columns` get as many columns as fit the plot width, and an x encoding of a nominal or ordinal field whose axis sets `labelAngle: 0` is slanted to −30° when its labels would overlap. The spec is drawn with the same pinned Vega builds and Vega's default light config, not the app theme. Chromium prints the drawing to a PDF page of exactly its size. Faceted specs keep their own panel sizes. An export is redone only when its key changes: the figure cache key below, live values included, plus the export size. See [Reports and presentations](../guides/DISCUSSION.md#reports-and-presentations).
+
 Built specs are cached in memory (the 32 most recent). The key includes the plotter, package ID and version, figure target, regeneration parameters, and a file stamp for each result that supplies data. The stamp records modification times and sizes for metric files, the recipe or saved config, and tuning summaries. Reopening an unchanged figure or editing a live parameter therefore never calls the provider. **Regenerate** bypasses the cache.
+
+Discussion also retains up to four rendered figures and their parameter forms. Returning to one restores the existing Vega view, including zoom and legend selections. A background check verifies its source files after navigation settles and rebuilds if they changed. A theme change refreshes each retained view when it is shown again.
 
 ## Providers
 

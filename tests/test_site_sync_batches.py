@@ -128,7 +128,7 @@ def test_failed_sync_releases_lease_in_same_ssh_session(tmp_path, monkeypatch):
                'executions': [{'execution_id': 'job', 'execution_policy': {'work_root': '/work'}}]}
     commands = []
 
-    def remote(root, site, command, *args):
+    def remote(root, site, command, *args, input=None):
         commands.append((command, ssh_arguments(root, config)))
         return listing if command == '_index' else {}
 
@@ -169,3 +169,33 @@ def test_renewal_failure_stops_running_transfer(streaming):
     with transfer_output.output_to((lambda line: None) if streaming else None):
         with pytest.raises(RuntimeError, match='lease renewal failed'):
             transfer.run_transfer([sys.executable, '-c', 'import time; time.sleep(30)'], on_poll=fail)
+
+
+def test_profiles_sharing_a_remote_checkout_share_what_was_synced(tmp_path, monkeypatch):
+    # Every sync lists all executions of the remote project, whichever profile runs it.
+    local, config, listing = fixture(tmp_path)
+    monkeypatch.setattr(transfer, 'run_transfer', lambda args, **kwargs: copy_objects(args))
+    transfer.sync_objects(local, 'cluster/gpu', config, listing)
+    grown = dict(listing['files'][0])
+    data = b'payload-0 and a later log line'
+    grown['sha256'] = sha = hashlib.sha256(data).hexdigest()
+    grown['size'] = len(data)
+    grown['chunks'] = [{'source': f'src/usr/results/sites/job/objects/{sha}', 'size': len(data), 'sha256': sha}]
+    (Path(grown['remote_root']) / grown['chunks'][0]['source']).write_bytes(data)
+    result = transfer.sync_objects(local, 'cluster/cpu', config, {**listing, 'files': [grown, *listing['files'][1:]]})
+    assert result['transferred'] == 1
+    assert (local / grown['path']).read_bytes() == data
+
+
+def test_ledger_is_written_in_batches_not_once_per_file(tmp_path, monkeypatch):
+    # The ledger covers every synced file; rewriting it per file made large syncs CPU bound.
+    local, config, listing = fixture(tmp_path)
+    monkeypatch.setattr(transfer, 'run_transfer', lambda args, **kwargs: copy_objects(args))
+    ledger_writes = []
+    original = transfer.write_json
+    def counting(path, value):
+        if path.name == 'site_transfers.json': ledger_writes.append(len(value))
+        return original(path, value)
+    monkeypatch.setattr(transfer, 'write_json', counting)
+    assert transfer.sync_objects(local, 'cluster', config, listing)['transferred'] == 6
+    assert len(ledger_writes) == 2  # claims before placing files, stamps after

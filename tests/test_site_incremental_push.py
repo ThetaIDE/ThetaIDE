@@ -1,6 +1,7 @@
 """Exercise project pushes with real local rsync, replacing only the SSH transport."""
 import json
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -9,7 +10,6 @@ import pytest
 from src.app.sites import transfer
 from src.app.sites.bundle import extract
 from bundle_fixtures import fake_bundles
-from src.app.sites.storage import read_json
 
 
 def test_push_transfers_only_changed_files_and_retains_pinned_archives(tmp_path, monkeypatch):
@@ -33,7 +33,7 @@ def test_push_transfers_only_changed_files_and_retains_pinned_archives(tmp_path,
 
     def ssh(_config, arguments, **kwargs):
         if arguments[:2] == ['bash', '-c']:
-            return json.dumps(read_json(remote / '.thetaide/workspace.json'))
+            return subprocess.run(arguments, cwd=remote, capture_output=True, text=True, check=True).stdout
         if arguments[:2] == ['mkdir', '-p']:
             Path(arguments[2]).mkdir(parents=True)
             return ''
@@ -90,3 +90,22 @@ def test_push_transfers_only_changed_files_and_retains_pinned_archives(tmp_path,
         extract(remote / '.thetaide/bundles' / (result['bundle_sha256'] + '.zip'), destination)
         assert (destination / 'src/usr/config/group/run.yaml').read_text() == seed
         assert (destination / 'src/app/component.py').read_text() == 'version = 1\n'
+
+    yaml.write_text('seed: 3\n')
+    staged = transfer.push(local, 'cluster', 'group/run', defer_activation=True)
+    assert (remote / 'src/usr/config/group/run.yaml').read_text() == 'seed: 2\n'
+    assert payloads(batches[-1]) == ['src/usr/config/group/run.yaml']
+    staged = transfer.push(local, 'cluster', 'group/run', defer_activation=True)
+    assert (remote / 'src/usr/config/group/run.yaml').read_text() == 'seed: 2\n'
+    assert payloads(batches[-1]) == []
+    activation, experiment = staged['compute_command'].split(' && exec ')
+    executable, launcher, namespace, action, _, root, _, source, _, digest = shlex.split(activation)
+    assert (executable, namespace, action) == ('python3', 'site', '_activate')
+    assert Path(launcher) == Path(source) / 'run_pipeline.py'
+    assert shlex.split(experiment) == ['python3', 'run_pipeline.py', 'group/run']
+    assert digest == staged['bundle_sha256']
+    with pytest.raises(ValueError, match='Staged bundle changed'):
+        transfer.activate(root, source, bundle_sha256=first['bundle_sha256'])
+    assert (remote / 'src/usr/config/group/run.yaml').read_text() == 'seed: 2\n'
+    transfer.activate(root, source, bundle_sha256=digest)
+    assert (remote / 'src/usr/config/group/run.yaml').read_text() == 'seed: 3\n'

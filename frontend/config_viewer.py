@@ -54,7 +54,7 @@ from src.app.core.provider_discovery import discovery_cached, provider_discovery
 from src.app.telemetry.selection import SECTIONS as METRIC_SECTIONS
 
 from .config_panel.controls import (
-    CONTENT_WIDTH, NUMBER_FIELD_WIDTH, TEXT_FIELD_WIDTH, ComboBox, ConfigBox, ParameterForm, IndentedHierarchyBlock, _RowHoverReveal, _make_subtle_tool_button, _reveal_remove_on_row_hover, _parameter_row, _parameter_title,
+    CONTENT_WIDTH, PAGE_MARGINS, PAGE_SPACING, NUMBER_FIELD_WIDTH, TEXT_FIELD_WIDTH, ComboBox, ConfigBox, ParameterForm, IndentedHierarchyBlock, _RowHoverReveal, _make_subtle_tool_button, _reveal_remove_on_row_hover, _parameter_row, _parameter_title,
 )
 from .config_panel.document import MISSING, ConfigDocument, lookup
 from .config_panel.bindings import ParameterBinding, component_identity
@@ -93,11 +93,11 @@ class ConfigViewer(QWidget):
 
     @property
     def tree(self):
-        return self._workspace_tree if self._workspace is not None else config_tree()
+        return config_tree(workspace=self._workspace)
 
     def refresh_tree(self):
         if self._workspace is not None:
-            self._workspace_tree = ConfigTree(self._workspace.config, workspace=self._workspace)
+            return config_tree(force_reload=True, workspace=self._workspace)
         else:
             invalidate_config_tree()
             config_tree(force_reload=True)
@@ -109,7 +109,6 @@ class ConfigViewer(QWidget):
             settings_manager = None
         super().__init__(parent)
         self._workspace = workspace
-        self._workspace_tree = ConfigTree(workspace.config, workspace=workspace) if workspace is not None else None
         self.setStyleSheet("""
             QComboBox { padding-right: 6px; }
             QComboBox::drop-down { width: 0px; border: 0; background: transparent; }
@@ -123,6 +122,8 @@ class ConfigViewer(QWidget):
         self.current_path = None
         self.current_rel_path = None
         self.raw_data = {}
+        self._composed_method_names = ()
+        self._inherited_methods_label = None
         self.is_dirty = False
         self._block_updates = False
         self._is_editing_title = False
@@ -316,8 +317,8 @@ class ConfigViewer(QWidget):
         self.container = QWidget()
         self.container.setMaximumWidth(CONTENT_WIDTH)
         self.boxes_layout = QVBoxLayout(self.container)
-        self.boxes_layout.setContentsMargins(12, 10, 12, 16)
-        self.boxes_layout.setSpacing(14)
+        self.boxes_layout.setContentsMargins(*PAGE_MARGINS)
+        self.boxes_layout.setSpacing(PAGE_SPACING)
 
         self.scroll.setWidget(self.container)
         root_layout.addWidget(self.scroll, 1)
@@ -640,6 +641,8 @@ class ConfigViewer(QWidget):
         self._monitor_group_expanded = {}
         self.current_path = Path(file_path)
         self.current_rel_path = rel_path
+        self._choices_stale = False
+        self._composed_method_names = ()
         self.is_dirty = False
         self._pending_new_method = False
         self._pending_new_method_spec = {}
@@ -664,6 +667,18 @@ class ConfigViewer(QWidget):
         workspace = tree.workspace if tree else WorkspacePaths.for_process()
         from src.app.components.installer import HubInstaller
         return HubInstaller(workspace.root, workspace.data_dir).is_installed_file(self.current_path)
+
+    def set_composed_methods(self, names):
+        """Show inherited runnable methods using the latest pipeline validation."""
+        self._composed_method_names = tuple(names)
+        if self._inherited_methods_label is None:
+            return
+        authored = self.raw_data.get("methods") or {}
+        inherited = [name for name in self._composed_method_names
+                     if not isinstance(authored, dict) or not isinstance(authored.get(name), dict)]
+        label = self._inherited_methods_label
+        label.setText("Inherited methods: " + ", ".join(inherited) if inherited else "")
+        label.setVisible(bool(inherited))
 
     @provider_discovery_snapshot()
     def _render_boxes(self):
@@ -701,6 +716,7 @@ class ConfigViewer(QWidget):
         self._block_updates = True
         self.field_widgets.clear()
         self._rendered_sweeps = set()
+        self._inherited_methods_label = None
 
         # Clear existing layout
         while self.boxes_layout.count():
@@ -2582,9 +2598,6 @@ class ConfigViewer(QWidget):
                 overrides.append(f"++{'.'.join(path)}={str(bool(enabled)).lower()}")
         if "save_dataset" in data:
             overrides.append(f"save_dataset={str(data['save_dataset']).lower()}")
-        if data.get("save_dataset_path"):
-            import json
-            overrides.append(f"++save_dataset_path={json.dumps(data['save_dataset_path'])}")
         if "recover" in data and data["recover"]:
             overrides.append(f"recover={str(data['recover']).lower()}")
         if "no_plot" in data:

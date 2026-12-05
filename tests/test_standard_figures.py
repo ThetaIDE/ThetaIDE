@@ -98,7 +98,24 @@ def test_standard_metric_figures_combine_selected_sources(paths, target, plotter
     sources = [{"target": target, "method": "ppo", "version": "version_0"},
                {"target": other, "method": "ppo", "version": "version_2"}]
     _, spec = figure(paths, target, plotter, sources=sources, methods=["a2c"])
-    assert {row["method"] for row in rows(spec)} == {f"ppo · {target}", f"ppo · {other}"}
+    assert {row["method"] for row in rows(spec)} == {"ppo · 20261117-090000", "ppo · 20261117-100000"}
+
+
+def test_selected_methods_are_named_alone_unless_two_results_share_a_name(paths, target):
+    # One job per method stores each method under its own execution result.
+    other = write_seeded_runs(paths, "other/solo/20261117-100000")
+    sources = [{"target": target, "method": "ppo"}, {"target": other, "method": "a2c"}]
+    _, spec = figure(paths, target, "convergence", sources=sources)
+    assert {row["method"] for row in rows(spec)} == {"ppo", "a2c"}
+
+
+def test_a_repeated_method_is_named_by_its_experiment_not_its_execution(paths):
+    # One job per method ends each result path in an execution ID.
+    correct = write_seeded_runs(paths, "figs/rules/Correct/" + "a" * 32)
+    swapped = write_seeded_runs(paths, "figs/rules/Swapped/" + "b" * 32)
+    sources = [{"target": correct, "method": "ppo"}, {"target": swapped, "method": "ppo"}]
+    _, spec = figure(paths, correct, "convergence", sources=sources)
+    assert {row["method"] for row in rows(spec)} == {"ppo · Correct", "ppo · Swapped"}
 
 
 def test_convergence_uses_only_selected_seeds_logging_the_metric(paths, target):
@@ -109,7 +126,7 @@ def test_convergence_uses_only_selected_seeds_logging_the_metric(paths, target):
                {"target": other, "method": "ppo", "version": "version_2"}]
     _, spec = figure(paths, target, "convergence", sources=sources, show_runs=True, smoothing="none",
                      metric="train/reward")
-    assert {row["method"] for row in rows(spec)} == {f"ppo · {target}"}
+    assert {row["method"] for row in rows(spec)} == {"ppo"}
     traces = [row for row in rows(spec) if row["kind"] == "run"]
     assert {row["run"].split(" · ")[-1] for row in traces} == {"version_0"}
     assert traces[0]["y"] == 0.0

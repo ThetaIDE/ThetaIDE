@@ -10,10 +10,31 @@ from .storage import digest, read_json, results_relative, results_root, safe_pat
 TERMINAL = {'completed', 'failed', 'cancelled', 'timeout', 'out_of_memory', 'node_fail', 'preempted', 'boot_fail', 'deadline', 'revoked'}
 
 
+def launch_method(record):
+    """(method, folder) a one-job-per-method launch's job owns in the launch's result folder, or None.
+
+    Jobs of one launch share its result folder: each owns only its method's folders and seed
+    manifests. The launch's recipe and configuration in that folder are written at submission.
+    """
+    launch = record.get('launch') or {}
+    return (launch['method'], launch['method_dir']) if launch.get('method') is not None else None
+
+
+def _owned_manifests(directory, record):
+    """Seed manifests below `directory` that belong to this execution."""
+    method = launch_method(record)
+    for path in sorted(directory.glob('*/manifest.json')):
+        if method is not None:
+            runs = read_json(path).get('runs') or []
+            if not runs or any(run.get('method') != method[0] for run in runs):
+                continue
+        yield path
+
+
 def close_unfinished_runs(runtime, record, status, *, paths=None):
     """Called only after allocation-owned producers have stopped, before publication."""
     directory = safe_path(runtime, results_relative(runtime, 'executions/' + record['group'] + '/' + record['result_experiment_id']))
-    for path in directory.glob('*/manifest.json'):
+    for path in _owned_manifests(directory, record):
         manifest = read_json(path)
         for run in manifest.get('runs', []):
             if run.get('status') in ('queued', 'pending', 'running'):
@@ -33,6 +54,12 @@ def receipt_path(root, execution_id):
     return results_root(root) / 'sites' / execution_id / 'submission.json'
 
 
+def is_submission_file(root, record, path):
+    """Schedulers can mark files alongside the receipt for incremental artifact sync."""
+    return (path.parent == receipt_path(root, record['execution_id']).parent
+            and path.name in (record.get('submission_files') or ()))
+
+
 def _regular_output(path):
     if path.name.endswith(('-wal', '-shm', '-journal')): return False
     try: return path.is_file() and not path.is_symlink()
@@ -43,9 +70,20 @@ def owned_files(root, record):
     """Select only output trees owned by this UUID, including nested seed executions."""
     root = Path(root)
     prefix = record['result_experiment_id']
+    method = launch_method(record)
     for category in ('logs', 'checkpoints', 'plots', 'datasets', 'executions'):
         parent = safe_path(root, results_relative(root, f'{category}/{record["group"]}'))
         if not parent.is_dir(): continue
+        if method is not None:
+            folder = parent / prefix
+            directories = ([path.parent for path in _owned_manifests(folder, record)] if category == 'executions'
+                           else [folder / method[1]])
+            for directory in directories:
+                if directory.is_dir() and not directory.is_symlink():
+                    for path in directory.rglob('*'):
+                        if _regular_output(path):
+                            yield safe_path(root, path.relative_to(root).as_posix())
+            continue
         # Preserve recipe subdirectories and allow variability's stamped suffix.
         parent = parent / str(Path(prefix).parent)
         if not parent.is_dir(): continue
@@ -97,10 +135,72 @@ def validate_allocation(cfg, *, paths=None):
     return get_scheduler(cfg=cfg, paths=paths).validate_allocation(cfg, paths=paths)
 
 
+def methods_for_split(cfg, *, paths, scheduler=None):
+    if not cfg.get("one_job_per_method"):
+        return ()
+    from src.app.pipeline.config import parse_methods_dict
+    from src.app.pipeline.exceptions import ConfigurationError
+
+    names = tuple(parse_methods_dict(cfg, paths=paths))
+    if len(names) <= 1:
+        return ()
+    if cfg.get("study_continuation"):
+        raise ConfigurationError("Select a single method when continuing a study.")
+    if scheduler is None:
+        from .scheduler_api import get_scheduler
+        scheduler = get_scheduler(cfg=cfg, paths=paths)
+    validate = getattr(scheduler, 'validate_method_split', None)
+    if callable(validate):
+        validate(cfg)
+    return names
+
+
+def launch_files(root, record):
+    """The launch's own files in its shared result folder: written at submission, owned by no single job."""
+    if launch_method(record) is None:
+        return []
+    directory = safe_path(root, results_relative(root, f'logs/{record["group"]}/{record["result_experiment_id"]}'))
+    return [path for path in (directory / 'config.yaml', directory / 'experiment.yaml') if _regular_output(path)]
+
+
 def submit(root, experiment, overrides, cfg):
+    """Submit a launch. Its result folder is named by one launch id, shared by every job it splits into.
+
+    The scheduler receives ``launch``: ``{'id'}``, plus ``method``, ``method_dir`` and ``methods``
+    for one job of a launch split one job per method. It names the result folder by ``launch['id']``
+    and keeps ``launch`` in the receipt.
+    """
+    import json
+    import uuid
+    from src.app.pipeline.config import method_result_dir, parse_methods_dict, select_site_method
+    from src.app.pipeline.experiment_snapshot import save_launch_snapshot
+    from src.app.pipeline.result_paths import saved_run_id
     from .scheduler_api import get_scheduler
     from src.app.workspace import WorkspacePaths
-    return get_scheduler(cfg=cfg, paths=WorkspacePaths(root)).submit(root, experiment, overrides, cfg)
+
+    paths = WorkspacePaths(root)
+    scheduler = get_scheduler(cfg=cfg, paths=paths)
+    launch_id = uuid.uuid4().hex
+    names = methods_for_split(cfg, paths=paths, scheduler=scheduler)
+    if not names:
+        return scheduler.submit(root, experiment, overrides, cfg, launch={'id': launch_id})
+    methods = parse_methods_dict(cfg, paths=paths)
+    recipe = paths.resolve_config(f"experiment/{experiment}.yaml").read_bytes()
+    save_launch_snapshot(cfg, recipe, saved_run_id(str(cfg.experiment_id), launch_id), paths=paths)
+    records = []
+    for name in names:
+        child = cfg.copy()
+        select_site_method(child, name)
+        child_args = [*overrides, f"++theta_site_method={json.dumps(name, ensure_ascii=False)}"]
+        launch = {'id': launch_id, 'method': name, 'method_dir': method_result_dir(name, methods[name]),
+                  'methods': list(names)}
+        try:
+            records.append(scheduler.submit(root, experiment, child_args, child, launch=launch))
+        except Exception as exc:
+            submitted = ", ".join(str(record.get("job_id") or record["execution_id"]) for record in records)
+            message = f"Submission stopped at method {name!r}. Submitted jobs: {submitted or 'none confirmed'}."
+            raise ValueError(f"{message} {exc}") from exc
+    return records
 
 
 def run(root, execution_id):

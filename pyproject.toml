@@ -63,8 +63,11 @@ video = [
 tensorboard = [
     "tensorboard>=2.12",
 ]
+zotero = [
+    "mcp>=1.12,<2",
+]
 all = [
-    "theta-ide[dev,gui,video,tensorboard]",
+    "theta-ide[dev,gui,video,tensorboard,zotero]",
 ]
 
 # ── Package discovery ────────────────────────────────────────

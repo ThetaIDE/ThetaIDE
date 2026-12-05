@@ -1,4 +1,5 @@
 import os
+import plistlib
 import subprocess
 import sys
 import time
@@ -22,8 +23,13 @@ def _relaunch_through_macos_app_bundle() -> bool:
     bundle_path = repo_root / ".thetaide" / "ThetaIDE.app"
     launcher = bundle_path / "Contents" / "MacOS" / "ThetaIDE"
     try:
-        bundle_is_current = "export THETAIDE_APP_BUNDLE=1" in launcher.read_text(encoding="utf-8")
-    except OSError:
+        with (bundle_path / "Contents" / "Info.plist").open("rb") as stream:
+            url_types = plistlib.load(stream).get("CFBundleURLTypes", [])
+        bundle_is_current = (
+            "export THETAIDE_APP_BUNDLE=1" in launcher.read_text(encoding="utf-8")
+            and any("thetaide" in entry.get("CFBundleURLSchemes", []) for entry in url_types)
+        )
+    except (OSError, ValueError, plistlib.InvalidFileException):
         bundle_is_current = False
     if not bundle_is_current:
         subprocess.run([sys.executable, str(bundle_builder)], cwd=repo_root, check=True)

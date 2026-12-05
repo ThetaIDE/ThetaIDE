@@ -30,6 +30,23 @@ def test_not_running_until_started(tmp_path):
     assert not server.is_running() and server.url is None
 
 
+def test_plugin_cleanup_returns_without_waiting_for_child_exit(tmp_path, monkeypatch):
+    from PyQt6.QtCore import QProcess
+    from PyQt6.QtWidgets import QWidget
+    from frontend.plugins.context import PluginContext
+
+    window = QWidget()
+    context = PluginContext("test_cleanup", window, tmp_path / "settings.json")
+    process = context.spawn_process(sys.executable, ["-c", "import time; time.sleep(30)"])
+    process.start()
+    assert process.waitForStarted(2000)
+    waits = []
+    monkeypatch.setattr(process, "waitForFinished", lambda *_: waits.append(True))
+    context.cleanup()
+    assert waits == []
+    pump(lambda: process.state() == QProcess.ProcessState.NotRunning, timeout=3)
+
+
 @pytest.mark.slow
 def test_start_signals_ready_then_stop_ends_it(tmp_path):
     server = TensorBoardServer(logdir=tmp_path)

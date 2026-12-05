@@ -17,7 +17,7 @@ Receipts record `scheduler_component`; a receipt without one is rejected.
 
 ```json
 {"id": "batch", "kind": "scheduler", "entry_point": "execution.py:Scheduler",
- "scheduler_api": 2, "contribution_api": 1,
+ "scheduler_api": 3, "contribution_api": 1,
  "readiness": {"config": ["site.connection.host", "site.connection.remote_root"]},
  "contributions": [
    {"id": "setup", "slot": "settings.site", "availability": "enabled", "entry_point": "settings.py:create_settings"},
@@ -25,22 +25,26 @@ Receipts record `scheduler_component`; a receipt without one is rejected.
    {"id": "scheduler-monitor", "slot": "monitor.scheduler", "availability": "ready"}]}
 ```
 
-`scheduler_api: 2` is required on the capability, and the loaded object (or instance of the loaded class) must have `api_version = 2`. Version 2 replaced source snapshots with bundles; a version-1 scheduler is refused. Readiness and contributions follow [extension contributions v1](EXTENSION_CONTRIBUTIONS.md). Site profiles the component owns go in its `configs/site/<site>/…` payload; `_`-prefixed files there are shared defaults and are not offered for selection.
+`scheduler_api: 3` is required on the capability, and the loaded object (or instance of the loaded class) must have `api_version = 3`. Version 3 added the launch identity to `submit`; version 2 replaced source snapshots with bundles. An older scheduler is refused. Readiness and contributions follow [extension contributions v1](EXTENSION_CONTRIBUTIONS.md). Site profiles the component owns go in its `configs/site/<site>/…` payload; `_`-prefixed files there are shared defaults and are not offered for selection.
 
 ## Runtime methods
 
 | Method | Required | Purpose |
 | --- | --- | --- |
 | `validate_allocation(cfg, *, paths)` | yes | Reject unsupported combinations; return normalized resources |
-| `submit(root, experiment, overrides, cfg)` | yes | Build or pin the experiment's bundle, write a receipt with `scheduler_component` and `bundle_sha256`, submit |
+| `validate_method_split(cfg)` | no | Raise a configuration error if the provider cannot submit one independent allocation per method |
+| `submit(root, experiment, overrides, cfg, *, launch)` | yes | Build or pin the experiment's bundle, write a receipt with `scheduler_component`, `bundle_sha256` and `launch`, submit. The result folder is `saved_run_id(cfg.experiment_id, launch['id'])` |
 | `run(root, execution_id)` | yes | Allocation-side worker supervision |
 | `refresh_status(root, record)` / `refresh_many(root, records, *, minimum_seconds)` | yes | Reconcile scheduler state; batching is the provider's choice |
 | `cancel(root, record)` | yes | Request cancellation; only reconciliation proves termination |
 | `remote_requirements(site_config)` | no | `(command, None \| note)` pairs; `site check` requires each command with `None` and prints the note when an optional one is missing |
-| `submission_command(config, experiment, site)` | no | Command copied by the desktop **Run** action |
-| `launch_in_terminal(root, site, experiment)`, `worker_threads`, `accounting_details` | no | Provider helpers used by its own tooling |
+| `submission_command(config, experiment, site)` | no | Command copied by the desktop **Run** action when provided |
+| `launch_in_terminal(root, site, experiment)` | for terminal launch | Handle the terminal launch advertised with a `commands.site` contribution |
+| `scheduler_log_files(record)` | no | Map `out` and `err` to basenames beside the receipt for bounded log previews |
 
-Core dispatch lives in `src/app/sites/execution.py`. Independently named scheduler fixtures use the same path (`tests/test_scheduler_components.py`).
+Core dispatch lives in `src/app/sites/execution.py`.
+
+`launch` names the launch a job belongs to. Its `id` names the launch's result folder. When a launch is split one job per method, every job gets the same `id`, plus `method`, `method_dir` (its folder in the result folder) and `methods` (every job's method). Those jobs share one result folder: each owns only its method folder and its own seed manifests (`owned_files`). Core writes the launch's `config.yaml` and `experiment.yaml` there at submission, and the site index lists them once for the whole launch. The desktop shows the jobs as one remote run (`launch_view`), and **Sync** pulls them together (`transfer.sync(..., launch=id)`). Independently named scheduler fixtures use the same path (`tests/test_scheduler_components.py`).
 
 ## Bundles
 
@@ -53,13 +57,14 @@ Schedulers use the SDK (`src.app.api.sites`): `prepare_bundle(root, experiment, 
 ## Receipts
 
 Receipts live in `src/usr/results/sites/<execution>` for every scheduler. Each records the `scheduler_component` that owns it and its `tuner_execution` plan (or `null`); a receipt without either is refused. Scripts use the installed scheduler through these runtime methods; SSH shortcuts use `run_pipeline.py site ssh`.
+Schedulers can add `submission_files` to the receipt to include named files next to it in incremental publication and metrics sync. Keep entries to basenames, such as the generated submission script.
 
 ## Installing a scheduler
 
-Install **Slurm scheduler** from Components → Hub, or install a locally built archive (built in theta-plugins with `scripts/package_plugins.py --only slurm`):
+Install **Slurm scheduler** version 3.0.1 from Components → Hub for scheduler API 3. For an older IDE with scheduler API 2, build Slurm 3.0.0 from theta-plugins revision `45c6a60` with `scripts/package_plugins.py --only slurm` against that IDE and install the resulting archive. To install a local API 3 archive, run:
 
 ```bash
-venv/bin/python run_pipeline.py component --root WORKSPACE install slurm-3.0.0.zip
+venv/bin/python run_pipeline.py component --root WORKSPACE install slurm-3.0.1.zip
 ```
 
 Then author a site that selects it, for example `run_pipeline.py site configure cluster --scheduler slurm --host ALIAS --remote-root PATH`. Disable or re-enable without uninstalling with `component extension disable scheduler slurm` / `enable`. Uninstalling removes its contributions; authored sites remain.

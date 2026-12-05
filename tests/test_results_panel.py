@@ -154,6 +154,26 @@ class FakeSettings:
         node[keys[-1]] = value
 
 
+def test_artifact_link_opens_exact_file_without_a_run_listing():
+    class DeferredManifestBackend(FakeBackend):
+        def run_manifest(self, group, experiment_id, callback, *, completed_only=False):
+            self.deliver_manifest = lambda: super(DeferredManifestBackend, self).run_manifest(
+                group, experiment_id, callback, completed_only=completed_only)
+
+    backend = DeferredManifestBackend()
+    panel = ResultsPanel(backend)
+    run = "cartpole/ppo_run"
+    plot = "plots/cartpole/ppo_run/losses/ppo/losses_total_loss.png"
+    panel.open_artifact(run, plot)
+    assert panel.browser("Files").current is None
+    backend.deliver_manifest()
+    browser = panel.browser("Files")
+    assert panel.tabs.currentWidget() is panel._pages["Files"]
+    assert (browser.current[0], browser.current[1]["path"]) == (run, plot)
+    assert browser.stack.currentWidget() is browser.viewers["figure"]
+    panel.deleteLater()
+
+
 def tree_items(panel):
     from frontend.results.explorer import _DATA, _KIND
     tree = panel.explorer.tree
@@ -286,7 +306,8 @@ def test_main_results_context_menu_renames_on_disk(tmp_path, monkeypatch, kind, 
     from src.app.services.result_rename import rename_results
     from frontend.results.explorer import _DATA, _KIND
 
-    for run in ("run", "run_20261110-120000"):
+    stamped = "run/20261110-120000"
+    for run in ("run", stamped):
         logs = workspace_results / "logs/group" / run
         version = logs / "agent/version_0"
         version.mkdir(parents=True)
@@ -321,7 +342,7 @@ def test_main_results_context_menu_renames_on_disk(tmp_path, monkeypatch, kind, 
     panel = ResultsPanel(Backend())
     panel.refresh()
     target = next(item for item in panel.explorer._items() if item.data(0, _KIND) == kind
-                  and (kind != "run" or item.data(0, _DATA) == "group/run"))
+                  and (kind != "run" or item.data(0, _DATA) == f"group/{stamped}"))
     monkeypatch.setattr(panel.explorer.tree, "itemAt", lambda position: target)
     prompts = []
 
@@ -338,10 +359,10 @@ def test_main_results_context_menu_renames_on_disk(tmp_path, monkeypatch, kind, 
     monkeypatch.setattr(QMenu, "exec", choose_rename)
     panel.explorer._context_menu(QPoint())
     assert prompts == [f"Rename {kind}"]
-    renamed_key = "renamed/run" if kind == "group" else "group/renamed"
+    renamed_key = {"group": "renamed/run", "experiment": "group/renamed", "run": "group/run/renamed"}[kind]
     assert renamed_key in {f"{entry['group']}/{entry['experiment_id']}" for entry in catalog.list_runs()}
     assert panel.explorer.tree.currentItem() is not None
-    assert panel.run_keys()[0].startswith("renamed/" if kind == "group" else "group/renamed")
+    assert panel.run_keys() == [f"renamed/{stamped}" if kind == "group" else renamed_key]
     browser = panel.browser("Files")
     panel.update_artifacts()
     assert browser.artifacts()

@@ -29,9 +29,16 @@ def main(argv=None):
         if name in ('sync', '_index'):
             command.add_argument('--mode', choices=('metrics', 'results'), default='metrics')
             command.add_argument('--execution')
+            command.add_argument('--experiment', help='Only this experiment selector')
+            command.add_argument('--launch', help='Only the jobs of this launch id')
             command.add_argument('--diagnostics', action='store_true')
-        if name in ('clean', 'cancel', '_run', '_clean', 'finalize', '_release', '_renew'): command.add_argument('execution_id')
-        if name == '_activate': command.add_argument('--source', type=Path, required=True)
+        if name == '_index':
+            command.add_argument('--known', action='store_true',
+                                 help='Read a JSON list of execution ids the caller holds in full from stdin')
+        if name in ('clean', 'cancel', '_run', 'finalize', '_release', '_renew'): command.add_argument('execution_id')
+        if name == '_activate':
+            command.add_argument('--source', type=Path, required=True)
+            command.add_argument('--bundle-sha256')
     args = parser.parse_args(argv)
     from . import transfer
     from .execution import finalize, run, receipt_path, refresh_status
@@ -57,21 +64,33 @@ def main(argv=None):
             from .scheduler_api import get_scheduler
             from src.app.workspace import WorkspacePaths
             cfg = {'site': load(args.root, args.site)}
-            return get_scheduler(cfg=cfg, paths=WorkspacePaths(args.root)).launch_in_terminal(args.root, args.site, args.experiment)
+            provider = get_scheduler(cfg=cfg, paths=WorkspacePaths(args.root))
+            launch = getattr(provider, 'launch_in_terminal', None)
+            if not callable(launch):
+                raise ValueError('The selected scheduler does not support launching in a terminal')
+            return launch(args.root, args.site, args.experiment)
         elif args.command == 'push': result = transfer.push(args.root, args.site, args.experiment, overrides=args.overrides, datasets=args.include_datasets)
-        elif args.command == 'sync': result = transfer.sync(args.root, args.site, args.mode, execution_id=args.execution, diagnostics=args.diagnostics)
+        elif args.command == 'sync': result = transfer.sync(args.root, args.site, args.mode, execution_id=args.execution, experiment=args.experiment,
+                                                            launch=args.launch, diagnostics=args.diagnostics)
         elif args.command == 'status': result = transfer.remote(args.root, args.site, '_status')
         elif args.command == 'clean': result = transfer.clean(args.root, args.site, args.execution_id, preview=args.preview)
         elif args.command == '_status': result = transfer.status_local(args.root)
-        elif args.command == '_index': result = transfer.index(args.root, args.mode, args.execution, args.diagnostics)
-        elif args.command == '_clean': result = transfer.clean_remote(args.root, args.execution_id, json.load(sys.stdin), preview=args.preview)
+        elif args.command == '_index':
+            result = transfer.index(args.root, args.mode, args.execution, args.diagnostics, experiment=args.experiment,
+                                    launch=args.launch, known=json.load(sys.stdin) if args.known else ())
+        elif args.command == '_clean': result = transfer.clean_remote(args.root, json.load(sys.stdin), preview=args.preview)
         elif args.command == '_run': return run(args.root, args.execution_id)
         elif args.command == '_renew': result = transfer.renew(args.root, args.execution_id)
         elif args.command == '_release': result = transfer.release(args.root, args.execution_id)
-        elif args.command == '_activate': result = transfer.activate(args.root, args.source)
+        elif args.command == '_activate': result = transfer.activate(args.root, args.source, bundle_sha256=args.bundle_sha256)
         else:
             refresh_status(args.root, read_json(receipt_path(args.root, args.execution_id)))
             result = finalize(args.root, args.execution_id)
+        if args.command in transfer.COMPRESSED:
+            import gzip
+            sys.stdout.buffer.write(gzip.compress(json.dumps(result, separators=(',', ':'), default=str).encode()))
+            sys.stdout.flush()
+            return 0
         print(json.dumps(result, indent=2, default=str))
         return 0
     except Exception as exc:

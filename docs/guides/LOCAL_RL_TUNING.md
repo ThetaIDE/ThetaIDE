@@ -6,11 +6,20 @@ with the PPO dynamic adapter, the `gym_classic_control` environment package,
 and `dnn`. The tuner packages select runners through the Theta SDK. PBT has
 no external Python requirements of its own. These packages require Theta SDK 3.5.
 
-## Install local archives
+## Install from Theta Hub
+
+In a workspace running Theta SDK 3.5 or later, open **Components → Hub**, click
+**Refresh**, and install **HPO Pendulum examples**. The package declares its
+dependencies, including `sb3-suite` 2.3 or later in the 2.x series, DEHB and PBT.
+If you have an older SB3 suite installed, update it before installing HPO.
+The DEHB package requires NumPy below 2. Use a separate Python environment if
+your other experiments need NumPy 2.
+
+## Install from archives
 
 Use a disposable workspace and the Python environment of a compatible Theta
 build. Install the dependencies before the HPO archive. Run the following
-commands from the directory containing the preview archives.
+commands from the directory containing the release archives.
 
 ```sh
 theta component --root "$workspace" install gym_classic_control-1.2.0.zip
@@ -22,8 +31,8 @@ theta component --root "$workspace" install hpo-0.1.0.zip
 theta-ide --workspace "$workspace"
 ```
 
-Set `workspace` to the directory to use for the preview. Choose a recipe in the
-HPO group. You can also launch the installed recipes with `theta`.
+Set `workspace` to the target directory for the commands above. After either
+installation method, choose a recipe in the **HPO** group or launch it with `theta`.
 
 ```sh
 THETA_WORKSPACE="$workspace" theta HPO/dehb_pendulum

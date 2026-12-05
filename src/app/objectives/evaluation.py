@@ -110,7 +110,9 @@ def score_execution(cfg, manifest_path, output, artifact_root, *, paths=None):
     runs = read_runs(execution, root)
     record = {"schema_version": 1, "objective": config["objective"], "params": params,
               "config": config, "plan": execution["plan"], "execution_manifest": str(manifest_path),
-              "runs": [asdict(run) for run in runs]}
+              # Each run's events stay in its own log folder (artifacts.logs); copying them here
+              # multiplied every seed's event stream into each trial record.
+              "runs": [{key: value for key, value in asdict(run).items() if key != "events"} for run in runs]}
     path = Path(output) / "objective.json"
     def save():
         path.write_text(json.dumps(record, indent=2, allow_nan=False) + "\n", encoding="utf-8")

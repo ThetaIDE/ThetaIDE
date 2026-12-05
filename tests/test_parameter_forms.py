@@ -465,6 +465,32 @@ def boxes(widget):
             if isinstance(widget.boxes_layout.itemAt(i).widget(), ConfigBox)]
 
 
+def test_methods_box_shows_runnable_inherited_methods_without_writing_overrides(viewer):
+    widget = load(viewer, {"paradigm": "online_rl", "methods": {"Authored": {"enabled": True}}})
+    summary = widget.findChild(QLabel, "inheritedMethods")
+    assert summary.isHidden()
+    widget.set_composed_methods(("Authored", "Inherited"))
+    assert summary.text() == "Inherited methods: Inherited"
+    assert not summary.isHidden()
+    assert set(widget.raw_data["methods"]) == {"Authored"}
+    assert not widget.is_dirty
+    widget.set_composed_methods(("Authored",))
+    assert summary.isHidden()
+
+
+def test_experiment_launch_and_evaluation_toggles(viewer):
+    widget = load(viewer, {"paradigm": "online_rl"})
+    for key in ("parallel_eval", "one_job_per_method"):
+        group = next(item for item in widget.findChildren(QWidget) if item.property("parameterPath") == key)
+        toggle = group.findChild(ToggleSlider)
+        assert not toggle.isChecked()
+        assert key not in widget.raw_data
+        toggle.setChecked(True)
+        assert widget.raw_data[key] is True
+        toggle.setChecked(False)
+        assert widget.raw_data[key] is False
+
+
 def test_form_load_and_rebuild_share_discovery_only_within_operation(viewer, monkeypatch):
     from collections import Counter
     from pathlib import Path
@@ -1219,6 +1245,86 @@ def test_figure_parameters_box_follows_the_shared_conventions(tmp_path, monkeypa
     monkeypatch.setattr(doc, "schema", lambda: {**schema, "required": ["color"]})
     box.render()
     assert not [b for b in box.findChildren(QToolButton) if b.property("parameterRemove")]
+
+
+def test_workflow_parameters_box_follows_the_shared_conventions():
+    """The Workflows tab's box under the diagram (frontend/workflows/params.py) is an ordinary box."""
+    from frontend.widgets import ToggleSlider
+    from frontend.workflows.params import WorkflowParametersBox
+    from src.app.pipeline.workflow.document import WorkflowGraph
+
+    graph = WorkflowGraph()
+    box = WorkflowParametersBox(graph, settings=lambda: {"eval_episodes": 0, "env.num_envs": 1, "group": "g"})
+    box.resize(700, 200)
+    box.show()
+    app.processEvents()
+    assert title(box) == "Workflow" and box.property("configBox")
+    assert_shared_box(box)
+    # Name, Group and Timestamp are required: no removal. An empty Description is offered by the title's adder.
+    assert not [b for b in box.findChildren(QToolButton) if b.property("parameterRemove") and b.isVisibleTo(box)]
+    assert isinstance(box.editors["timestamp"], ToggleSlider) and box.editors["timestamp"].isChecked()
+    # Params: a parent whose + offers the experiment nodes' shared settings, never the workflow's identity keys.
+    params_add = next(b for b in box.findChildren(QToolButton) if b.property("parameterAdd")
+                      and b.property("parameterPath") == "params")
+    assert [a.text() for a in params_add.menu().actions()] == ["eval_episodes", "env.num_envs"]
+    next(a for a in params_add.menu().actions() if a.text() == "eval_episodes").trigger()
+    app.processEvents()
+    assert graph.params == {"eval_episodes": 0}
+    assert box.editors["params.eval_episodes"].property("parameterPath") == "params.eval_episodes"
+    assert_shared_box(box)
+    next(b for b in box.findChildren(QToolButton) if b.property("parameterRemove")
+         and b.property("parameterPath") == "params.eval_episodes").click()
+    app.processEvents()
+    assert graph.params == {}
+    add = next(b for b in box.findChildren(QToolButton) if b.property("parameterAdd")
+               and b.property("parameterPath") == "")
+    next(a for a in add.menu().actions() if a.text() == "Description").trigger()
+    app.processEvents()
+    description = box.editors["description"]
+    assert isinstance(description, ExpandingTextEdit) and description.property("parameterExpands")
+    assert_shared_box(box)
+    description.setPlainText("Line one\nLine two")
+    assert graph.description == "Line one\nLine two"
+
+    remove = next(b for b in box.findChildren(QToolButton) if b.property("parameterRemove")
+                  and b.property("parameterPath") == "description")
+    hover = remove.findChild(_RowHoverReveal)
+    before = description.geometry()
+    if QApplication.focusWidget() is not None:  # a focused row keeps its action visible
+        QApplication.focusWidget().clearFocus()
+    with patch("frontend.config_panel.controls.QCursor.pos",
+               return_value=description.mapToGlobal(description.rect().center())):
+        hover._update_visibility()
+        assert remove.isVisible()
+    with patch("frontend.config_panel.controls.QCursor.pos", return_value=QPoint(-1000, -1000)):
+        hover._update_visibility()
+        assert not remove.isVisible()
+    app.processEvents()
+    assert description.geometry() == before
+    remove.click()
+    app.processEvents()
+    assert graph.description == "" and "description" not in box.editors
+
+
+def test_workflow_connection_box_follows_the_shared_conventions(tmp_path):
+    """Each connection's box under the Workflows diagram (frontend/workflows/connection_params.py)."""
+    from frontend.workflows.connection_params import ConnectionParametersBox
+    from src.app.pipeline.workflow.document import WorkflowGraph
+    from src.app.workspace import WorkspacePaths
+
+    graph = WorkflowGraph.from_dict({
+        "nodes": {"a": {"experiment": "G/A"}, "b": {"experiment": "G/B"}},
+        "connections": [{"id": "experience", "from": "a.dataset", "to": "b.dataset_path"}]})
+    box = ConnectionParametersBox(graph, graph.connections[0], paths=WorkspacePaths(tmp_path))
+    box.resize(700, 200)
+    box.show()
+    app.processEvents()
+    assert title(box) == "experience" and box.property("configBox")
+    assert_shared_box(box)
+    add = next(b for b in box.findChildren(QToolButton) if b.property("parameterAdd")
+               and b.property("parameterPath") == "")
+    assert [a.text() for a in add.menu().actions()] == ["metric", "mode"]  # runs has a default, so it shows
+    box.deleteLater()
 
 
 def test_grouped_figure_parameters_follow_the_shared_conventions(tmp_path, monkeypatch):

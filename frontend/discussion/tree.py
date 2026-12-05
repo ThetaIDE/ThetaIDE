@@ -1,4 +1,4 @@
-"""Discussion experiments, saved runs and figures, using the shared tree tools and Results catalog."""
+"""Discussion experiments, saved runs, figures and LaTeX documents, using the shared tree tools and Results catalog."""
 
 from __future__ import annotations
 
@@ -6,27 +6,34 @@ from pathlib import Path
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QIcon, QKeySequence, QShortcut
-from PyQt6.QtWidgets import QAbstractItemView, QLineEdit, QMessageBox, QTreeWidget, QTreeWidgetItem, QVBoxLayout
+from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QLineEdit, QMenu, QMessageBox, QTreeWidget, QTreeWidgetItem,
+                             QVBoxLayout)
+
+from src.app.artifact_links import file_link
 
 from ..sidetabs import svg_icon
 from ..tree_tools import (TOOL_ICON_COLORS, DraggableToolButton, FileTreeWidget, GroupItemDelegate,
                           folder_icon, group_heading_font,
                           refresh_tool_icons, style_tool_button)
-from . import model
+from . import latex, model
 
 class DiscussionTree(FileTreeWidget):
-    """Experiment tree with figure leaves.
+    """Experiment tree with figure and LaTeX document leaves.
 
     ``figure_selected`` carries the selected figure file, or None when the selection is not a
-    figure; ``experiment_selected`` carries the experiment of the selection ("" for a group or
-    folder).
+    figure; ``document_selected`` does the same for ``.tex`` documents and follows it.
+    ``experiment_selected`` carries the experiment of the selection ("" for a group or folder).
+    Documents sit beside figures, or directly under a group or folder, or at the top level for
+    the whole workspace.
 
-    Figure leaves have a context menu (Rename…, Duplicate, Delete…), F2 and Delete.
-    ``rename_requested`` asks the panel to rename a figure; ``about_to_modify`` is emitted
-    before a figure's files are duplicated or deleted, so pending discussion text is saved first.
+    Figure and document leaves have a context menu, F2 and Delete shortcuts.
+    Every node offers **New report** and **New presentation**, as does the toolbar's new-document
+    button for the selection. ``rename_requested`` asks the panel to rename a leaf;
+    ``about_to_modify`` is emitted before a leaf's files change, so pending text is saved first.
     """
 
     figure_selected = pyqtSignal(object)
+    document_selected = pyqtSignal(object)
     experiment_selected = pyqtSignal(str)
     rename_requested = pyqtSignal(object)
     about_to_modify = pyqtSignal(object)
@@ -51,7 +58,7 @@ class DiscussionTree(FileTreeWidget):
     def _toolbar_groups(self):
         return {
             "row1_left": [self.btn_refresh, self.btn_collapse, self.btn_expand, self.btn_search],
-            "row1_right": [],
+            "row1_right": [self.btn_new_document],
             "row2_left": [],
             "row2_right": [],
         }
@@ -68,6 +75,8 @@ class DiscussionTree(FileTreeWidget):
         self.btn_expand = self._tool_button("expand_all", "Expand all folders in the tree", "expand_all")
         self.btn_expand.clicked.connect(self.expand_all)
         self.btn_search = self._tool_button("search", "Filter experiments, runs and figures", "search")
+        self.btn_new_document = self._tool_button("new_file", "New LaTeX report or presentation", "new_document")
+        self.btn_new_document.clicked.connect(self._new_document_menu)
 
         self._init_tree_toolbar(layout)
 
@@ -115,6 +124,8 @@ class DiscussionTree(FileTreeWidget):
             item.setIcon(0, folder_icon())
         elif kind == "figure":
             item.setIcon(0, svg_icon("plots", TOOL_ICON_COLORS))
+        elif kind == "document":
+            item.setIcon(0, svg_icon("file", TOOL_ICON_COLORS))
         else:
             item.setIcon(0, QIcon())
 
@@ -133,12 +144,13 @@ class DiscussionTree(FileTreeWidget):
         """Rebuild from disk, keeping expansion and selection (or selecting ``select``)."""
         first = self.tree.topLevelItemCount() == 0
         expanded = self._expanded()
-        current = select or self.selected_figure() or self._data().get("rel")
+        current = select or self._figure_at(self.tree.currentItem()) or self._data().get("rel")
         blocked = self.tree.blockSignals(True)
         try:
             self.tree.clear()
             for node in model.experiment_tree(self.paths, self.runs):
                 self._add_node(self.tree.invisibleRootItem(), node)
+            self._add_documents(self.tree.invisibleRootItem(), "")
             self._visit(lambda item: item.setExpanded(
                 item.data(0, Qt.ItemDataRole.UserRole)["rel"] in expanded
                 or (first and bool(item.data(0, Qt.ItemDataRole.UserRole).get("is_group")))))
@@ -174,6 +186,7 @@ class DiscussionTree(FileTreeWidget):
         item = self._item(node.name, data)
         for child in node.children:
             self._add_node(item, child)
+        self._add_documents(item, node.rel)
         if node.kind in ("experiment", "run"):
             for path in model.figures(self.paths, node.rel):
                 figure = self._item(path.stem, {"type": "figure", "rel": f"{node.rel}/{path.stem}",
@@ -182,6 +195,12 @@ class DiscussionTree(FileTreeWidget):
         if item.childCount():
             parent.addChild(item)
 
+    def _add_documents(self, item, rel):
+        for path in latex.documents(self.paths, rel):
+            name = f"{rel}/{path.name}" if rel else path.name
+            item.addChild(self._item(path.stem, {"type": "document", "rel": name, "path": str(path),
+                                                 "experiment": rel}))
+
     def _find(self, target):
         """The item of a figure path, or of a group, folder or experiment rel."""
         found = []
@@ -189,7 +208,8 @@ class DiscussionTree(FileTreeWidget):
 
         def check(item):
             data = item.data(0, Qt.ItemDataRole.UserRole) or {}
-            if not found and data.get(key[0]) == key[1] and (key[0] == "path" or data.get("type") != "figure"):
+            if not found and data.get(key[0]) == key[1] and (key[0] == "path"
+                                                             or data.get("type") not in ("figure", "document")):
                 found.append(item)
 
         self._visit(check)
@@ -222,11 +242,25 @@ class DiscussionTree(FileTreeWidget):
         data = self._data()
         return Path(data["path"]) if data.get("type") == "figure" else None
 
+    def selected_document(self) -> Path | None:
+        data = self._data()
+        return Path(data["path"]) if data.get("type") == "document" else None
+
     def selected_experiment(self) -> str:
         data = self._data()
         if data.get("type") == "figure":
             return data["experiment"]
         return data["rel"] if data.get("type") in ("experiment", "run") else ""
+
+    def selected_node(self) -> str:
+        """The tree node new documents go to: the selection's folder, or the top level ("")."""
+        data = self._data()
+        if data.get("type") in ("figure", "document"):
+            return data["experiment"]
+        return data.get("rel", "")
+
+    def select_document(self, path: Path):
+        self.select_figure(path)
 
     def select_figure(self, path: Path):
         item = self._find(Path(path))
@@ -238,6 +272,7 @@ class DiscussionTree(FileTreeWidget):
             return
         self.experiment_selected.emit(self.selected_experiment())
         self.figure_selected.emit(self.selected_figure())
+        self.document_selected.emit(self.selected_document())
 
     # ── Adding figures ───────────────────────────────────────────────────────
 
@@ -246,17 +281,51 @@ class DiscussionTree(FileTreeWidget):
         self.populate(select=path)
         return path
 
-    # ── Managing figures ─────────────────────────────────────────────────────
+    # ── Documents ────────────────────────────────────────────────────────────
+
+    def add_document(self, rel: str, template: str) -> Path:
+        path = latex.create_document(self.paths, rel, template)
+        self.populate(select=path)
+        return path
+
+    def _new_document(self, rel, template):
+        try:
+            self.add_document(rel, template)
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "New document", str(exc))
+
+    def _add_new_document_actions(self, menu, rel):
+        where = f" in {rel.split('/')[-1]}" if rel else ""
+        for template, label in latex.TEMPLATES.items():
+            menu.addAction(f"New {label.lower()}{where}", lambda t=template: self._new_document(rel, t))
+
+    def _new_document_menu(self):
+        menu = QMenu(self)
+        self._add_new_document_actions(menu, self.selected_node())
+        button = self.btn_new_document
+        menu.exec(button.mapToGlobal(button.rect().bottomLeft()))
+        menu.deleteLater()
+
+    # ── Managing figures and documents ───────────────────────────────────────
 
     def _figure_at(self, item) -> Path | None:
+        """The figure or document file of a leaf."""
         data = (item.data(0, Qt.ItemDataRole.UserRole) or {}) if item is not None else {}
-        return Path(data["path"]) if data.get("type") == "figure" else None
+        return Path(data["path"]) if data.get("type") in ("figure", "document") else None
 
     def _add_context_actions(self, menu, item, _items):
         path = self._figure_at(item)
         if path is not None:
             menu.addAction("Rename…", lambda: self.rename_requested.emit(path))
             menu.addAction("Duplicate", lambda: self.duplicate_figure(path))
+            try:
+                link = file_link(self.paths, "report" if path.suffix == latex.SUFFIX else "figure", path)
+            except (KeyError, OSError, ValueError, RuntimeError):
+                return
+            menu.addAction("Copy Theta Link", lambda: QApplication.clipboard().setText(link.url()))
+            return
+        data = item.data(0, Qt.ItemDataRole.UserRole) or {}
+        self._add_new_document_actions(menu, data.get("rel", ""))
 
     def deletion_targets(self, items):
         if not items:
@@ -285,10 +354,12 @@ class DiscussionTree(FileTreeWidget):
             self.prompt_delete(paths[0])
             return
         count = len(paths)
-        figures = "figure" if count == 1 else "figures"
+        documents = sum(path.suffix == latex.SUFFIX for path in paths)
+        parts = [f"{n} {noun}{'' if n == 1 else 's'}" for n, noun in
+                 ((count - documents, "figure"), (documents, "document")) if n]
         answer = QMessageBox.question(
             self, "Delete discussion folder",
-            f"Delete '{folder}' and all {count} {figures} and associated discussion text inside it?",
+            f"Delete '{folder}' and all {' and '.join(parts)} and associated discussion text inside it?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
             return
@@ -297,21 +368,26 @@ class DiscussionTree(FileTreeWidget):
             QMessageBox.warning(self, "Delete failed", "\n".join(f"{path.name}: {error}" for path, error in errors))
 
     def _rename_selected(self):
-        path = self.selected_figure()
+        path = self._figure_at(self.tree.currentItem())
         if path is not None:
             self.rename_requested.emit(path)
 
     def duplicate_figure(self, path: Path) -> Path:
         self.about_to_modify.emit(Path(path))
-        copy = model.duplicate_figure(path)
+        path = Path(path)
+        copy = latex.duplicate_document(path) if path.suffix == latex.SUFFIX else model.duplicate_figure(path)
         self.populate(select=copy)
         return copy
 
     def prompt_delete(self, path: Path) -> bool:
         path = Path(path)
-        text = " and its discussion" if model.discussion_path(path).is_file() else ""
+        if path.suffix == latex.SUFFIX:
+            title, text = "Delete document", f"Delete the document '{path.stem}'?"
+        else:
+            extra = " and its discussion" if model.discussion_path(path).is_file() else ""
+            title, text = "Delete figure", f"Delete the figure '{path.stem}'{extra}?"
         answer = QMessageBox.question(
-            self, "Delete figure", f"Delete the figure '{path.stem}'{text}?",
+            self, title, text,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
             return False
@@ -329,11 +405,14 @@ class DiscussionTree(FileTreeWidget):
 
     def _delete_figures(self, paths: list[Path]) -> list[tuple[Path, OSError]]:
         errors = []
-        selected = self.selected_figure()
+        selected = self._figure_at(self.tree.currentItem())
         for path in paths:
             self.about_to_modify.emit(path)
             try:
-                model.delete_figure(path)
+                if path.suffix == latex.SUFFIX:
+                    latex.delete_document(self.paths, path)
+                else:
+                    model.delete_figure(path)
             except OSError as exc:
                 errors.append((path, exc))
         if selected is not None and selected in paths and not selected.is_file():

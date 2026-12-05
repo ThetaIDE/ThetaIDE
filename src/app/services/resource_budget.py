@@ -28,6 +28,9 @@ class ResourceBudget:
     threads_per_job: int = 2
     memory_gb_per_job: float = .75  # internal cold-start fallback, never a user reservation
     max_parallel: int = 0  # zero lets resource budgets determine concurrency
+    # A dedicated allocation pins each worker's threads, so it reserves exactly
+    # threads_per_job per worker instead of learning CPU use from process trees.
+    fixed_worker_cpu: bool = False
 
     @classmethod
     def from_settings(cls, values):
@@ -41,7 +44,8 @@ class ResourceBudget:
                    int(number('memory_percent', 75, 10, 95)),
                    int(number('threads_per_job', 2, 1, 1024)),
                    .75,
-                   int(number('max_parallel', 0, 0, 100000)))
+                   int(number('max_parallel', 0, 0, 100000)),
+                   values.get('fixed_worker_cpu') is True)
 
     def cpu_slots(self, cores):
         return max(1, math.floor(cores * self.cpu_percent / 100))
@@ -350,11 +354,16 @@ class ResourcePool:
             # this atomic cap, including methods, trials and training seeds.
             if spec.get('cpu', 1) > 0 and budget.max_parallel and len(active) >= budget.max_parallel:
                 return None, f'Waiting for worker limit ({len(active)}/{budget.max_parallel} active).'
-            cpu_reservation = min(max(cpu, budget.threads(cores)), budget.cpu_slots(cores))
+            if budget.fixed_worker_cpu:
+                cpu_reservation = budget.threads(cores)
+                active_threads = [t['reserved_cpu'] for t in active]
+            else:
+                cpu_reservation = min(max(cpu, budget.threads(cores)), budget.cpu_slots(cores))
+                active_threads = [t['cpu'] for t in active]
             reason = budget.admission_reason(
                 cores=cores, total=total, available=available,
                 active_memory=[t['rss'] for t in active],
-                reservations=[t['memory'] for t in active], active_threads=[t['cpu'] for t in active],
+                reservations=[t['memory'] for t in active], active_threads=active_threads,
                 next_memory=memory, next_cpu=cpu_reservation if spec.get('cpu', 1) > 0 else 0,
                 accelerator=accelerator, active_accelerators=any(t['accelerator'] for t in active))
             if reason or not reserve:

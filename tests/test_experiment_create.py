@@ -85,12 +85,11 @@ class TestGroupBaseYaml(unittest.TestCase):
         self.assertEqual(data["paradigm"], "online_rl")
         self.assertIn({"override /env": "cartpole"}, data["defaults"])
 
-    def test_offline_base_pins_fields_the_root_defaults_would_break(self):
-        """config.yaml defaults eval_episodes to 100, which offline_rl rejects,
-        so the base must override it as the existing offline bases do."""
+    def test_offline_base_leaves_the_evaluation_to_the_defaults(self):
+        """offline_rl evaluates in the environment, so only intervals_count stays out."""
         data = parse(group_base_yaml("mimic", "offline_rl", self.tree.paradigms["offline_rl"]))
         self.assertNotIn("intervals_count", data)
-        self.assertEqual(data["eval_episodes"], 0)
+        self.assertNotIn("eval_episodes", data)
 
     def test_online_base_leaves_rollout_fields_to_the_defaults(self):
         data = parse(group_base_yaml("cartpole", "online_rl", self.tree.paradigms["online_rl"]))
@@ -98,9 +97,8 @@ class TestGroupBaseYaml(unittest.TestCase):
         self.assertNotIn("eval_episodes", data)
 
     def test_generated_base_matches_the_shape_of_an_existing_offline_base(self):
-        """An offline base must pin eval_episodes to 0 and omit intervals_count."""
+        """An offline base omits intervals_count."""
         generated = parse(group_base_yaml("offline_test", "offline_rl", self.tree.paradigms["offline_rl"]))
-        self.assertEqual(generated["eval_episodes"], 0)
         self.assertNotIn("intervals_count", generated)
         self.assertEqual(generated["paradigm"], "offline_rl")
 
@@ -136,11 +134,10 @@ class TestExperimentYaml(unittest.TestCase):
         self.assertNotIn("intervals_count", data)
         self.assertIn("eval_episodes", data)
 
-    def test_offline_omits_forbidden_fields(self):
-        """The group base already pins these to their only legal values."""
+    def test_offline_keeps_the_evaluation(self):
         data = parse(experiment_yaml("mimic", "demo", self.offline))
         self.assertNotIn("intervals_count", data)
-        self.assertNotIn("eval_episodes", data)
+        self.assertIn("eval_episodes", data)
 
     def test_supervised_omits_forbidden_fields(self):
         data = parse(experiment_yaml("mimic", "demo", self.tree.paradigms["supervised"]))

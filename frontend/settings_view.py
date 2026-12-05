@@ -139,6 +139,7 @@ AVAILABLE_PANES = [
     ("monitor", "Training Monitor"),
     ("results", "Results Browser"),
     ("discussion", "Discussion"),
+    ("knowledge", "Knowledge Base"),
     ("queue", "Job Queue"),
     ("terminal", "Terminal"),
     ("console", "Console"),
@@ -166,6 +167,7 @@ DEFAULT_MENU_SHORTCUTS = [
     ("reload_components", "Reload component code", "Ctrl+Alt+R"),
     ("export_config", "Save As YAML…", "Ctrl+Shift+S"),
     ("save_config", "Save document / configuration", "Ctrl+S"),
+    ("split_tab_right", "Split experiment tab right", "Ctrl+\\"),
     ("add_to_queue", "Add to queue", "Ctrl+Shift+Q"),
     ("toggle_queue", "Start or pause queue", "Ctrl+Shift+R"),
     ("start_demo", "Start simulated demo", "Ctrl+F5"),
@@ -187,6 +189,7 @@ BUILT_IN_PANES = (
     ("monitor", "Training Monitor"),
     ("results", "Results Browser"),
     ("discussion", "Discussion"),
+    ("knowledge", "Knowledge Base"),
     ("queue", "Job Queue"),
     ("terminal", "Terminal"),
     ("console", "Console"),
@@ -2182,9 +2185,9 @@ class SettingsView(QWidget):
         self.resource_budget_timer.start(2000)
         refresh()
         actions = QHBoxLayout()
-        for title, method in (('Pause new starts', 'pause_queue'), ('Resume waiting jobs', 'start_queue')):
+        for title, running in (('Pause new starts', False), ('Resume waiting jobs', True)):
             button = QPushButton(title)
-            button.clicked.connect(lambda _checked=False, m=method: getattr(self.window.jobs, m)())
+            button.clicked.connect(lambda _checked=False, start=running: self.window.set_queue_running(start))
             actions.addWidget(button)
         actions.addStretch()
         layout.addLayout(actions)

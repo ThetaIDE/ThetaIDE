@@ -221,6 +221,18 @@ class TestWindowLayoutAndSliders(unittest.TestCase):
         self.assertTrue(last_slider.isChecked())
 
 
+    def test_knowledge_base_hosts_a_panel_and_gives_it_back(self):
+        kb = self.window.knowledge_panel
+        results = self.window.results_panel
+        self.window.tabs.setCurrentWidget(kb)
+        kb.open_space("results")
+        self.assertIs(results.parentWidget(), kb.space_page)
+        self.assertTrue(results.isVisible() or not kb.isVisible())
+        self.window.tabs.setCurrentWidget(results)  # the sidebar button or View → Results browser
+        self.assertIs(self.window.tabs.currentWidget(), results)
+        self.assertIs(results.parentWidget(), self.window.tabs.stack)
+        self.assertIs(kb.stack.currentWidget(), kb.home)
+
     def test_workflows_is_hidden_by_default_but_can_be_shown(self):
         self.assertFalse(self.window.tabs.is_tab_visible("workflows"))
         self.window.pane_sliders["workflows"].setChecked(True)

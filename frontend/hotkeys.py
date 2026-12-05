@@ -56,6 +56,9 @@ PANE_KEYWORDS: dict[str, str] = {
     "term": "terminal",
     "docs": "documentation",
     "doc": "documentation",
+    "knowledge_base": "knowledge",
+    "kb": "knowledge",
+    "library": "knowledge",
 }
 
 # ---------------------------------------------------------------------------

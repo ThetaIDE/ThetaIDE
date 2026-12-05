@@ -130,7 +130,7 @@ def execute_method(cfg):
     name = str(agent.get("name") or "run").replace("/", "_")
     # Each normal execution owns an isolated directory, as do repeats and trials.
     from src.app.pipeline.trial_artifacts import trial_checkpoint_dir_from_config
-    from src.app.pipeline.result_paths import training_result_version
+    from src.app.pipeline.result_paths import is_seed_version, training_result_version
     from src.app.telemetry.run import _worker_log_version
     method_root = paths.results / "checkpoints" / str(cfg.get("group", "default_group")) / str(cfg.get("experiment_id", "default_exp")) / name
     version = training_result_version(cfg)
@@ -157,7 +157,7 @@ def execute_method(cfg):
     for signum in (signal.SIGTERM, signal.SIGINT):
         previous_signals[signum] = signal.signal(signum, cancelled_signal)
     log_identity = (str(cfg.get("group", "default_group")), str(cfg.get("experiment_id", "default_exp")), name)
-    if version and "/" in version:
+    if is_seed_version(version):
         (paths.results / "logs" / Path(*log_identity) / version).mkdir(parents=True, exist_ok=True)
     token = _worker_log_version.set((*log_identity, version) if version else None)
     try:
@@ -171,16 +171,21 @@ def execute_method(cfg):
                 raise TypeError(f"Runner {definition.raw['runner']} must return RunResult v1")
             if result.status == "cancelled":
                 raise TrainingCancelled()
+            from src.app.core.checkpoints import discard_models, saves_models
+            if not saves_models(cfg):
+                result.artifacts = discard_models(result.artifacts, directory)
             if version and "/" in version and cfg.get("theta_tuning"):
-                # Older tuner packages promote a single-seed winner by its trial-level filename.
+                # A trial-level hard link lets older tuners promote the winner after scratch stage-out.
                 trial_dir = trial_checkpoint_dir_from_config(method_root, cfg)
                 if trial_dir is not None:
                     for checkpoint in ("best_model.ckpt", "best_model.zip"):
                         if (directory / checkpoint).is_file():
                             trial_dir.mkdir(parents=True, exist_ok=True)
                             alias = trial_dir / checkpoint
-                            if not alias.exists() and not alias.is_symlink():
-                                alias.symlink_to(os.path.relpath(directory / checkpoint, trial_dir))
+                            try:
+                                os.link(directory / checkpoint, alias)
+                            except FileExistsError:
+                                pass
             status.update(status=result.status, result=asdict(result), metadata=context.metadata)
             return result
     except (TrainingCancelled, KeyboardInterrupt):

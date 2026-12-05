@@ -52,11 +52,20 @@ class LocalBackend(QObject):
             self._validator = ValidationProcess(workspace=self.paths)
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(1)
+        self._history_pool = QThreadPool(self)
+        self._history_pool.setMaxThreadCount(1)
+        self._view_pool = QThreadPool(self)
+        self._view_pool.setMaxThreadCount(1)
+        from .live_run import LiveRunCache
+        self._monitor_cache = LiveRunCache(snapshots=True)
         self._validation_pool = QThreadPool(self) if isolate_validation else None
         if self._validation_pool is not None:
             self._validation_pool.setMaxThreadCount(1)
         self._relays: set[_Relay] = set()
         self._compose_generation = 0
+        self._config_scan = {}
+        self._run_list_requests = {}
+        self._run_inventory = None
         # A call can still be running when the window that asked for it is closed. Its result must then
         # be dropped: calling back into deleted widgets raises inside a slot, and PyQt aborts on that.
         self._alive = True
@@ -117,7 +126,74 @@ class LocalBackend(QObject):
         self._compose_generation += 1
 
     def list_runs(self, callback: Callback, *, completed_only=False):
-        self._submit(lambda: {"runs": catalog.list_runs(completed_only=completed_only, workspace=self.paths)}, callback=callback)
+        waiting = self._run_list_requests.setdefault(completed_only, [])
+        waiting.append(callback)
+        if len(waiting) > 1:
+            return
+
+        def received(data, error):
+            if not completed_only and data is not None:
+                self._run_inventory = {(item["group"], item["experiment_id"]): item for item in data["runs"]}
+            for reply in self._run_list_requests.pop(completed_only, []):
+                reply(data, error)
+
+        self._submit(lambda: {"runs": catalog.list_runs(completed_only=completed_only, workspace=self.paths)},
+                     callback=received)
+
+    def refresh_run_listing(self, targets, callback: Callback, *, branches=()):
+        if self._run_inventory is None:
+            self.list_runs(callback)
+            return
+        targets = frozenset(targets)
+        branches = tuple(branches)
+
+        def received(entries, error):
+            if error:
+                callback(None, error)
+                return
+            replaced = set(targets)
+            if branches:
+                for key in self._run_inventory:
+                    relative = "/".join(key)
+                    if any(not branch or relative == branch or relative.startswith(branch + "/") for branch in branches):
+                        replaced.add(key)
+            updated = {(item["group"], item["experiment_id"]): item for item in entries}
+            removed = (replaced - updated.keys()) & self._run_inventory.keys()
+            for key in removed:
+                self._run_inventory.pop(key)
+            self._run_inventory.update(updated)
+            callback({"runs": list(self._run_inventory.values()), "updated_runs": entries,
+                      "removed_runs": removed}, None)
+
+        def read():
+            if branches:
+                return catalog.list_runs(workspace=self.paths, targets=targets, branches=branches)
+            return catalog.list_runs(workspace=self.paths, targets=targets)
+
+        self._submit(read, callback=received)
+
+    def config_revision(self, root, callback: Callback):
+        from .config_model import config_fingerprint
+        self._submit(lambda: config_fingerprint(root, workspace=self.paths, memo=self._config_scan,
+                                                include_recipes=False), callback=callback)
+
+    def prepare_view(self, prepare, callback: Callback, *, current=None):
+        self._submit(prepare, callback=callback, current=current, pool=self._view_pool)
+
+    def results_table(self, source, callback: Callback):
+        from .results.data import MetricTable
+
+        def read():
+            data = catalog.run_metrics(source.group, source.experiment_id, source.agent,
+                                       source.version or None, 0, True, workspace=self.paths)
+            return MetricTable.from_rows(data.get("metrics") or [], data.get("columns")), data.get("version")
+
+        self._submit(read, callback=callback)
+
+    def monitor_history(self, logs_dir, run, job, callback: Callback):
+        from .live_run import load_monitor_history
+        self._submit(load_monitor_history, self._monitor_cache, self.paths, logs_dir, run, job,
+                     callback=callback, pool=self._history_pool)
 
     def archive_run(self, group: str, experiment_id: str, destination: str, callback: Callback):
         self._submit(partial(catalog.archive_run, workspace=self.paths), group, experiment_id, destination, callback=callback)
@@ -156,9 +232,9 @@ class LocalBackend(QObject):
     def wait(self, msecs: int = 30000) -> bool:
         """Block until queued calls finish (tests and shutdown)."""
         started = time.monotonic()
-        if not self.pool.waitForDone(msecs):
-            return False
-        if self._validation_pool is None:
-            return True
-        remaining = -1 if msecs < 0 else max(0, msecs - int((time.monotonic() - started) * 1000))
-        return self._validation_pool.waitForDone(remaining)
+        for pool in (self.pool, self._history_pool, self._view_pool, self._validation_pool):
+            if pool is not None:
+                remaining = -1 if msecs < 0 else max(0, msecs - int((time.monotonic() - started) * 1000))
+                if not pool.waitForDone(remaining):
+                    return False
+        return True

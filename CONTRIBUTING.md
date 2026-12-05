@@ -10,7 +10,7 @@ Follow [INSTALL.md](docs/guides/INSTALL.md), cloning your fork instead of the ma
 ```bash
 git clone https://github.com/<your-username>/Theta-IDE.git
 cd Theta-IDE
-python3 -m venv venv                      # Python 3.10–3.13
+python3.11 -m venv venv                   # CI uses Python 3.11
 source venv/bin/activate
 pip install -e ".[dev,gui]"
 pre-commit install
@@ -132,6 +132,6 @@ Use [Conventional Commits](https://www.conventionalcommits.org/), with a scope w
 - Formatter and linter: [Ruff](https://github.com/astral-sh/ruff), configured in `pyproject.toml`, with
   120-character lines.
 - Type checker: [mypy](https://mypy-lang.org/), configured in `pyproject.toml`.
-- Python 3.10+ syntax. Code must also run on 3.10, so avoid features newer than that.
+- Keep code compatible with Python 3.11, the version exercised in CI.
 
 Provider implementations belong in `src/plugins/{components,app}/bundled`; managed local payloads belong in the matching `installed` roots, and authored code stays in `src/usr`. Follow [the storage contract](docs/reference/PLUGIN_STORAGE.md) for package manifests, exports, headless discovery and lifecycle operations. See [provider integration checks](docs/development/PLUGIN_NATIVE_INTEGRATION.md) for targeted verification.

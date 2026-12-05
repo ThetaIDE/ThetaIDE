@@ -227,6 +227,36 @@ def test_metric_table_truncate_and_row():
     assert table.row_count == 1 and "b" not in table.columns and table.row(0) == {"x": 1.0, "a": 2.0}
 
 
+def test_chart_and_hover_indexes_follow_metric_revisions():
+    table = MetricTable.from_rows([{"step": 3, "x": 2}, {"step": 1, "x": 4}, {"step": 3, "y": 8}])
+    assert table.nearest_x("step", 2) == 3  # ties keep the earlier logged step
+    assert table.value_at("step", 3) == {"step": 3, "x": 2, "y": 8}
+    warm = table.drawn_series("x", "step")
+    assert table.drawn_series("x", "step") is warm
+    table.extend([{"step": 2, "x": 9}])
+    assert table.nearest_x("step", 2) == 2
+    assert table.drawn_series("x", "step")[-1] == {"step": 2, "x": 9}
+
+
+def test_prepared_curves_do_not_update_the_hidden_monitors_tab():
+    class Backend(LiveBackend):
+        def prepare_view(self, prepare, callback, *, current):
+            if current():
+                callback(prepare(), None)
+
+    backend = Backend()
+    backend.finished = True
+    panel = ResultsPanel(backend)
+    panel.show()
+    panel.refresh()
+    panel.explorer.select_run("g", "live_run")
+    assert not panel.grid.cards
+    panel.tabs.setCurrentWidget(panel.curves_page)
+    app.processEvents()
+    assert panel.grid.cards["eval/reward"].chart.series
+    panel.close()
+
+
 def test_backend_run_summaries_are_cached_until_files_change(tmp_path, monkeypatch):
     from src.app.services import catalog
 

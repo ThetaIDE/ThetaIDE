@@ -4,9 +4,13 @@ Theta submits one experiment per Slurm allocation. Slurm support, including the 
 
 Each cluster is a site package you author in the workspace, under `src/usr/sites/SITE`; the Slurm component ships no site profiles. Create one with `run_pipeline.py site configure SITE --scheduler slurm --host ALIAS --remote-root PATH`, then edit its profiles (`site/SITE/_defaults.yaml` and variants such as `site/SITE/cpu.yaml`). The examples below use a site named `cluster` with a CPU variant `cluster/cpu`. GPU qualification, automatic requeue, and full training-checkpoint resume are separate work.
 
+Set `resources.partition`, `resources.gpus`, and any other allocation defaults in each profile. For example, set `gpus: 0` in a CPU profile and `gpus: 1` in a GPU profile, using the partition names your administrator provides. If a profile used `compute_resources` for CPU defaults, move those values into the CPU variant's `resources` mapping.
+
 ## Storage and setup
 
 Keep the control workspace, compact immutable bundle archives, and Python environment in home. `connection.remote_root` is this durable control checkout, for example `/home/USER/ThetaIDE`. Helpers resolve its interpreter to an absolute path. Do not configure `/scratch` as the remote project directory or create the environment under `/work`.
+
+If the training interpreter is available only on compute nodes, set `connection.control_python` in the site profile to a Python executable that runs on the login node. It can be an absolute path or relative to `connection.remote_root`. Sync, status, and other login helpers use this interpreter. Interactive allocation steps use `connection.python`. If `control_python` is omitted, the login helpers also use `connection.python`.
 
 A site's versioned `execution` policy resolves `{user}`, `{uid}`, `{project_id}`, and `{control_root}` through an allowlist. No shell expansion is used:
 
@@ -37,7 +41,7 @@ venv/bin/python run_pipeline.py site check cluster/cpu
 venv/bin/python run_pipeline.py site push cluster/cpu GROUP/EXPERIMENT
 ```
 
-Both ends need rsync 3 or newer. Authenticate/MFA in a separate terminal first; transfers use SSH BatchMode. Edit SSH aliases in the site component's `ssh_config`. No operation edits home SSH configuration.
+Both ends need rsync 3 or newer. The login node needs Slurm accounting through `sacct` so Theta can confirm that jobs have ended. Authenticate/MFA in a separate terminal first; transfers use SSH BatchMode. Edit SSH aliases in the site component's `ssh_config`. No operation edits home SSH configuration.
 
 Sync, upload, and remote checks allow 60 seconds to establish each SSH connection. For a slower login host, set `connection.ssh_connect_timeout_seconds: 120` (a positive integer) in the site's `_defaults.yaml`. This setting also applies to rsync's SSH transport; it controls connection setup, not the duration of a download. A connection timeout can also indicate an unreachable host or a required VPN; increasing it does not resolve those network problems.
 
@@ -66,11 +70,17 @@ venv/bin/python -m pip check
 
 `.thetaide/requirements.txt` comes with the pushed bundle and lists the application's Python requirements and those of the providers that experiment selects (a tuner's only when it tunes). Settings → Terminal → Cluster sites generates this setup for a chosen experiment; inspect it before running. Setup generation itself makes no connection. Environments are never copied from the desktop. Submission checks the running interpreter against the bundle's requirements and names any that are missing.
 
+### Clusters that allow only scheduler commands on the login node
+
+Some clusters (ARC, for one) allow nothing but `salloc` and `sbatch` on the login node: no transfers, helpers or status commands. On such a site, point `connection.host` at an SSH alias for a compute node you hold, and keep the login node as a relay only. The alias's `ProxyCommand` runs `ssh -W <node>:22 <login>`, so the stream passes through the login node encrypted and every Theta command, rsync and `sbatch` runs on the node. The compute node needs the scheduler's client commands (`sbatch`, `sacct`, `squeue`) and the site's Python. Borrow the node for each operation and give it back afterwards: request it with `salloc --no-shell`, record its node where the alias reads it, run the launch or sync, then `scancel` it from the node. ARC's site does this with `src/usr/sites/arc/bin/arc-node run -- <command>` (and `shell` for an interactive session, `show`, `release`) and the `arc-node` alias in its `ssh_config`. A running recorded allocation, such as an interactive session's, is reused and left held. The batch submission job stays a separate `sbatch` job, so releasing the borrowed node never interrupts a submission. Desktop Run and Sync buttons do not borrow a node themselves; use the command line for such a site.
+
+The local sync ledger (`.thetaide/site_transfers.json`) keys files by `host:remote_root:path`. If you change a site's `connection.host`, rewrite the old host prefix in the ledger once, or sync will refuse to overwrite the files it already fetched ("Local output collision").
+
 ### Bundles
 
 `site push SITE EXPERIMENT [OVERRIDES…]` composes the experiment locally and uploads its bundle (`theta.bundle/v1`, described in `.thetaide/bundle.json`): the application without the desktop, the packages the experiment selects with their declared component dependencies, the workspace configuration outside `experiment/` plus the experiment files it reads, authored rules, and the workspace identity. Results, datasets, other experiments and unselected packages stay home. The experiment must run on `SITE`. Before uploading, the bundle must compose the experiment on its own.
 
-Push compares bundle files by checksum and reuses unchanged files in the remote workspace. A parameter-only YAML edit transfers that YAML plus the small manifest. Activation verifies every file against the manifest, removes files the previous bundle had and this one does not, and retains one immutable archive per bundle digest under `.thetaide/bundles/`. The remote workspace holds the most recently pushed bundle; submit the experiment that bundle was built for. Shared-workspace submissions build their own bundle at submission; scratch execution pins the pushed archive, so later pushes cannot change queued or running jobs. Continuation requires the parent's bundle digest.
+Push compares bundle files by checksum and reuses matching files from the activated workspace and the latest available staging upload. A retry can reuse the staged files even if the previous launch failed before activation. A parameter-only YAML edit transfers that YAML and updated bundle metadata. Activation verifies every file against the manifest, removes files the previous bundle had and this one does not, and retains one immutable archive per bundle digest under `.thetaide/bundles/`. The remote workspace holds the most recently activated bundle; submit the experiment that bundle was built for. Shared-workspace submissions build their own bundle at submission; scratch execution pins the pushed archive, so later pushes cannot change queued or running jobs. Continuation requires the parent's bundle digest.
 
 Datasets are excluded by default. Declare only required input copies in the site's policy, for example:
 
@@ -89,7 +99,7 @@ New work uploads/publications get current mtimes, while bundle archive/input met
 
 In the desktop, **Run switches to the Terminal pane and creates a new shell** in its existing shell list. That shell shows snapshot preparation, live rsync progress and verification. With a standard batch site it then opens an interactive SSH session. Upload errors remain visible in the shell and stop the launch. Existing shells stay available in the list.
 
-Use **Close shell** to terminate that shell's upload/SSH process and close its connection. Switching panes or selecting another shell keeps the session running. Closing the main window also closes its terminal sessions. A late startup callback cannot reopen a closed shell. Jobs already accepted by Slurm continue independently.
+Use **Close shell**, or press Escape in the launch shell, to terminate that shell's upload/SSH process and close its connection. After the launch ends, Enter does not rerun it. Switching panes or selecting another shell keeps the session running. Closing the main window also closes its terminal sessions. A late startup callback cannot reopen a closed shell. Jobs already accepted by Slurm continue independently.
 
 The experiment is saved before upload. Once SSH is ready in the configured remote project root, paste the copied command and press Enter:
 
@@ -97,8 +107,15 @@ The experiment is saved before upload. Once SSH is ready in the configured remot
 venv/bin/python3 run_pipeline.py GROUP/EXPERIMENT
 ```
 
-The saved experiment supplies the site and parameters. The clipboard command has no `cd`, redundant `site=` override, or chained installation/preflight commands. Experiment validation still runs inside the pipeline. An interpreter configured outside the project keeps its absolute path. Run does not automatically submit a job; using Close shell during upload ends the local handoff, while closing it after a confirmed Slurm job ID does not cancel that job.
+The saved experiment supplies the site and parameters. The clipboard command has no `cd`, redundant `site=` override, or chained installation/preflight commands. Experiment validation still runs inside the pipeline. An interpreter configured outside the project keeps its absolute path. Run submits automatically only when the site sets `auto_submit: true` (below); using Close shell during upload ends the local handoff, while closing it after a confirmed Slurm job ID does not cancel that job.
 
+A batch site can set `submission_shell` to a remote argument list, such as `[salloc, "-n", "1", "--time=00:15:00"]` on a cluster configured to open an interactive compute shell. Play starts that shell in the configured remote project directory. Paste the copied command at its prompt to submit the separate batch job.
+
+Set `auto_submit: true` in the site profile to skip the paste. `site launch SITE --experiment EXPERIMENT` run without a local terminal (from a script or agent) also requires `auto_submit: true`; on the `slurm-seed-pilot` scheduler it then connects without a remote pseudo-terminal and drops `--pty` from `submission_shell`, because a pseudo-terminal with no input ends the `srun` step before submission. The submission shell also runs detached under `setsid`, with its output in `.thetaide/site-launch/submit-*.log`, which the client follows. Run appends the launch command to `submission_shell`, so the shell runs it and ends once the job is submitted. On Slurm, prefer an `sbatch` submission shell. The launch script then runs as a short batch job that Slurm releases when the script ends, and the job appends its output to the submission log the client follows. An `sbatch` shell requires `auto_submit: true`. Avoid `srun` or `salloc … srun` here: each owns its allocation from the login node. If that process is killed (ARC has killed launch shells about 30 seconds in, while the compute step kept running), the allocation stays held for the cluster's interactive limit (six hours on ARC). Bound the shell with `timeout`; killing `sbatch --wait` leaves the batch job to finish under its own `--time`:
+
+```yaml
+submission_shell: [timeout, --foreground, --signal=HUP, 15m, sbatch, --wait, --job-name=theta-submit, --nodes=1, --ntasks=1, --cpus-per-task=16, --time=00:15:00]
+```
 
 From the cluster control checkout:
 
@@ -111,13 +128,17 @@ The receipt prints the execution ID and job ID. Each attempt gets fresh executio
 
 Slurm admits **one active trial and one active training seed per allocation**. Requests for Optuna `n_jobs > 1` or `variability.parallel_runs > 1` fail clearly. Local parallel trials retain the workstation resource pool and remain supported. Within-allocation parallel admission/contention is not qualified. A two-seed experiment can run its seeds serially with `parallel_runs: 1`.
 
+The workspace `slurm-seed-pilot` scheduler lifts these limits for CPU training (`trainer.accelerator: cpu`) on a scratch batch job. Set `site.threads_per_worker` explicitly. `variability.parallel_runs` may be any count up to the training seeds, with `threads_per_worker × parallel_runs` within `resources.cores`. Optuna `n_jobs` may exceed one. The allocation then creates a private admission pool under its scratch `.thetaide/`, sized to `cores ÷ threads_per_worker` workers, and concurrent trials and their seeds draw from it the way local parallel trials share a workstation. CUDA training on this scheduler still allows one trial and at most two seed workers, on the ARC 4060 Ti partition.
+
+Enable **One job per method** in the Experiment box (`one_job_per_method: true`) to submit one independent batch allocation per enabled method. Each keeps the experiment's resource request and runs its own trials and seeds. The batch scheduler decides when allocations run. The jobs still form one launch: they write into one result folder (one stamp) with a folder per method, the Monitor shows them as one run whose methods you pick from the title, and **Sync** pulls them together. Plots are made after syncing, since each job sees only its own method. For an existing study continuation, select its single method.
+
 `plot_only` on Slurm is rejected before plotting starts. Plot synced prior results locally with their original result identity and `wipe=false`. Workflow DAGs, remote dashboards, automatic requeue, and `recover=true` are unsupported.
 
 ### Interactive Slurm allocations
 
 For a site that already has a local allocation helper, add `interactive_allocation` to its private site profile. Set `command` to the helper's local argv prefix. The Slurm component appends one shell-quoted argument string containing the allocation flags and an `srun` command. The helper must pass that string to `salloc` as command-line text. An optional `prepare` argv runs locally first, for example to make the network available for the upload. Keep personal site settings in an ignored workspace override under `src/usr/config/site/`.
 
-**Run** prepares the connection, uploads the bundle, then calls the helper. `srun` starts Theta on the compute node. Theta checks that the step belongs to a Slurm allocation and verifies the uploaded bundle identity before preparing the usual receipt, scratch runtime and result publication. Keep the terminal connected through the run because closing the shell can end an interactive allocation. The site requires a scratch execution policy.
+**Run** prepares the connection, stages the upload through the login node, then calls the helper. On the compute node, `srun` verifies and activates that upload with the configured Python before starting Theta. Theta checks the Slurm allocation and bundle identity before preparing the receipt, scratch runtime and result publication. Keep the terminal connected through the run because closing the shell can end an interactive allocation. The site requires a scratch execution policy.
 
 ## Allocation-owned publication
 
@@ -135,7 +156,7 @@ Publication controls are independent of desktop sync and model checkpoint creati
 | committed monitor arrays | queued once, small files bundled, bounded chunks |
 | final payload | close producers, drain remaining exports, seal manifest |
 
-These are configurable engineering defaults. Five minutes is not a cluster restriction or a whole-results copy timer. One publisher turn per project bounds simultaneous exports; 8 MiB objects and 32 MiB turns bound bulk work before priority is reconsidered. Admission stops on excessive lag/backlog or runtime storage usage. Cadence targets may slip under I/O pressure.
+These are configurable engineering defaults. Five minutes is not a cluster restriction or a whole-results copy timer. `execution.publisher_slots` (default 4) bounds simultaneous exports across a project's allocations. A publisher tries the slots without blocking and skips its turn when all are taken; time spent waiting for a slot does not count toward `max_lag_seconds`. A single blocking lock on a network filesystem let ten one-job-per-method allocations starve two of them past the lag limit. 8 MiB objects and 32 MiB turns bound bulk work before priority is reconsidered. Admission stops on excessive lag/backlog or runtime storage usage. Cadence targets may slip under I/O pressure.
 
 The batch uses `exec` to make the Python supervisor own the batch PID, and requests a TERM signal 120 seconds before timeout. Catchable stops forward to producers, allow bounded shutdown, and attempt final publication. SIGKILL/node loss can lose unpublished scratch state. Receipts expose `publication_state`, `publication_error`, and `last_durable` positions for database, metrics, and checkpoints separately. A database export does not restore the running model.
 
@@ -145,7 +166,7 @@ Payload sealing happens before scheduler termination. Final cleanup additionally
 
 Monitor’s Queue includes local work and remote executions last confirmed queued or running by the scheduler. Remote cards show their site, Slurm job ID, and last-sync time; clicking opens that experiment in Monitor. Remote cards use locally synced telemetry and cannot cancel through the local job manager. A later sync updates or removes completed allocations from this queue.
 
-In Monitor, **Sync** is a direct button that downloads all published outputs for the displayed remote experiment run: metrics, logs, diagnostics, plots, and checkpoints. It has no menu and uses that run’s site and execution ID. Each pull reads one published snapshot. A sealed publication manifest (or finalized legacy artifacts) moves the run into Results. Confirmed terminal allocations also leave Monitor even if publication failed; Results exposes their downloaded metrics and logs with an **incomplete results** label. Publication completeness and cleanup eligibility remain separate from job termination. Later publications can be pulled manually from the experiment tree, even after Monitor closes.
+In Monitor, **Sync** is a direct button that pulls, once per click, everything not yet downloaded from every site with a queued or running remote job, plus the displayed run’s site: all of those sites’ executions, with metrics, logs, diagnostics, plots, and checkpoints. Unchanged files are skipped. Sites are pulled one after another; a site that fails is reported and the others still sync. Each pull reads one published snapshot. A sealed publication manifest (or finalized legacy artifacts) moves the run into Results. Confirmed terminal allocations also leave Monitor even if publication failed; Results exposes their downloaded metrics and logs with an **incomplete results** label. Publication completeness and cleanup eligibility remain separate from job termination. Later publications can be pulled manually from the experiment tree, even after Monitor closes.
 
 Cluster Python stderr is retained in `src/usr/results/sites/<execution_id>/pipeline.err` and in Slurm stderr; `pipeline.log` remains the combined stdout/stderr history. Nested training workers also retain a sibling `.err` file and forward stderr separately, preserving original dependency tracebacks. Error files are published with other metrics/logs and preview as text in Results → Files. Opening a failed run selects a nonempty Python error log, scheduler error preview, or legacy combined pipeline log without requiring a local job ID. Final publication failures are also written to Slurm stderr so they remain diagnosable when payload publication cannot finish. These changes apply to newly uploaded/submitted code; existing snapshots retain their original files.
 
@@ -153,7 +174,7 @@ Cluster Python stderr is retained in `src/usr/results/sites/<execution_id>/pipel
 
 The Experiment and Results tree Sync icons open a named log in the Terminal pane, showing SSH/rsync commands, transfer output, and a `Saved <local path> (<bytes> bytes)` line after each verified result is placed locally. Completion reports files saved, unchanged files, downloaded bytes, and the local destination. When experiment sync finishes, its terminal log closes automatically and returns to the Experiment panel, unless you navigated elsewhere during transfer. Monitor Sync streams to Console and keeps you in your current view. Close the sync log to cancel a running transfer. Errors are reported in a dialog, and output remains available in Console. An unchanged sync explicitly reports no new files. Internal manifests and captured experiment configurations are omitted from console output. Scheduler errors remain visible; unknown scheduler status does not finalize a publication or count as confirmed active work. Sync again to resolve scheduler uncertainty. No sync fabricates a seal or repairs missing scratch outputs.
 
-In the Experiment panel, selecting an experiment with a non-local site shows a square **Sync** icon in the file tree toolbar (hover to see the site name). Click it to pull all published results, including monitor diagnostics, for the selected experiment on that site. This is the only sync control in the experiment tree. The Results run tree has the same icon: it shows only when the single selected run ran on a site other than local, and pulls that run’s execution. The run list and Results refresh after transfer; synced running or queued remote jobs also make the Monitor visible. Sync is manual and reflects the last published cluster data.
+In the Experiment panel, selecting an experiment with a non-local site shows a square **Sync** icon in the file tree toolbar (hover to see the site name). Click it to pull all published results, including monitor diagnostics, for the selected experiment on that site. This is the only sync control in the experiment tree. The Results run tree has the same icon: it shows only when the single selected run ran on a site other than local, and pulls that run’s execution. The run list and Results refresh after transfer; synced running or queued remote jobs also make the Monitor visible. Sync is manual and reflects the last published cluster data. Launches and syncs share one project lock: a launch upload or manual sync waits for another running sync, and on the cluster, activation and submission wait for a sync that is indexing results.
 
 Locally:
 
@@ -161,10 +182,18 @@ Locally:
 venv/bin/python run_pipeline.py site sync cluster/cpu --mode metrics --execution EXECUTION_ID
 venv/bin/python run_pipeline.py site sync cluster/cpu --mode metrics --diagnostics --execution EXECUTION_ID
 venv/bin/python run_pipeline.py site sync cluster/cpu --mode results --execution EXECUTION_ID
+venv/bin/python run_pipeline.py site sync cluster/cpu --mode results --experiment GROUP/EXPERIMENT
+venv/bin/python run_pipeline.py site sync cluster/cpu --mode results --launch LAUNCH_ID
 venv/bin/python run_pipeline.py site status cluster/cpu
 ```
 
-The CLI metrics mode defaults to scalars/status/logs; add `--diagnostics` for monitor arrays. Monitor Sync and the file-tree icon always request full results. Results retrieves every owned published artifact. Execution filtering avoids reading unrelated history. Scheduler queries are batched and briefly cached; known terminal states are not queried again.
+An open desktop follows these terminal syncs. Every pull ends by recording itself in `.thetaide/site_sync.json`, and the desktop watches that file with filesystem notifications, not a timer. When another process records a sync, the desktop reloads its runs as its own Sync controls do: Results refresh, and Monitor appears while a synced remote job is still queued or running. Each recorded sync reloads the runs once, whether the notification or a control's own completion arrives first.
+
+The CLI metrics mode defaults to scalars/status/logs; add `--diagnostics` for monitor arrays. Monitor Sync and the file-tree icon always request full results. Results retrieves every owned published artifact. The cluster applies the `--execution`, `--experiment` and `--launch` filters, so a scoped sync never lists unrelated history. Scheduler queries are batched and briefly cached; known terminal states are not queried again.
+
+A sync's listing grows with new work, not with history. Each sync tells the cluster which executions this machine already holds in full: those cleaned from the cluster, and those whose sealed final publication a sync has downloaded and verified (`results_synced_at` in the local receipt). The cluster answers each of those with a one-line stub instead of its record and file list. Each managed execution's file list appears once, in its publication manifest, and the client picks the files its mode wants from it. The listing travels gzip-compressed. The snapshot files a listing copies on the cluster sit flat in one folder, and scratch writes skip forced flushes, because both are slow on a shared filesystem. `.thetaide/site_sync.json` keeps each execution's publication state without its file list.
+
+The listing protocol changes with the cluster's Theta code. When a sync reports that the code on a site predates it, push or launch an experiment there to update the code, then sync again.
 
 For managed execution, login helpers read manifests and precomputed hashes. They never walk scratch, hash checkpoints, or back up live SQLite. Missing immutable objects download into resumable local staging, are checksum-verified, and reconstruct the normal `src/usr/results/…` layout atomically. A second unchanged sync transfers zero payload. Local monitor HTML is generated after newly retrieved complete snapshots; collection no longer reloads all historical arrays to regenerate HTML each time.
 
@@ -186,14 +215,16 @@ Run this in the cluster control checkout. Select the hash from the prior publica
 
 Restore verifies chunks and database integrity on compute, preserves completed/pruned/failed history, marks exported RUNNING trials failed with interruption provenance, and assigns new trial/output identities. Prior checkpoint dependencies remain pinned. Samplers restart from their configured seed; the next suggestions need not match an uninterrupted run. This is **study continuation**, not training model/optimizer/RNG resume. Complex seed-panel checkpoint references still need live qualification before use.
 
-Remote results remain until explicit verified cleanup:
+After each successful sync, Theta removes from the cluster every terminated managed execution whose sealed final publication is fully downloaded and verified on this machine. It sends one checksum of each final manifest, and the cluster rechecks termination, the manifest, continuation pins and transfer leases before deleting. A refused execution stays on the cluster; the console names the reason, and the next sync tries again. A metrics sync downloads no checkpoints, so it cleans nothing. Runs without an execution policy are never cleaned automatically: their shared-workspace tree can still receive post-run outputs. A cleaned execution can no longer be the parent of a cluster study continuation; continue from its downloaded export instead.
+
+Clean one execution explicitly:
 
 ```bash
 venv/bin/python run_pipeline.py site clean cluster/cpu EXECUTION_ID --preview
 venv/bin/python run_pipeline.py site clean cluster/cpu EXECUTION_ID
 ```
 
-Cleanup requires a full reverified local manifest, confirmed termination, no active/unknown dependency jobs, no continuation pin, and no transfer lease. It removes that execution's published objects, staged inputs, and reclaimable workspace; compact receipts/manifests/source identity remain. An interrupted deletion is retryable. Back up scientific results independently first.
+Cleanup requires a full reverified local manifest, confirmed termination, no continuation pin, and no transfer lease. A run without an execution policy also waits until no other job is active or unknown, since its outputs sit in the shared project tree; a managed execution's publication is its own. It removes that execution's published objects, staged inputs, and reclaimable workspace; compact receipts/manifests/source identity remain. An interrupted deletion is retryable. Back up scientific results independently first.
 
 On the cluster, inventory unclassified data and preview managed temporary collection:
 

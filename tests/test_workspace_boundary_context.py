@@ -3,34 +3,38 @@ import json
 import pytest
 
 from src.app.workspace import WorkspacePaths
-from src.app.pipeline.datasets import resolve_dataset_path, resolve_dataset_for_method, ensure_online_dataset_path
+from src.app.pipeline.datasets import resolve_dataset_for_method
 from src.app.workspace_inventory import inventory
 
 
-def test_dataset_discovery_is_workspace_scoped_and_does_not_cache_absence(tmp_path, monkeypatch):
+def test_a_relative_dataset_path_is_anchored_to_its_workspace(tmp_path, monkeypatch):
     first, second = (WorkspacePaths(tmp_path / name, application=tmp_path / "app") for name in ("one", "two"))
     unrelated = tmp_path / "cwd"
     unrelated.mkdir()
     monkeypatch.chdir(unrelated)
+    cfg = {"dataset_path": "src/usr/datasets/iris.npz"}
     for paths in (first, second):
+        with pytest.raises(FileNotFoundError, match="Check dataset_path"):
+            resolve_dataset_for_method("method", {}, cfg, paths=paths)
         target = paths.datasets / "iris.npz"
-        assert resolve_dataset_path("iris", paths=paths) == paths.datasets / "iris"
         target.parent.mkdir(parents=True)
         target.write_bytes(b"dataset sentinel")
-        assert resolve_dataset_path("iris", paths=paths) == target
-        assert resolve_dataset_for_method("method", {}, {"env": {"dataset_name": "iris"}}, paths=paths) == target
-        generated, exists = ensure_online_dataset_path("g", "e", "m", paths=paths)
-        assert generated == str(paths.datasets / "g/e/m") and not exists
+        assert resolve_dataset_for_method("method", {}, cfg, paths=paths) == target
+
+
+def test_dataset_path_is_the_only_dataset_home(tmp_path):
+    paths = WorkspacePaths(tmp_path / "workspace")
+    (paths.datasets).mkdir(parents=True)
+    (paths.datasets / "iris.npz").write_bytes(b"x")
+    with pytest.raises(FileNotFoundError, match="set the experiment's dataset_path"):
+        resolve_dataset_for_method("method", {}, {"env": {"dataset_name": "iris"}}, paths=paths)
 
 
 def test_explicit_external_input_is_preserved(tmp_path):
     paths = WorkspacePaths(tmp_path / "workspace")
     external = tmp_path / "external.npz"
     external.write_bytes(b"external sentinel")
-    assert resolve_dataset_path("iris", yaml_ds_path=str(external), paths=paths) == external
     assert resolve_dataset_for_method("method", {}, {"dataset_path": str(external)}, paths=paths) == external
-    with pytest.raises(ValueError, match="dataset_path"):
-        resolve_dataset_path("../external", paths=paths)
 
 
 def test_inventory_preserves_ignored_bytes_modes_and_external_references(tmp_path):

@@ -11,7 +11,7 @@
       "id": "batch",
       "kind": "scheduler",
       "entry_point": "scheduler.py:Scheduler",
-      "scheduler_api": 2,
+      "scheduler_api": 3,
       "contribution_api": 1,
       "readiness": {"config": ["site.connection.host", "site.connection.remote_root"]},
       "contributions": [

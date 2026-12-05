@@ -117,10 +117,33 @@ class TrayController(QObject):
             self.show_window()
 
     def stop_all(self):
-        jobs = self.window.jobs
-        jobs.pause_queue()
-        for job in jobs.active_jobs():
-            jobs.cancel(job["job_id"])
+        from .job_manager import ACTIVE_STATUSES
+
+        submit = self.window._submit_queue_command
+        pending = []
+        failures = []
+
+        def cancel_next(_result=None, error=None):
+            if error:
+                failures.append(error)
+            if pending:
+                submit("cancel", pending.pop(), done=cancel_next)
+            elif failures:
+                self.window._queue_action_result("Stop all", "; ".join(failures))
+
+        def received(snapshot, error):
+            if not error:
+                pending.extend(job["job_id"] for job in reversed(snapshot["jobs"])
+                               if job["status"] in ACTIVE_STATUSES)
+            cancel_next(error=error)
+
+        def paused(_result, error):
+            if error:
+                cancel_next(error=error)
+            else:
+                submit("snapshot", done=received)
+
+        submit("pause_queue", done=paused)
 
     # ── Status ───────────────────────────────────────────────────────────────
 

@@ -280,11 +280,12 @@ class TestParadigmChangeKeepsTheConfigValid(unittest.TestCase):
         self.assertNotIn("intervals_count", data)
         self.assertEqual(data["eval_episodes"], 0)
 
-    def test_offline_rl_pins_them_too(self):
-        """offline_rl forbids both as well; mimic/_base.yaml is the reference."""
+    def test_offline_rl_leaves_the_evaluation_to_the_experiment(self):
+        """offline_rl evaluates its learners in the environment, like online_rl."""
+        self._pick("supervised")
         data = self._pick("offline_rl")
         self.assertNotIn("intervals_count", data)
-        self.assertEqual(data["eval_episodes"], 0)
+        self.assertNotIn("eval_episodes", data)
 
     def test_online_rl_leaves_them_to_the_defaults(self):
         self._pick("supervised")

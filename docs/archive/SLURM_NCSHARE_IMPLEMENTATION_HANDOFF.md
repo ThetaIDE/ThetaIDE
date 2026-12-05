@@ -9,7 +9,7 @@ Implement the revised Slurm hardening and NCShare CPU rollout plan in this repos
 
 Read first:
 - AGENTS.md and applicable nested guidance.
-- docs/plans/SLURM_NCSHARE_HARDENING_PLAN.md (authoritative implementation scope).
+- docs/plans/development/SLURM_NCSHARE_HARDENING_PLAN.md (authoritative implementation scope).
 - docs/reports/SLURM_NCSHARE_REVIEW_20261110.md (audit evidence).
 - docs/guides/CLUSTER_JOBS.md and docs/README.md.
 - docs/reference/CONFIG_PARAMETER_FORMS.md before changing configuration UI.

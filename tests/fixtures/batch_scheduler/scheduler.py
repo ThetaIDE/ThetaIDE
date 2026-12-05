@@ -4,11 +4,12 @@ A test sets a job's scheduler state by writing it to ``batch-state`` beside the 
 """
 import uuid
 from src.app.api import sites as host
+from src.app.api.execution import saved_run_id
 from src.app.api.sites import read_json, record_lock, write_json
 
 
 class Scheduler:
-    api_version = 2
+    api_version = 3
 
     @staticmethod
     def validate_allocation(cfg, *, paths=None):
@@ -17,7 +18,7 @@ class Scheduler:
         return resources
 
     @staticmethod
-    def submit(root, experiment, overrides, cfg):
+    def submit(root, experiment, overrides, cfg, *, launch):
         source = host.current_bundle(root)
         execution_id = uuid.uuid4().hex
         path = host.receipt_path(root, execution_id)
@@ -25,7 +26,8 @@ class Scheduler:
         record = {'schema_version': 1, 'scheduler_component': 'batch', 'tuner_execution': None,
                   'execution_id': execution_id, 'project_id': source['project_id'], 'bundle_sha256': source['bundle_sha256'], 'experiment': experiment,
                   'overrides': list(overrides), 'site': (cfg.get('site') or {}).get('name'), 'group': cfg.get('group'),
-                  'result_experiment_id': f"{cfg.get('experiment_id')}__{execution_id}", 'job_id': '1',
+                  'result_experiment_id': saved_run_id(str(cfg.get('experiment_id')), launch['id']),
+                  'launch': dict(launch), 'job_id': '1',
                   'state': 'submitted', 'scheduler_state': 'pending', 'artifacts_finalized': False}
         write_json(path, record)
         return record
@@ -58,6 +60,10 @@ class Scheduler:
     @staticmethod
     def remote_requirements(site_config):
         return [('batch-submit', None)]
+
+    @staticmethod
+    def scheduler_log_files(record):
+        return {'out': 'queue-output.txt', 'err': 'queue-error.txt'}
 
     @staticmethod
     def submission_command(config, experiment, site):

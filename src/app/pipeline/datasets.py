@@ -36,103 +36,20 @@ def fast_purge_dir(path: Path):
         shutil.rmtree(path, ignore_errors=True)
 
 
-def ensure_online_dataset_path(group: str, experiment_id: str, agent_name_internal: str, is_sweep: bool = False, *, paths=None):
-    """Determine expected online dataset path and ensure it exists.
-
-    Returns:
-        tuple[str, bool]: (dataset_path, has_existing_dataset)
-    """
-    from src.app.workspace import WorkspacePaths
-    root = (paths or WorkspacePaths.for_process()).datasets
-    dataset_path = str(root / experiment_id / agent_name_internal if is_sweep else root / group / experiment_id / agent_name_internal)
-
-    has_pkl = False
-    if os.path.exists(dataset_path):
-        for root, dirs, files in os.walk(dataset_path):
-            if any(f.endswith(".pkl") for f in files):
-                has_pkl = True
-                break
-
-    return dataset_path, has_pkl
-
-
-def resolve_dataset_path(
-    dataset_id: str, group: str = "", experiment_id: str = "", yaml_ds_path: str | None = None, *, paths=None
-) -> Path:
-    """Robustly resolve the filesystem path for an offline dataset.
-
-    Checks in order:
-    1. src/usr/datasets/[group]/[experiment_id]/[dataset_name]
-    2. src/usr/datasets/[group]/[dataset_name]
-    3. src/usr/datasets/[dataset_name]
-    4. src/usr/datasets/[dataset_id]
-    5. yaml_ds_path (if explicitly configured and valid)
-    6. Shallowest global match under src/usr/datasets/
-    """
-    from src.app.workspace import WorkspacePaths
-    paths = paths or WorkspacePaths.for_process()
-    root = paths.datasets
-    for value in (dataset_id, group, experiment_id):
-        if Path(value).is_absolute() or ".." in Path(value).parts:
-            raise ValueError("Dataset selectors must be workspace-relative; use dataset_path for external inputs")
-    dataset_name_internal = dataset_id.replace("/", "_")
-    alt_ids = [dataset_id, dataset_name_internal]
-    if not dataset_id.endswith("(w)"):
-        alt_ids.extend([f"{dataset_id}(w)", dataset_id.replace("_w", "(w)")])
-
-    candidates = []
-    for aid in alt_ids:
-        aid_clean = aid.replace("/", "_")
-        if group and experiment_id:
-            candidates.append(root / group / experiment_id / aid_clean)
-            candidates.append(root / group / experiment_id / aid)
-        if group:
-            candidates.append(root / group / "per_problem" / aid)
-            candidates.append(root / group / "per_problem" / aid_clean)
-            candidates.append(root / group / aid_clean)
-            candidates.append(root / group / aid)
-        candidates.extend(
-            [
-                root / aid_clean,
-                root / aid,
-            ]
-        )
-    if yaml_ds_path:
-        explicit = Path(yaml_ds_path).expanduser()
-        explicit = explicit if explicit.is_absolute() else paths.root / explicit
-        if explicit.exists():
-            return explicit
-        candidates.insert(0, explicit)
-
-    for cand in candidates:
-        if cand.exists() and any(cand.glob("*.pkl")):
-            return cand
-        if cand.exists() and cand.is_file():
-            return cand
-        if cand.with_suffix(".npz").exists():
-            return cand.with_suffix(".npz")
-        if (cand.parent / f"{cand.name}.npz").exists():
-            return cand.parent / f"{cand.name}.npz"
-
-    if group:
-        return root / group / dataset_name_internal
-
-    return root / dataset_name_internal
-
-
 def resolve_dataset_for_method(method_name: str, method_cfg: dict, cfg: Any, *, paths=None) -> Path:
-    """Resolve a dataset; explicit relative paths are anchored to the workspace."""
+    """The experiment's dataset: its ``dataset_path``, the one place a dataset is configured and the key a
+    workflow connection binds. ``package://`` names a component resource; a relative path is anchored to
+    the workspace."""
     from src.app.workspace import WorkspacePaths
     paths = paths or WorkspacePaths.for_process()
-    explicit_ds = method_cfg.get("dataset_path") or (cfg.get("dataset_path") if hasattr(cfg, "get") else None)
+    explicit_ds = cfg.get("dataset_path") if hasattr(cfg, "get") else None
     if explicit_ds and str(explicit_ds).startswith("package://"):
         from src.app.core.provider_loader import resolve_resource
         return resolve_resource(str(explicit_ds), paths=paths)
     if explicit_ds:
         path = Path(explicit_ds).expanduser()
         if not path.is_absolute():
-            from src.app.workspace import WorkspacePaths
-            path = (paths or WorkspacePaths.for_process()).root / path
+            path = paths.root / path
         path = path.resolve()
         if path.exists():
             return path
@@ -142,36 +59,8 @@ def resolve_dataset_for_method(method_name: str, method_cfg: dict, cfg: Any, *, 
             hint = " This looks like an absolute path missing its leading '/'."
         raise FileNotFoundError(f"Dataset file or directory does not exist: {path}. Check dataset_path.{hint}")
 
-    # For offline paradigms, dataset comes from the environment config
-    env_cfg = cfg.get("env") if hasattr(cfg, "get") else getattr(cfg, "env", None)
-    if env_cfg and hasattr(env_cfg, "get"):
-        env_dataset = env_cfg.get("dataset_name", None)
-        env_name = env_cfg.get("name", None)
-        if env_dataset:
-            try:
-                group_val = env_name or (cfg.get("group", "") if hasattr(cfg, "get") else getattr(cfg, "group", ""))
-                exp_val = cfg.get("experiment_id", "") if hasattr(cfg, "get") else getattr(cfg, "experiment_id", "")
-                return resolve_dataset_path(
-                    dataset_id=str(env_dataset).replace(".npz", ""),
-                    group=group_val,
-                    experiment_id=exp_val,
-                    yaml_ds_path=str(explicit_ds) if explicit_ds else None,
-                    paths=paths,
-                )
-            except FileNotFoundError:
-                pass
-
-    # Fallback: look in standard dataset directories
-    group = str(cfg.get("group", "") if hasattr(cfg, "get") else getattr(cfg, "group", ""))
-    exp_id = str(cfg.get("experiment_id", "") if hasattr(cfg, "get") else getattr(cfg, "experiment_id", ""))
-    ds_root = paths.datasets / group / exp_id
-    if ds_root.exists():
-        return ds_root
-
-    raise FileNotFoundError(
-        f"Cannot resolve dataset for method '{method_name}'. "
-        f"No dataset_name in env config and no datasets found at {ds_root}."
-    )
+    raise FileNotFoundError(f"Method '{method_name}' has no dataset: set the experiment's dataset_path, "
+                            "or connect one in a workflow.")
 
 
 def run_experiment(

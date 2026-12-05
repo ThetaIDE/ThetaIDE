@@ -369,7 +369,7 @@ class ComponentsPanel(QWidget):
         from .config_panel.catalogs import invalidate_config_tree
         invalidate_config_tree()
         main_window = self.window()
-        config_tabs = getattr(main_window, "config_tab_manager", None)
+        config_tabs = getattr(main_window, "config_workspace", None)
         if config_tabs is not None:
             config_tabs.refresh_component_choices()
 

@@ -204,7 +204,10 @@ def test_headless_catalog_lists_the_plugin_without_qt_or_its_code(tmp_path):
 
 def test_bundled_plugins_declare_the_sdk_range_they_use():
     manifests = sorted((ROOT / "src/plugins/app/bundled").glob("*/plugin.json"))
-    assert len(manifests) == 4
+    inventory = json.loads((ROOT / "src/plugins/inventory.json").read_text())
+    assert {manifest.parent.relative_to(ROOT).as_posix() for manifest in manifests} == {
+        package["root"] for package in inventory["packages"] if package["kind"] == "plugin"
+    }
     from src.app.api import sdk_requirement_error
     for manifest in manifests:
         spec = json.loads(manifest.read_text()).get("sdk")
@@ -261,7 +264,7 @@ def test_dock_and_hotkey_services_follow_settings_and_cleanup(qapp, tmp_path):
 
 def test_sdk_3_requirements_are_satisfied():
     from src.app.api import SDK_VERSION, sdk_requirement_error
-    assert SDK_VERSION == "3.5"
+    assert SDK_VERSION == "3.6"
     assert sdk_requirement_error(">=3.0,<4") is None
     assert sdk_requirement_error(">=3.1,<4") is None
     assert "requires Theta SDK" in sdk_requirement_error(">=2.4,<3")  # 3.0 removed the source snapshot exports

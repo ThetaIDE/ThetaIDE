@@ -18,7 +18,7 @@ from hydra.core.global_hydra import GlobalHydra
 from omegaconf import DictConfig, OmegaConf
 
 from src.app.core.provider_discovery import provider_discovery_snapshot
-from src.app.pipeline.config import resolve_experiment_config_name
+from src.app.pipeline.config import resolve_experiment_config_name, select_site_method
 from src.app.pipeline.result_paths import result_identity
 from src.app.pipeline.tuning_config import tuning_disabled, tuning_enabled
 from src.app.pipeline.validation import validate_experiment_config
@@ -106,6 +106,8 @@ def compose_experiment(raw_experiment: str, extra_args: list[str] | tuple[str, .
         initialize_config_dir(version_base=None, config_dir=str(primary))
         cfg = compose(config_name="config", overrides=overrides, return_hydra_config=True)
 
+    if cfg.get("theta_site_method") is not None:
+        select_site_method(cfg, cfg.theta_site_method)
     cfg.group, cfg.experiment_id = result_identity(experiment, cfg.get("group"), cfg.get("experiment_id"))
 
     # Forward the resolved identity, including subdirectories, to every engine.
@@ -124,16 +126,21 @@ def compose_experiment(raw_experiment: str, extra_args: list[str] | tuple[str, .
 
 
 @one_discovery
-def validate_composed(composed: ComposedExperiment, *, resuming: bool = False) -> list[str]:
-    """Run pre-flight paradigm validation. Returns notices; raises ConfigurationError."""
+def validate_composed(composed: ComposedExperiment, *, resuming: bool = False,
+                      bound: frozenset[str] = frozenset()) -> list[str]:
+    """Run pre-flight paradigm validation. Returns notices; raises ConfigurationError.
+
+    ``bound`` names keys a workflow connection sets after its upstream node runs.
+    """
     notices = validate_experiment_config(
         composed.cfg, composed.experiment, is_sweep=composed.is_sweep,
-        config_dir=composed.config_dir, workspace=composed.workspace,
+        config_dir=composed.config_dir, workspace=composed.workspace, bound=frozenset(bound),
     )
     _validate_method_composition(composed)
     from src.app.sites import scheduler
     if scheduler(composed.cfg) != "local":
-        from src.app.sites.execution import validate_allocation
+        from src.app.sites.execution import methods_for_split, validate_allocation
+        methods_for_split(composed.cfg, paths=composed.workspace)
         validate_allocation(composed.cfg, paths=composed.workspace)
     if composed.cfg.get("variability") is not None:
         from src.app.pipeline.config import parse_methods_dict

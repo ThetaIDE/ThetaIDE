@@ -3,23 +3,25 @@ defaults:
   - optional model: null
   - optional env: null
   - site: local/default
-  - optional workflow: null
   - _self_
 
 experiment_id: "default_exp"
 experiment_name: "ungrouped/default_exp"
+# Timestamped local result folders use HHMM-MMDD.
+experiment_stamp_format: "%H%M-%m%d"
 group: "ungrouped"
 seed: null  # drawn once per launch; set it only to reproduce a recorded run
 total_timesteps: 10000
 eval_episodes: 0
+parallel_eval: false
 save_dataset: false
-save_dataset_path: null
 recover: false
 paradigm: null
 dataset_path: null
 
 # Pipeline Orchestration Flags
 consolidate: null
+one_job_per_method: false
 partition: null
 # Optional external training loggers. Providers are discovered from the
 # ``thetaide.run_loggers`` Python entry-point group in the training environment.
@@ -35,7 +37,7 @@ dash_only: false
 remake: false
 use_cache: false
 
-# Default Slurm / Hardware Resources Schema
+# Hardware resource overrides for site schedulers
 resources:
   partition: null
   account: null

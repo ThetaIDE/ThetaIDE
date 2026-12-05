@@ -185,9 +185,9 @@ def infer_dynamic_timesteps(cfg):
         ds_path = cfg.get("dataset_path", None)
         if ds_path and os.path.exists(ds_path):
             try:
-                from src.app.dataset_utils import DatasetReader
+                from src.app.dataset_utils import open_replay_dataset
 
-                temp_reader = DatasetReader(ds_path)
+                temp_reader = open_replay_dataset(ds_path)
                 ds_len = len(temp_reader)
                 if ds_len > 0:
                     current_tt = cfg.get("total_timesteps", None)

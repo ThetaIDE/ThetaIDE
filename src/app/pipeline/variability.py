@@ -18,8 +18,10 @@ from omegaconf import OmegaConf, open_dict
 
 from src.app.pipeline.engine import resolve_engine, runner_supports_episode_outcomes
 from src.app.pipeline.exceptions import ConfigurationError
-from src.app.pipeline.config import normalize_agent_name
-from src.app.pipeline.result_paths import saved_run_id, result_experiment_id as experiment_folder, trial_result_version
+from src.app.pipeline.config import method_result_dir, normalize_agent_name
+from src.app.pipeline.result_paths import (
+    EXPERIMENT_STAMP_FORMAT, is_seed_version, owns_run_folder, saved_run_id, seed_result_version,
+)
 from src.app.workspace import WorkspacePaths
 
 
@@ -61,8 +63,6 @@ def make_plan(cfg, context):
     if evaluation_seed is not None and (isinstance(evaluation_seed, bool) or not isinstance(evaluation_seed, int) or not 0 <= evaluation_seed <= 2**32 - 1):
         raise ConfigurationError("variability.evaluation_seed must be an integer between 0 and 4294967295")
     episodes = cfg.get("eval_episodes", 0)
-    if cfg.get("workflow"):
-        raise ConfigurationError("variability does not yet support workflow launches")
     if not context.get("is_interactive", True):
         raise ConfigurationError("variability is not yet supported for scheduler-site launches")
     if cfg.get("recover"):
@@ -114,8 +114,10 @@ def run_execution(cfg, context, plan, *, dispatch=None, parent=None, raise_on_fa
     identity = str(cfg.experiment_id)
     # IDE and cluster launches already own a unique folder. Keep seed output
     # there so cluster publication includes every replicate.
-    result_experiment_id = (identity if parent or experiment_folder(identity) != identity else
-                            saved_run_id(identity, f"_{datetime.now():%Y%m%d-%H%M%S}_{execution_id[:8]}"))
+    result_experiment_id = identity
+    if not (parent or owns_run_folder(identity)):
+        stamp = datetime.now().strftime(cfg.get("experiment_stamp_format", EXPERIMENT_STAMP_FORMAT))
+        result_experiment_id = saved_run_id(identity, f"{stamp}_{execution_id[:8]}")
     relative_root = Path(paths.results_relative) / "executions" / str(cfg.group) / str(cfg.experiment_id) / execution_id
     root = paths.root / relative_root
     root.mkdir(parents=True, exist_ok=False)
@@ -125,18 +127,18 @@ def run_execution(cfg, context, plan, *, dispatch=None, parent=None, raise_on_fa
     for method in context["methods"]:
         for version_index, seed in enumerate(plan["training_seeds"]):
             run_id = uuid.uuid4().hex
-            if experiment_folder(result_experiment_id) != result_experiment_id:
-                version = trial_result_version(int((parent or {}).get("trial_number") or 0), seed)
+            if owns_run_folder(result_experiment_id):
+                version = seed_result_version(seed, (parent or {}).get("trial_number"))
             elif parent:
                 version = f"{parent['log_version']}_sample_{execution_id[:10]}_seed_{version_index}"
             else:
                 version = f"version_{version_index}"
-            agent = str(context["methods"][method].get("name") or normalize_agent_name(method)).replace("/", "_")
+            agent = method_result_dir(method, context["methods"][method])
             runs.append({"run_id": run_id, "method": method, "training_seed": seed,
                          "status": "queued", "experiment_id": result_experiment_id,
                          "version": version, "agent": agent,
                          "output_log": str(relative_logs / agent / version / "worker.log"
-                                           if "/" in version else relative_root / "runs" / f"{run_id}.log"),
+                                           if is_seed_version(version) else relative_root / "runs" / f"{run_id}.log"),
                          "logs": str(relative_logs),
                          "event_path": str(relative_logs / agent / version / "evaluation_events.jsonl"),
                          "checkpoints": str(Path(paths.results_relative) / "checkpoints" / str(cfg.group) / result_experiment_id / agent / version)})
@@ -214,6 +216,9 @@ def run_execution(cfg, context, plan, *, dispatch=None, parent=None, raise_on_fa
                           f"++variability_version={run['version']}"])
         if context["methods"][run["method"]].get("agent"):
             overrides.append(f"++agent.seed={run['training_seed']}")
+        from src.app.pipeline.seeds import bind_seed, seed_bindings
+        bound = seed_bindings(cfg, run["training_seed"])  # a workflow's paired connections
+        overrides.extend(f"++{key}={json.dumps(value)}" for key, value in bound.items())
         if plan["evaluation_seed"] is not None:
             overrides.append(f"++variability_evaluation_seed={plan['evaluation_seed']}")
         try:
@@ -230,9 +235,12 @@ def run_execution(cfg, context, plan, *, dispatch=None, parent=None, raise_on_fa
                     child.variability_version = run["version"]
                     child.variability_evaluation_seed = plan["evaluation_seed"]
                     child.theta_variability_sample = True
+                    for key, value in bound.items():
+                        OmegaConf.update(child, key, value, force_add=True)
                 dispatch(child, dict(run, resource_ticket=tickets.get(run['run_id'])), worker_started, worker_waiting)
             else:
-                _run_methods_sequential(cfg, {**context, "methods": {run["method"]: context["methods"][run["method"]]},
+                _run_methods_sequential(bind_seed(cfg, run["training_seed"]),
+                                        {**context, "methods": {run["method"]: context["methods"][run["method"]]},
                                          "sanitized_extra_args": overrides,
                                          "output_log": str(paths.root / run["output_log"]),
                                          "propagate_cancellation": True,
@@ -268,13 +276,18 @@ def run_execution(cfg, context, plan, *, dispatch=None, parent=None, raise_on_fa
     if parent:
         # A portable link lets existing trial consumers discover the same seed
         # manifest that ordinary repeated experiments expose.
-        link = logs_root / parent["method"] / parent.get("result_version", parent["log_version"]) / "execution.json"
+        # An untuned objective in a saved run has no version folder: its score sits on the method.
+        result_version = parent.get("result_version", parent["log_version"])
+        link = logs_root / parent["method"] / (result_version or "") / "execution.json"
         link.parent.mkdir(parents=True, exist_ok=True)
         link.write_text(json.dumps({"manifest": os.path.relpath(path, link.parent)}) + "\n", encoding="utf-8")
     print(f"Execution manifest: {path}")
     if on_manifest is not None:
         on_manifest(path)
-    workers = 1 if os.environ.get('THETA_IN_ALLOCATION') == '1' else plan['parallel_runs']
+    workers = plan['parallel_runs']
+    if os.environ.get('THETA_IN_ALLOCATION') == '1':
+        # Only the scheduler can grant a larger in-allocation worker budget.
+        workers = min(workers, max(1, int(os.environ.get('THETA_ALLOCATION_SEED_WORKERS', '1'))))
     if os.environ.get('THETA_RESOURCE_POOL'):
         from src.app.services.resource_budget import orchestration_workers
         workers = min(workers, orchestration_workers(len(runs)))

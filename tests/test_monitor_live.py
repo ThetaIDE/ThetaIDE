@@ -181,6 +181,31 @@ def test_a_followed_job_fills_the_live_views_as_records_arrive(window):
     assert not window.monitor.view_buttons
 
 
+def test_external_monitor_history_arrives_from_the_background_worker(window):
+    from src.app.telemetry.records import encode
+
+    run = disk_run({"group": "g", "experiment_id": "external", "agents": [{"name": "ppo"}],
+                    "config": {}, "metadata": {}})
+    run["status"] = "running"
+    run["transient"] = False  # The startup catalog scans a different results root in this fixture.
+    version = window.jobs.logs_dir / "g" / "external" / "ppo" / "version_0"
+    version.mkdir(parents=True)
+    (version / "events.jsonl").write_text(encode(record("metrics", step=1, data={"eval/reward": 42})) + "\n")
+    window.runs.insert(0, run)
+    window.select_run(run)
+    monitor = window.monitor
+    monitor.refresh_live()
+    assert monitor._history_pending
+    assert not monitor.charts_view.points
+    deadline = time.monotonic() + 3
+    while monitor._history_pending and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(.01)
+    assert "ppo" in monitor._history[1]
+    monitor.refresh_live()
+    assert monitor.charts_view.points["ppo"]["eval/reward"] == [(1, 42)]
+
+
 def test_the_disk_cache_rereads_only_changed_runs(tmp_path):
     version_dir = tmp_path / "g" / "e" / "ppo" / "version_0"
     run_log = telemetry.Run(version_dir, ["stream"], system_interval=0)

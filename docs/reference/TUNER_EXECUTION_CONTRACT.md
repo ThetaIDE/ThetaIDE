@@ -113,7 +113,8 @@ Providers export `tuning_summary.json` under a method checkpoint directory or it
 the same study. `started` excludes earlier-launch exports for active queues.
 For stamped launches, the host resolves a summary's trial ID to `trial_<id>`
 under the method. Each training replicate writes under that trial's
-`seed_<training seed>` directory. A provider's `log_version` still identifies
+`seed_<training seed>` directory. Untuned launches have no trial directory: their
+seeds sit directly below the method. A provider's `log_version` still identifies
 its trial for cancellation and for lookup of previously saved results.
 Summaries contain `schema_version: 1`, a nonempty `component` capability selector,
 a nonempty `study`, and `trials`. Each trial has a unique nonnegative integer `id`,

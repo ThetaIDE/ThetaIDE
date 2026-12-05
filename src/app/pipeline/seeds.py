@@ -26,6 +26,42 @@ SPACING = 2**16
 SEED_LIMIT = 2**32
 DRAWN_KEY = "theta_drawn_seeds"
 """Records which seed settings the launch drew rather than read from the config."""
+SEED_BINDINGS_KEY = "theta_seed_bindings"
+"""Per-seed configuration values, ``{seed: {key: value}}``: replicate ``seed`` runs with them set.
+
+A workflow's paired connection gives each downstream replicate its own upstream run's artifact."""
+
+
+def seed_bindings(cfg, seed: int) -> dict:
+    """The configuration values bound to training seed ``seed`` (empty when none are)."""
+    bindings = cfg.get(SEED_BINDINGS_KEY) if hasattr(cfg, "get") else None
+    if not bindings:
+        return {}
+    values = bindings.get(seed) if hasattr(bindings, "get") else None
+    if values is None and hasattr(bindings, "get"):
+        values = bindings.get(str(seed))
+    if OmegaConf.is_config(values):
+        values = OmegaConf.to_container(values, resolve=True)
+    return dict(values or {})
+
+
+def seed_bound_keys(cfg) -> frozenset[str]:
+    """Every key some seed's binding sets: the launch itself holds no single value for it."""
+    bindings = cfg.get(SEED_BINDINGS_KEY) if hasattr(cfg, "get") else None
+    if not bindings:
+        return frozenset()
+    return frozenset(str(key) for values in bindings.values() for key in (values or {}))
+
+
+def bind_seed(cfg, seed: int):
+    """``cfg`` with seed ``seed``'s bound values set; ``cfg`` itself when it has none."""
+    values = seed_bindings(cfg, seed)
+    if not values:
+        return cfg
+    bound = OmegaConf.create(OmegaConf.to_container(cfg, resolve=False)) if OmegaConf.is_config(cfg) else OmegaConf.create(dict(cfg))
+    for key, value in values.items():
+        OmegaConf.update(bound, key, value, force_add=True)
+    return bound
 
 
 def draw_seeds(count, taken=()):

@@ -1,287 +1,274 @@
-"""Dedicated Workflows panel for composing experiments as string diagrams in Theta-IDE."""
+"""The Workflows panel: compose experiments and plots as a diagram, save it, and queue it.
+
+Nodes are experiments from the Experiments panel and plot components that build Discussion
+figures. Their ports are derived from the components' declarations
+(``src.app.pipeline.workflow.ports.node_ports``) off the GUI thread, once per change of what
+they depend on. Run saves ``config/workflow/<group>/<name>.yaml`` and emits ``run_requested``
+with the workflow id; the window queues it, where the launch check preflights every node.
+"""
 
 from __future__ import annotations
 
+import json
+import re
+import threading
 from pathlib import Path
-from typing import Any
 
-from PyQt6.QtCore import QEvent, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (
-    QComboBox,
-    QFileDialog,
     QFrame,
     QGroupBox,
-    QHBoxLayout,
-    QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSplitter,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
+from frontend.config_panel.controls import CONTENT_WIDTH, PAGE_MARGINS, PAGE_SPACING
 from frontend.sidetabs import svg_icon
-from frontend.theme import theme_color
-from frontend.widgets import label
-from src.app.pipeline.workflow.model import (
-    PortDirection,
-    PortType,
-    WorkflowGraph,
-    WorkflowNode,
-    WorkflowString,
-)
-from src.app.pipeline.workflow.presets import BUILTIN_PRESETS, get_preset
-from src.app.pipeline.workflow.templates import (
-    make_dataset_source_node,
-    make_distillation_node,
-    make_feature_augmenter_node,
-    make_offline_rl_node,
-    make_online_rl_node,
-    make_plot_evaluator_node,
-    make_reward_shaper_node,
-    make_supervised_node,
-)
+from frontend.widgets import SmoothScrollArea, label
+from src.app.pipeline.workflow.document import NODE_ID, ExperimentNode, PlotNode, WorkflowGraph
+from src.app.pipeline.workflow.executor import run_issues
 
 from .canvas import WorkflowCanvasView, WorkflowScene
 from .diagram_items import NodeBoxItem, StringItem
-
+from .connection_params import ConnectionParametersBox
+from .params import WorkflowParametersBox, identity_error
+from .tree import WorkflowTree, workflow_id
 
 BUTTON_ICON_COLORS = {
     (QIcon.Mode.Normal, QIcon.State.Off): "text",
     (QIcon.Mode.Disabled, QIcon.State.Off): "disabled",
 }
-# Status badge kind -> (icon, theme role); None shows the text alone
-STATUS_ICONS = {"valid": ("check", "primary"), "issues": ("warning", "focus")}
+# An edit disables Run until this long after the last change, like the experiment validator.
+VALIDATION_DELAY_MS = 250
+
+
+def node_id_for(name: str, taken) -> str:
+    """A node id from a name: lowercase letters, digits and '_', unique in the graph."""
+    base = re.sub(r"[^a-z0-9_]+", "_", name.lower()).strip("_") or "node"
+    base = base if base[0].isalpha() or base[0] == "_" else f"n_{base}"
+    candidate, index = base, 2
+    while candidate in taken:
+        candidate, index = f"{base}_{index}", index + 1
+    return candidate
+
+
+class _PortsWorker(QObject):
+    """Derives node ports in background threads; ``derived`` arrives on the GUI thread."""
+
+    derived = pyqtSignal(str, object, object)  # node id, cache key, NodePorts
+
+    def __init__(self, paths, parent=None):
+        super().__init__(parent)
+        self.paths = paths
+
+    def start(self, graph_dict: dict, node_id: str, key) -> None:
+        def work():
+            from src.app.pipeline.workflow.ports import NodePorts, node_ports
+            try:
+                result = node_ports(WorkflowGraph.from_dict(graph_dict), node_id, paths=self.paths)
+            except Exception as exc:
+                result = NodePorts({}, {}, str(exc))
+            self.derived.emit(node_id, key, result)
+        threading.Thread(target=work, name=f"workflow-ports-{node_id}", daemon=True).start()
 
 
 class WorkflowsPanel(QWidget):
-    """Theta-IDE panel for visual experiment string diagram composition."""
-    workflow_changed = pyqtSignal()
+    """``run_requested`` carries the saved workflow's id (``<group>/<name>``) once Run has saved it.
 
-    def __init__(self, log_fn=None, parent=None):
+    ``derive_ports(graph, node_id)`` replaces background derivation (tests pass a synchronous one).
+    """
+
+    workflow_changed = pyqtSignal()
+    run_requested = pyqtSignal(str)
+
+    def __init__(self, log_fn=None, parent=None, *, paths=None, settings_manager=None, derive_ports=None):
         super().__init__(parent)
+        from src.app.workspace import WorkspacePaths
+        self.paths = paths or WorkspacePaths.for_process()
         self.log_fn = log_fn or (lambda msg: None)
         self.selected_item = None
-        self.status_kind = None
+        self.source_path: Path | None = None  # the saved file the diagram came from, if any
+        self.run_problems: list[str] | None = None  # None while a check is pending
+        self.ports: dict[str, object] = {}
+        self._port_keys: dict[str, str] = {}
+        self._derive = derive_ports
+        self._worker = _PortsWorker(self.paths, self)
+        self._worker.derived.connect(self._ports_derived)
+        self.validation_timer = QTimer(self)
+        self.validation_timer.setSingleShot(True)
+        self.validation_timer.setInterval(VALIDATION_DELAY_MS)
+        self.validation_timer.timeout.connect(self.validate_run)
+        self._init_ui(settings_manager)
+        self.new_workflow()
 
-        self._init_ui()
-        self._apply_icons()
-        # Load default preset on startup
-        self.load_preset("online_vs_offline")
+    @property
+    def workflow_dir(self) -> Path:
+        return self.paths.config / "workflow"
 
-    def _init_ui(self):
+    def _init_ui(self, settings_manager):
         root_layout = QVBoxLayout(self)
         root_layout.setContentsMargins(18, 14, 18, 14)
         root_layout.setSpacing(10)
-
-        # ── Actions bar ────────────────────────────────────────────────────────
-        actions_bar = QHBoxLayout()
-        actions_bar.setSpacing(8)
-
-        # Preset switcher
-        actions_bar.addWidget(label("Preset:", "muted"))
-        self.preset_combo = QComboBox()
-        self.preset_combo.addItem("Select a preset…", "")
-        for number, (preset_id, factory) in enumerate(BUILTIN_PRESETS.items(), 1):
-            self.preset_combo.addItem(f"{number}. {factory().name}", preset_id)
-        self.preset_combo.currentIndexChanged.connect(self._on_preset_selected)
-        actions_bar.addWidget(self.preset_combo)
-
-        # Add node dropdown menu
-        self.btn_add_node = QPushButton("Add Node")
-        self.btn_add_node.setToolTip("Add a new paradigm, task, or data transform node")
-        self.btn_add_node.setMenu(self._build_add_node_menu())  # Qt draws the dropdown arrow
-        actions_bar.addWidget(self.btn_add_node)
-
-        # Validate button
-        self.btn_validate = QPushButton("Validate Strings")
-        self.btn_validate.setToolTip("Check type safety, required inputs, and diagram topology")
-        self.btn_validate.clicked.connect(self.validate_current_diagram)
-        actions_bar.addWidget(self.btn_validate)
-
-        self.btn_zoom_fit = QPushButton("Zoom Fit")
-        self.btn_zoom_fit.setToolTip("Fit all nodes nicely in view")
-        self.btn_zoom_fit.clicked.connect(lambda: self.canvas_view.zoom_fit())
-        actions_bar.addWidget(self.btn_zoom_fit)
-
-        actions_bar.addStretch()
-
-        self.status_icon = QLabel()
-        self.status_icon.hide()
-        actions_bar.addWidget(self.status_icon)
-        self.status_badge = label("Ready", "muted")
-        actions_bar.addWidget(self.status_badge)
-
-        self.btn_load_yaml = QPushButton("Load YAML…")
-        self.btn_load_yaml.clicked.connect(self.load_yaml_dialog)
-        actions_bar.addWidget(self.btn_load_yaml)
-
-        self.btn_save_yaml = QPushButton("Save YAML…")
-        self.btn_save_yaml.clicked.connect(self.save_yaml_dialog)
-        actions_bar.addWidget(self.btn_save_yaml)
-
-        self.btn_clear = QPushButton("Clear")
-        self.btn_clear.clicked.connect(self.clear_workflow)
-        actions_bar.addWidget(self.btn_clear)
-
-        root_layout.addLayout(actions_bar)
-
-        # ── Main 3-Way Splitter ────────────────────────────────────────────────
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
 
-        # 1. Palette (Left)
-        palette_panel = self._create_palette_panel()
-        self.splitter.addWidget(palette_panel)
+        self.tree = WorkflowTree(self.workflow_dir, settings_manager=settings_manager)
+        self.tree.file_selected.connect(self.load_file)
+        self.tree.btn_new.clicked.connect(self.new_workflow)
+        self.tree.btn_add_node.clicked.connect(self._add_node_menu)
+        self.tree.btn_zoom_fit.clicked.connect(lambda: self.canvas_view.zoom_fit())
+        self.tree.btn_run.clicked.connect(self.run_workflow)
+        self.btn_run = self.tree.btn_run
+        self.splitter.addWidget(self.tree)
 
-        # 2. Canvas (Center)
-        self.scene = WorkflowScene()
+        self.scene = WorkflowScene(ports_for=self.ports.get)
         self.scene.graph_changed.connect(self._on_graph_modified)
         self.scene.selection_changed_custom.connect(self._on_selection_changed)
-
         self.canvas_view = WorkflowCanvasView(self.scene)
-        self.splitter.addWidget(self.canvas_view)
+        self.params_box = WorkflowParametersBox(self.scene.graph, settings=self.shared_settings)
+        self.params_box.edited.connect(self._on_params_edited)
+        params_page = QWidget()  # laid out like the Experiment page's boxes
+        params_page.setMaximumWidth(CONTENT_WIDTH)
+        params_layout = QVBoxLayout(params_page)
+        params_layout.setContentsMargins(*PAGE_MARGINS)
+        params_layout.setSpacing(PAGE_SPACING)
+        params_layout.addWidget(self.params_box)
+        # One box per connection: what transfers between its nodes.
+        self.connection_layout = QVBoxLayout()
+        self.connection_layout.setContentsMargins(0, 0, 0, 0)
+        self.connection_layout.setSpacing(PAGE_SPACING)
+        params_layout.addLayout(self.connection_layout)
+        params_layout.addStretch()
+        self.connection_boxes: list[ConnectionParametersBox] = []
+        self._connection_keys: list = []
+        self.params_scroll = SmoothScrollArea()
+        self.params_scroll.setWidgetResizable(True)
+        self.params_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.params_scroll.setWidget(params_page)
 
-        # 3. Inspector (Right)
+        self.diagram_splitter = QSplitter(Qt.Orientation.Vertical)
+        self.diagram_splitter.setHandleWidth(14)
+        self.diagram_splitter.addWidget(self.canvas_view)
+        self.diagram_splitter.addWidget(self.params_scroll)
+        self.diagram_splitter.setChildrenCollapsible(False)
+        self.diagram_splitter.setStretchFactor(0, 1)
+        self.diagram_splitter.setSizes([440, 200])
+        self.splitter.addWidget(self.diagram_splitter)
+
         self.inspector_panel = self._create_inspector_panel()
         self.splitter.addWidget(self.inspector_panel)
-
-        # Proportions: Palette 210px, Canvas 800px, Inspector 280px
-        self.splitter.setSizes([210, 800, 280])
+        self.splitter.setSizes([240, 800, 300])
         root_layout.addWidget(self.splitter, 1)
 
-    # ── Palette Builder ────────────────────────────────────────────────────────
+    # ── Ports ────────────────────────────────────────────────────────────────
 
-    def _create_palette_panel(self) -> QWidget:
-        panel = QFrame()
-        panel.setObjectName("workflowPalette")
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(8)
+    def _port_key(self, node_id: str) -> str:
+        """What a node's ports depend on: the node minus its placement, and the workflow params for experiments."""
+        node = self.scene.graph.nodes[node_id]
+        data = {k: v for k, v in node.to_dict().items() if k not in ("pos", "label")}
+        if isinstance(node, ExperimentNode):
+            data["workflow params"] = self.scene.graph.params
+        return json.dumps(data, sort_keys=True, default=str)
 
-        layout.addWidget(label("NODE LIBRARY", "eyebrow"))
+    def refresh_ports(self) -> None:
+        """Derive the ports of every node whose dependencies changed since its last derivation."""
+        graph = self.scene.graph
+        for node_id in list(graph.nodes):
+            key = self._port_key(node_id)
+            if self._port_keys.get(node_id) == key:
+                continue
+            self._port_keys[node_id] = key
+            self.ports.pop(node_id, None)
+            if self._derive is not None:
+                self._ports_derived(node_id, key, self._derive(graph, node_id))
+            else:
+                self._worker.start(graph.to_dict(), node_id, key)
+        for node_id in set(self.ports) - set(graph.nodes):
+            del self.ports[node_id]
+            self._port_keys.pop(node_id, None)
 
-        self.palette_list = QListWidget()
-        self.palette_list.setSpacing(4)
-        items = [
-            ("Online RL", "online_rl"),
-            ("Offline RL", "offline_rl"),
-            ("Supervised / Prediction", "supervised"),
-            ("Model Distillation", "distillation"),
-            ("V(s) Feature Augmenter", "feature_augmenter"),
-            ("Potential Reward Shaper", "reward_shaper"),
-            ("Static Replay Dataset", "dataset_source"),
-            ("Multi-Method Plotter", "plot_evaluator"),
-        ]
-        for title, key in items:
-            it = QListWidgetItem(title)
-            it.setData(Qt.ItemDataRole.UserRole, key)
-            self.palette_list.addItem(it)
+    def _ports_derived(self, node_id: str, key, ports) -> None:
+        if self._port_keys.get(node_id) != key or node_id not in self.scene.graph.nodes:
+            return  # superseded by a later edit
+        self.ports[node_id] = ports
+        self.scene.refresh_node(node_id)
+        if isinstance(self.selected_item, NodeBoxItem) and self.selected_item.node.id == node_id:
+            self._on_selection_changed(self.scene.node_items[node_id])
+        self.schedule_validation()
 
-        self.palette_list.itemDoubleClicked.connect(lambda item: self._spawn_from_palette(item.data(Qt.ItemDataRole.UserRole)))
-        layout.addWidget(self.palette_list, 1)
+    def shared_settings(self) -> dict:
+        """Settings every experiment node's configuration has, with the first node's value."""
+        derived = [self.ports.get(nid) for nid in self.scene.graph.experiment_nodes()]
+        derived = [p for p in derived if p is not None and not p.error]
+        if not derived:
+            return {}
+        keys = set(derived[0].settings).intersection(*(p.settings for p in derived[1:]))
+        return {key: derived[0].settings[key] for key in sorted(keys)}
 
-        self.btn_add_selected = btn_add_selected = self._icon_button("Add to Diagram", "plus")
-        btn_add_selected.clicked.connect(self._on_add_palette_clicked)
-        layout.addWidget(btn_add_selected)
+    # ── Adding nodes ─────────────────────────────────────────────────────────
 
-        hint = label("Tip: Click an output port dot and drag a wire to an input port.", "muted")
-        hint.setWordWrap(True)
-        hint.setStyleSheet("font-size: 11px;")
-        layout.addWidget(hint)
-
-        return panel
-
-    def _on_add_palette_clicked(self):
-        curr = self.palette_list.currentItem()
-        if curr:
-            self._spawn_from_palette(curr.data(Qt.ItemDataRole.UserRole))
-
-    def _spawn_from_palette(self, key: str):
-        center = self.canvas_view.mapToScene(self.canvas_view.viewport().rect().center())
-        # Add slight jitter so multiple nodes don't stack exactly
-        count = len(self.scene.graph.nodes)
-        px = center.x() - 110 + (count % 4) * 30
-        py = center.y() - 60 + (count % 4) * 30
-
-        idx = count + 1
-        if key == "online_rl":
-            node = make_online_rl_node(f"online_node_{idx}", f"Online RL #{idx}", pos_x=px, pos_y=py)
-        elif key == "offline_rl":
-            node = make_offline_rl_node(f"offline_node_{idx}", f"Offline RL #{idx}", pos_x=px, pos_y=py)
-        elif key == "supervised":
-            node = make_supervised_node(f"supervised_node_{idx}", f"Supervised #{idx}", pos_x=px, pos_y=py)
-        elif key == "distillation":
-            node = make_distillation_node(f"distill_node_{idx}", f"Distillation #{idx}", pos_x=px, pos_y=py)
-        elif key == "feature_augmenter":
-            node = make_feature_augmenter_node(f"augment_node_{idx}", f"Feature Augmenter #{idx}", pos_x=px, pos_y=py)
-        elif key == "reward_shaper":
-            node = make_reward_shaper_node(f"shaper_node_{idx}", f"Reward Shaper #{idx}", pos_x=px, pos_y=py)
-        elif key == "dataset_source":
-            node = make_dataset_source_node(f"dataset_node_{idx}", f"Dataset #{idx}", pos_x=px, pos_y=py)
-        elif key == "plot_evaluator":
-            node = make_plot_evaluator_node(f"eval_node_{idx}", f"Plot Evaluator #{idx}", pos_x=px, pos_y=py)
-        else:
-            return
-
-        self.scene.add_node_to_scene(node)
-        self.log_fn(f"Added node '{node.label}' to diagram.")
-
-    def _build_add_node_menu(self) -> QMenu:
+    def _add_node_menu(self):
         menu = QMenu(self)
-        items = [
-            ("Online RL", "online_rl"),
-            ("Offline RL", "offline_rl"),
-            ("Supervised / Prediction", "supervised"),
-            ("Model Distillation", "distillation"),
-            ("V(s) Feature Augmenter", "feature_augmenter"),
-            ("Potential Reward Shaper", "reward_shaper"),
-            ("Static Replay Dataset", "dataset_source"),
-            ("Multi-Method Plotter", "plot_evaluator"),
-        ]
-        for title, key in items:
-            menu.addAction(title, lambda k=key: self._spawn_from_palette(k))
-        return menu
+        experiments = menu.addMenu("Experiment")
+        groups: dict[str, QMenu] = {}
+        for name in self.experiment_names():
+            group, _, rest = name.partition("/")
+            if rest:
+                groups.setdefault(group, experiments.addMenu(group)).addAction(
+                    rest, lambda n=name: self.add_experiment_node(n))
+            else:
+                experiments.addAction(name, lambda n=name: self.add_experiment_node(n))
+        experiments.setEnabled(not experiments.isEmpty())
+        plots = menu.addMenu("Plot")
+        for selector, title in self.plot_components():
+            plots.addAction(title, lambda s=selector, t=title: self.add_plot_node(s, t))
+        plots.setEnabled(not plots.isEmpty())
+        button = self.tree.btn_add_node
+        menu.exec(button.mapToGlobal(button.rect().bottomLeft()))
+        menu.deleteLater()
 
-    # ── Icons and status ───────────────────────────────────────────────────────
+    def experiment_names(self) -> list[str]:
+        from src.app.services.catalog import list_experiments
+        return sorted(entry["name"] for entry in list_experiments(workspace=self.paths.root))
+
+    def plot_components(self) -> list[tuple[str, str]]:
+        from src.app.core.plotting.figures import figure_capabilities
+        return [(capability.id, capability.metadata.get("label") or capability.id)
+                for _package, capability in figure_capabilities(paths=self.paths)]
+
+    def _new_position(self) -> tuple[float, float]:
+        center = self.canvas_view.mapToScene(self.canvas_view.viewport().rect().center())
+        count = len(self.scene.graph.nodes)
+        return (center.x() - 110 + (count % 4) * 30, center.y() - 60 + (count % 4) * 30)
+
+    def add_experiment_node(self, experiment: str):
+        node_id = node_id_for(experiment.rsplit("/", 1)[-1], self.scene.graph.nodes)
+        node = ExperimentNode(node_id, experiment, pos=self._new_position())
+        self.scene.add_node_to_scene(node)
+        self.log_fn(f"Added experiment node '{node_id}' ({experiment}).")
+        return node
+
+    def add_plot_node(self, plot: str, title: str = ""):
+        node_id = node_id_for(title or plot, self.scene.graph.nodes)
+        node = PlotNode(node_id, plot, pos=self._new_position())
+        self.scene.add_node_to_scene(node)
+        self.log_fn(f"Added plot node '{node_id}' ({plot}).")
+        return node
+
+    # ── Icons ────────────────────────────────────────────────────────────────
 
     def changeEvent(self, event):
-        # A theme switch sets the application palette, which reaches every widget as a PaletteChange
+        # A theme switch sets the application palette, which reaches every widget as a PaletteChange.
         super().changeEvent(event)
-        if event.type() == QEvent.Type.PaletteChange and hasattr(self, "btn_clear"):
-            self._apply_icons()
-
-    def _apply_icons(self):
-        """Toolbar icons in the current theme's colours."""
-        for button, name in ((self.btn_add_node, "plus"), (self.btn_validate, "check"),
-                             (self.btn_zoom_fit, "zoom_fit"), (self.btn_load_yaml, "folder"),
-                             (self.btn_save_yaml, "save"), (self.btn_clear, "clear"),
-                             (self.btn_add_selected, "plus")):
-            button.setIcon(svg_icon(name, BUTTON_ICON_COLORS, size=16))
-            button.setIconSize(QSize(16, 16))
-        self._show_status_icon()
-
-    def _set_status(self, text: str, kind: str | None = None):
-        """The toolbar's status text, with a check or warning icon for validation results."""
-        self.status_kind = kind
-        self.status_badge.setText(text)
-        self._show_status_icon()
-
-    def _show_status_icon(self):
-        if self.status_kind not in STATUS_ICONS:
-            self.status_icon.hide()
-            return
-        name, role = STATUS_ICONS[self.status_kind]
-        icon = svg_icon(name, {(QIcon.Mode.Normal, QIcon.State.Off): role}, size=16)
-        self.status_icon.setPixmap(icon.pixmap(16, 16))
-        self.status_icon.show()
+        if event.type() == QEvent.Type.PaletteChange and hasattr(self, "tree"):
+            self.tree.refresh_icons()
 
     def _icon_button(self, text: str, icon_name: str) -> QPushButton:
         button = QPushButton(text)
@@ -289,245 +276,279 @@ class WorkflowsPanel(QWidget):
         button.setIconSize(QSize(16, 16))
         return button
 
-    # ── Inspector Builder ──────────────────────────────────────────────────────
+    # ── Inspector ────────────────────────────────────────────────────────────
 
     def _create_inspector_panel(self) -> QWidget:
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-
         container = QFrame()
         container.setObjectName("workflowInspector")
         self.inspector_layout = QVBoxLayout(container)
         self.inspector_layout.setContentsMargins(12, 10, 12, 10)
         self.inspector_layout.setSpacing(10)
-
-        self.inspector_title = label("DIAGRAM OVERVIEW", "eyebrow")
+        self.inspector_title = label("", "eyebrow")
         self.inspector_layout.addWidget(self.inspector_title)
-
         self.inspector_content = QVBoxLayout()
         self.inspector_content.setSpacing(8)
         self.inspector_layout.addLayout(self.inspector_content)
         self.inspector_layout.addStretch()
-
         scroll.setWidget(container)
-        self._show_diagram_overview()
+        scroll.hide()  # shown only while a node or wire is selected
         return scroll
 
     def _clear_layout(self, layout):
-        if layout is None:
-            return
-        while layout.count():
+        while layout is not None and layout.count():
             item = layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.setParent(None)
-                w.deleteLater()
-            else:
-                sub = item.layout()
-                if sub is not None:
-                    self._clear_layout(sub)
-
-    def _clear_inspector_content(self):
-        self._clear_layout(self.inspector_content)
+            if item.widget() is not None:
+                # hide() first: a parentless widget with a queued show would open as its own window.
+                item.widget().hide()
+                item.widget().deleteLater()
+            elif item.layout() is not None:
+                self._clear_layout(item.layout())
 
     def _on_selection_changed(self, selected_item):
         self.selected_item = selected_item
-        self._clear_inspector_content()
-
+        self._clear_layout(self.inspector_content)
         if isinstance(selected_item, NodeBoxItem):
             self._show_node_inspector(selected_item.node)
         elif isinstance(selected_item, StringItem):
-            self._show_string_inspector(selected_item.wire)
-        else:
-            self._show_diagram_overview()
+            self._show_string_inspector(selected_item)
+        self.inspector_panel.setVisible(isinstance(selected_item, (NodeBoxItem, StringItem)))
 
-    def _show_diagram_overview(self):
-        self.inspector_title.setText("DIAGRAM OVERVIEW")
+    def _label_editor(self, node):
+        self.inspector_content.addWidget(label("Label", "muted"))
+        editor = QLineEdit(node.label)
+        editor.setPlaceholderText(node.id)
 
-        # Name
-        self.inspector_content.addWidget(label("Workflow Name:", "muted"))
-        name_edit = QLineEdit(self.scene.graph.name)
-        name_edit.textChanged.connect(lambda txt: setattr(self.scene.graph, "name", txt))
-        self.inspector_content.addWidget(name_edit)
-
-        # Description
-        self.inspector_content.addWidget(label("Description:", "muted"))
-        desc_edit = QPlainTextEdit(self.scene.graph.description)
-        desc_edit.setMaximumHeight(80)
-        desc_edit.textChanged.connect(lambda: setattr(self.scene.graph, "description", desc_edit.toPlainText()))
-        self.inspector_content.addWidget(desc_edit)
-
-        # Metrics
-        num_nodes = len(self.scene.graph.nodes)
-        num_wires = len(self.scene.graph.strings)
-        levels = self.scene.graph.topological_levels()
-
-        stats_box = QGroupBox("Diagram Statistics")
-        sb_layout = QVBoxLayout(stats_box)
-        sb_layout.addWidget(label(f"Nodes: <b>{num_nodes}</b>"))
-        sb_layout.addWidget(label(f"String Wires: <b>{num_wires}</b>"))
-        sb_layout.addWidget(label(f"Execution Stages: <b>{len(levels)}</b>"))
-        self.inspector_content.addWidget(stats_box)
-
-    def _show_node_inspector(self, node: WorkflowNode):
-        self.inspector_title.setText(f"NODE: {node.id}")
-
-        self.inspector_content.addWidget(label("Title Label:", "muted"))
-        lbl_edit = QLineEdit(node.label)
-        def _on_label(txt):
-            node.label = txt
+        def changed(text):
+            node.label = text.strip()
             item = self.scene.node_items.get(node.id)
-            if item:
+            if item is not None:
                 item.update()
-        lbl_edit.textChanged.connect(_on_label)
-        self.inspector_content.addWidget(lbl_edit)
+            self.schedule_validation()
+        editor.textChanged.connect(changed)
+        self.inspector_content.addWidget(editor)
 
-        self.inspector_content.addWidget(label(f"Paradigm: <b>{node.paradigm}</b>", "text"))
-        self.inspector_content.addWidget(label(f"Category: <i>{node.category}</i>", "muted"))
+    def _show_node_inspector(self, node):
+        self.inspector_title.setText(f"NODE: {node.id}")
+        self._label_editor(node)
+        ports = self.ports.get(node.id)
+        if isinstance(node, ExperimentNode):
+            self.inspector_content.addWidget(label(f"Experiment: <b>{node.experiment}</b>", "text"))
+            self.inspector_content.addWidget(label("Overrides", "muted"))
+            overrides = QPlainTextEdit("\n".join(node.overrides))
+            overrides.setPlaceholderText("key=value (one per line)")
+            overrides.setMaximumHeight(80)
 
-        self.inspector_content.addWidget(label("Experiment Config Ref:", "muted"))
-        ref_edit = QLineEdit(node.experiment_ref)
-        ref_edit.setPlaceholderText("e.g. group/experiment")
-        ref_edit.textChanged.connect(lambda txt: setattr(node, "experiment_ref", txt))
-        self.inspector_content.addWidget(ref_edit)
-
-        self.inspector_content.addWidget(label("Hydra CLI Overrides:", "muted"))
-        overrides_edit = QPlainTextEdit("\n".join(node.overrides))
-        overrides_edit.setPlaceholderText("key=value (one per line)")
-        overrides_edit.setMaximumHeight(80)
-        def _on_overrides():
-            lines = [l.strip() for l in overrides_edit.toPlainText().splitlines() if l.strip()]
-            node.overrides = lines
-        overrides_edit.textChanged.connect(_on_overrides)
-        self.inspector_content.addWidget(overrides_edit)
-
-        # Ports Summary
-        ports_box = QGroupBox("Ports")
-        pb_layout = QVBoxLayout(ports_box)
-        pb_layout.setSpacing(4)
-        if node.inputs:
-            pb_layout.addWidget(label("Inputs:", "muted"))
-            for p in node.inputs.values():
-                pb_layout.addWidget(label(f"• <font color='{p.port_type.color}'><b>{p.name}</b></font> ({p.port_type.value})"))
-        if node.outputs:
-            pb_layout.addWidget(label("Outputs:", "muted"))
-            for p in node.outputs.values():
-                pb_layout.addWidget(label(f"• <font color='{p.port_type.color}'><b>{p.name}</b></font> ({p.port_type.value})"))
-        self.inspector_content.addWidget(ports_box)
-
-        btn_delete = self._icon_button("Delete Node", "trash")
-        btn_delete.clicked.connect(lambda: self.scene.remove_node_from_scene(node.id))
-        self.inspector_content.addWidget(btn_delete)
-
-    def _show_string_inspector(self, wire: WorkflowString):
-        self.inspector_title.setText("STRING WIRE")
-
-        type_color = wire.port_type.color
-        type_name = wire.port_type.display_name
-        self.inspector_content.addWidget(label(f"Type: <font color='{type_color}'><b>{type_name}</b></font>"))
-
-        conn_box = QGroupBox("Connection")
-        cb_layout = QVBoxLayout(conn_box)
-        cb_layout.addWidget(label(f"<b>From:</b> {wire.source_node_id}.{wire.source_port_name}"))
-        cb_layout.addWidget(label(f"<b>To:</b> {wire.target_node_id}.{wire.target_port_name}"))
-        self.inspector_content.addWidget(conn_box)
-
-        self.inspector_content.addWidget(label("Hydra Param Binding:", "muted"))
-        binding_edit = QLineEdit(wire.param_binding)
-        binding_edit.setPlaceholderText("e.g. ++mode.dataset_path=${source.dataset_path}")
-        binding_edit.textChanged.connect(lambda txt: setattr(wire, "param_binding", txt))
-        self.inspector_content.addWidget(binding_edit)
-
-        btn_delete = self._icon_button("Disconnect Wire", "unlink")
-        btn_delete.clicked.connect(lambda: self.scene.remove_string_from_scene(wire.id))
-        self.inspector_content.addWidget(btn_delete)
-
-    # ── Actions & Preset Handlers ──────────────────────────────────────────────
-
-    def _on_preset_selected(self, index: int):
-        preset_id = self.preset_combo.currentData()
-        if preset_id:
-            self.load_preset(preset_id)
-
-    def load_preset(self, preset_id: str):
-        graph = get_preset(preset_id)
-        if graph:
-            self.scene.set_graph(graph)
-            self.canvas_view.zoom_fit()
-            self._set_status(f"Loaded: {graph.name}")
-            self.log_fn(f"Loaded workflow preset '{graph.name}'.")
-            self.preset_combo.blockSignals(True)
-            idx = self.preset_combo.findData(preset_id)
-            if idx >= 0:
-                self.preset_combo.setCurrentIndex(idx)
-            self.preset_combo.blockSignals(False)
-            if self.selected_item is None:
-                self._clear_inspector_content()
-                self._show_diagram_overview()
-
-    def validate_current_diagram(self):
-        issues = self.scene.graph.validate()
-        if not issues:
-            QMessageBox.information(
-                self,
-                "Validation Success",
-                f"Diagram '{self.scene.graph.name}' is valid.\n\n"
-                f"• {len(self.scene.graph.nodes)} nodes\n"
-                f"• {len(self.scene.graph.strings)} typed strings\n"
-                f"• All port types and required inputs are satisfied."
-            )
-            self._set_status("Valid", "valid")
+            def overrides_changed():
+                node.overrides = [line.strip() for line in overrides.toPlainText().splitlines() if line.strip()]
+                self.schedule_validation()
+            overrides.textChanged.connect(overrides_changed)
+            self.inspector_content.addWidget(overrides)
         else:
-            msg = "Validation detected issues:\n\n" + "\n".join(f"• {iss}" for iss in issues)
-            QMessageBox.warning(self, "Validation Warnings", msg)
-            self._set_status(f"{len(issues)} issue{'' if len(issues) == 1 else 's'}", "issues")
+            self.inspector_content.addWidget(label(f"Plot: <b>{node.plot}</b>", "text"))
+            self.inspector_content.addWidget(self._plot_parameters(node))
+        box = QGroupBox("Ports")
+        layout = QVBoxLayout(box)
+        layout.setSpacing(4)
+        if ports is None:
+            layout.addWidget(label("Deriving from the components…", "muted"))
+        elif ports.error:
+            layout.addWidget(label(ports.error, "muted"))
+        else:
+            for caption, mapping in (("Inputs", ports.inputs), ("Outputs", ports.outputs)):
+                if mapping:
+                    layout.addWidget(label(f"{caption}:", "muted"))
+                    for name, formats in mapping.items():
+                        shown = ", ".join(f for f in formats if f != "metrics")
+                        layout.addWidget(label(f"• <b>{name}</b>" + (f" ({shown})" if shown else "")))
+        self.inspector_content.addWidget(box)
+        delete = self._icon_button("Delete Node", "trash")
+        delete.clicked.connect(lambda: self.scene.remove_node_from_scene(node.id))
+        self.inspector_content.addWidget(delete)
 
-    def clear_workflow(self):
-        new_g = WorkflowGraph(id="new_workflow", name="Untitled Workflow")
-        self.scene.set_graph(new_g)
-        self.preset_combo.setCurrentIndex(0)
-        self._set_status("Cleared")
-        self.log_fn("Workflow diagram cleared.")
-        self._clear_inspector_content()
-        self._show_diagram_overview()
+    def _plot_parameters(self, node):
+        """The plot component's figure parameters, in the Discussion figure box; sources come from wires."""
+        from .plot_params import PlotParametersBox
+        try:
+            box = PlotParametersBox(node, paths=self.paths)
+        except Exception as exc:
+            return label(str(exc), "muted")
+        box.changed.connect(self.schedule_validation)
+        box.rename_requested.connect(lambda name: self._rename_plot(node, box, name))
+        return box
 
-    def _workflow_dir(self):
-        from src.app.workspace import WorkspacePaths
-        return WorkspacePaths.for_process().config / "workflow"
+    def _rename_plot(self, node, box, name):
+        from src.app.pipeline.workflow.executor import figure_name
+        previous = node.label
+        node.label = name.strip()
+        try:
+            figure_name(node)
+        except ValueError as exc:
+            node.label = previous
+            box.rename_failed(str(exc))
+            return
+        box.render()
+        self.scene.node_items[node.id].update()
+        self.schedule_validation()
 
-    def save_yaml_dialog(self):
-        path, _ = QFileDialog.getSaveFileName(
-            self,
-            "Save Workflow Diagram",
-            str(self._workflow_dir() / f"{self.scene.graph.id}.yaml"),
-            "YAML Files (*.yaml *.yml)"
-        )
-        if path:
-            self.scene.graph.save_yaml(path)
-            self._set_status(f"Saved: {Path(path).name}")
-            self.log_fn(f"Saved workflow YAML: {path}")
+    def _show_string_inspector(self, wire: StringItem):
+        connection, source = wire.connection, wire.source
+        self.inspector_title.setText("CONNECTION")
+        box = QGroupBox(connection.title)
+        layout = QVBoxLayout(box)
+        layout.addWidget(label(f"<b>From:</b> {source}"))
+        layout.addWidget(label(f"<b>To:</b> {connection.target}"))
+        self.inspector_content.addWidget(box)
+        self.inspector_content.addWidget(label("Its settings are in its box under the diagram.", "muted"))
+        if (settings := self.connection_box(connection)) is not None:
+            self.params_scroll.ensureWidgetVisible(settings)
+        disconnect = self._icon_button("Disconnect", "unlink")
+        disconnect.clicked.connect(lambda: self.scene.disconnect(connection, source))
+        self.inspector_content.addWidget(disconnect)
 
-    def load_yaml_dialog(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Load Workflow Diagram",
-            str(self._workflow_dir()),
-            "YAML Files (*.yaml *.yml)"
-        )
-        if path:
+    # ── Loading ──────────────────────────────────────────────────────────────
+
+    def _show_graph(self, graph: WorkflowGraph, name: str, group: str):
+        self.ports.clear()
+        self._port_keys.clear()
+        self.params_box.set_graph(graph, name, group)
+        self.scene.set_graph(graph)
+        self.refresh_ports()
+        self.canvas_view.zoom_fit()
+
+    def new_workflow(self):
+        self.source_path = None
+        self._show_graph(WorkflowGraph(), "Untitled", "Workflows")
+        self.tree.select(None)
+
+    def load_file(self, path: Path):
+        path = Path(path)
+        try:
             graph = WorkflowGraph.load_yaml(path)
-            self.scene.set_graph(graph)
-            self.canvas_view.zoom_fit()
-            self._set_status(f"Loaded: {Path(path).name}")
-            self.log_fn(f"Loaded workflow YAML: {path}")
-            if self.selected_item is None:
-                self._clear_inspector_content()
-                self._show_diagram_overview()
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Load workflow", str(exc))
+            return
+        identity = workflow_id(self.workflow_dir, path)
+        group, _, name = identity.rpartition("/")
+        self.source_path = path
+        self._show_graph(graph, name, group)
+        self.tree.select(path)
+        self.log_fn(f"Loaded workflow {identity}.")
+
+    # ── Run ──────────────────────────────────────────────────────────────────
+
+    def schedule_validation(self):
+        """Like the experiment validator: an edit disables Run until the debounced check passes."""
+        self.run_problems = None
+        self.btn_run.setEnabled(False)
+        self.btn_run.setToolTip("Checking the workflow…")
+        self.validation_timer.start()
+
+    def run_issues(self) -> list[str]:
+        graph = self.scene.graph
+        issues = run_issues(graph)
+        if error := identity_error(self.params_box.name, self.params_box.group):
+            issues.append(error)
+        try:
+            WorkflowGraph.from_dict(graph.to_dict())
+        except ValueError as exc:
+            issues.extend(line.strip() for line in str(exc).splitlines()[1:])
+        for node_id in graph.nodes:
+            ports = self.ports.get(node_id)
+            if ports is None:
+                issues.append(f"Deriving the ports of '{node_id}'…")
+            elif ports.error:
+                issues.append(f"Node '{node_id}': {ports.error}")
+        for node in graph.plot_nodes().values():
+            if not graph.inputs(node.id):
+                issues.append(f"Connect the experiments plot node '{node.id}' draws.")
+        return issues
+
+    def validate_run(self) -> list[str]:
+        self.validation_timer.stop()
+        self.refresh_ports()  # an edit may change what a node composes to
+        self.run_problems = self.run_issues()
+        self.btn_run.setEnabled(not self.run_problems)
+        if self.run_problems:
+            more = len(self.run_problems) - 1
+            extra = f"\n(+{more} more issue{'' if more == 1 else 's'})" if more else ""
+            self.btn_run.setToolTip(f"Cannot run: {self.run_problems[0]}{extra}")
+        else:
+            self.btn_run.setToolTip(f"Save and queue {self.params_box.workflow_id}")
+        return self.run_problems
+
+    def run_workflow(self):
+        """Save the diagram to ``config/workflow/<group>/<name>.yaml``, then ask the window to queue it."""
+        if self.validate_run():
+            return
+        identity = self.params_box.workflow_id
+        target = self.workflow_dir / f"{identity}.yaml"
+        if target != self.source_path and target.exists():
+            answer = QMessageBox.question(
+                self, "Run workflow", f"Replace the saved workflow '{identity}' with this diagram?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        try:
+            self.scene.graph.save_yaml(target)
+        except OSError as exc:
+            QMessageBox.warning(self, "Run workflow", f"Could not save {target}: {exc}")
+            return
+        self.source_path = target
+        self.tree.populate(select=target)
+        self.log_fn(f"Saved workflow {identity}: {target}")
+        self.run_requested.emit(identity)
+
+    def _on_params_edited(self):
+        self.schedule_validation()
 
     def _on_graph_modified(self):
+        self.sync_connection_boxes()
         self.workflow_changed.emit()
-        self._set_status("Modified")
-        if self.selected_item is None:
-            self._clear_inspector_content()
-            self._show_diagram_overview()
+        self.schedule_validation()
+
+    # ── Connection boxes ─────────────────────────────────────────────────────
+
+    def connection_box(self, connection) -> ConnectionParametersBox | None:
+        return next((box for box in self.connection_boxes if box.connection is connection), None)
+
+    def sync_connection_boxes(self) -> None:
+        """One box per connection, in document order; rebuilt only when the connections change."""
+        graph = self.scene.graph
+        keys = [(id(c), c.title, type(graph.nodes.get(c.target.node))) for c in graph.connections]
+        if keys == self._connection_keys:
+            return
+        self._connection_keys = keys
+        for box in self.connection_boxes:
+            box.hide()
+            box.deleteLater()
+        self.connection_boxes = []
+        for connection in graph.connections:
+            try:
+                box = ConnectionParametersBox(graph, connection, paths=self.paths)
+            except ValueError as exc:  # settings the document check would also refuse
+                self.log_fn(str(exc))
+                continue
+            box.changed.connect(self._on_connection_edited)
+            box.rename_requested.connect(lambda name, c=connection, b=box: self._rename_connection(c, b, name))
+            self.connection_layout.addWidget(box)
+            self.connection_boxes.append(box)
+
+    def _on_connection_edited(self):
+        self.workflow_changed.emit()
+        self.schedule_validation()
+
+    def _rename_connection(self, connection, box, name: str) -> None:
+        """Name a connection: its id, unique among the workflow's connections."""
+        if not NODE_ID.fullmatch(name):
+            box.rename_failed("Start with a letter or underscore; use letters, digits, _ or -")
+            return
+        if any(c.id == name for c in self.scene.graph.connections if c is not connection):
+            box.rename_failed(f"Another connection is named '{name}'")
+            return
+        connection.id = name
+        self._connection_keys = []  # titles changed
+        self.sync_connection_boxes()
+        self._on_connection_edited()

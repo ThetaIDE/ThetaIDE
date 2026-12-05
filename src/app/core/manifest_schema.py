@@ -56,7 +56,7 @@ COMPONENT_MANIFEST_SCHEMA: Dict[str, Any] = {
                                    "id": {"type": "string", "minLength": 1}, "slot": {"type": "string", "minLength": 1},
                                    "label": {"type": "string"}, "availability": {"enum": ["enabled", "ready"]},
                                    "entry_point": {"type": "string", "pattern": r"^.+\.py:.+$"}}}},
-                           "scheduler_api": {"type": "integer", "enum": [2]},
+                           "scheduler_api": {"type": "integer", "enum": [3]},
                            "execution_contract": {"type": "integer", "minimum": 1},
                            "backend": {"type": "string"},
                            "tuning_features": {"type": "object", "additionalProperties": False, "properties": {
@@ -70,6 +70,9 @@ COMPONENT_MANIFEST_SCHEMA: Dict[str, Any] = {
                                    "evaluation": {"enum": ["provider", "configured", "both"]},
                                    "resume_modes": {"type": "array", "items": {"enum": ["training", "inference"]}},
                                    "checkpoint_formats": {"type": "array", "items": {"type": "string", "minLength": 1}},
+                                   "dataset_formats": {"type": "array", "items": {"type": "string", "minLength": 1}},
+                                   "accepts": {"type": "object", "additionalProperties": {
+                                       "type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}},
                                    "tuning": {"type": "boolean"}, "winner_promotion": {"type": "boolean"},
                                    "episode_outcomes": {"type": "boolean"},
                                    "intermediate_values": {"type": "boolean"},

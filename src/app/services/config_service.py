@@ -256,6 +256,8 @@ def prepare_launch(
     (unless `overwrite`), or for a queued/running job already using the same results folder.
     """
     overrides = list(overrides or [])
+    if experiment == "workflow":
+        return prepare_workflow_launch(overrides, overwrite, active_jobs, workspace=workspace)
     try:
         composed = compose_experiment(experiment, overrides, workspace=_workspace(workspace))
         validate_composed(composed)
@@ -293,6 +295,48 @@ def prepare_launch(
             conflict=True,
         )
     return {**describe_launch(composed, plans), "overrides": overrides}
+
+
+def prepare_workflow_launch(arguments: list[str], overwrite: bool = False, active_jobs: list[dict] | None = None,
+                            *, workspace=None) -> dict[str, Any]:
+    """The launch check of ``run_pipeline.py workflow <group>/<name> [--stamp <stamp>]``: preflight every node.
+
+    The job's results folder is the workflow run's folder, ``<group>/<name>/<stamp>``.
+    """
+    from src.app.pipeline.workflow import executor
+    from src.app.services.resource_budget import uses_accelerator, workload_estimate
+    paths = _workspace(workspace)
+    if not arguments or (len(arguments) != 1 and (len(arguments) != 3 or arguments[1] != "--stamp")):
+        raise LaunchError("A workflow launch takes <group>/<name> and an optional --stamp <stamp>")
+    workflow_id = arguments[0]
+    try:
+        graph = executor.load_workflow(workflow_id, paths)
+        stamp = executor.run_stamp(graph, arguments[2] if len(arguments) == 3 else None)
+        issues = executor.run_issues(graph)
+        launches = executor.node_launches(graph, workflow_id, stamp)
+        plan, more = executor.preflight(graph, launches, paths=paths) if not issues else (None, [])
+    except (OSError, ValueError) as exc:
+        raise LaunchError(str(exc).strip()) from exc
+    issues += more
+    if issues:
+        raise LaunchError(f"Workflow '{workflow_id}' cannot run:\n  " + "\n  ".join(issues))
+    group, folder = executor.run_folder(workflow_id, stamp)
+    log_dir = paths.results / "logs" / group / folder
+    if log_dir.exists() and any(log_dir.iterdir()) and not overwrite:
+        raise LaunchError(f"Results already exist for {group}/{folder}; launching would replace them.", conflict=True)
+    clash = next((j for j in (active_jobs or []) if j.get("group") == group and
+                  (str(j.get("experiment_id")) + "/").startswith(folder + "/")), None)
+    if clash:
+        raise LaunchError(f"Job {clash['job_id']} ({clash['status']}) already uses {group}/{folder}.", conflict=True)
+    configs = [effective_config(composed.cfg) for composed in plan.composed.values()]
+    estimates = [workload_estimate(config, paths=paths) for config in configs]
+    return {
+        "experiment": workflow_id, "group": group, "experiment_id": folder, "workflow": True,
+        "agents": list(launches), "total_timesteps": None, "effective_timesteps": None, "run_in_parallel": False,
+        "local": True, "accelerator": any(uses_accelerator(config, paths=paths) for config in configs),
+        "resource_estimate": max(estimates, key=lambda e: e.get("memory", 0)) if estimates else None,
+        "overrides": list(arguments),
+    }
 
 
 def describe_launch(composed, plans) -> dict[str, Any]:

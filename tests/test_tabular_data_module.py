@@ -122,7 +122,7 @@ def test_sequence_form_yields_the_four_part_batch(tmp_path):
 
 
 def test_a_missing_dataset_says_how_to_build_it(tmp_path):
-    cfg = _Cfg(env=_Cfg(dataset_name="not_a_dataset.npz"))
+    cfg = _Cfg(env=_Cfg(name="not_a_dataset"))
     with pytest.raises(FileNotFoundError, match="prepare_tabular"):
         get_component("TabularNpzDataModule")(cfg)
 
@@ -236,6 +236,6 @@ def test_no_test_here_depends_on_a_generated_dataset():
                 continue
             # A prepare-script reference or a skip-guarded lookup is fine; reading a
             # dataset file as a fixture is not.
-            if re.search(r"src/usr/datasets/\w+/\w+\.npz|dataset_name=\"?\w+\.npz", line):
+            if re.search(r"src/usr/datasets/\w+/\w+\.npz", line):
                 offenders.append(f"{path.name}:{number}: {line.strip()}")
     assert not offenders, "tests must build their own dataset:\n" + "\n".join(offenders)

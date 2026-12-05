@@ -75,16 +75,16 @@ def study_summaries(project_root, run, *, paths=None):
     # Older compute snapshots omitted commits for live tuning summaries. Recover
     # study metadata from the downloaded database export, never the live database.
     remote = (run or {}).get('remote') or {}
-    execution_id = remote.get('execution_id')
-    if not found and execution_id:
+    if not found and remote.get('execution_id'):
         from src.app.pipeline.exceptions import ConfigurationError
         from src.app.pipeline.tuner_execution import read_remote_snapshots
-        try:
-            logs = _results(project_root) / 'logs' / backend['group'] / backend['experiment_id']
-            for method, data in read_remote_snapshots(project_root, remote, paths=paths):
-                found[(method, data['study'])] = study_execution_states(
-                    data, logs, data.get('log_method') or method, executions_root=executions)
-        except (OSError, ValueError, RuntimeError, ConfigurationError, ImportError):
-            pass  # A partially pulled snapshot is retried after its stamp changes.
+        logs = _results(project_root) / 'logs' / backend['group'] / backend['experiment_id']
+        for member in remote.get('members') or [remote]:  # each job of a launch has its own tuner database
+            try:
+                for method, data in read_remote_snapshots(project_root, member, paths=paths):
+                    found[(method, data['study'])] = study_execution_states(
+                        data, logs, data.get('log_method') or method, executions_root=executions)
+            except (OSError, ValueError, RuntimeError, ConfigurationError, ImportError):
+                pass  # A partially pulled snapshot is retried after its stamp changes.
     return [(method, data) for (method, _), data in found.items()]
 

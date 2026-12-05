@@ -20,6 +20,7 @@ from pathlib import Path, PurePosixPath
 import yaml
 
 from src.app.core.plotting.metric_sources import FIGURE_SOURCES, metric_files, selected_metric_files
+from src.app.pipeline.result_paths import SAVED_RUN_NAME, format_run_path, result_experiment_id, saved_run_label
 
 FIGURE_KEYS = ("plotter", "params")
 LIVE = "x-theta-live"
@@ -66,13 +67,14 @@ def experiment_tree(paths, runs=()) -> list[TreeNode]:
         return nodes
 
     nodes = visit(root, "", 0) if root.is_dir() else []
-    from src.app.pipeline.result_paths import result_experiment_id, saved_run_label
-
     def insert(siblings, parts, prefix, run):
         rel = "/".join([*prefix, parts[0]])
         index = next((i for i, node in enumerate(siblings) if node.rel == rel), None)
         kind = "experiment" if len(parts) == 1 else ("group" if not prefix else "folder")
-        node = siblings[index] if index is not None else TreeNode(parts[0], rel, kind)
+        if kind == "folder" and len(prefix) > 1 and SAVED_RUN_NAME.fullmatch(parts[0]):
+            kind = "run"  # a workflow run, <workflow>/<stamp>/<node>: its plot nodes' figures live here
+        label = format_run_path(parts[0]) if kind == "run" else parts[0]
+        node = siblings[index] if index is not None else TreeNode(label, rel, kind)
         children = list(node.children)
         if len(parts) > 1:
             insert(children, parts[1:], [*prefix, parts[0]], run)
@@ -92,7 +94,7 @@ def experiment_tree(paths, runs=()) -> list[TreeNode]:
         group, run_id = entry["group"], entry["experiment_id"]
         experiment = (PurePosixPath(run_id).parent.as_posix() if (entry.get("config") or {}).get("saved_run")
                       else result_experiment_id(run_id))
-        label = saved_run_label(run_id)
+        label = format_run_path(saved_run_label(run_id))
         if not entry.get("finished"):
             label += " · in progress"
         if entry.get("incomplete_results"):
@@ -456,7 +458,7 @@ def target_stamp(paths, target: str) -> tuple:
             stat = path.stat()
         except OSError:
             continue
-        stamp.append((str(path), stat.st_mtime_ns, stat.st_size))
+        stamp.append((str(path), stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size))
     return tuple(stamp)
 
 

@@ -1,6 +1,6 @@
 # BlendRL Bets: CartPole ablations (2026-11-18)
 
-Phase 4 of the [BlendRL Bets plan](../plans/BLENDRL_BETS_PLAN.md). Experiment
+Phase 4 of the [BlendRL Bets plan](../plans/research/BLENDRL_BETS_PLAN.md). Experiment
 `BlendRL/Variant/Bets/Cartpole Ablations`, run `20261118-104640_46200ae7`:
 
 - 12 methods × 5 training seeds (1234679–1234683), 49,152 transitions each.

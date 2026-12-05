@@ -7,7 +7,7 @@ from pathlib import Path
 from PyQt6.QtCore import Qt, QRectF, QPointF
 from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QPushButton, QFileDialog,
+    QApplication, QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QPushButton, QFileDialog,
     QMessageBox, QStackedWidget, QGraphicsView, QGraphicsScene, QSplitter,
 )
 from .widgets import label
@@ -262,8 +262,10 @@ class PlotViewer(QWidget):
     ticks change, and then the ticked runs are drawn again.
     """
 
-    def __init__(self):
+    def __init__(self, *, workspace=None):
         super().__init__()
+        self.workspace = workspace
+        self._link = None
         self.runs = []
         self.compared: list[str] = []  # runs ticked in the runs list, in tick order
         self.compared_colors: dict[str, str] = {}
@@ -289,6 +291,13 @@ class PlotViewer(QWidget):
                 button.setAccessibleName(button.toolTip())
             button.clicked.connect(callback)
             tools.addWidget(button)
+        self.copy_link = QPushButton("Copy Theta Link")
+        self.copy_link.setEnabled(False)
+        self.copy_link.clicked.connect(lambda: QApplication.clipboard().setText(self._link))
+        if workspace is not None:
+            tools.addWidget(self.copy_link)
+        else:
+            self.copy_link.hide()
         tools.addStretch()
         layout.addLayout(tools)
         axes = QHBoxLayout()
@@ -334,6 +343,8 @@ class PlotViewer(QWidget):
         """The ticks changed: plot exactly the ticked runs, each in its row's color."""
         self.compared, self.compared_colors = list(run_ids), dict(colors)
         self.imported = None
+        self._link = None
+        self.copy_link.setEnabled(False)
         self.refresh()
 
     def data_for(self, run_id):
@@ -418,6 +429,15 @@ class PlotViewer(QWidget):
             if data.isNull():
                 raise ValueError("Could not read that image. Choose a PNG, JPEG, or BMP file.")
         self.imported = path.name, data
+        self._link = None
+        if self.workspace is not None:
+            from src.app.artifact_links import file_link
+
+            try:
+                self._link = file_link(self.workspace, "plot", path).url()
+            except (KeyError, OSError, ValueError, RuntimeError):
+                pass
+        self.copy_link.setEnabled(self._link is not None)
         self.refresh()
 
     def open_file(self):

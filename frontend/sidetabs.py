@@ -465,6 +465,7 @@ class SideTabs(QWidget):
         self._bin_serial = 0
         self.settings_widget = None
         self.settings_index = -1
+        self._lent = {}  # tab id -> callback that detaches the widget from whoever borrowed it
 
     @property
     def buttons(self):
@@ -512,6 +513,7 @@ class SideTabs(QWidget):
         """Remove a tab by tab_id and detach its button and widget."""
         if tab_id not in self.tabs:
             return
+        self.return_lent(tab_id)
         entry = self.tabs[tab_id]
 
         # If active widget is this one, switch to another visible tab
@@ -532,6 +534,33 @@ class SideTabs(QWidget):
         self.stack.removeWidget(entry["widget"])
         self._rebuild()
         self.tabsChanged.emit()
+
+    # ── lending ──────────────────────────────────────────────────────────────
+
+    def lend(self, tab_id, release):
+        """Take a tab's page out of the stack so another panel can host it (the Knowledge Base does).
+
+        ``release()`` is called when the page must come back: on ``return_lent``, when the tab is opened
+        any other way (its button, the View menu, the launcher) and when the tab is removed. It must
+        detach the page from the borrower; the page is then put back in the stack.
+        """
+        if tab_id not in self.tabs or tab_id in self._lent:
+            return None
+        widget = self.tabs[tab_id]["widget"]
+        self.stack.removeWidget(widget)
+        self._lent[tab_id] = release
+        return widget
+
+    def is_lent(self, tab_id):
+        return tab_id in self._lent
+
+    def return_lent(self, tab_id):
+        release = self._lent.pop(tab_id, None)
+        if release is None:
+            return
+        release()
+        widget = self.tabs[tab_id]["widget"]
+        self.stack.addWidget(widget)
 
     # ── structure ────────────────────────────────────────────────────────────
 
@@ -987,6 +1016,8 @@ class SideTabs(QWidget):
         self.setCurrentWidget(self.stack.widget(index))
 
     def setCurrentWidget(self, widget):
+        for tab_id in [tid for tid in self._lent if self.tabs[tid]["widget"] is widget]:
+            self.return_lent(tab_id)
         self.settings_button.setChecked(widget is not None and widget is self.settings_widget)
         if widget is not None and widget is not self.settings_widget:
             self.settings_button.clearFocus()

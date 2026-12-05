@@ -14,7 +14,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtCore import QEvent, QPoint, QRect, Qt, QTimer, QUrl
 from PyQt6.QtGui import QColor, QDesktopServices, QSyntaxHighlighter, QTextCharFormat
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -75,6 +75,9 @@ def _system_title(key: str) -> str:
     gpu = re.fullmatch(r"gpu(\d+)_mem_(allocated|reserved)_mb", key)
     if gpu:
         return f"GPU {gpu[1]} memory {gpu[2]}  ·  MB"
+    utilization = re.fullmatch(r"gpu(\d+)_utilization_percent", key)
+    if utilization:
+        return f"GPU {utilization[1]} engine utilization  ·  %"
     return SYSTEM_LABELS.get(key, key)
 
 
@@ -318,7 +321,28 @@ class ChartsView(QWidget):
         self._live = False
         self._comparing = False
         self._series_colors: dict[str, str] = {}
+        self._scroll_viewport = None
+        self._chart_state = None
+        self._viewport_timer = QTimer(self)
+        self._viewport_timer.setSingleShot(True)
+        self._viewport_timer.timeout.connect(self._update_charts)
         self.grid.show_metrics([], "Metrics appear here as the run logs them.")  # the header, before any data
+
+    def use_scroll_viewport(self, scroll):
+        self._scroll_viewport = scroll.viewport()
+        self._scroll_viewport.installEventFilter(self)
+        self.grid.body.installEventFilter(self)
+        scroll.verticalScrollBar().valueChanged.connect(self._schedule_viewport)
+        scroll.horizontalScrollBar().valueChanged.connect(self._schedule_viewport)
+
+    def eventFilter(self, watched, event):
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.LayoutRequest):
+            self._schedule_viewport()
+        return super().eventFilter(watched, event)
+
+    def _schedule_viewport(self, *_):
+        if not self._viewport_timer.isActive():
+            self._viewport_timer.start(0)
 
     def _hide(self, metric):
         self.hidden.add(metric)
@@ -352,13 +376,13 @@ class ChartsView(QWidget):
         self._comparing = colors is not None if comparing is None else comparing
         rows = {name: live.rows for name, live in lives.items()}
         # Retain each source list: ordinary appends inspect only the new rows.
-        sources = [(name, rs, len(rs)) for name, rs in rows.items()]
-        previous = {name: (rs, size) for name, rs, size in getattr(self, "_point_sources", [])}
+        sources = [(name, getattr(lives[name], "_rows_identity", rs), len(rs)) for name, rs in rows.items()]
+        previous = {name: (source, size) for name, source, size in getattr(self, "_point_sources", [])}
         rebuild = not hasattr(self, "_point_axis") or any(
             name not in previous or rs is not previous[name][0] or size < previous[name][1]
             for name, rs, size in sources
         )
-        additions = {name: rs[0 if rebuild else previous[name][1]:] for name, rs, _ in sources}
+        additions = {name: values[0 if rebuild else previous[name][1]:] for name, values in rows.items()}
         axis = getattr(self, "_point_axis", "step")
         if axis != "transitions" and any("transitions" in r for rs in additions.values() for r in rs):
             axis, rebuild = "transitions", True
@@ -427,12 +451,31 @@ class ChartsView(QWidget):
             self.grid.card(metric)  # refresh help even when only the run configuration changed
         names = ", ".join(lives) or "no agents yet"
         self.caption.setText(f"{len(metrics)} metrics  ·  x-axis: {self.axis_name}  ·  {names}")
-        xmax = budget_extent(lives, axis)
-        # Of a live run, the methods still training: a pipeline's finished methods stop growing.
-        training = {name for name, each in lives.items() if live and not each.is_finished()}
+        self._chart_state = (budget_extent(lives, axis), live,
+                             frozenset(name for name, each in lives.items() if live and not each.is_finished()))
+        if self._scroll_viewport is None:
+            self._update_charts()
+        else:
+            self._schedule_viewport()  # Qt may still be assigning geometry to new cards.
+
+    def _update_charts(self):
+        if self._chart_state is None:
+            return
+        xmax, live, training = self._chart_state
+        viewport = self._scroll_viewport
+        if viewport is not None and not viewport.isVisible():
+            return
         for metric, chart in self.grid.charts().items():
+            if viewport is not None:
+                if not chart.isVisible():
+                    continue
+                # A small margin lets the next row be ready as it scrolls into view.
+                near = viewport.rect().adjusted(0, -100, 0, 100)
+                origin = viewport.mapFromGlobal(chart.mapToGlobal(QPoint()))
+                if not near.intersects(QRect(origin, chart.size())):
+                    continue
             series = []
-            for name in rows:
+            for name in self.points:
                 points = self.points[name].get(metric)
                 if points:
                     key = (name, metric)
@@ -440,7 +483,15 @@ class ChartsView(QWidget):
                         thinner = self._point_thinners.setdefault(key, IncrementalXYThinner())
                         self._drawn_points[key] = chart_points(thinner.sample(points), metric)
                     series.append((name, self._drawn_points[key], self._series_colors[name]))
-            chart.set_metric(metric, chart_title(metric))
+            title = chart_title(metric)
+            previous_state, previous_series = getattr(chart, "_monitor_series", (None, ()))
+            state = (self._chart_state, title)
+            if (state == previous_state and len(previous_series) == len(series) and all(
+                    name == old_name and points is old_points and color == old_color
+                    for (name, points, color), (old_name, old_points, old_color) in zip(series, previous_series))):
+                continue
+            chart._monitor_series = (state, series)
+            chart.set_metric(metric, title)
             chart.hold_y = live
             chart.live_series = training
             chart.show_future = live and xmax is not None  # a stopped run will not reach the rest

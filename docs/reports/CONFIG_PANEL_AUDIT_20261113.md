@@ -10,7 +10,7 @@ The proposed design is a good direction: one shared parameter presentation, with
 
 Treat “each parameter gets its own box” as a self-contained **row component**, including a label, editor, actions, and optional children. A parameter need not acquire a visible card border. Keep `ConfigBox` as the outer section card. Prefer composing these shared pieces over a deep inheritance hierarchy of box classes.
 
-Implementation proposal: [Config panel refactor plan](../plans/CONFIG_PANEL_REFACTOR_PLAN.md).
+Implementation proposal: [Config panel refactor plan](../archive/plans/CONFIG_PANEL_REFACTOR_PLAN.md).
 
 ## Gap by responsibility
 

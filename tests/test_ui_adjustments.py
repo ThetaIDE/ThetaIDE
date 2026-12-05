@@ -198,6 +198,16 @@ class TestUIAdjustments(unittest.TestCase):
         self.assertTrue(app_mock.start_button.isEnabled())
         self.assertIn("queue", app_mock.start_button.toolTip())
 
+        app_mock.composed_config = {
+            "site": {"scheduler": "batch"},
+            "env": {"name": "gym_classic_control_dev/cartpole"},
+        }
+        app_mock.compose_valid = False
+        app_mock.compose_error = "Experiment declares no enabled methods."
+        Window.update_launch_state(app_mock)
+        self.assertFalse(app_mock.start_button.isEnabled())
+        self.assertIn("no enabled methods", app_mock.start_button.toolTip())
+
     def test_single_click_title_editing(self):
         """Single click triggers inline editing for experiment title, group badge, and method title."""
         # 1. Experiment title

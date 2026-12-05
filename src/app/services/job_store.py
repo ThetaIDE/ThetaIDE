@@ -85,8 +85,9 @@ class JobStore:
             "request": request,
         }
 
-    def save_job(self, job: dict[str, Any], job_id: str | None = None) -> None:
-        """Insert or replace a job record."""
+    def save_job(self, job: dict[str, Any], job_id: str | None = None, *,
+                 queue_order: list[str] | None = None) -> None:
+        """Save a job and optionally replace queue order in the same transaction."""
         actual_job_id = job_id or job.get("job_id")
         if not actual_job_id:
             return
@@ -117,6 +118,8 @@ class JobStore:
                     json.dumps(job.get("request", {})),
                 ),
             )
+            if queue_order is not None:
+                self._write_queue(conn, queue_order)
             conn.commit()
 
     def update_job(self, job_id: str, **kwargs: Any) -> None:
@@ -160,10 +163,12 @@ class JobStore:
 
     def set_queue(self, queue_order: list[str]) -> None:
         with self._lock, self._connection() as conn:
-            conn.execute("DELETE FROM queue")
-            for job_id in queue_order:
-                conn.execute("INSERT INTO queue (job_id) VALUES (?)", (job_id,))
-            conn.commit()
+            self._write_queue(conn, queue_order)
+
+    @staticmethod
+    def _write_queue(conn, queue_order):
+        conn.execute("DELETE FROM queue")
+        conn.executemany("INSERT INTO queue (job_id) VALUES (?)", ((job_id,) for job_id in queue_order))
 
     def push_queue(self, job_id: str) -> int:
         with self._lock, self._connection() as conn:

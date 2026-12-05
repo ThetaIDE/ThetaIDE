@@ -17,14 +17,16 @@ import tempfile
 import zipfile
 import threading
 from collections import OrderedDict
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
 
 from src.app.pipeline.result_paths import (
-    SAVED_RUN_NAME, SEED_NAME, TRIAL_NAME, check_result_path, iter_result_versions, iter_run_dirs,
-    nested_run_names, result_experiment_id, result_version, result_version_order,
+    COMPACT_RUN_NAME, FIGURE_SPEC_SUFFIX, SAVED_RUN_NAME, SEED_NAME, TRIAL_NAME, check_result_path, is_run_dir,
+    is_seed_version, iter_result_versions, iter_run_dirs, nested_run_names, result_experiment_id, result_version,
+    result_version_order,
 )
 
 from .metrics import latest_version_file, read_metrics_table
@@ -188,7 +190,7 @@ def _file_stamp(path: Path | None) -> tuple:
         stat = path.stat()
     except OSError:
         return (str(path), None)
-    return (str(path), stat.st_mtime_ns, stat.st_size)
+    return (str(path), stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns, stat.st_ino)
 
 
 def agent_summary(agent_dir: Path) -> dict[str, Any] | None:
@@ -360,10 +362,22 @@ def _remote_result_record(run_dir: Path, *, workspace=None):
     logs_dir = _logs_dir(workspace)
     relative = run_dir.relative_to(logs_dir)
     group, experiment = relative.parts[0], Path(*relative.parts[1:]).as_posix()
+    for view in _remote_launches(workspace):
+        if view.get('group') == group and view.get('result_experiment_id') == experiment:
+            return view
+    return None
+
+
+def _remote_launches(workspace=None):
+    """Synced site executions as remote runs: the jobs of one launch share a result folder and one view."""
+    from src.app.sites.result_state import launch_view
     state = _read_json(_workspace(workspace).data_dir / 'site_sync.json')
-    return next(({**record, 'site': site, 'last_sync': sync.get('last_sync')}
-                 for site, sync in state.items() for record in sync.get('executions', [])
-                 if record.get('group') == group and record.get('result_experiment_id') == experiment), None)
+    launches = {}
+    for site, sync in state.items():
+        for record in sync.get('executions', []):
+            key = (site, record.get('group'), record.get('result_experiment_id'))
+            launches.setdefault(key, []).append({**record, 'site': site, 'last_sync': sync.get('last_sync')})
+    return [launch_view(records) for records in launches.values()]
 
 
 def _result_snapshot(run_dir: Path, replicates=None, *, workspace=None):
@@ -415,7 +429,7 @@ def _result_snapshot(run_dir: Path, replicates=None, *, workspace=None):
                 terminal = trial_states.get((agent_dir.name, name.split("/", 1)[0]))
                 if key in replicates:
                     terminal = replicates[key]["status"] in ("completed", "failed", "cancelled")
-                if terminal is None and "/" in name:
+                if terminal is None and is_seed_version(name):
                     status = _read_json(checkpoint_root / agent_dir.name / name / "execution.json").get("status")
                     terminal = status in ("completed", "failed", "cancelled", "pruned") if status else None
                 if remote_available or terminal is True or (terminal is None and not name.startswith("version_sweep_") and
@@ -433,7 +447,7 @@ def _result_snapshot(run_dir: Path, replicates=None, *, workspace=None):
     return versions, complete_methods, terminal_trials, in_progress
 
 
-def list_runs(completed_only: bool = False, *, workspace=None) -> list[dict[str, Any]]:
+def list_runs(completed_only: bool = False, *, workspace=None, targets=None, branches=()) -> list[dict[str, Any]]:
     """Every experiment folder under results/logs, however it was launched (GUI, CLI or SLURM).
 
     `agents` lists each agent that logged something, with its timing and reward summary;
@@ -447,16 +461,39 @@ def list_runs(completed_only: bool = False, *, workspace=None) -> list[dict[str,
         from src.app.sites.result_state import results_available, results_complete
 
         runs = []
-        _load_persisted_summaries(workspace=workspace)
+        remote_launches = _remote_launches(workspace)
+        remote_by_identity = {}
+        for remote in remote_launches:
+            remote_by_identity.setdefault((remote.get("group"), remote.get("result_experiment_id")), remote)
+        if targets is None:
+            _load_persisted_summaries(workspace=workspace)
+            directories = iter_run_dirs(logs_dir)
+        else:
+            targets = set(targets)
+            directories = set()
+            for branch in branches:
+                if branch:
+                    check_result_path(branch)
+                path = logs_dir / branch
+                if path.resolve().is_relative_to(logs_dir.resolve()):
+                    directories.update(iter_run_dirs(logs_dir, path))
+            for group, experiment in sorted(targets):
+                check_result_path(group, nested=False)
+                check_result_path(experiment)
+                path = logs_dir / group / experiment
+                if (path.is_dir() and not path.is_symlink() and path.resolve().is_relative_to(logs_dir.resolve())
+                        and is_run_dir(path)):
+                    directories.add(path)
+            directories = sorted(directories)
         seen: dict[str, set[Path]] = {name: set() for name in _PERSISTED_CACHES}
-        for run_dir in iter_run_dirs(logs_dir):
+        for run_dir in directories:
             group, experiment_id = run_dir.relative_to(logs_dir).as_posix().split("/", 1)
             metadata = _cached_by_stamp(_RUN_METADATA_CACHE, run_dir / "runtime.json", _read_run_metadata)
             agent_dirs = sorted(p for p in run_dir.iterdir() if p.is_dir())
             seen["metadata"].add(run_dir / "runtime.json")
             seen["configs"].add(run_dir / "config.yaml")
             seen["agents"].update(agent_dirs)
-            remote = _remote_result_record(run_dir, workspace=workspace)
+            remote = remote_by_identity.get((group, experiment_id))
             remote_available = remote is not None and results_available(remote)
             if completed_only:
                 versions, _, _, in_progress = _result_snapshot(run_dir, workspace=workspace)
@@ -465,7 +502,8 @@ def list_runs(completed_only: bool = False, *, workspace=None) -> list[dict[str,
                     method = run_dir / name
                     metrics = next((method / version / "metrics.csv" for version in reversed(names)
                                     if (method / version / "metrics.csv").is_file()), None)
-                    if metrics is None and not any(TRIAL_NAME.fullmatch(version.split("/")[0]) for version in names):
+                    if metrics is None and not any(TRIAL_NAME.fullmatch(version.split("/")[0]) or is_seed_version(version)
+                                                   for version in names):
                         continue
                     version = metrics.parent if metrics else method / names[-1]
                     summary = _read_agent_summary(method, version / "runtime.json", metrics)
@@ -487,38 +525,53 @@ def list_runs(completed_only: bool = False, *, workspace=None) -> list[dict[str,
                     summary = _read_agent_summary(method, method / "runtime.json", None)
                     summary["finished"] = status in ("completed", "failed", "cancelled", "pruned")
                     agents.append(summary)
+            started = None
+            if COMPACT_RUN_NAME.fullmatch(run_dir.name) and not any(
+                agent.get("started") for agent in agents
+            ):
+                # A compact stamp has no year and sorts by time of day. Use
+                # launch metadata or the folder's time for log-only runs.
+                try:
+                    started = runtime_started(metadata) or datetime.fromtimestamp(run_dir.stat().st_mtime).isoformat()
+                except FileNotFoundError:
+                    pass
             runs.append(
                 {
                     "group": group,
                     "experiment_id": experiment_id,
                     "metadata": metadata,
+                    **({"started": started} if started else {}),
                     "config": run_config_summary(run_dir),
                     "agents": agents,
+                    **({"result_revision": str(hash(tuple(_SUMMARY_CACHE.get(path, ((),))[0]
+                                                          for path in agent_dirs)))}
+                       if not completed_only else {}),
                     **({"completed_versions": versions, "in_progress": in_progress} if completed_only else {}),
                     **({"has_run_logs": True} if any(run_dir.glob("*.stderr.log")) or
                        any(run_dir.glob("*.combined.log")) or remote_available else {}),
                     "finished": remote_available or (bool(agents) and all(agent["finished"] for agent in agents)),
                 }
             )
-        _save_persisted_summaries(seen, workspace=workspace)
-        from src.app.sites.storage import read_json
-        sync_state = read_json(_workspace(workspace).data_dir / 'site_sync.json')
-        matched = set()
-        for site, sync in sync_state.items():
-            for remote in sync.get('executions', []):
-                identity = remote.get('result_experiment_id', '')
-                for entry in runs:
-                    if entry['group'] == remote.get('group') and entry['experiment_id'] == identity:
-                        entry['remote'] = {**remote, 'site': site, 'last_sync': sync.get('last_sync')}
-                        entry['incomplete_results'] = results_available(remote) and not results_complete(remote)
-                        matched.add(remote['execution_id'])
-                if remote['execution_id'] not in matched and (not completed_only or results_available(remote)):
-                    runs.append({'group': remote['group'], 'experiment_id': identity, 'config': {}, 'metadata': {},
-                                 'agents': [], 'finished': results_available(remote),
-                                 'incomplete_results': results_available(remote) and not results_complete(remote),
-                                 **({'has_run_logs': True, 'completed_versions': {}, 'in_progress': False}
-                                    if results_available(remote) else {}),
-                                 'remote': {**remote, 'site': site, 'last_sync': sync.get('last_sync')}})
+        if targets is None:
+            _save_persisted_summaries(seen, workspace=workspace)
+        by_identity = {(entry["group"], entry["experiment_id"]): entry for entry in runs}
+        for remote in remote_launches:
+            identity = remote.get('result_experiment_id', '')
+            key = remote.get("group"), identity
+            relative = f"{key[0]}/{identity}"
+            if targets is not None and key not in targets and not any(
+                    not branch or relative == branch or relative.startswith(branch + "/") for branch in branches):
+                continue
+            if (entry := by_identity.get(key)) is not None:
+                entry['remote'] = remote
+                entry['incomplete_results'] = results_available(remote) and not results_complete(remote)
+            elif not completed_only or results_available(remote):
+                runs.append({'group': remote['group'], 'experiment_id': identity, 'config': {}, 'metadata': {},
+                             'agents': [], 'finished': results_available(remote),
+                             'incomplete_results': results_available(remote) and not results_complete(remote),
+                             **({'has_run_logs': True, 'completed_versions': {}, 'in_progress': False}
+                                if results_available(remote) else {}),
+                             'remote': remote})
         return runs
 
 
@@ -547,7 +600,7 @@ def run_metrics(
                        if (p / "metrics.csv").is_file()), key=result_version_order)
     name = None
     if version is not None:
-        name = version if version.startswith(("version_", "trial_")) else f"version_{version}"
+        name = version if version.startswith(("version_", "trial_", "seed_")) else f"version_{version}"
         check_result_path(name)
         if result_version(name.split("/")) != name:
             raise ValueError(f"Invalid result version: {version!r}")
@@ -716,6 +769,8 @@ def result_roots(*, workspace=None) -> tuple[str, ...]:
 def _artifact_kind(root: str, path: Path, categories: dict[str, tuple[str, ...]]) -> str:
     if root == "logs" and path.name == "metrics.csv":
         return "metrics"
+    if path.name.endswith(FIGURE_SPEC_SUFFIX):
+        return "figure"  # a Vega-Lite spec with its data, drawn by the desktop
     if any(fnmatch.fnmatch(path.name, pattern) for pattern in categories.get(root, ())):
         return root
     return _KIND_BY_SUFFIX.get(path.suffix.lower(), "other")
@@ -820,12 +875,13 @@ def _readable_run_dirs(group: str, experiment_id: str, *, workspace=None):
     logs_dir = _logs_dir(workspace)
     dirs = _run_dirs(group, experiment_id, workspace=workspace)
     remote = _remote_result_record(logs_dir / group / experiment_id, workspace=workspace)
-    if remote:
-        execution = remote.get('execution_id', '')
+    members = (remote.get('members') or [remote]) if remote else []
+    for member in members:
+        execution = member.get('execution_id', '')
         check_path_segment(execution)
         directory = results_dir(workspace=workspace) / 'sites' / execution
         if directory.is_dir():
-            dirs['sites'] = directory
+            dirs['sites' if len(members) == 1 else 'sites/' + execution] = directory
     return dirs
 
 
@@ -888,6 +944,9 @@ def run_manifest(group: str, experiment_id: str, completed_only: bool = False, *
     categories = result_categories(workspace=workspace)
     artifacts: list[dict[str, Any]] = []
     truncated = False
+    # The version index covers every file; only the artifact list is capped, so a
+    # large sweep still lists all of its methods, trials and seeds.
+    agents: dict[str, set[str]] = {}
     for root, run_dir in dirs.items():
         # Prune active version directories before walking their files (notably run-logger event files).
         for directory, children, files in os.walk(run_dir):
@@ -899,30 +958,27 @@ def run_manifest(group: str, experiment_id: str, completed_only: bool = False, *
                 parts = path.relative_to(run_dir).parts
                 if not visible(root, parts):
                     continue
+                agent = parts[0] if len(parts) > 1 else None
+                version = result_version(parts[1:-1])
+                kind = _artifact_kind(root, path, categories)
+                if agent and version and (kind == "metrics" or
+                        root in ("logs", "checkpoints") and is_seed_version(version)):
+                    agents.setdefault(agent, set()).add(version)
                 if len(artifacts) >= MANIFEST_LIMIT:
                     truncated = True
-                    break
+                    continue
                 stat = path.stat()
                 artifacts.append(
                     {
                         "path": path.relative_to(base).as_posix(),
                         "root": root,
-                        "kind": _artifact_kind(root, path, categories),
-                        "agent": parts[0] if len(parts) > 1 else None,
-                        "version": result_version(parts[1:-1]),
+                        "kind": kind,
+                        "agent": agent,
+                        "version": version,
                         "size": stat.st_size,
                         "modified": stat.st_mtime,
                     }
                 )
-            if len(artifacts) >= MANIFEST_LIMIT:
-                truncated = True
-                break
-    agents: dict[str, set[str]] = {}
-    for item in artifacts:
-        version = item["version"]
-        if item["agent"] and version and (item["kind"] == "metrics" or
-                item["root"] in ("logs", "checkpoints") and SEED_NAME.fullmatch(version.partition("/")[2])):
-            agents.setdefault(item["agent"], set()).add(version)
     return {
         "group": group,
         "experiment_id": experiment_id,

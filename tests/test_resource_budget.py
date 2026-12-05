@@ -291,6 +291,40 @@ def test_small_tasks_respect_workspace_worker_limit(tmp_path, monkeypatch):
         pool.release(token)
 
 
+def test_fixed_worker_cpu_fills_cores_despite_inflated_learned_cpu(tmp_path, monkeypatch):
+    import psutil
+    from src.app.services.resource_budget import ResourcePool
+    monkeypatch.setattr(psutil.Process, 'children', lambda *a, **kw: [])
+    settings = tmp_path / 'settings.toml'
+    settings.write_text('[training]\ncpu_percent=100\nthreads_per_job=1\nmax_parallel=16\nfixed_worker_cpu=true\n')
+    pool = ResourcePool(tmp_path / 'resources.db', settings)
+    spec = {'key': 'seed', 'memory': .1*GIB, 'cpu': 1}
+    with pool.connect() as db:
+        # A profile learned from an over-counted process tree.
+        db.execute('INSERT INTO profiles VALUES(?,?,?,?)', (spec['key'], .1*GIB, 1.7, 10))
+    tokens = []
+    for _ in range(16):
+        token, reason = pool.acquire(spec, capacity=(16, 64*GIB, 60*GIB))
+        assert token and not reason
+        tokens.append(token)
+    token, reason = pool.acquire(spec, capacity=(16, 64*GIB, 60*GIB))
+    assert token is None and 'worker limit' in reason
+    for token in tokens:
+        pool.release(token)
+    # Without it, the learned 1.7-core estimate fills 16 cores at 8 workers.
+    learned = tmp_path / 'learned.toml'
+    learned.write_text('[training]\ncpu_percent=100\nthreads_per_job=1\nmax_parallel=16\n')
+    pool = ResourcePool(tmp_path / 'learned.db', learned)
+    with pool.connect() as db:
+        db.execute('INSERT INTO profiles VALUES(?,?,?,?)', (spec['key'], .1*GIB, 1.7, 10))
+    tokens = []
+    while (token := pool.acquire(spec, capacity=(16, 64*GIB, 60*GIB))[0]):
+        tokens.append(token)
+    assert len(tokens) == 8
+    for token in tokens:
+        pool.release(token)
+
+
 def test_waiting_for_capacity_can_be_cancelled(tmp_path, monkeypatch):
     from src.app.services.resource_budget import ResourcePool
     from src.app.services.cancellation import TrainingCancelled

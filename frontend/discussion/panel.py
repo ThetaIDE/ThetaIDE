@@ -1,16 +1,36 @@
-"""Per-experiment figures, shared parameters and autosaved discussion text."""
+"""Per-experiment figures, shared parameters, autosaved discussion text and LaTeX documents."""
+
+from collections import OrderedDict
+from dataclasses import dataclass
+from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QPlainTextEdit, QScrollArea, QSplitter,
                              QStackedWidget, QVBoxLayout, QWidget)
 
-from ..config_panel.controls import ConfigBox, _make_subtle_tool_button, _parameter_header
+from src.app.pipeline.result_paths import format_run_path
+
+from ..config_panel.controls import PAGE_MARGINS, PAGE_SPACING, ConfigBox, _make_subtle_tool_button, _parameter_header
+from ..local_backend import LocalBackend
 from ..widgets import SmoothScrollArea, label
-from . import model
+from . import latex, model
+from .document_view import DocumentPage
 from .params import ParametersBox
 from .picker import FigurePicker
 from .tree import DiscussionTree
-from .view import FigureBuilder, FigureView
+from .view import DISPLAY_CACHE_SIZE, FigureBuilder, FigureView, figure_key
+
+
+@dataclass
+class FigureDisplay:
+    doc: model.FigureDoc
+    parameters: ParametersBox
+    holder: QWidget
+    text: str
+    parameter_scroll: int
+    discussion_scroll: int
+    cursor: int
+    key: tuple
 
 
 def _empty():
@@ -24,8 +44,8 @@ def _padded(widget, *, stretch=True):
     """``widget`` in a holder with the configuration panel's box margins."""
     holder = QWidget()
     layout = QVBoxLayout(holder)
-    layout.setContentsMargins(12, 10, 12, 16)
-    layout.setSpacing(14)
+    layout.setContentsMargins(*PAGE_MARGINS)
+    layout.setSpacing(PAGE_SPACING)
     layout.addWidget(widget)
     if stretch:
         layout.addStretch()
@@ -48,12 +68,15 @@ class DiscussionPanel(QWidget):
 
     The page title names the selected experiment or run. Its left column holds the figure's
     parameters box (titled with the figure's name) or the figure picker; its right column holds
-    the Figure and Discussion cards.
+    the Figure and Discussion cards. A selected LaTeX document replaces both columns with its
+    source and its compiled PDF (``DocumentPage``).
     """
 
     PARAMETERS_PAGE, PICKER_PAGE = 1, 2
+    FIGURE_BODY, DOCUMENT_BODY = 0, 1
 
-    def __init__(self, paths, settings_manager=None, parent=None, *, backend=None, candidates=None):
+    def __init__(self, paths, settings_manager=None, parent=None, *, backend=None, candidates=None,
+                 document_build=None):
         super().__init__(parent)
         self.paths = paths
         # experiment rel -> FigureCandidate list; composes the experiment by default.
@@ -65,6 +88,14 @@ class DiscussionPanel(QWidget):
         self._target_runs = {}
         self._collapsed = {}
         self._dirty = False
+        self._displays = OrderedDict()
+        self._display_key = None
+        self._selection_generation = 0
+        self._reader = LocalBackend(self, workspace=paths)
+        self._display_check = QTimer(self)
+        self._display_check.setSingleShot(True)
+        self._display_check.setInterval(150)
+        self._display_check.timeout.connect(self._verify_display)
         self._runs_requested = False
         self.run_loader = None
         self._save_timer = QTimer(self)
@@ -135,6 +166,14 @@ class DiscussionPanel(QWidget):
         self.body_splitter.setSizes([520, 640])  # ordinary label + editor + × without wrapping
         self.body_splitter.setStretchFactor(1, 1)
 
+        self._documents = OrderedDict()
+        self._document_build = document_build
+        self.body_stack = QStackedWidget()
+        self.body_stack.addWidget(self.body_splitter)
+        self.document_stack = QStackedWidget()
+        self.body_stack.addWidget(self.document_stack)
+        self.document_page = self._create_document_page()
+
         # The page header, as the configuration viewer's.
         self.header_bar = QWidget()
         header = QHBoxLayout(self.header_bar)
@@ -148,7 +187,7 @@ class DiscussionPanel(QWidget):
         page_layout.setContentsMargins(0, 0, 0, 0)
         page_layout.setSpacing(8)
         page_layout.addWidget(self.header_bar)
-        page_layout.addWidget(self.body_splitter, 1)
+        page_layout.addWidget(self.body_stack, 1)
 
         self.splitter = QSplitter()
         self.splitter.addWidget(self.tree)
@@ -163,32 +202,70 @@ class DiscussionPanel(QWidget):
         self.builder.started.connect(lambda: self.figure_view.set_busy(True))
         self.builder.finished.connect(lambda: self.figure_view.set_busy(False))
         self.builder.built.connect(self._built)
-        self.builder.failed.connect(self.figure_view.error)
+        self.builder.failed.connect(self._figure_error)
         self.tree.figure_selected.connect(self.select_figure)
+        self.tree.document_selected.connect(self.select_document)
         self.tree.rename_requested.connect(self.start_rename)
         self.tree.about_to_modify.connect(self._release)
         self.tree.experiment_selected.connect(self._experiment_selected)
         self.discussion.textChanged.connect(self._text_changed)
         QApplication.instance().aboutToQuit.connect(self.shutdown)
 
-    def select_figure(self, path):
+    def select_figure(self, path, *, reload=False):
+        path = Path(path) if path is not None else None
+        if (path is None and self.body_stack.currentIndex() == self.DOCUMENT_BODY
+                and self.tree.selected_document() == self.document_page.path):
+            return
+        self._selection_generation += 1
+        self._display_check.stop()
+        if not reload and self.doc is not None and path == self.doc.path:
+            self._display_check.start()
+            return
         self.flush_pending_save()
+        self._park_document()
+        self.body_stack.setCurrentIndex(self.FIGURE_BODY)
         self.builder.cancel()
         self._discard_picker()
-        self.doc = None
-        self._dirty = False
+        entry = self._displays.pop(path, None) if not reload else None
+        parameter_scroll = self.parameter_scroll.verticalScrollBar().value()
         previous = self.parameter_scroll.takeWidget()
-        if previous is not None:
+        if self.doc is not None and previous is not None and self._display_key is not None and not reload:
+            key = self.doc.path
+            previous.hide()
+            previous.setParent(self)
+            self._displays[key] = FigureDisplay(
+                self.doc, self.parameters, previous, self.discussion.toPlainText(),
+                parameter_scroll,
+                self.discussion.verticalScrollBar().value(), self.discussion.textCursor().position(), self._display_key)
+            while len(self._displays) >= DISPLAY_CACHE_SIZE:
+                oldest = next(iter(self._displays))
+                self._discard_display(oldest)
+        elif previous is not None:
             previous.deleteLater()
+        self.doc = None
+        self._display_key = None
+        self._dirty = False
         self.parameters = None
-        self.parameter_stack.setCurrentIndex(0)
-        self.figure_stack.setCurrentIndex(0)
-        self.figure_view.clear()
+        self.figure_view.select_figure(str(path) if path is not None else "")
         self.discussion.blockSignals(True)
-        self.discussion.clear()
-        self.discussion.setEnabled(False)
         try:
             if path is None:
+                self.parameter_stack.setCurrentIndex(0)
+                self.figure_stack.setCurrentIndex(0)
+                self.discussion.clear()
+                self.discussion.setEnabled(False)
+                return
+            if entry is not None:
+                self.doc, self.parameters, self._display_key = entry.doc, entry.parameters, entry.key
+                self.parameter_scroll.setWidget(entry.holder)
+                entry.holder.show()
+                self._show_figure(entry.text)
+                cursor = self.discussion.textCursor()
+                cursor.setPosition(entry.cursor)
+                self.discussion.setTextCursor(cursor)
+                self.discussion.verticalScrollBar().setValue(entry.discussion_scroll)
+                self.parameter_scroll.verticalScrollBar().setValue(entry.parameter_scroll)
+                self._display_check.start()
                 return
             doc = model.FigureDoc.load(path, paths=self.paths)
             text = model.read_discussion(path)
@@ -200,21 +277,142 @@ class DiscussionPanel(QWidget):
             self.parameters.rename_requested.connect(self.rename_figure)
             self.parameters.collapsed_changed.connect(lambda groups, p=doc.plotter: self._save_collapsed(p, groups))
             self.parameter_scroll.setWidget(_padded(self.parameters))
-            self.parameter_stack.setCurrentIndex(self.PARAMETERS_PAGE)
             self.doc = doc
-            self.discussion.setPlainText(text)
-            self.discussion.setEnabled(True)
-            self.figure_stack.setCurrentIndex(1)
-            package, capability = doc.capability()
-            self.figure_caption.setText(f"{capability.metadata.get('label') or capability.id} · "
-                                        f"{package.id} {package.version}")
+            self._show_figure(text)
             self.builder.request(doc, immediate=True)  # cached when nothing changed
         except (ValueError, OSError) as exc:
+            self.parameter_stack.setCurrentIndex(0)
+            self.discussion.clear()
+            self.discussion.setEnabled(False)
             self.figure_stack.setCurrentIndex(1)
             self.figure_view.error(str(exc))
         finally:
             self.discussion.blockSignals(False)
             self._update_figure_tools()
+
+    def _show_figure(self, text):
+        self.parameter_stack.setCurrentIndex(self.PARAMETERS_PAGE)
+        self.discussion.setPlainText(text)
+        self.discussion.setEnabled(True)
+        self.figure_stack.setCurrentIndex(1)
+        package, capability = self.doc.capability()
+        self.figure_caption.setText(f"{capability.metadata.get('label') or capability.id} · "
+                                    f"{package.id} {package.version}")
+
+    def _discard_display(self, path):
+        entry = self._displays.pop(path, None)
+        if entry is not None:
+            entry.holder.deleteLater()
+        self.figure_view.discard_figure(str(path))
+
+    def _verify_display(self):
+        if self.doc is None or self.builder.busy:
+            return
+        path, key = self.doc.path, self._display_key
+        if key is None:
+            return
+        generation = self._selection_generation
+        selected_doc, selected_params = self.doc, self.doc.params
+
+        def read():
+            doc = model.FigureDoc.load(path, paths=self.paths)
+            revision = figure_key(self.paths, doc)
+            choices = model.target_runs(self.paths, doc.experiment) if revision[-1] != key[-1] else None
+            return doc, model.read_discussion(path), revision, choices
+
+        def checked(data, error):
+            if self.doc is not selected_doc or self.doc.params is not selected_params or self.builder.busy:
+                return
+            if error:
+                self.select_figure(path, reload=True)
+                return
+            document, text, revision, choices = data
+            if (document.plotter != self.doc.plotter or document.params != self.doc.params
+                    or revision[:4] != key[:4]
+                    or (not self._dirty and text != self.discussion.toPlainText())):
+                self.select_figure(path, reload=True)
+            elif self._display_key == key and revision != key:
+                if choices is not None:
+                    methods, metrics = list(choices.methods), list(choices.metrics)
+                    if self.parameters.method_choices != methods or self.parameters.metric_choices != metrics:
+                        self.parameters.method_choices = methods
+                        self.parameters.metric_choices = metrics
+                        self.parameters.render()
+                self.builder.request(self.doc, immediate=True, key=revision)
+
+        self._reader.prepare_view(read, checked, current=lambda: generation == self._selection_generation)
+
+    # ── LaTeX documents ──────────────────────────────────────────────────────
+
+    def _create_document_page(self):
+        page = DocumentPage(self.paths, build=self._document_build, padded=_padded, worker=self._reader)
+        page.rename_requested.connect(self.rename_document)
+        page.open_requested.connect(self._open_document_line)
+        self.document_stack.addWidget(page)
+        return page
+
+    def _park_document(self):
+        page = self.document_page
+        if page.path is not None and self.body_stack.currentIndex() == self.DOCUMENT_BODY:
+            page.shutdown()
+            self._documents[page.path] = page
+
+    def select_document(self, path):
+        """Show a document's source and last PDF in place of the figure columns."""
+        if path is None:
+            if self.body_stack.currentIndex() == self.DOCUMENT_BODY:
+                self._park_document()
+                self.body_stack.setCurrentIndex(self.FIGURE_BODY)
+            return
+        path = Path(path)
+        if self.document_page.path == path and self.body_stack.currentIndex() == self.DOCUMENT_BODY:
+            return
+        self._park_document()
+        page = self._documents.pop(path, None)
+        if page is None:
+            page = self.document_page if self.document_page.path is None else self._create_document_page()
+        self.document_page = page
+        self.document_stack.setCurrentWidget(page)
+        if len(self._documents) >= 3:
+            _, evicted = self._documents.popitem(last=False)
+            self.document_stack.removeWidget(evicted)
+            evicted.deleteLater()
+        self._discard_picker()
+        rel = latex.document_folder(self.paths, path)
+        self.title.setText(rel.replace("/", " / ") if rel else "Workspace")
+        self.title.setToolTip(rel)
+        self.body_stack.setCurrentIndex(self.DOCUMENT_BODY)
+        try:
+            page.open(path)
+        except (OSError, UnicodeError) as exc:
+            self.document_page.close_document()
+            self.document_page.preview.show_message(str(exc))
+
+    def save_and_compile(self) -> bool:
+        """⌘S on Discussion: save and recompile the open document. False when none is open."""
+        if self.document_page.path is None or self.body_stack.currentIndex() != self.DOCUMENT_BODY:
+            return False
+        self.document_page.compile()
+        return True
+
+    def rename_document(self, name):
+        path = self.document_page.path
+        if path is None:
+            return
+        self.document_page.flush_pending_save()
+        try:
+            target = latex.rename_document(self.paths, path, name)
+        except (ValueError, OSError) as exc:
+            self.document_page.source_box.rename_failed(str(exc))
+            return
+        self.document_page.close_document()
+        self._documents.pop(path, None)
+        self.tree.populate(select=target)
+
+    def _open_document_line(self, path, line):
+        self.tree.select_document(path)
+        if self.document_page.path == path:
+            self.document_page.editor.go_to_line(line)
 
     def _update_figure_tools(self):
         if not self.doc:
@@ -251,8 +449,23 @@ class DiscussionPanel(QWidget):
     def _release(self, path):
         """Save pending text before a figure's files change; let go of a figure being removed."""
         self.flush_pending_save()
+        self._discard_display(Path(path))
+        page = self._documents.pop(Path(path), None)
+        if page is None and self.document_page.path == path:
+            page = self.document_page
+        if page is not None:
+            page.close_document()
+            if page is not self.document_page:
+                self.document_stack.removeWidget(page)
+                page.deleteLater()
 
     def start_rename(self, path):
+        if path.suffix == latex.SUFFIX:
+            if self.document_page.path != path or self.body_stack.currentIndex() != self.DOCUMENT_BODY:
+                self.tree.select_document(path)
+            if self.document_page.path == path:
+                self.document_page.source_box.start_rename()
+            return
         if self.doc is None or self.doc.path != path:
             self.tree.select_figure(path)
         if self.parameters is not None and self.doc is not None and self.doc.path == path:
@@ -264,10 +477,12 @@ class DiscussionPanel(QWidget):
             return
         self.flush_pending_save()
         try:
-            path = model.rename_figure(self.doc.path, name)
+            original = self.doc.path
+            path = model.rename_figure(original, name)
         except (ValueError, OSError) as exc:
             self.parameters.rename_failed(str(exc))
             return
+        self._discard_display(original)
         self.doc = None  # the old path is gone; nothing more is written there
         self.tree.populate(select=path)
 
@@ -282,8 +497,9 @@ class DiscussionPanel(QWidget):
             QApplication.clipboard().setImage(image)
 
     def _experiment_selected(self, experiment):
-        self.title.setText(experiment.replace("/", " / ") if experiment else NO_EXPERIMENT)
-        self.title.setToolTip(experiment)
+        title = format_run_path(experiment).replace("/", " / ") if experiment else ""
+        self.title.setText(title or NO_EXPERIMENT)
+        self.title.setToolTip(title)
 
     # ── Adding figures ───────────────────────────────────────────────────────
 
@@ -345,6 +561,7 @@ class DiscussionPanel(QWidget):
             self.builder.request(self.doc)
 
     def _built(self, spec):
+        self._display_key = self.builder.request_key
         self.figure_view.render(spec)
         # Live edits made during a build must survive its older parameter snapshot.
         if self.doc is not None:
@@ -352,6 +569,10 @@ class DiscussionPanel(QWidget):
             for name in self.doc.live_params():
                 if name in values:
                     self.figure_view.setParam(name, values[name])
+
+    def _figure_error(self, error):
+        self._display_key = None
+        self.figure_view.error(error)
 
     def _text_changed(self):
         if self.doc is not None:
@@ -363,10 +584,14 @@ class DiscussionPanel(QWidget):
         if self.doc is not None and self._dirty:
             model.write_discussion(self.doc.path, self.discussion.toPlainText())
             self._dirty = False
+        self.document_page.flush_pending_save()
 
     def shutdown(self):
         self.flush_pending_save()
+        self._display_check.stop()
+        self._reader.shutdown()
         self.builder.cancel()
+        self.document_page.shutdown()
 
     def closeEvent(self, event):
         self.shutdown()
@@ -375,3 +600,5 @@ class DiscussionPanel(QWidget):
     def apply_theme(self):
         self.tree.refresh_icons()
         self.figure_view.apply_theme()
+        for page in {*self._documents.values(), self.document_page}:
+            page.apply_theme()

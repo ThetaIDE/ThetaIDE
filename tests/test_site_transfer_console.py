@@ -117,8 +117,9 @@ def test_internal_ssh_response_is_parsed_without_dumping_manifest(monkeypatch, t
     payload = {'executions': [{'config': 'large captured config'}], 'files': []}
     monkeypatch.setattr(transfer, 'connection', lambda *_: {
         'host': 'cluster', 'remote_root': '/remote/project', '_root': str(tmp_path), 'python': 'python'})
+    import gzip
     monkeypatch.setattr(transfer.subprocess, 'run', lambda *a, **k:
-        SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr='warning from remote'))
+        SimpleNamespace(returncode=0, stdout=gzip.compress(json.dumps(payload).encode()), stderr=b'warning from remote'))
     lines = []
     with transfer_output.output_to(lines.append):
         assert transfer.remote(tmp_path, 'cluster', '_index', '--mode', 'results') == payload

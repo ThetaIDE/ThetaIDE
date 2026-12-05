@@ -210,7 +210,6 @@ FIXED_BOX_KEYS = frozenset(
         "resources",
         "no_plot",
         "save_dataset",
-        "save_dataset_path",
         "recover",
         # Dataset values are rendered in the inputs card; Hydra settings are not
         # experiment parameters.
@@ -221,6 +220,7 @@ FIXED_BOX_KEYS = frozenset(
         "eval_freq",
         "checkpoint_every_steps",
         "num_checkpoints",
+        "save_models",
         "checkpoint",  # the Checkpoint Settings box
         "experiment_id",
     }
@@ -231,6 +231,7 @@ _CONFIG_TREE = None
 
 
 _CONFIG_TREE_LOADED = False
+_WORKSPACE_TREES = {}
 
 
 def invalidate_config_tree():
@@ -238,6 +239,7 @@ def invalidate_config_tree():
     global _CONFIG_TREE, _CONFIG_TREE_LOADED
     _CONFIG_TREE = None
     _CONFIG_TREE_LOADED = False
+    _WORKSPACE_TREES.clear()
 
 
 def set_config_tree(tree: ConfigTree | None):
@@ -247,13 +249,17 @@ def set_config_tree(tree: ConfigTree | None):
     _CONFIG_TREE_LOADED = True
 
 
-def config_tree(force_reload: bool = False):
+def config_tree(force_reload: bool = False, *, workspace=None):
     """The parsed config tree, or None if it cannot be found.
 
     Callers must handle None: the viewer falls back to free-text entry so it
     still works when run outside a checkout.
     """
     global _CONFIG_TREE, _CONFIG_TREE_LOADED
+    if workspace is not None:
+        if force_reload or workspace not in _WORKSPACE_TREES:
+            _WORKSPACE_TREES[workspace] = ConfigTree(workspace.config, workspace=workspace)
+        return _WORKSPACE_TREES[workspace]
     if force_reload or not _CONFIG_TREE_LOADED:
         _CONFIG_TREE_LOADED = True
         try:

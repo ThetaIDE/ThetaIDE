@@ -5,6 +5,8 @@ from PyQt6.QtCore import QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPainterPath
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget, QToolButton
 
+from src.app.pipeline.result_paths import format_run_path
+
 from .live_run import format_duration
 from .widgets import label
 from .theme import theme_color
@@ -102,22 +104,22 @@ class ProcessCard(QFrame):
         self.open_method = job.get("queue_open_method", self.method_name)
         from src.app.pipeline.config import normalize_agent_name
         self.cancel_target = job.get("cancel_target") or (f"method:{normalize_agent_name(self.method_name)}" if self.method_name else "")
-        self.cancel_button.setToolTip(f"Cancel {self.method_name or job.get('experiment_id') or self.job_id}")
+        experiment_id = format_run_path(str(job.get("experiment_id") or self.job_id or "Unknown experiment"))
+        self.cancel_button.setToolTip(f"Cancel {self.method_name or experiment_id}")
         self._sweep_backlog = bool(job.get('sweep_backlog'))
         self._execution_started = bool(job.get("execution_started"))
         self._update_cancel_visibility()
         self.sweep_key = str(job.get("sweep_key") or "") if job.get("sweep_parent") or job.get('sweep_backlog') else ""
         from .method_labels import monitor_method_label
         method_label = monitor_method_label(self.method_name) if self.method_name else ""
-        experiment_id = str(job.get("experiment_id") or self.job_id or "Unknown experiment")
         suffix = ' · Pending trials' if job.get('sweep_backlog') else " · Hyperparameter tuning" if job.get("sweep_parent") else ""
         self.experiment_id.setText(f"{experiment_id} · {method_label}" if self.method_name else experiment_id + suffix)
-        self.experiment_id.setToolTip(self.experiment_id.text())
         self.description.setText(str(job.get("description") or "No description"))
         if job.get('waiting_reason'):
             self.description.setText(self.description.text() + '\n' + str(job['waiting_reason']))
         if job.get('queue_title'):
-            self.experiment_id.setText(str(job['queue_title']))
+            self.experiment_id.setText(format_run_path(str(job['queue_title'])))
+        self.experiment_id.setToolTip(self.experiment_id.text())
         self.status.setText(str(job.get("status") or "Starting").capitalize())
         self.status.setToolTip(str(job.get("waiting_reason") or ""))
         self._training_budget = job.get("effective_timesteps") or job.get("total_timesteps")
@@ -287,12 +289,13 @@ class QueuePanel(QWidget):
         self.resource_status.setVisible(bool(self.resource_status.text()))
         if self._data == data:
             self._update_times(force=True)
-            return
+            return False
         # Own a snapshot: callers may mutate their dictionaries between polls.
         import copy
         self._data = copy.deepcopy(data)
         self._nodes = self._build_nodes(data)
         self._render_nodes()
+        return True
 
     @staticmethod
     def _card_key(job, method):
@@ -394,6 +397,7 @@ class QueuePanel(QWidget):
         for key, node in self._nodes.items():
             if node[2] is None:
                 visit(key, 0)
+        order_changed = list(previous_cards) != [key for key, *_ in visible]
         for key, job, method, depth, children in visible:
             self.card_jobs.append((key, job))
             card = previous_cards.pop(key, None)
@@ -416,7 +420,7 @@ class QueuePanel(QWidget):
             card.layout().setContentsMargins(16 + depth * 18, 13, 16, 13)
             self.cards[key] = card
             index = len(self.cards) - 1
-            if self.cards_layout.indexOf(card) != index:
+            if order_changed and self.cards_layout.indexOf(card) != index:
                 self.cards_layout.insertWidget(index, card)
         for card in previous_cards.values():
             self.cards_layout.removeWidget(card)

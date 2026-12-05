@@ -77,7 +77,7 @@ def _read_yaml(path: Path) -> dict[str, Any]:
     return copy.deepcopy(parsed)  # callers may mutate what they get; the cache must not change
 
 
-def config_fingerprint(config_root: Path, *, workspace=None) -> int:
+def config_fingerprint(config_root: Path, *, workspace=None, memo=None, include_recipes=True) -> int:
     """Fingerprint configs, component schemas and workspace visibility preferences."""
     root = Path(config_root)
     candidates = set(root.rglob("*.yaml")) | set(root.rglob("*.yml"))
@@ -89,13 +89,28 @@ def config_fingerprint(config_root: Path, *, workspace=None) -> int:
     for source in paths.config_roots():
         candidates.update(source.rglob("*.yaml"))
         candidates.update(source.rglob("*.yml"))
+    if not include_recipes:
+        experiments = root / "experiment"
+        candidates = {path for path in candidates if not path.is_relative_to(experiments) or path.stem == "_base"}
     candidates.add(paths.data_dir / "components/collection.json")
     entries = []
+    updated = {}
     for path in sorted(candidates):
         try:
-            entries.append((str(path), path.read_bytes()))
+            if memo is None:
+                contents = path.read_bytes()
+            else:
+                stat = path.stat()
+                stamp = stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size
+                old = memo.get(path)
+                contents = old[1] if old is not None and old[0] == stamp else path.read_bytes()
+                updated[path] = stamp, contents
+            entries.append((str(path), contents))
         except OSError:
             continue
+    if memo is not None:
+        memo.clear()
+        memo.update(updated)
     return hash(tuple(entries))
 
 
@@ -122,7 +137,7 @@ class Environment:
         declared = self.raw.get("environment_source")
         if declared in ("static_dataset", "live_environment"):
             return declared
-        if any(key in self.raw for key in ("dataset_name", "dataset_path", "data_path")):
+        if "dataset_path" in self.raw:
             return "static_dataset"
         if self.raw.get("env_id"):
             return "live_environment"

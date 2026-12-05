@@ -8,6 +8,8 @@ ownership contract is documented in [PLUGIN_STORAGE.md](../reference/PLUGIN_STOR
 
 ## Repeatable checks
 
+Use the source revision and IDE branch that match the release you are testing. The package
+builder validates the complete source inventory, even when `--only` selects a subset to build.
 From the parent directory containing the two repositories:
 
 ```sh
@@ -29,7 +31,12 @@ Dependencies come from the existing IDE environment; tests do not download them.
 The IDE regression command (from `Theta-IDE`) is:
 
 ```sh
-QT_QPA_PLATFORM=offscreen venv/bin/python -m pytest -q --disable-warnings tests/test_native_contract.py tests/test_rulesets.py tests/test_experiment_plugin_export_and_install.py tests/test_component_exporter.py tests/test_validation.py tests/test_plotter_registry.py tests/test_provider_app_plugins.py tests/test_provider_organization.py tests/test_plugin_scaffolder.py tests/test_objective_components.py tests/test_tuner_components.py tests/test_slurm.py tests/test_local_components.py tests/test_component_development.py tests/test_agent_registry.py tests/test_datamodule_registry.py tests/test_eval_registry.py tests/test_engine_dispatch.py tests/test_workspace_defaults.py tests/test_sb3_component_installation.py tests/test_variability.py
+for file in tests/test_native_contract.py tests/test_sdk_boundary.py \
+  tests/test_component_exporter.py tests/test_component_development.py \
+  tests/test_provider_app_plugins.py tests/test_scheduler_components.py \
+  tests/test_tuner_components.py tests/test_validation.py; do
+  QT_QPA_PLATFORM=offscreen venv/bin/python -m pytest -q -p no:cacheprovider "$file" || break
+done
 ```
 
 These are targeted integration checks. They do not replace the complete desktop
@@ -38,15 +45,11 @@ checkout's installed packages, authored implementations and active configs.
 
 ## Deliberately retained contracts and limits
 
-The only historical import support is the fixed, distribution-owned API-1
-forwarding set: agent registry/base contracts, Optuna, sequential specification,
-standard figures and the five bundled frontend plugins. It preserves canonical
-object identity for explicitly supported saved targets/checkpoints and internal
-callers. There are no per-archive generated module/resource aliases, legacy
-layout discovery or automatic checkpoint conversion. Retire each forwarding
-module at provider API 2 after its maintained callers and saved fixture targets
-use canonical imports and fresh-process checkpoint/import tests pass without it.
-Native workspace-specific checkpoint namespaces remain part of the new loader.
+Maintained packages use package format v3 and import host functionality through
+`src.app.api`. Package-qualified checkpoint targets resolve through their installed
+package in the selected workspace. Use the [SDK reference](../reference/SDK.md) and
+[provider storage contract](../reference/PLUGIN_STORAGE.md) when checking imports,
+archive layout, and checkpoint ownership.
 
 Full MIMIC experiments require external clinical data/checkpoints. Atari,
 MuJoCo/robotics and DOOM require their own runtime assets/services; headless class

@@ -86,3 +86,23 @@ def test_nested_result_paths_reject_traversal(path):
         check_result_path(path)
 
 
+
+
+def test_manifest_lists_every_method_past_the_artifact_cap(tmp_path, monkeypatch):
+    from src.app.services import catalog
+
+    monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(catalog, "MANIFEST_LIMIT", 5)
+    run = tmp_path / "src/usr/results/logs/group/sweep"
+    for method in ("Alpha", "Beta", "Gamma"):
+        for seed in range(3):
+            version = run / method / f"version_sweep_abc_trial_0_def_sample_123_seed_{seed}"
+            version.mkdir(parents=True)
+            (version / "metrics.csv").write_text("step,eval/reward\n1,1\n")
+            (version / "events.jsonl").write_text("{}\n")
+    manifest = catalog.run_manifest("group", "sweep")
+    assert manifest["truncated"] and len(manifest["artifacts"]) == 5
+    # Methods past the cap, alphabetically last, still list all their seeds.
+    assert {method: len(versions) for method, versions in manifest["agents"].items()} == {
+        "Alpha": 3, "Beta": 3, "Gamma": 3}

@@ -499,7 +499,8 @@ class FileTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
 
     def _default_toolbar_groups(self):
         groups = self._toolbar_groups()
-        groups.setdefault(self.delete_toolbar_group, []).append(self.btn_delete)
+        if self.delete_toolbar_group is not None:
+            groups.setdefault(self.delete_toolbar_group, []).append(self.btn_delete)
         return groups
 
     def _toolbar_groups(self):

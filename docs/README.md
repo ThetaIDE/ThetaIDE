@@ -13,34 +13,37 @@ Documentation is organized by purpose and shared by human contributors and codin
 - [Run THEMES/AL experiments](guides/THEMES_AL.md)
 - [Run Lunar Lander BlendRL experiments](guides/LUNARLANDER_BLENDRL.md) — local Box2D provider, rule controls, environment-count pilot, boundary-refined 8/16/32-env DNN → BlendRL → feature tuning and held-out ablations.
 - [Configure local training resources](guides/TRAINING_RESOURCES.md)
+- [Run local PPO tuning examples](guides/LOCAL_RL_TUNING.md) — DEHB budgets, scripted PPO schedule replay, and synchronous PBT.
 - [Run and sync cluster jobs](guides/CLUSTER_JOBS.md)
-- [Create figures and write discussions](guides/DISCUSSION.md)
+- [Create figures and write discussions](guides/DISCUSSION.md) — figures, discussion text, and LaTeX reports and presentations with a live PDF preview and Discussion figures included by name.
+- [Open artifacts with Theta links](guides/THETA_LINKS.md) — link to plots, documents, and run artifacts from chat.
 
 ## Reference
 
-- [Theta SDK](reference/SDK.md) — SDK 3.4: the supported `src.app.api` import surface for components and app plugins, the `PluginContext` host facade, SDK version checks and boundary enforcement.
+- [Theta SDK](reference/SDK.md) — SDK 3.6: the supported `src.app.api` import surface for components and app plugins, the `PluginContext` host facade, SDK version checks and boundary enforcement.
 - [Discussion figure contract](reference/FIGURE_CONTRACT.md) — Vega-Lite plot components, live parameters, regeneration and storage.
 - [Layer ownership and configuration provenance](reference/LAYER_BOUNDARIES.md) — active architecture contract, source-aware resolution, the exception register and inventory command.
-- [Method execution contract v1](reference/EXECUTION_CONTRACT.md) — provider features, resource hints and tuner objective/pruning compatibility.
+- [Method execution contract v1](reference/EXECUTION_CONTRACT.md) — provider features, experience datasets (`save_dataset`), environment evaluation for offline learners, resource hints and tuner objective/pruning compatibility.
 - [Compatibility requirements](reference/COMPATIBILITY_REQUIREMENTS.md) — capability `requires`/`provides`/`preflight`, component references, workspace resources and run logger result categories; how validation, forms and the run record use the findings.
 - [Extension contributions and readiness v1](reference/EXTENSION_CONTRIBUTIONS.md) — metadata-only discovery, enablement, lifecycle cleanup and tuner controls/monitor availability.
-- [Scheduler component contract v1](reference/SCHEDULER_CONTRACT.md) — explicit `site.scheduler` selection, runtime methods, receipt ownership and installing the optional Slurm component.
+- [Scheduler component contract](reference/SCHEDULER_CONTRACT.md) — explicit `site.scheduler` selection, runtime methods, receipt ownership and installing the optional Slurm component.
 - [Portable tuner execution contract v1](reference/TUNER_EXECUTION_CONTRACT.md) — explicit provider selection, launch bindings, state snapshots, continuation, dependency pins, headless summaries and receipts.
-- [Local PPO tuning examples](guides/LOCAL_RL_TUNING.md) — DEHB budgets, scripted PPO schedule replay, and synchronous PBT.
 - [What a launch fixes at start](reference/LAUNCHES.md) — the config snapshot every trial composes from, seeds drawn once per launch, and reproducing a run.
-- [Saved result layout](reference/RESULT_STORAGE.md) — experiment folders, unique runs, and legacy compatibility.
+- [Workflows](reference/WORKFLOWS.md) — the workflow document, derived ports, contract preflight, bindings, the one-folder run layout, lineage (`workflow.json`) and plot nodes.
+- [Saved result layout](reference/RESULT_STORAGE.md) — experiment folders, saved runs, and recorded tuning parameters.
 - [Pipeline and component service API](reference/API.md)
 - [Provider packages, storage, and ownership](reference/PLUGIN_STORAGE.md) — package format v3, profile resolution and declared cross-package exports.
-- [Data loader ownership and selection](reference/DATA_LOADER_CONTRACT.md)
+- [Data loader ownership and selection](reference/DATA_LOADER_CONTRACT.md) — including `theta.transitions/v1` transition datasets and their run-implied address.
 - [Experiment monitor contract](reference/MONITOR_CONTRACT.md) — declarations, hover descriptions, nested chart sections, and stream selection.
 - [Configuration parameter form conventions](reference/CONFIG_PARAMETER_FORMS.md)
+- [Experiment config tabs and panes](reference/CONFIG_TABS.md) — Obsidian-style opening rules, pins, side-by-side panes and the saved layout.
 - [Filetree delete conventions](reference/FILETREE_ACTIONS.md)
 - [Third-party libraries and licenses](reference/THIRD_PARTY_LIBRARIES.md)
 
 ## Development
 
-- [Layer boundary implementation status](development/LAYER_BOUNDARY_IMPLEMENTATION_STATUS.md) — current state only: per-phase progress (0–7 implemented), what still has more than one home, repositories and test conventions.
-- [Layer boundary handoff prompt](development/LAYER_BOUNDARY_HANDOFF.md) — prompt for a new agent session: publication, the remaining one-home settings, constraints and testing.
+- [Layer boundary implementation status](development/LAYER_BOUNDARY_IMPLEMENTATION_STATUS.md) — November 2026 closeout, repository revisions and verification.
+- [Layer boundary handoff prompt](development/LAYER_BOUNDARY_HANDOFF.md) — historical handoff for the November 2026 refactor.
 - [Config panel implementation and extension guide](development/CONFIG_PANEL_IMPLEMENTATION_STATUS.md) — shared document, rows, regions, section adapters, verification and remaining integration gates.
 - [Measure startup and understand deferred services](development/STARTUP_PERFORMANCE.md)
 - [Author component plugins](development/COMPONENT_PLUGIN_GUIDE.md)
@@ -51,28 +54,25 @@ Documentation is organized by purpose and shared by human contributors and codin
 
 ## Plans
 
-- [Discussion panel plan](plans/DISCUSSION_PANEL_PLAN.md) — implementation and verification status for per-experiment figures and discussion text. [Implementation prompt](plans/DISCUSSION_PANEL_IMPLEMENTATION_PROMPT.md).
-- [Discussion figures enhancement plan](plans/DISCUSSION_FIGURES_ENHANCEMENT_PLAN.md) — Phases 1–4 implemented (pickers, figure management, grouped parameters, eight figure types, interaction); export, reports and cross-target figures remain.
-- [BlendRL Bets plan](plans/BLENDRL_BETS_PLAN.md) — phases 0–3 implemented (component `blendrl_bets`, sb3-suite 2.2.0 protocols); confidence-aware blending (free signals, per-expert value bets, GPI arbitration) and module dropout as one `blendrl_bets` component, the SB3 adapter protocols it needs, and the CartPole ablation matrix.
-- [UI refinements during the layer refactor](plans/UI_REFINEMENTS_20261115.md) — config forms, Monitor/Results consolidation, retired panels and terminal shell controls; Vega deferred.
+Proposals, intended behavior and remaining work, by kind. Consult the current guides, reference and implementation status above for supported behavior. Move a plan to [`archive/plans/`](#archived-plans) once it is done.
 
-These documents describe proposals, intended behavior, or remaining work. Consult the current guides and implementation status above for supported behavior.
+### Research
 
-- [Phase 5 plan: results in `src/usr/results` and explicit bundles](plans/LAYER_BOUNDARY_PHASE5_PLAN.md) — bundle manifest `theta.bundle/v1`, application/workspace resolution, bundle inclusions and exclusions, units 5a–5e.
-- [Phase 4 plan: retire `in/`](plans/LAYER_BOUNDARY_PHASE4_PLAN.md) — units 4a–4g implemented; package format v3 only, `src/usr` cutover, retirement of every compatibility adapter, complete move of the user's workspace, Hub republish preparation.
-- [Compatibility requirements plan](plans/COMPATIBILITY_REQUIREMENTS_PLAN.md) — done: components declare compatibility (`requires` at `block` or `warn` level, `provides`, `preflight`), paradigms describe only themselves, and core, the SDK and the desktop do nothing extra for any component.
-- [IDE, plugin, and user layer implementation plan](plans/LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md) — active; confirmed decisions (no legacy support, generic rejection, results in `src/usr/results`), phase 4 close-out, remote bundles, `src/ide` consolidation and enforcement.
+- [BlendRL Bets plan](plans/research/BLENDRL_BETS_PLAN.md) — phases 0–3 implemented (component `blendrl_bets`, sb3-suite 2.2.0 protocols); confidence-aware blending (free signals, per-expert value bets, GPI arbitration) and module dropout as one `blendrl_bets` component, the SB3 adapter protocols it needs, and the CartPole ablation matrix.
+- [Rule trust plan](plans/research/RULE_TRUST_PLAN.md) — P and E1 done; LunarLander rulesets (incomplete coverage vs overgeneral); proposed: learned global trust, value and effect checks of rules against a world model (oracle, MLP ensemble, predicate-anchored JEPA), offline guideline fallback, and a sepsis-simulator toy environment.
 
-- [Config panel refactor plan](plans/CONFIG_PANEL_REFACTOR_PLAN.md) — shared parameter rows, explicit layout regions, typed document edits, and staged section migration.
+### Development
 
-- [Execution abstractions, THEMES components, and the AL group](plans/EXECUTION_ABSTRACTIONS_AND_THEMES_PLAN.md) — strict execution-contract migration using editable first-party dev components, then THEMES/AL; production Hub release and general workflows deferred. [Implementation prompt](plans/EXECUTION_ABSTRACTIONS_IMPLEMENTATION_PROMPT.md).
-- [Slurm hardening and NCShare CPU rollout](plans/SLURM_NCSHARE_HARDENING_PLAN.md) — storage/publication policy, parallelism and continuation boundaries, implementation sequence, and CPU acceptance gate.
-- [Hyperparameter sweep design](plans/HYPERPARAMETER_SWEEPS_DESIGN.md) — design draft.
-- [RL tuner implementation plan](plans/RL_TUNER_IMPLEMENTATION_PLAN.md) — DEHB, dynamic configuration infrastructure, and a PBT example.
-- [Training and evaluation variability design](plans/TRAINING_EVALUATION_VARIABILITY_DESIGN.md) — proposed design; see the [implementation status](development/VARIABILITY_IMPLEMENTATION_STATUS.md) for current behavior.
-- [Mechanistic monitoring roadmap](plans/MECHANISTIC_MONITORS_ROADMAP.md) — remaining work after the initial foundation.
+- [Workflows plan](plans/development/WORKFLOWS_PLAN.md) — in progress: experiments as nodes, component-agnostic connections with derived ports, run selection and middleware, a local engine, and the online → offline comparison as the first target (group `Workflows Dev`).
+- [Discussion figures enhancement plan](plans/development/DISCUSSION_FIGURES_ENHANCEMENT_PLAN.md) — Phases 1–4 implemented (pickers, figure management, grouped parameters, eight figure types, interaction). Reports are now LaTeX documents (see the [Discussion guide](guides/DISCUSSION.md#reports-and-presentations)), and figures export as vector PDF for them; standalone SVG/PNG/CSV export and cross-target figures remain.
+- [Mechanistic monitoring roadmap](plans/development/MECHANISTIC_MONITORS_ROADMAP.md) — remaining work after the initial foundation.
+- [Slurm hardening and NCShare CPU rollout](plans/development/SLURM_NCSHARE_HARDENING_PLAN.md) — implemented locally; live NCShare validation remains. Storage/publication policy, parallelism and continuation boundaries, implementation sequence, and CPU acceptance gate.
 
 ## Reports
+
+- [PPO tuning Hub release](reports/PPO_TUNING_HUB_RELEASE_20261130.md) — five production releases, live verification, and remaining release work.
+
+- [BlendRL ARC scaling measurements](reports/BLENDRL_ARC_SCALING.md) — CPU, GPU and two-seed timing evidence, the post-rehearsal runner changes, and the next ARC runs.
 
 - [MountainCar PPO parameter transfer test](reports/MOUNTAINCAR_PPO_CROSS_TEST_20261119.md) — held-out 2 × 2 cross-test of the DNN and BlendRL sweep winners, with matched seeds and paired inference.
 
@@ -121,11 +121,25 @@ Historical context for earlier ThetaIDE, NeSyRL, and BlendRL work; commands and 
 - [Multi-model training pipeline handoff](archive/handoff_multimodel_training_pipeline.md)
 - [Single-model deployment and verification handoff](archive/handoff_single_model_verification.md)
 
+### Archived plans
+
+Completed development plans, kept for their decisions and reasoning. Each starts with a note linking to the current behavior.
+
+- [IDE, plugin, and user layer implementation plan](archive/plans/LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md) — confirmed decisions (no legacy support, generic rejection, results in `src/usr/results`), phases 0–7. [Phase 4: retire `in/`](archive/plans/LAYER_BOUNDARY_PHASE4_PLAN.md); [phase 5: results in `src/usr/results` and explicit bundles](archive/plans/LAYER_BOUNDARY_PHASE5_PLAN.md).
+- [Compatibility requirements plan](archive/plans/COMPATIBILITY_REQUIREMENTS_PLAN.md) — components declare compatibility (`requires` at `block` or `warn` level, `provides`, `preflight`); paradigms describe only themselves.
+- [Config panel refactor plan](archive/plans/CONFIG_PANEL_REFACTOR_PLAN.md) — shared parameter rows, explicit layout regions, typed document edits, and staged section migration.
+- [UI refinements during the layer refactor](archive/plans/UI_REFINEMENTS_20261115.md) — config forms, Monitor/Results consolidation, retired panels and terminal shell controls.
+- [Discussion panel plan](archive/plans/DISCUSSION_PANEL_PLAN.md) — per-experiment figures and discussion text. [Implementation prompt](archive/plans/DISCUSSION_PANEL_IMPLEMENTATION_PROMPT.md).
+- [Execution abstractions, THEMES components, and the AL group](archive/plans/EXECUTION_ABSTRACTIONS_AND_THEMES_PLAN.md) — strict execution-contract migration, then THEMES/AL. [Implementation prompt](archive/plans/EXECUTION_ABSTRACTIONS_IMPLEMENTATION_PROMPT.md).
+- [Hyperparameter sweep design](archive/plans/HYPERPARAMETER_SWEEPS_DESIGN.md) — the sweep box, per-parameter opt-in and the tuning contract.
+- [RL tuner implementation plan](archive/plans/RL_TUNER_IMPLEMENTATION_PLAN.md) — DEHB, dynamic configuration infrastructure, and a PBT example.
+- [Training and evaluation variability design](archive/plans/TRAINING_EVALUATION_VARIABILITY_DESIGN.md) — training replicates and evaluation episodes.
+
 ## Assets and placement
 
 The [demo video](assets/demo%20video.mp4) and documentation media live in `assets/`. Reports and attachments live in `reports/`, keeping the top level of `docs/` limited to this index.
 
-Add documentation to the matching folder and link it from this index. Put design proposals and roadmaps in `plans/`, and move obsolete guidance to `archive/` with a historical-context note. Write shared documentation once; keep agent-specific instructions in the repository's `AGENTS.md` entry point. The project root retains the README, contributor guide, code of conduct, license, citation, and required tool/configuration entry points.
+Add documentation to the matching folder and link it from this index. Put design proposals and roadmaps in `plans/research/` or `plans/development/`, move completed plans to `archive/plans/`, and move obsolete guidance to `archive/`, each with a historical-context note. Write shared documentation once; keep agent-specific instructions in the repository's `AGENTS.md` entry point. The project root retains the README, contributor guide, code of conduct, license, citation, and required tool/configuration entry points.
 
 The native visual monitoring foundation (roadmap sections 1–3) is described in
 [Mechanistic monitoring](guides/MECHANISTIC_MONITORS.md#native-diagnostics-and-network-inspection)

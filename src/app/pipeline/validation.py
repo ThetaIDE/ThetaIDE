@@ -23,8 +23,8 @@ from src.app.pipeline.config import (
     parse_methods_dict,
     resolve_experiment_config_name,
 )
-from src.app.pipeline.datasets import resolve_dataset_path
 from src.app.pipeline.exceptions import ConfigurationError
+from src.app.pipeline.result_paths import EXPERIMENT_STAMP_FORMAT, LEGACY_EXPERIMENT_STAMP_FORMAT
 from src.app.telemetry.selection import selection_errors
 
 # ---------------------------------------------------------------------------
@@ -176,16 +176,27 @@ def _load_raw_experiment_yaml(experiment_name: str, config_dir: Path | None = No
 
 def validate_experiment_config(
     cfg: Any, experiment_name: str, is_sweep: bool = False,
-    config_dir: Path | None = None, workspace: WorkspacePaths | None = None,
+    config_dir: Path | None = None, workspace: WorkspacePaths | None = None, bound: frozenset[str] = frozenset(),
 ) -> list[str]:
     """Validate experiment configuration against its declared paradigm.
 
+    ``bound`` names keys a workflow connection sets once its upstream node has run: their
+    values do not exist yet, so they are checked by contract when the workflow preflights.
     Returns a list of non-fatal notice strings.
     Raises ConfigurationError on any fatal paradigm incompatibility.
     """
+    from src.app.pipeline.seeds import seed_bound_keys
+    bound = frozenset(bound) | seed_bound_keys(cfg)  # values a workflow binds per training seed
     from src.app.pipeline.tuning_config import require_runnable_tuning
 
     paths = workspace or (WorkspacePaths.from_config_root(config_dir) if config_dir else WorkspacePaths.for_process())
+    for key in ("parallel_eval", "one_job_per_method"):
+        if not isinstance(cfg.get(key, False), bool):
+            raise ConfigurationError(f"{key} must be true or false.")
+    if cfg.get("experiment_stamp_format", EXPERIMENT_STAMP_FORMAT) not in (
+        EXPERIMENT_STAMP_FORMAT, LEGACY_EXPERIMENT_STAMP_FORMAT,
+    ):
+        raise ConfigurationError("experiment_stamp_format must be '%H%M-%m%d' or '%Y%m%d-%H%M%S'.")
     require_runnable_tuning(cfg, parse_methods_dict(cfg, paths=paths))
     notices: list[str] = []
 
@@ -268,6 +279,8 @@ def validate_experiment_config(
     # Selections that resolve to no component come first: compatibility rules about
     # them would only describe a component that is not there.
     missing_comps = find_missing_components(cfg, paths=paths)
+    if "dataset_path" in bound:
+        missing_comps = [entry for entry in missing_comps if not entry.startswith("dataset:")]
     selections = [entry for entry in missing_comps if not entry.startswith("dataset:")]
     if selections:
         raise _missing_components(experiment_name, selections)
@@ -277,7 +290,8 @@ def validate_experiment_config(
 
     # External files are not installable components. Report dataset errors before
     # the component inventory can turn them into misleading Hub guidance.
-    _validate_offline_dataset_paths(cfg, notices, paths=paths)
+    if "dataset_path" not in bound:
+        _validate_offline_dataset_paths(cfg, notices, paths=paths)
     if missing_comps:
         raise _missing_components(experiment_name, missing_comps)
 
@@ -285,9 +299,29 @@ def validate_experiment_config(
     from src.app.pipeline.tuning_config import tuning_enabled
 
     if tuning_enabled(cfg):
-        _validate_tuning(cfg, paths=paths)
+        notices.extend(_validate_tuning(cfg, paths=paths))
 
     return notices
+
+
+def trial_seed_count(cfg: Any) -> int:
+    """Training seeds that score each tuning trial: the explicit list, else ``training_runs``."""
+    variability = cfg.get("variability") if hasattr(cfg, "get") else None
+    if not hasattr(variability, "get"):
+        return 1
+    seeds = variability.get("training_seeds")
+    if seeds:
+        return len(seeds)
+    return int(variability.get("training_runs") or 1)
+
+
+def single_seed_tuning_notice(cfg: Any) -> str | None:
+    """Warn when every trial is scored on one training seed."""
+    if trial_seed_count(cfg) > 1:
+        return None
+    return ("Tuning warning: each trial is scored on one training seed, so the selected settings partly fit "
+            "that seed's luck. Set variability.training_runs to 3 or more so every trial is scored on the "
+            "same drawn seed set, and rerun the chosen settings on held-out seeds.")
 
 
 def _missing_components(experiment_name, entries):
@@ -300,7 +334,8 @@ def _missing_components(experiment_name, entries):
 TUNING_KEYS = ("component", "metric", "direction", "options")
 
 
-def _validate_tuning(cfg: Any, *, paths=None) -> None:
+def _validate_tuning(cfg: Any, *, paths=None) -> list[str]:
+    """Raise on an invalid sweep; return its notices (also printed)."""
     from src.app.pipeline.tuners import get_tuner, tuner_name
 
     tuning = cfg.get("tuning")
@@ -365,6 +400,10 @@ def _validate_tuning(cfg: Any, *, paths=None) -> None:
                 raise ConfigurationError(f"Method '{name}': {exc}") from exc
     if missing:
         raise ConfigurationError("Sweep methods require at least one dimension: " + ", ".join(missing))
+    notice = single_seed_tuning_notice(cfg)
+    if notice:
+        print(notice)
+    return [notice] if notice else []
 
 
 def _validate_methods_for_paradigm(cfg: Any, paradigm_name: str, paradigm_def: dict, *, paths=None) -> None:
@@ -530,12 +569,7 @@ def _find_missing_components(cfg_or_dict: Any, provider_exists: Callable[[str, s
 
     # Check static datasets for offline paradigms
     if paradigm and paradigm_uses_static_dataset(str(paradigm), paths=paths):
-        is_wf = (
-            getattr(cfg_or_dict, "workflow", None)
-            if hasattr(cfg_or_dict, "workflow")
-            else (cfg_or_dict.get("workflow") if isinstance(cfg_or_dict, dict) else None)
-        )
-        if not is_wf and hasattr(methods, "items"):
+        if hasattr(methods, "items"):
             try:
                 from src.app.pipeline.datasets import resolve_dataset_for_method
 
@@ -549,12 +583,8 @@ def _find_missing_components(cfg_or_dict: Any, provider_exists: Callable[[str, s
                         if not ds.exists():
                             missing.append(f"dataset: {ds}")
                     except Exception:
-                        ds_name = m_spec.get("dataset_path") or (
-                            cfg_or_dict.get("dataset_path") if hasattr(cfg_or_dict, "get")
-                            else getattr(cfg_or_dict, "dataset_path", None)
-                        )
-                        if not ds_name and env_obj and hasattr(env_obj, "get"):
-                            ds_name = env_obj.get("dataset_name") or env_obj.get("name")
+                        ds_name = (cfg_or_dict.get("dataset_path") if hasattr(cfg_or_dict, "get")
+                                   else getattr(cfg_or_dict, "dataset_path", None))
                         missing.append(f"dataset: {ds_name or m_name}")
             except Exception:
                 pass
@@ -602,9 +632,6 @@ def _validate_offline_dataset_paths(cfg: Any, notices: list[str], *, paths=None)
     """Ensure static dataset paradigms have resolvable dataset files before launching."""
     paradigm_name = cfg.get("paradigm") if hasattr(cfg, "get") else getattr(cfg, "paradigm", None)
     if not paradigm_uses_static_dataset(paradigm_name, paths=paths):
-        return
-    is_wf = cfg.get("workflow") if hasattr(cfg, "get") else getattr(cfg, "workflow", None)
-    if is_wf:
         return
 
     from src.app.pipeline.datasets import resolve_dataset_for_method

@@ -339,6 +339,13 @@ class TerminalBridge(QObject):
     @pyqtSlot(str)
     def send_input(self, data: str):
         """Called from xterm.js on user keyboard input."""
+        if self.terminal_widget.one_shot:
+            # A bare ESC is the Escape key; key sequences such as arrows carry more bytes.
+            if data == "\x1b":
+                self.terminal_widget.close_requested.emit()
+                return
+            if not self.terminal_widget.pty.is_alive():
+                return  # Enter must never rerun a one-off command such as a site launch
         if not self.terminal_widget.pty.is_alive():
             # If the process exited, pressing Enter or newline restarts the session
             if "\r" in data or "\n" in data or data == " ":
@@ -378,11 +385,14 @@ class TerminalWidget(QWidget):
     session_started = pyqtSignal()
     session_exited = pyqtSignal(int)
     closed = pyqtSignal()
+    close_requested = pyqtSignal()
 
     def __init__(self, cwd: Optional[str] = None, parent: Optional[QWidget] = None,
                  command: Optional[list[str]] = None, env: Optional[dict[str, str]] = None,
-                 output_only: bool = False):
+                 output_only: bool = False, one_shot: bool = False):
         super().__init__(parent)
+        # A one-off command (a site launch): Escape closes it and typing never reruns it.
+        self.one_shot = one_shot
         self.cwd = cwd or str(Path.cwd())
         self.pty = PtySession(cwd=self.cwd, command=command, parent=self)
         self.pty.extra_env = dict(env or {})
@@ -479,7 +489,8 @@ class TerminalWidget(QWidget):
 
     def _on_pty_exit(self, exit_code: int):
         """Child shell exited; notify xterm and signal."""
-        msg = f"\r\n\x1b[90m[Process completed with exit code {exit_code} — Press 'New shell' or Enter to restart]\x1b[0m\r\n"
+        hint = "Press Escape to close" if self.one_shot else "Press 'New shell' or Enter to restart"
+        msg = f"\r\n\x1b[90m[Process completed with exit code {exit_code} — {hint}]\x1b[0m\r\n"
         self.bridge.data_received.emit(msg)
         self.session_exited.emit(exit_code)
 
@@ -570,6 +581,8 @@ class TerminalWidget(QWidget):
             text = QApplication.clipboard().text()
             if text:
                 if not self.pty.is_alive():
+                    if self.one_shot:
+                        return
                     self.restart_session()
                 self.pty.write(text)
         paste_act.triggered.connect(do_paste)
@@ -801,13 +814,15 @@ class TerminalPanel(QWidget):
 
     def new_shell(self, command: Optional[list[str]] = None, *,
                   cwd: Optional[str] = None, output_only: bool = False,
-                  title: Optional[str] = None) -> "TerminalWidget":
+                  title: Optional[str] = None, one_shot: bool = False) -> "TerminalWidget":
         """Open another shell and switch to it: `command` if given (chosen from the menu),
-        otherwise the default shell from Settings."""
+        otherwise the default shell from Settings. A `one_shot` command closes on Escape."""
         self._shell_creations += 1
         try:
             term = TerminalWidget(cwd=cwd or self.cwd, parent=self, command=command or self._command,
-                                  env=self._env, output_only=output_only)
+                                  env=self._env, output_only=output_only, one_shot=one_shot)
+            term.close_requested.connect(
+                lambda t=term: t in self.terminals and self.close_shell(self.terminals.index(t)))
             term.session_title = title
             term.chosen_shell = command is not None  # keeps its program when the Settings default changes
             term.shell_number = self._next_number

@@ -41,6 +41,7 @@ class PointInspector(QWidget):
         self.values: dict[Source, dict[str, float]] = {}
         self.transposed = False  # runs as rows and metrics as columns (a wide strip under the charts)
         self._last = None
+        self._shown = None
 
     def set_transposed(self, transposed: bool):
         self.transposed = transposed
@@ -53,14 +54,25 @@ class PointInspector(QWidget):
         `primary` names the series whose logged step `x` is (its runs come first in `tables`).
         """
         self._last = (axis, x, tables, primary)
-        self.values, notes = {}, []
+        lookup, notes = [], []
         for source, table in tables:
             nearest = table.nearest_x(axis, x)
             if nearest is None:
                 continue
-            self.values[source] = table.value_at(axis, nearest)
+            lookup.append((source, table, nearest))
             if nearest != x:
                 notes.append(f"{source.label} at {nearest:g}")
+        shown = axis, self.transposed, tuple((source, id(table), nearest) for source, table, nearest in lookup)
+        nearest_note = f"  ·  nearest logged point: {'; '.join(notes)}" if notes else ""
+        primary_note = f" (a step of {primary})" if primary else ""
+        if shown == self._shown:
+            self.caption.setText(
+                f"{axis} = {x:g}{primary_note}  ·  {self.table.columnCount() if self.transposed else self.table.rowCount()} "
+                f"values across {len(self.values)} run(s){nearest_note}"
+            )
+            return
+        self._shown = shown
+        self.values = {source: table.value_at(axis, nearest) for source, table, nearest in lookup}
         metrics = sorted(
             {m for values in self.values.values() for m in values},
             # x-axis columns first, in axis preference order; then metrics by group and name
@@ -83,8 +95,6 @@ class PointInspector(QWidget):
                 value = self.values[source].get(metric)
                 item = QTableWidgetItem("—" if value is None else format_value(metric, value))
                 self.table.setItem(*((j, i) if self.transposed else (i, j)), item)
-        nearest_note = f"  ·  nearest logged point: {'; '.join(notes)}" if notes else ""
-        primary_note = f" (a step of {primary})" if primary else ""
         self.caption.setText(
             f"{axis} = {x:g}{primary_note}  ·  {len(metrics)} values across {len(sources)} run(s){nearest_note}"
         )

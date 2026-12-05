@@ -27,6 +27,7 @@ from ..theme import theme_color
 HTML_PATH = Path(__file__).with_name("vega.html")
 REGENERATE_DEBOUNCE_MS = 400
 SPEC_CACHE_SIZE = 32
+DISPLAY_CACHE_SIZE = 4
 
 
 def embed_config() -> dict:
@@ -49,6 +50,8 @@ class FigureBridge(QObject):
     """The object vega.html reaches as ``channel.objects.bridge``."""
 
     renderRequested = pyqtSignal(str)
+    selectRequested = pyqtSignal(str)
+    discardRequested = pyqtSignal(str)
     paramRequested = pyqtSignal(str, str)
     errorRequested = pyqtSignal(str)
     busyRequested = pyqtSignal(bool)
@@ -106,6 +109,9 @@ class FigureView(QWidget):
         self.web = None
         self.bridge = FigureBridge(self)
         self._ready = False
+        self._selection = ""
+        self._displays = OrderedDict()
+        self._needs_replay = set()
         self._content = None  # ("render", spec_json) or ("error", message)
         self._params: dict[str, str] = {}
         self._busy = False
@@ -113,10 +119,35 @@ class FigureView(QWidget):
 
     # The interface the panel uses.
 
+    def select_figure(self, key: str):
+        if key == self._selection:
+            return
+        self._selection = key
+        self._content, self._params = self._displays.get(key, (None, {}))
+        if key in self._displays:
+            self._displays.move_to_end(key)
+        if self._ready:
+            self.bridge.selectRequested.emit(key)
+            if key in self._needs_replay:
+                self._replay()
+
+    def discard_figure(self, key: str):
+        self._displays.pop(key, None)
+        self._needs_replay.discard(key)
+        if self._ready:
+            self.bridge.discardRequested.emit(key)
+        if key == self._selection:
+            self._content, self._params = None, {}
+
     def render(self, spec: dict):
         self._content = ("render", json.dumps(spec, allow_nan=False))
         self._params = {}
+        self._displays[self._selection] = (self._content, self._params)
+        self._displays.move_to_end(self._selection)
+        if len(self._displays) > DISPLAY_CACHE_SIZE:
+            self.discard_figure(next(iter(self._displays)))
         if self._ready:
+            self._needs_replay.discard(self._selection)
             self.bridge.renderRequested.emit(self._content[1])
 
     def setParam(self, name: str, value):  # noqa: N802 - mirrors view.signal in the page
@@ -126,6 +157,7 @@ class FigureView(QWidget):
             self.bridge.paramRequested.emit(name, encoded)
 
     def error(self, message: str):
+        self.discard_figure(self._selection)
         self._content = ("error", message)
         self._params = {}
         if self._ready:
@@ -157,6 +189,7 @@ class FigureView(QWidget):
             from PyQt6.QtGui import QColor
             self.web.page().setBackgroundColor(QColor(Qt.GlobalColor.transparent))
         if self._ready:
+            self._needs_replay.update(self._displays)
             self.bridge.themeRequested.emit(self._theme_json())
             self._replay()
 
@@ -193,10 +226,13 @@ class FigureView(QWidget):
 
     def _page_ready(self):
         self._ready = True
+        self._needs_replay.update(self._displays)
         self.bridge.themeRequested.emit(self._theme_json())
         self._replay()
 
     def _replay(self):
+        self._needs_replay.discard(self._selection)
+        self.bridge.selectRequested.emit(self._selection)
         if self._content is not None:
             kind, payload = self._content
             if kind == "render":
@@ -206,6 +242,34 @@ class FigureView(QWidget):
             else:
                 self.bridge.errorRequested.emit(payload)
         self.bridge.busyRequested.emit(self._busy)
+
+
+def figure_key(paths, doc, *, live: bool = False) -> tuple:
+    """What a figure's spec depends on: plotter and version, target, values and data stamps.
+
+    Live parameters are left out unless ``live`` is set: the view applies them after drawing,
+    while an exported figure bakes them in.
+    """
+    from src.app.core.plotting.metric_sources import figure_source_targets
+    from .model import FIGURE_SOURCES, target_stamp
+    excluded = set() if live else set(doc.live_params())
+    values = {name: value for name, value in doc.values().items() if name not in excluded}
+    package = doc.capability()[0]
+    properties = doc.schema().get("properties") or {}
+    sources = next((values.get(key) for key, node in properties.items()
+                    if node.get(FIGURE_SOURCES)), None)
+    targets = figure_source_targets(doc.experiment, sources)
+    root = getattr(package, "root", None)
+    manifest = None
+    if root is not None:
+        try:
+            info = (root / ".theta_component.json").stat()
+            manifest = str(root), info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size
+        except OSError:
+            manifest = str(root)
+    return (doc.plotter, package.id, package.version, manifest, doc.experiment,
+            json.dumps(values, sort_keys=True, default=str),
+            tuple(target_stamp(paths, target) for target in targets))
 
 
 class FigureBuilder(QObject):
@@ -230,30 +294,22 @@ class FigureBuilder(QObject):
         self._result.connect(self._deliver, Qt.ConnectionType.QueuedConnection)
         self.busy = False
         self._cache: OrderedDict = OrderedDict()
-        self._keys: dict[int, tuple] = {}  # generation -> cache key of the job building it
+        self._inflight = {}
+        self._wanted = None
+        self.request_key = None
 
     def cache_key(self, doc) -> tuple:
         """What a built spec depends on. Live parameters are applied after drawing, so they are not part of it."""
-        from src.app.core.plotting.metric_sources import figure_source_targets
-        from .model import FIGURE_SOURCES, target_stamp
-        live = set(doc.live_params())
-        values = {name: value for name, value in doc.values().items() if name not in live}
-        package = doc.capability()[0]
-        properties = doc.schema().get("properties") or {}
-        sources = next((values.get(key) for key, node in properties.items()
-                        if node.get(FIGURE_SOURCES)), None)
-        targets = figure_source_targets(doc.experiment, sources)
-        return (doc.plotter, package.id, package.version, doc.experiment,
-                json.dumps(values, sort_keys=True, default=str),
-                tuple(target_stamp(self.paths, target) for target in targets))
+        return figure_key(self.paths, doc)
 
-    def request(self, doc, *, immediate: bool = False, force: bool = False):
+    def request(self, doc, *, immediate: bool = False, force: bool = False, key=None):
         """Rebuild ``doc``'s figure: now, or after the debounce interval (restarted by each call).
 
         An unchanged figure is served from the cache unless ``force`` is set.
         """
         self._generation += 1
-        key = self.cache_key(doc)
+        key = self.request_key = self.cache_key(doc) if key is None else key
+        self._wanted = None
         if not force and key in self._cache:
             self._timer.stop()
             self._job = None
@@ -263,8 +319,18 @@ class FigureBuilder(QObject):
                 self.finished.emit()
             self.built.emit(self._cache[key])
             return
-        self._keys = {self._generation: key}
-        self._job = (self._generation, doc.plotter, doc.experiment, doc.values(), doc.live_params())
+        if not force:
+            running = next((generation for generation, build_key in self._inflight.items() if build_key == key), None)
+            if running is not None:
+                self._timer.stop()
+                self._job = None
+                self._wanted = running
+                if not self.busy:
+                    self.busy = True
+                    self.started.emit()
+                return
+        self._wanted = self._generation
+        self._job = (self._generation, key, doc.plotter, doc.experiment, doc.values(), doc.live_params())
         if immediate:
             self._timer.stop()
             self._start()
@@ -278,22 +344,26 @@ class FigureBuilder(QObject):
         """Drop the pending request and ignore results still being built."""
         self._timer.stop()
         self._generation += 1
+        self._wanted = None
         self._job = None
         if self.busy:
             self.busy = False
             self.finished.emit()
 
     def _start(self):
+        if len(self._inflight) >= 2:
+            return
         job, self._job = self._job, None
         if job is None:
             return
         if not self.busy:
             self.busy = True
             self.started.emit()
+        self._inflight[job[0]] = job[1]
         threading.Thread(target=self._run, args=(job,), name="figure-builder", daemon=True).start()
 
     def _run(self, job):
-        generation, plotter, experiment, values, live = job
+        generation, _, plotter, experiment, values, live = job
         try:
             result = (generation, self._build(plotter, experiment, values, live), "")
         except Exception as exc:  # the component's own errors go to the figure pane
@@ -304,19 +374,24 @@ class FigureBuilder(QObject):
             pass
 
     def _deliver(self, generation, spec, error):
-        if generation != self._generation:
-            return  # superseded by a newer request
-        self.busy = False
-        if error:
-            self.failed.emit(error)
-        else:
-            key = self._keys.pop(generation, None)
-            if key is not None:
+        key = self._inflight.pop(generation, None)
+        if not error and key is not None:
+            newer = any(other > generation and other_key == key for other, other_key in self._inflight.items())
+            if not newer and (generation == self._wanted or key not in self._cache):
                 self._cache[key] = spec
+                self._cache.move_to_end(key)
                 while len(self._cache) > SPEC_CACHE_SIZE:
                     self._cache.popitem(last=False)
-            self.built.emit(spec)
-        self.finished.emit()
+        if generation == self._wanted:
+            self._wanted = None
+            self.busy = False
+            if error:
+                self.failed.emit(error)
+            else:
+                self.built.emit(spec)
+            self.finished.emit()
+        if not self._timer.isActive():
+            self._start()
 
     def _build_spec(self, plotter, experiment, values, live):
         from src.app.core.plotting.figures import build_figure_spec

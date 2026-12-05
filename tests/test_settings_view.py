@@ -579,7 +579,7 @@ class TestHotkeysSettingsPage(unittest.TestCase):
         self.assertTrue(self.window.settings_manager.show_resolved_defaults)
 
         # Verify viewer view_mode updates
-        viewer = self.window.config_tab_manager.current_viewer()
+        viewer = self.window.config_workspace.current_viewer()
         self.assertEqual(viewer.view_mode, "resolved")
 
         # Toggle off

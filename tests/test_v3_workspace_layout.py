@@ -8,7 +8,6 @@ import yaml
 from src.app.components.installer import HubInstaller
 from src.app.components.models import HubComponent, ReleaseInfo
 from src.app.pipeline.compose import compose_experiment
-from src.app.pipeline.datasets import resolve_dataset_path
 from src.app.workspace import WorkspacePaths
 
 
@@ -100,13 +99,6 @@ def test_composition_from_src_usr_config(tmp_path):
     assert not (tmp_path / "in").exists()
 
 
-def test_dataset_discovery_uses_src_usr_datasets(tmp_path):
+def test_datasets_live_in_src_usr_datasets(tmp_path):
     paths = WorkspacePaths(tmp_path)
-    grouped = paths.datasets / "group/run/states"
-    grouped.mkdir(parents=True)
-    (grouped / "part.pkl").write_bytes(b"x")
-    shared = paths.datasets / "shared.npz"
-    shared.write_bytes(b"x")
-    assert resolve_dataset_path("states", "group", "run", paths=paths) == grouped
-    assert resolve_dataset_path("shared", paths=paths) == shared
     assert paths.datasets == tmp_path / "src/usr/datasets"

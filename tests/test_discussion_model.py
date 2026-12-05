@@ -207,3 +207,13 @@ def test_target_stamp_changes_with_metrics_config_and_sweeps(paths):
     with (logs / "ppo/version_0/metrics.csv").open("a") as stream:
         stream.write("41,328,41.0,,0.1,0.1\n")
     assert model.target_stamp(paths, target) != stamp
+
+
+def test_a_workflow_runs_stamp_folder_is_a_run_holding_its_figures(paths):
+    stamp = "20261129-180802_e2e69566"
+    entries = [{"group": "figs", "experiment_id": f"W/{stamp}/{node}", "agents": [{"name": "a"}]}
+               for node in ("online", "offline")]
+    tree = flatten(model.experiment_tree(paths, entries))
+    assert ("run", f"figs/W/{stamp}") in tree
+    assert ("experiment", f"figs/W/{stamp}/online") in tree
+    assert ("folder", "figs/W") in tree

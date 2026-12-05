@@ -23,6 +23,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from src.app.pipeline.result_paths import format_run_path
+
 from ..model import LIVE_STATUSES
 from ..theme import theme_color
 from ..widgets import label
@@ -51,7 +53,7 @@ def status_mark(status: str) -> str:
 
 def run_label(run) -> str:
     name = run["config"]["name"] if run.get("simulated") else (run.get("backend") or {}).get("experiment_id")
-    return str(name or run["config"].get("name") or run["id"])
+    return format_run_path(str(name or run["config"].get("name") or run["id"]))
 
 
 def reward_trend(run) -> list[float]:
@@ -65,12 +67,14 @@ def reward_trend(run) -> list[float]:
     return values
 
 
-def run_detail(run) -> str:
+def run_detail(run, step=None) -> str:
     """'training · 62%', 'done', 'queued'…: the second line of a run's row."""
     status = run.get("status", "")
     if status in LIVE_STATUSES:
         budget = (run.get("backend") or {}).get("effective_timesteps")
-        step = (run.get("_metric_summary") or {}).get("step") if run.get("_metrics_deferred") else max((m.get("step") or 0 for m in run.get("metrics") or []), default=0)
+        if step is None:
+            step = (run.get("_metric_summary") or {}).get("step") if run.get("_metrics_deferred") else max(
+                (m.get("step") or 0 for m in run.get("metrics") or []), default=0)
         return f"training · {min(100, round(100 * step / budget))}%" if budget and step else "starting"
     return {"completed": "done"}.get(status, status)
 
@@ -187,6 +191,7 @@ class RunsSidebar(QWidget):
         self.clear_button.hide()
         layout.addWidget(self.clear_button)
         self.items: dict[str, QTreeWidgetItem] = {}
+        self._run_trends = {}
         self.compared: list[str] = []  # ticked run ids, in tick order
         self._filling = False
         self._press = None  # (item, its check state) when the mouse went down on a row
@@ -199,9 +204,10 @@ class RunsSidebar(QWidget):
         self.tree.clear()
         self.items = {}
         ids = {run["id"] for run in runs}
+        self._run_trends = {key: value for key, value in self._run_trends.items() if key in ids}
         self.compared = [run_id for run_id in self.compared if run_id in ids]
         live = [run for run in runs if run.get("status") in (*LIVE_STATUSES, "queued")]
-        rest = [run for run in runs if run not in live]
+        rest = [run for run in runs if run.get("status") not in (*LIVE_STATUSES, "queued")]
         for title, group in (("LIVE AND QUEUED", live), ("RECENT", rest)):
             if not group:
                 continue
@@ -229,8 +235,30 @@ class RunsSidebar(QWidget):
         item.setToolTip(
             0, f"{run_label(run)} · {run.get('status', '')}\nClick or tick it to plot it in the Plot Viewer."
         )
-        item.setData(0, DETAIL, run_detail(run))
-        item.setData(1, TREND, reward_trend(run))
+        step, trend = self._trend(run)
+        item.setData(0, DETAIL, run_detail(run, step))
+        item.setData(1, TREND, trend)
+
+    def _trend(self, run):
+        if run.get("_metrics_deferred"):
+            return (run.get("_metric_summary") or {}).get("step", 0), reward_trend(run)
+        rows = run.get("metrics")
+        original, offset, step, values = self._run_trends.get(run["id"], (None, 0, 0, []))
+        if not rows:
+            self._run_trends.pop(run["id"], None)
+            return 0, []
+        if rows is not original or offset > len(rows):
+            offset, step, values = 0, 0, []
+        for row in rows[offset:]:
+            step = max(step, row.get("step") or 0)
+            value = row.get("reward")
+            if isinstance(value, (float, int)):
+                values.append(value)
+        self._run_trends[run["id"]] = rows, len(rows), step, values
+        if len(values) <= TREND_POINTS:
+            return step, values
+        stride = len(values) / TREND_POINTS
+        return step, [values[int(i * stride)] for i in range(TREND_POINTS - 1)] + [values[-1]]
 
     def update_run(self, run):
         """Refresh one run's row (new metrics or status) without rebuilding the list."""

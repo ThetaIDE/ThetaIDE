@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 from pathlib import PurePosixPath
 
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
@@ -22,14 +22,14 @@ from ..tree_tools import refresh_tool_icons
 from ..widgets import ElidedLabel, label
 from .artifacts import ArtifactBrowser
 from .config_diff import run_config_path
-from .data import Source, chart_points, summary_rows, thin
+from .data import Source, summary_rows
 from .explorer import RunExplorer
 from .inspector import PointInspector, format_value
 from .loader import ResultsLoader
 from .metrics_catalog import AXIS_COLUMNS
 from .plot_grid import PlotGrid, chart_title
 from .summary import SummaryView
-from src.app.pipeline.result_paths import result_experiment_id
+from src.app.pipeline.result_paths import format_run_path, result_experiment_id
 
 PALETTE = (
     "#b8bb26",
@@ -76,6 +76,9 @@ class ResultsPanel(QWidget):
     returns None, or returns why it could not.
     """
 
+    external_listing = pyqtSignal(object, object)
+    artifact_link_failed = pyqtSignal(str)
+
     def __init__(self, backend, settings=None, load_config=None, parent=None):
         super().__init__(parent)
         self.settings = settings
@@ -84,6 +87,9 @@ class ResultsPanel(QWidget):
         self.loader = ResultsLoader(backend, self)
         self.sources: list[Source] = []
         self.axis: str | None = None  # the step column every chart is drawn against
+        self._draw_key = None
+        self._draw_generation = 0
+        self._pending_draw = None
 
         self.explorer = RunExplorer(settings_manager=settings)
         self.explorer.selection_changed.connect(self._selection_changed)
@@ -164,6 +170,8 @@ class ResultsPanel(QWidget):
         self.loader.runs_listed.connect(self._runs_listed)
         self.loader.manifest_loaded.connect(self.explorer.add_manifest)
         self.loader.manifest_loaded.connect(lambda _manifest: self.update_artifacts())
+        self.loader.manifest_loaded.connect(lambda manifest: self._finish_artifact_link(manifest.run_key))
+        self.loader.manifest_failed.connect(self._fail_artifact_link)
         self.loader.file_deleted.connect(self._artifact_deleted)
         self.loader.table_loaded.connect(lambda _source: self.redraw())
         self.loader.failed.connect(lambda message: self.status.setText(f"Could not load: {message}"))
@@ -171,8 +179,21 @@ class ResultsPanel(QWidget):
         self.unfinished: set[str] = set()
         self.run_count = 0
         self._listing: tuple = ()
+        self._run_revisions = {}
+        self._poll_count = 0
+        self._watch_targets = set()
+        self._watch_branches = set()
+        self._watch_refreshing = False
+        self._result_watch = None
+        from ..local_backend import LocalBackend
+        if isinstance(backend, LocalBackend):
+            from .watch import ResultWatch
+            self._result_watch = ResultWatch(backend, self)
+            self._result_watch.changed.connect(self._watch_changed)
         self._pending_open_run = None
         self._pending_log = None
+        self._pending_artifact = None
+        self._linked_run = None
         self.browser("Files")
         self.redraw()
         self.refresh_timer = QTimer(self)
@@ -231,7 +252,13 @@ class ResultsPanel(QWidget):
     def _poll_generated_results(self):
         if not self.isVisible():
             return
-        self.loader.list_runs()
+        self._poll_count += 1
+        refresh_runs = getattr(self.loader.backend, "refresh_run_listing", None)
+        full_interval = 30 if self._result_watch is not None and not self._result_watch.degraded else 4
+        if not callable(refresh_runs) or self._poll_count % full_interval == 0:
+            self.loader.list_runs()
+        elif (selected := self.unfinished.intersection(self.run_keys())):
+            refresh_runs([tuple(key.split("/", 1)) for key in selected], self.receive_run_listing)
         for key in self.run_keys():
             if key in self.unfinished:
                 self.loader.manifests.pop(key, None)
@@ -263,14 +290,14 @@ class ResultsPanel(QWidget):
             return
         if not path.lower().endswith(".zip"):
             path += ".zip"
-        self.status.setText(f"Archiving {group}/{experiment}…")
+        self.status.setText(f"Archiving {group}/{format_run_path(experiment)}…")
         self.loader.backend.archive_run(group, experiment, path,
                                         lambda _, error: self._run_action_done("Archive", error, path))
 
     def _delete_selection(self, targets):
         if not targets:
             return
-        names = [f"{group}/{run}" if run else f"{group} (all runs)" for group, run in targets]
+        names = [f"{group}/{format_run_path(run)}" if run else f"{group} (all runs)" for group, run in targets]
         live = any((f"{group}/{run}" in self.unfinished if run else
                     any(key.startswith(f"{group}/") for key in self.unfinished))
                    for group, run in targets)
@@ -305,12 +332,13 @@ class ResultsPanel(QWidget):
         live = f"{group}/{experiment}" in self.unfinished
         warning = " This run may still be training." if live else ""
         answer = QMessageBox.question(
-            self, "Delete run", f"Permanently delete {group}/{experiment} and its files across results folders?{warning}",
+            self, "Delete run",
+            f"Permanently delete {group}/{format_run_path(experiment)} and its files across results folders?{warning}",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
-        self.status.setText(f"Deleting {group}/{experiment}…")
+        self.status.setText(f"Deleting {group}/{format_run_path(experiment)}…")
         self.loader.backend.delete_run(group, experiment,
                                        lambda _, error: self._run_action_done("Delete", error))
 
@@ -358,9 +386,74 @@ class ResultsPanel(QWidget):
         self._pending_open_run = (group, experiment)
         self._pending_log = (f"{group}/{experiment}", job_id) if failure else None
         self.tabs.setCurrentWidget(self._pages["Files"] if failure else self.curves_page)
-        self.refresh()
+        self.loader.list_runs()
 
-    def _runs_listed(self, entries):
+    def open_artifact(self, run_key, path):
+        """Open a specific manifest entry, including runs whose listing is still loading."""
+        group, experiment = run_key.split("/", 1)
+        self._pending_open_run = None
+        self._pending_log = None
+        self._pending_artifact = (run_key, path)
+        self.tabs.setCurrentWidget(self._pages["Files"])
+        self.explorer.select_run(group, experiment)
+        if run_key in self.loader.manifests:
+            self._finish_artifact_link(run_key)
+        else:
+            self.loader.load_manifest(group, experiment)
+
+    def _finish_artifact_link(self, run_key):
+        if not self._pending_artifact or self._pending_artifact[0] != run_key:
+            return
+        _, path = self._pending_artifact
+        self._pending_artifact = None
+        self._linked_run = run_key
+        self.update_artifacts()
+        if not self.browser("Files").select(run_key, path):
+            self.artifact_link_failed.emit("The linked artifact is unavailable in this run.")
+
+    def _fail_artifact_link(self, run_key, error):
+        if self._pending_artifact and self._pending_artifact[0] == run_key:
+            self._pending_artifact = None
+            self.artifact_link_failed.emit(f"Could not open the linked artifact: {error}")
+
+    def receive_run_listing(self, data, error):
+        if error:
+            self.loader.failed.emit(error)
+        else:
+            self._runs_listed(data["runs"])
+
+    def _watch_changed(self, targets, branches):
+        self._watch_targets.update(targets)
+        self._watch_branches.update(branches)
+        self._refresh_watched_runs()
+
+    def _refresh_watched_runs(self):
+        if self._watch_refreshing or not (self._watch_targets or self._watch_branches):
+            return
+        self._watch_refreshing = True
+        targets, self._watch_targets = self._watch_targets, set()
+        branches, self._watch_branches = self._watch_branches, set()
+
+        def received(data, error):
+            self._watch_refreshing = False
+            if error:
+                self.loader.failed.emit(error)
+            else:
+                self._runs_listed(data["runs"], invalidated={"/".join(key) for key in targets})
+                self.external_listing.emit(data, None)
+            self._refresh_watched_runs()
+
+        self.loader.backend.refresh_run_listing(targets, received, branches=branches)
+
+    def _configure_watches(self):
+        if self._result_watch is None:
+            return
+        known = [tuple(key.split("/", 1)) for key in self._run_revisions]
+        cached = [source.run_key for source in reversed(self.loader.tables)]
+        detail = [tuple(key.split("/", 1)) for key in [*self.run_keys(), *cached] if key not in self.unfinished]
+        self._result_watch.configure(known, detail)
+
+    def _runs_listed(self, entries, *, invalidated=()):
         listing = tuple(
             sorted(
                 (e["group"], e["experiment_id"], tuple(a.get("name") for a in e.get("agents") or []),
@@ -370,30 +463,45 @@ class ResultsPanel(QWidget):
                 for e in entries
             )
         )
-        old_unfinished = self.unfinished
+        revisions = {f"{entry['group']}/{entry['experiment_id']}": (
+            entry.get("finished"), entry.get("completed_versions"), entry.get("incomplete_results"),
+            (entry.get("remote") or {}).get("last_sync"),
+            entry.get("result_revision") if entry.get("finished") else None,
+        ) for entry in entries}
+        changed = {key for key, revision in self._run_revisions.items() if revisions.get(key) != revision}
+        changed.update(invalidated)
+        self._run_revisions = revisions
         self.unfinished = {f"{e['group']}/{e['experiment_id']}" for e in entries if not e.get("finished")}
+        for key in changed:
+            self.loader.invalidate_run(key)
         for source in self.sources:
-            if source.run_key in old_unfinished - self.unfinished:
-                self.loader.load_table(source)
-                self.loader.manifests.pop(source.run_key, None)
+            if source.run_key in changed and source.run_key in revisions:
+                if source.agent and source.run_key not in self.unfinished:
+                    self.loader.load_table(source)
                 self.loader.load_manifest(source.group, source.experiment_id)
         self.remotes = {f"{e['group']}/{e['experiment_id']}": e["remote"] for e in entries if e.get("remote")}
         self._update_site_sync()
-        if listing != self._listing:  # rebuild only when run identity or completion changes
-            self._listing = listing
-            self.explorer.set_runs(entries)
+        rebuild_tree = listing != self._listing
+        self._listing = listing
+        self.explorer.set_runs(entries, self.loader.manifests, rebuild_tree=rebuild_tree)
         if self._pending_open_run and self.explorer.select_run(*self._pending_open_run):
             self._pending_open_run = None
         self.run_count = sum(1 for e in entries if e.get("agents"))
+        self._configure_watches()
 
     def _selection_changed(self, sources):
         self.sources = sources
+        if self._linked_run and sources and self._linked_run not in self.run_keys():
+            self._linked_run = None
+        self._configure_watches()
         self._update_title()
         self._update_site_sync()
         for source in sources:
             if source.agent and source.run_key not in self.unfinished:
                 self.loader.load_table(source)
             self.loader.load_manifest(source.group, source.experiment_id)
+        if workflow := self.explorer.workflow_run():
+            self.loader.load_manifest(*workflow)  # the run's combined results, such as its plot nodes' figures
         self.redraw()
         self.update_artifacts()
 
@@ -405,10 +513,14 @@ class ResultsPanel(QWidget):
             return
         runs = [tuple(key.split("/", 1)) for key in keys]
         if len(runs) == 1:
-            text = " / ".join(runs[0])
+            group, run = runs[0]
+            text = f"{group} / {format_run_path(run)}"
         else:
             experiments = {(group, result_experiment_id(run)) for group, run in runs}
-            where = " / ".join(next(iter(experiments))) + " · " if len(experiments) == 1 else ""
+            where = ""
+            if len(experiments) == 1:
+                group, experiment = next(iter(experiments))
+                where = f"{group} / {format_run_path(experiment)} · "
             text = f"{where}{len(runs)} runs"
         from .explorer import _results_label
         self.run_title.setText(text)
@@ -454,6 +566,8 @@ class ResultsPanel(QWidget):
 
     def _tab_opened(self, index):
         name = self.tabs.tabText(index)
+        if self.tabs.widget(index) is self.curves_page:
+            QTimer.singleShot(0, self._show_prepared_curves)
         if name == "Diagnostics" and self.diagnostics_view is None:
             from .diagnostics import SavedDiagnostics
             self.diagnostics_view = SavedDiagnostics(self.loader)
@@ -470,8 +584,14 @@ class ResultsPanel(QWidget):
             self.browser(name)
 
     def manifests(self):
-        """Loaded manifests of the ticked runs."""
-        return [self.loader.manifests[k] for k in self.run_keys() if k in self.loader.manifests]
+        """Loaded manifests of the ticked runs, and of a selected workflow run's own top-level files."""
+        manifests = [self.loader.manifests[k] for k in self.run_keys() if k in self.loader.manifests]
+        workflow = self.explorer.workflow_run()
+        run = workflow and self.loader.manifests.get("/".join(workflow))
+        if run is not None:
+            from .data import Manifest
+            manifests.append(Manifest(run.group, run.experiment_id, {}, [a for a in run.artifacts if not a.get("agent")]))
+        return manifests
 
     def diagnostic_manifests(self):
         """Loaded manifests of the ticked, finished runs that saved rich monitor snapshots."""
@@ -505,7 +625,11 @@ class ResultsPanel(QWidget):
                 if browser.current is None and (files := browser.artifacts()):
                     browser.select(files[0][0], files[0][1]["path"])
             else:
-                browser.set_manifests(manifests)
+                linked = self.loader.manifests.get(self._linked_run)
+                shown = manifests
+                if linked is not None:
+                    shown = [m for m in manifests if m.run_key != linked.run_key] + [linked]
+                browser.set_manifests(shown)
                 if name == "Files" and self._pending_log:
                     key, job_id = self._pending_log
                     def log_priority(artifact):
@@ -561,18 +685,17 @@ class ResultsPanel(QWidget):
                 seen.setdefault(metric)
         return list(seen)
 
-    def curve_series(self) -> dict[str, list]:
-        """Per metric, every plotted source: (label, chart points, color)."""
-        tables = dict(self.loaded_tables())
-        sources = [s for s in self.sources if s in tables]
-        colors = {s: PALETTE[i % len(PALETTE)] for i, s in enumerate(sources)}
-        return {metric: [(s.label, chart_points(points, metric), colors[s]) for s in sources
-                         if (points := tables[s].series(metric, self.axis))]
-                for metric in self.all_metrics()}
-
     def redraw(self):
         tables = self.loaded_tables()
-        self.axis = next((axis for axis in AXIS_COLUMNS if any(axis in t.columns for _, t in tables)), None)
+        axis = next((axis for axis in AXIS_COLUMNS if any(axis in t.columns for _, t in tables)), None)
+        key = self.loader._generation, tuple(self.sources), tuple((s, id(t)) for s, t in tables), frozenset(
+            s.run_key for s in self.sources if s.run_key in self.unfinished)
+        if key == self._draw_key:
+            return
+        self._draw_key = key
+        self._draw_generation += 1
+        self._pending_draw = None
+        generation = self._draw_generation
         metrics = self.all_metrics()
         if not self.sources:
             empty = "Tick one or more runs on the left to plot every metric they logged."
@@ -582,18 +705,62 @@ class ResultsPanel(QWidget):
             empty = "Loading metrics…"
         else:
             empty = "The ticked runs have no numeric metrics."
+        def prepare():
+            if axis:
+                for _, table in tables:
+                    table.axis_index(axis)
+            return {
+                metric: [(source.label, points, PALETTE[index % len(PALETTE)])
+                         for index, (source, table) in enumerate(tables)
+                         if (points := table.drawn_series(metric, axis))]
+                for metric in metrics
+            }
+
+        worker = getattr(self.loader.backend, "prepare_view", None)
+
+        def ready(curves, error):
+            if error:
+                self._draw_key = None
+                self.status.setText(f"Could not prepare charts: {error}")
+                return
+            if callable(worker):
+                self._pending_draw = axis, metrics, empty, curves
+                self._show_prepared_curves()
+            else:
+                self.axis = axis
+                self._draw_curves(metrics, empty, curves)
+
+        if tables and callable(worker):
+            self.axis = None  # the inspector resumes once this revision's index is ready
+            worker(prepare, ready, current=lambda: generation == self._draw_generation)
+        else:
+            ready(prepare(), None)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._pending_draw is not None:
+            QTimer.singleShot(0, self._show_prepared_curves)
+
+    def _show_prepared_curves(self):
+        if self._pending_draw is None or not self.isVisible() or self.tabs.currentWidget() is not self.curves_page:
+            return
+        self.axis, metrics, empty, curves = self._pending_draw
+        self._pending_draw = None
+        self._draw_curves(metrics, empty, curves)
+
+    def _draw_curves(self, metrics, empty, curves):
         self.grid.configure(collapsible=True)
         self.grid.set_metrics(metrics, empty)
-        self.curves = self.curve_series()
+        self.curves = curves
         for metric, chart in self.grid.charts().items():
             chart.set_metric(metric, chart_title(metric))
-            # Draw thinned copies; inspector and Summary use the full data.
-            chart.set_series([(name, thin(points, metric), color) for name, points, color in self.curves.get(metric, [])])
+            chart.set_series(self.curves.get(metric, []))
         drawn = list(dict.fromkeys((name, color) for series in self.curves.values() for name, _, color in series))
         self.legend.setText("   ".join(f'<span style="color:{color}">■</span> {html.escape(name)}' for name, color in drawn))
         for metric, card in self.grid.cards.items():
             card.set_value(*self.latest(metric))
-        self.update_summary()
+        if self.summary.isVisible() or not callable(getattr(self.loader.backend, "prepare_view", None)):
+            self.update_summary()
 
     def latest(self, metric: str) -> tuple[str, str | None]:
         """(value, color) of the last drawn point of the first series."""

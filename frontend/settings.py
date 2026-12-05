@@ -83,6 +83,7 @@ order = [
     "monitor",
     "results",
     "discussion",
+    "knowledge",
     "tensorboard",
     "terminal",
     "console",
@@ -95,6 +96,7 @@ visible = [
     "config",
     "results",
     "discussion",
+    "knowledge",
     "terminal",
     "console",
 ]

@@ -3,11 +3,12 @@
 from collections import defaultdict
 
 from src.app.core.plotting.metric_sources import metric_files
-from src.app.pipeline.result_paths import iter_run_dirs, result_version_order
+from src.app.pipeline.result_paths import format_run_path, iter_run_dirs, result_version_order
 
 
 def source_label(source):
-    return " / ".join(source[key] for key in ("target", "method", "version") if key in source)
+    return " / ".join(format_run_path(source[key]) if key == "target" else source[key]
+                      for key in ("target", "method", "version") if key in source)
 
 
 def populate_sources(menu, paths, selected, choose):
@@ -23,7 +24,7 @@ def populate_sources(menu, paths, selected, choose):
         for depth, name in enumerate(parts, 1):
             prefix = parts[:depth]
             if prefix not in branches:
-                branches[prefix] = branches[prefix[:-1]].addMenu(name.replace("&", "&&"))
+                branches[prefix] = branches[prefix[:-1]].addMenu(format_run_path(name).replace("&", "&&"))
         branch = branches[parts]
         target = "/".join(parts)
         # Leave the folder hierarchy in place and refresh only this result's actions.

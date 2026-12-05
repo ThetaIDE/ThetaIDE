@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 from PyQt6.QtWidgets import QApplication
 
-from frontend.config_tab_manager import ConfigTabManager
+from frontend.config_panes import ConfigWorkspace
 from frontend.config_viewer import ConfigViewer
 from src.app.pipeline.exceptions import ConfigurationError
 from src.app.pipeline.validation import find_missing_components, find_unavailable_components
@@ -132,6 +132,10 @@ def test_availability_uses_aliases_variants_and_one_discovery_pass(declared_work
     assert find_unavailable_components(cfg, paths=paths) == []
 
 
+def _saved_layout(rels, current):
+    return {"root": {"tabs": [{"path": rel, "pinned": False} for rel in rels], "current": current}, "active": 0}
+
+
 def test_restore_loads_only_active_and_reads_latest_inactive_file(tmp_path):
     app = QApplication.instance() or QApplication([])
     config = tmp_path / "src/usr/config"
@@ -139,7 +143,7 @@ def test_restore_loads_only_active_and_reads_latest_inactive_file(tmp_path):
     folder.mkdir(parents=True)
     for name in ("one", "two", "three"):
         (folder / f"{name}.yaml").write_text(f"experiment_id: {name}\nseed: 1\n")
-    manager = ConfigTabManager()
+    manager = ConfigWorkspace()
     events = []
     manager.current_tab_changed.connect(lambda rel, viewer: events.append(rel))
     rels = [f"experiment/g/{name}.yaml" for name in ("one", "two", "three")]
@@ -149,12 +153,12 @@ def test_restore_loads_only_active_and_reads_latest_inactive_file(tmp_path):
         loaded.append(rel)
         return original(self, path, rel)
     with patch.object(ConfigViewer, "load_file", load):
-        manager.restore_files(config, rels + [rels[0]], rels[1])
+        assert manager.restore_layout(config, _saved_layout(rels + [rels[0]], 1))
         assert loaded == [rels[1]]
         assert events == [rels[1]]
-        assert [manager.widget(i).current_rel_path for i in range(manager.count())] == rels
-        assert all(manager.tabBar().tabData(i) == "pinned" for i in range(manager.count()))
-        inactive = manager._tabs[rels[0]]
+        assert [viewer.current_rel_path for viewer in manager.viewers()] == rels
+        assert not any(manager.is_pinned(viewer) for viewer in manager.viewers())
+        inactive = manager.viewers()[0]
         assert inactive.raw_data == {}
         with patch.object(inactive, "_build_boxes") as build:
             inactive._on_plugin_state_changed("tensorboard", True)
@@ -166,19 +170,20 @@ def test_restore_loads_only_active_and_reads_latest_inactive_file(tmp_path):
         manager.reload_open_files()
         manager.refresh_component_choices()
         assert inactive.raw_data == {}  # Refreshes do not materialize hidden forms.
-        manager.setCurrentWidget(inactive)
+        manager.focus_viewer(inactive)
         assert inactive.raw_data["seed"] == 123
         assert loaded.count(rels[0]) == 1
         inactive.raw_data["seed"] = 456
         inactive.is_dirty = True
-        manager.setCurrentIndex(1)
-        manager.setCurrentWidget(inactive)
+        manager.active_pane().setCurrentIndex(1)
+        manager.focus_viewer(inactive)
         assert inactive.raw_data["seed"] == 456 and inactive.is_dirty
         # Unseen tabs can be renamed and closed without loading or writing YAML.
         (folder / "three.yaml").rename(folder / "renamed.yaml")
         manager._on_viewer_file_renamed(rels[2], "experiment/g/renamed.yaml")
         manager.close_tabs_matching(lambda rel: rel.endswith("renamed.yaml"))
-        assert rels[2] not in loaded and "experiment/g/renamed.yaml" not in manager._tabs
+        assert rels[2] not in loaded
+        assert not any(v.current_rel_path == "experiment/g/renamed.yaml" for v in manager.viewers())
     manager.close()
 
 
@@ -187,8 +192,9 @@ def test_missing_saved_active_falls_back_to_first_tab(tmp_path):
     root = tmp_path / "src/usr/config"
     root.mkdir(parents=True)
     (root / "one.yaml").write_text("seed: 7\n")
-    manager = ConfigTabManager()
-    manager.restore_files(root, ["one.yaml"], "gone.yaml")
+    manager = ConfigWorkspace()
+    state = {"root": {"tabs": [{"path": "one.yaml"}, {"path": "gone.yaml"}], "current": 1}, "active": 3}
+    assert manager.restore_layout(root, state)
     assert manager.current_viewer().raw_data["seed"] == 7
     manager.close()
 
@@ -249,12 +255,13 @@ provider.mkdir(parents=True)
 data = root / '.thetaide'
 data.mkdir()
 (data / 'settings.toml').write_text('[plugins]\nenabled = []\ndisabled = ["documentation", "text_editor", "arxiv_papers", "tensorboard", "model_builder"]\n'
-    '[session]\nactive_pane = "config"\nopen_configs = ["experiment/g/one.yaml", "experiment/g/two.yaml"]\nactive_config = "experiment/g/two.yaml"\n')
+    '[session]\nactive_pane = "config"\n'
+    '[session.config_layout]\nroot = { tabs = [{ path = "experiment/g/one.yaml" }, { path = "experiment/g/two.yaml" }], current = 1 }\nactive = 0\n')
 saved_session = sys.argv[2] == 'True'
 if not saved_session:
     settings = (data / 'settings.toml').read_text().replace(
-        'open_configs = ["experiment/g/one.yaml", "experiment/g/two.yaml"]',
-        'open_configs = ["experiment/g/missing.yaml"]')
+        '{ path = "experiment/g/one.yaml" }, { path = "experiment/g/two.yaml" }',
+        '{ path = "experiment/g/missing.yaml" }')
     (data / 'settings.toml').write_text(settings)
 expected = 'experiment/g/two.yaml' if saved_session else 'experiment/g/one.yaml'
 loads = []
@@ -270,13 +277,23 @@ assert window.components_panel.active_path is None
 assert window.backend.compositions == [] and window.backend.schemas == []
 assert loads.count(expected) == 1, loads
 assert bool(fallbacks) is not saved_session
-assert window.config_tab_manager.count() == (2 if saved_session else 1)
+assert window.config_workspace.count() == (2 if saved_session else 1)
 if saved_session:
     assert 'experiment/g/one.yaml' not in loads
 assert not window.start_button.isEnabled()
 window.show()
 app.processEvents()
 # First pane selection must not reload the already loaded form.
+assert loads.count(expected) == 1, loads
+original_fingerprint = module.config_fingerprint
+def reject_navigation_scan(*_args, **_kwargs):
+    raise AssertionError("sidebar switch scanned the workspace")
+module.config_fingerprint = reject_navigation_scan
+for _ in range(50):
+    window.tabs.setCurrentWidget(window.console_panel)
+    window.tabs.setCurrentWidget(window.config_panel)
+app.processEvents()
+module.config_fingerprint = original_fingerprint
 assert loads.count(expected) == 1, loads
 window.request_compose()
 assert len(window.backend.compositions) == 1
@@ -294,11 +311,13 @@ callback(report, None)
 assert window.start_button.isEnabled(), window.start_button.toolTip()
 assert not window.backend.schemas
 if saved_session:
-    window.config_tab_manager.setCurrentIndex(0)
+    window.config_workspace.focus_viewer(window.config_workspace.viewers()[0])
     assert loads.count('experiment/g/one.yaml') == 1
     assert not window.start_button.isEnabled()
     callback(report, None)  # The preceding tab's validation must stay obsolete.
     assert not window.start_button.isEnabled()
+    from PyQt6.QtTest import QTest
+    QTest.qWait(300)  # rapid tab changes coalesce before starting validation
     latest = window.backend.compositions[-1][0][2]
     latest(None, 'provider dependency unavailable')
     assert not window.start_button.isEnabled()

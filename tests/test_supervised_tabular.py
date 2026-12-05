@@ -251,7 +251,7 @@ def _env_cfg(tmp_path, name="breast_cancer"):
     """
     return _Cfg(
         dataset_path=str(_write_npz(tmp_path / "d.npz")),
-        env=_Cfg(name=name, dataset_name=f"{name}.npz"),
+        env=_Cfg(name=name),
         batch_size=32,
     )
 
@@ -315,7 +315,7 @@ def test_rl_paradigms_do_not_choose_a_model_plugin_by_default():
         assert default_method_model(None, tree.models, paradigm=tree.paradigms[paradigm]) is None
 
 
-def test_a_named_dataset_that_is_missing_is_reported(tmp_path, monkeypatch, caplog):
+def test_a_dataset_path_that_is_missing_is_reported(tmp_path, monkeypatch, caplog):
     """Missing data used to be logged at debug level, so a run only failed later with
     "train_loader has not been set" and no word about the dataset."""
     import logging
@@ -323,12 +323,11 @@ def test_a_named_dataset_that_is_missing_is_reported(tmp_path, monkeypatch, capl
     monkeypatch.chdir(tmp_path)  # no src/usr/datasets here
     monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
     with caplog.at_level(logging.WARNING, logger="src.app.core.paradigm_impls.base.supervised"):
-        # Named but never written: no dataset_path, so it is looked up under src/usr/datasets/.
-        name = "breast_cancer"
-        named = _Cfg(env=_Cfg(name=name, dataset_name=f"{name}.npz"), batch_size=32)
+        # Named but never written.
+        named = _Cfg(dataset_path="src/usr/datasets/breast_cancer.npz", env=_Cfg(name="breast_cancer"), batch_size=32)
         dm = get_component("SupervisedDataModule")(named)
     assert dm._delegate is None
-    assert f"No dataset for 'breast_cancer' under {tmp_path / 'src/usr/datasets'}" in caplog.text
+    assert f"Dataset file or directory does not exist: {tmp_path / 'src/usr/datasets/breast_cancer.npz'}" in caplog.text
 
 
 def test_a_config_naming_no_dataset_stays_quiet(caplog):

@@ -15,7 +15,7 @@ DEFAULTS = {
     'chunk_bytes': 8 * 1024 * 1024, 'tick_bytes': 32 * 1024 * 1024,
     'max_pending_bytes': 2 * 1024**3, 'max_queue_files': 128, 'max_input_bytes': 2 * 1024**3, 'max_input_files': 4096,
     'scratch_reserve_bytes': 256 * 1024**2, 'max_runtime_bytes': 8 * 1024**3,
-    'max_runtime_files': 100000, 'max_lag_seconds': 600,
+    'max_runtime_files': 100000, 'max_lag_seconds': 600, 'publisher_slots': 4,
     'max_published_bytes': 16 * 1024**3, 'max_source_bytes': 2 * 1024**3,
     'diagnostic_bytes': 128 * 1024**2, 'diagnostic_files': 1024,
     'snapshot_bytes': 8 * 1024**2, 'stream_flush_seconds': 5,
@@ -47,7 +47,7 @@ def resolve(cfg, root):
     policy = {**DEFAULTS, **values}
     for key in DEFAULTS:
         if key in ('runtime', 'inputs', 'diagnostic_strict'): continue
-        integer = key.endswith(('_bytes', '_files')) or key == 'schema_version'
+        integer = key.endswith(('_bytes', '_files', '_slots')) or key == 'schema_version'
         if (type(policy[key]) is not int if integer else type(policy[key]) not in (int, float)) or policy[key] <= 0:
             raise ValueError(f'execution.{key} must be positive')
     if type(policy['diagnostic_strict']) is not bool: raise ValueError('diagnostic_strict must be boolean')

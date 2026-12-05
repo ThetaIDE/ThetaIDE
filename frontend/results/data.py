@@ -10,10 +10,12 @@ from __future__ import annotations
 import csv
 import io
 import math
+from bisect import bisect_left
 from dataclasses import dataclass, field
 from statistics import fmean
 
 from src.app.core.plotting.thinning import MAX_DRAWN_POINTS, thin_by, thin_xy
+from src.app.pipeline.result_paths import format_run_path
 
 from .metrics_catalog import AXIS_COLUMNS, COUNTER_COLUMNS, describe, group_sort_key, metric_group
 
@@ -37,6 +39,8 @@ class MetricTable:
 
     columns: dict[str, list[float | None]] = field(default_factory=dict)
     row_count: int = 0
+    _axis_indexes: dict = field(default_factory=dict, init=False, repr=False, compare=False)
+    _drawn: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
     @classmethod
     def from_rows(cls, rows: list[dict], columns: list[str] | None = None) -> MetricTable:
@@ -61,6 +65,8 @@ class MetricTable:
             old_values = self.columns.get(name, [None] * self.row_count)
             self.columns[name] = old_values + new.columns.get(name, [None] * new.row_count)
         self.row_count += new.row_count
+        self._axis_indexes.clear()
+        self._drawn.clear()
 
     def truncate(self, row_count: int) -> None:
         """Keep only the first `row_count` rows (e.g. to re-read a row that may have been half-written)."""
@@ -70,6 +76,8 @@ class MetricTable:
             if all(v is None for v in self.columns[name]):
                 del self.columns[name]
         self.row_count = row_count
+        self._axis_indexes.clear()
+        self._drawn.clear()
 
     def row(self, index: int) -> dict[str, float]:
         """The values of one row, by column (missing values left out)."""
@@ -98,21 +106,39 @@ class MetricTable:
         xs = self.columns[x]
         return [(xv, yv) for xv, yv in zip(xs, ys) if xv is not None and yv is not None]
 
+    def axis_index(self, axis):
+        if axis not in self._axis_indexes:
+            by_value = {}
+            for row, value in enumerate(self.columns.get(axis, ())):
+                if value is not None:
+                    by_value.setdefault(value, []).append(row)
+            self._axis_indexes[axis] = sorted(by_value), by_value
+        return self._axis_indexes[axis]
+
+    def drawn_series(self, metric, axis):
+        key = metric, axis
+        if key not in self._drawn:
+            points = self.series(metric, axis)
+            self._drawn[key] = chart_points(thin_xy(points), metric)
+        return self._drawn[key]
+
     def nearest_x(self, x_axis: str, x_value: float) -> float | None:
-        """The logged x closest to `x_value` (runs rarely log at exactly the same steps)."""
-        xs = [x for x in self.columns.get(x_axis, []) if x is not None]
-        return min(xs, key=lambda x: abs(x - x_value)) if xs else None
+        """The logged x closest to `x_value`, breaking ties by original row order."""
+        xs, by_value = self.axis_index(x_axis)
+        if not xs:
+            return None
+        index = bisect_left(xs, x_value)
+        candidates = xs[max(0, index - 1):index + 1]
+        return min(candidates, key=lambda x: (abs(x - x_value), by_value[x][0]))
 
     def value_at(self, x_axis: str, x_value: float) -> dict[str, float]:
         """Every metric's value at one x: the inspector's 'all data at this point'.
 
         Lightning splits one step across several rows, so values from every row with this x merge.
         """
-        xs = self.columns.get(x_axis, [])
         found: dict[str, float] = {}
-        for i, xv in enumerate(xs):
-            if xv is None or xv != x_value:
-                continue
+        _, by_value = self.axis_index(x_axis)
+        for i in by_value.get(x_value, ()):
             for name, values in self.columns.items():
                 if values[i] is not None and name not in found:
                     found[name] = values[i]
@@ -236,7 +262,7 @@ class Source:
     @property
     def label(self) -> str:
         """Legend text: experiment / agent, plus the version when one is pinned."""
-        text = f"{self.experiment_id} / {self.agent}"
+        text = f"{format_run_path(self.experiment_id)} / {self.agent}"
         return f"{text} ({self.display_version or self.version})" if self.version else text
 
 

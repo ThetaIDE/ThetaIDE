@@ -2,7 +2,7 @@
 
 Date: 2026-11-13. Status: source audit and proposed architecture, not an implemented migration.
 
-User decisions following this audit are recorded in the [implementation plan](../plans/LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md#confirmed-decisions): canonical datasets under `src/usr/datasets`, editable defaults under usr, standalone optional Slurm and tuning components with capability-driven UI, shared public APIs for all plugins, and Lightning/base paradigms retained in core. Those decisions resolve the options discussed below.
+User decisions following this audit are recorded in the [implementation plan](../archive/plans/LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md#confirmed-decisions): canonical datasets under `src/usr/datasets`, editable defaults under usr, standalone optional Slurm and tuning components with capability-driven UI, shared public APIs for all plugins, and Lightning/base paradigms retained in core. Those decisions resolve the options discussed below.
 
 ## Finding
 
@@ -10,7 +10,7 @@ User decisions following this audit are recorded in the [implementation plan](..
 
 The current three roots are **`src/app`, `src/plugins`, and `src/usr`**, not `src/src`. Recommend **`src/ide`** for the eventual core root, including both desktop and headless framework code. Establish contracts and path policy before renaming it.
 
-This report applies the clarified target below. It deliberately differs from the deferred [workspace separation proposal](../plans/PROJECT_ORGANIZATION_PLAN.md), which proposed retaining `in/` and moving managed packages into state storage. Current supported behavior remains documented in [Plugin storage](../reference/PLUGIN_STORAGE.md). The [implementation plan](../plans/LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md) describes the new proposal's sequence.
+This report applies the clarified target below. It deliberately differs from the deferred [workspace separation proposal](../archive/PROJECT_ORGANIZATION_PLAN.md), which proposed retaining `in/` and moving managed packages into state storage. Current supported behavior remains documented in [Plugin storage](../reference/PLUGIN_STORAGE.md). The [implementation plan](../archive/plans/LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md) describes the new proposal's sequence.
 
 ## Target and interpretation
 
@@ -153,4 +153,4 @@ Required boundary: validate built wheel/sdist contents, full core/SDK imports, c
 
 ## Recommended order
 
-Start with public contracts, configuration provenance, provider-neutral execution/tuner behavior and explicit workspace context. Migrate `in/` only with recovery and config-package compatibility. Consolidate host code into `src/ide` after those boundaries stabilize. Finish by retiring adapters and enforcing the architecture in CI. See the [implementation plan](../plans/LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md) for milestones and completion gates.
+Start with public contracts, configuration provenance, provider-neutral execution/tuner behavior and explicit workspace context. Migrate `in/` only with recovery and config-package compatibility. Consolidate host code into `src/ide` after those boundaries stabilize. Finish by retiring adapters and enforcing the architecture in CI. See the [implementation plan](../archive/plans/LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md) for milestones and completion gates.

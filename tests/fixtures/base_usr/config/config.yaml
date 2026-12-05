@@ -3,11 +3,11 @@ defaults:
   - optional model: null
   - optional env: null
   - site: local/default
-  - optional workflow: null
   - _self_
 
 experiment_id: "default_exp"
 experiment_name: "ungrouped/default_exp"
+experiment_stamp_format: "%H%M-%m%d"
 group: "ungrouped"
 seed: null  # drawn once per launch; set it only to reproduce a recorded run
 total_timesteps: 10000

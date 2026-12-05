@@ -3,10 +3,14 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import json
 import math
+import os
 from pathlib import Path
 import random
 import re
+from threading import Lock
 from uuid import uuid4
+
+from src.app.pipeline.result_paths import format_run_path
 
 # Backend experiment every builder config is composed from (src/usr/config/experiment/thetaide/_base.yaml).
 BASE_EXPERIMENT = "thetaide/_base"
@@ -336,7 +340,7 @@ def result_row(run, disk=None):
     name, env, seed = run_name(run), run["config"]["env"], run["config"]["seed"]
     reward_text = lambda value: "—" if value is None else f"{value:.1f}"
     return [
-        (name, name.lower()),
+        (format_run_path(name), name.lower()),
         ("—" if stamp is None else datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M"), stamp),
         (method, method),
         (env, env),
@@ -368,9 +372,23 @@ def load_run_metrics(run):
     """Materialize a saved history only when a consumer needs its points."""
     path = run.get("_metrics_deferred")
     if path:
-        record = json.loads(Path(path).read_text(encoding="utf-8"))
+        path = Path(path)
+        stamp = Store._stamp(path)
+        live = Store._live_checkpoint(path, stamp)
+        record = json.loads(path.read_text(encoding="utf-8"))
         if record.get("id") != run["id"] or not isinstance(record.get("metrics"), list):
             raise ValueError("Invalid run metric history")
+        if live is not None:
+            try:
+                with path.with_name(live["file"]).open("rb") as stream:
+                    data = stream.read(live["size"])
+                if len(data) != live["size"] or (data and not data.endswith(b"\n")):
+                    raise ValueError("Incomplete committed run metrics")
+                record["metrics"] = [json.loads(line) for line in data.splitlines()]
+            except FileNotFoundError:
+                if Store._stamp(path) == stamp:
+                    raise
+                return load_run_metrics(run)  # a final export replaced the checkpoint
         run["metrics"] = record["metrics"]
         run.pop("_metrics_deferred", None)
         run.pop("_metric_summary", None)
@@ -398,8 +416,94 @@ class Store:
     def __init__(self, root):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
+        self._write_lock = Lock()
+        self._latest_save = {}
+        self._live_metrics = {}
 
     def save(self, run):
+        ticket = self.reserve_save(run["id"])
+        self.save_snapshot(run, ticket)
+
+    def reserve_save(self, run_id):
+        ticket = object()
+        self._latest_save[run_id] = ticket
+        return ticket
+
+    def save_snapshot(self, run, ticket):
+        with self._write_lock:
+            if self._latest_save.get(run["id"]) is ticket:
+                self._save_run(run)
+
+    @staticmethod
+    def _live_checkpoint(path, stamp):
+        try:
+            payload = json.loads(path.with_name("live.json").read_text(encoding="utf-8"))
+            filename = payload["file"]
+            if (payload.get("stamp") == stamp and isinstance(filename, str)
+                    and re.fullmatch(r"live-metrics-[0-9a-f]{32}\.jsonl", filename)
+                    and isinstance(payload["size"], int) and payload["size"] >= 0
+                    and payload["run"]["id"] == path.parent.name):
+                return payload
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            pass
+        return None
+
+    def checkpoint_live(self, run, points, count, ticket):
+        """Append live points, then publish the byte boundary and summary atomically."""
+        with self._write_lock:
+            if self._latest_save.get(run["id"]) is not ticket:
+                return
+            folder = self.root / run["id"]
+            path = folder / "record.json"
+            if not path.is_file() or run.get("_metrics_deferred"):
+                run["metrics"] = points[:count]
+                self._save_run(run)
+                return
+            stamp = self._stamp(path)
+            previous = self._live_metrics.get(run["id"])
+            if previous is not None and previous[0] is points and previous[1] == stamp and previous[2] <= count:
+                _, _, offset, filename, size, summary, rewards = previous
+                summary = {**summary, "latest": dict(summary["latest"])}
+            else:
+                offset = size = 0
+                filename = f"live-metrics-{uuid4().hex}.jsonl"
+                summary, rewards = {"step": 0, "latest": {}, "best_reward": None}, []
+            reward_count = len(rewards)
+            try:
+                if count != offset or not size:
+                    with path.with_name(filename).open("r+b" if size else "wb") as stream:
+                        stream.seek(size)
+                        stream.truncate()
+                        for point in points[offset:count]:
+                            stream.write(json.dumps(point).encode("utf-8") + b"\n")
+                            summary["step"] = max(summary["step"], point.get("step") or 0)
+                            summary["latest"].update((key, value) for key, value in point.items() if value is not None)
+                            if isinstance(reward := point.get("reward"), (int, float)):
+                                rewards.append(reward)
+                                best = summary["best_reward"]
+                                summary["best_reward"] = reward if best is None else max(best, reward)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                        size = stream.tell()
+                stride = max(1, len(rewards) / 31)
+                trend = [rewards[int(i * stride)] for i in range(min(31, len(rewards)))]
+                if rewards:
+                    trend.append(rewards[-1])
+                summary.update(count=count, trend=trend)
+                saved = {**run, "metrics": [], "_metric_summary": summary}
+                temporary = folder / f"live-{uuid4().hex}.tmp"
+                try:
+                    temporary.write_text(json.dumps({"stamp": stamp, "file": filename, "size": size, "run": saved}),
+                                         encoding="utf-8")
+                    temporary.replace(folder / "live.json")
+                finally:
+                    temporary.unlink(missing_ok=True)
+            except BaseException:
+                del rewards[reward_count:]
+                raise
+            self._live_metrics[run["id"]] = points, stamp, count, filename, size, summary, rewards
+
+    def _save_run(self, run):
         load_run_metrics(run)  # Never overwrite a deferred history with an empty list.
         record = {key: value for key, value in run.items() if key not in ("_metrics_deferred", "_metric_summary")}
         folder = self.root / run["id"]
@@ -407,6 +511,10 @@ class Store:
         temporary = folder / "record.tmp"
         temporary.write_text(json.dumps(record, indent=2), encoding="utf-8")
         temporary.replace(folder / "record.json")
+        self._live_metrics.pop(run["id"], None)
+        (folder / "live.json").unlink(missing_ok=True)
+        for journal in folder.glob("live-metrics-*.jsonl"):
+            journal.unlink(missing_ok=True)
         try:
             self._save_summary(folder / "record.json", record)
         except OSError:
@@ -415,7 +523,12 @@ class Store:
         columns = ["step"] + [key for key in METRIC_COLUMNS if any(key in m for m in run["metrics"])]
         cell = lambda value: "" if value is None else value
         rows = [",".join(columns)] + [",".join(str(cell(m.get(key))) for key in columns) for m in run["metrics"]]
-        (folder / "metrics.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+        temporary_csv = folder / f"metrics-{uuid4().hex}.tmp"
+        try:
+            temporary_csv.write_text("\n".join(rows) + "\n", encoding="utf-8")
+            temporary_csv.replace(folder / "metrics.csv")
+        finally:
+            temporary_csv.unlink(missing_ok=True)
 
     def _save_summary(self, path, run, stamp=None):
         stamp = stamp or self._stamp(path)
@@ -462,15 +575,19 @@ class Store:
         for path in self.root.glob("*/record.json"):
             try:
                 stamp = self._stamp(path)
+                live = self._live_checkpoint(path, stamp)
                 cached = self._cached_summary(path, stamp) if summaries_only else None
-                run = cached["run"] if cached else json.loads(path.read_text(encoding="utf-8"))
+                run = live["run"] if live else cached["run"] if cached else json.loads(path.read_text(encoding="utf-8"))
                 Config(**run["config"])
                 if run["id"] != path.parent.name or not isinstance(run["metrics"], list):
                     raise ValueError("Invalid run record")
                 for key in ("status", "notes", "created", "simulated"):
                     run[key]
-                if summaries_only:
-                    if not cached:
+                if live and not summaries_only:
+                    run["_metrics_deferred"] = str(path)
+                    load_run_metrics(run)
+                elif summaries_only:
+                    if not cached and not live:
                         try:
                             summary = self._save_summary(path, run, stamp)
                         except OSError:

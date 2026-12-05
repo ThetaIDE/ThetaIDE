@@ -306,8 +306,11 @@ def test_monitor_header_and_legend_follow_run_and_method_colors(monkeypatch):
     host = SimpleNamespace(selected=run, queue_running=False, jobs=SimpleNamespace(store_path="jobs.db", queue_changed=__import__("unittest.mock").mock.Mock()),
                            live_for_run=lambda run, load=True: lives)
     monitor = MonitorPanel(host)
+    monitor.resize(960, 700)
+    monitor.show()
     monitor.render()
     monitor.refresh_live()
+    app.processEvents()
     assert monitor.run_title.text() == "sb3 / cartpole_sb3_ppo"
     assert "ppo" not in monitor.method_legend.text() and "dqn" in monitor.method_legend.text()
     assert theme_color(PALETTE[0]) in monitor.method_legend.text()
@@ -498,6 +501,32 @@ def test_monitor_title_selects_groups_and_running_or_queued_experiments():
     monitor.group_button.menu().actions()[0].trigger()
     assert host.selected is first
     assert len(monitor.experiment_button.menu().actions()) == 1
+    monitor.close()
+
+
+def test_a_split_launch_is_one_title_with_a_short_stamp_and_its_methods_to_pick():
+    from frontend.live_run import LiveRun
+
+    stamp = "415f3895" * 4
+    run = sb3_run()
+    run.update(id="launch", status="running")
+    run["backend"].update(group="BlendRL", experiment_id=f"LunarLander/Gate Fixes Sweep/{stamp}",
+                          agents=["Defer", "GateLR"])
+    lives = {}
+    for name in ("Defer", "GateLR"):
+        lives[name] = LiveRun()
+        lives[name].rows = [{"step": 1, "eval/reward": 1.0}]
+    host = SimpleNamespace(selected=run, runs=[run], queue_running=False, live_for_run=lambda run, load=True: lives,
+                           jobs=SimpleNamespace(store_path="jobs.db", queue_changed=__import__("unittest.mock").mock.Mock()))
+    monitor = MonitorPanel(host)
+    monitor.render()
+    monitor.refresh_live()
+    assert monitor.experiment_button.text() == " / LunarLander/Gate Fixes Sweep/415…"
+    assert monitor.experiment_button.toolTip().endswith(stamp)
+    assert [action.text() for action in monitor.method_button.menu().actions()] == ["Defer", "GateLR"]
+    monitor.method_button.menu().actions()[1].trigger()
+    assert monitor.focused_agent == "GateLR"
+    assert monitor.method_button.text() == " / GateLR"
     monitor.close()
 
 

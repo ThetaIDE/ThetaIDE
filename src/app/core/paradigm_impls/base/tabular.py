@@ -61,28 +61,13 @@ class TabularNpzDataModule(L.LightningDataModule, BaseDataModule):
         return getattr(cfg, key, default)
 
     def _resolve_path(self, cfg: Any) -> Path:
-        """The dataset file, from an explicit override or the env's dataset_name."""
-        explicit = self._get(cfg, "dataset_path")
-        if explicit:
-            from src.app.pipeline.datasets import resolve_dataset_for_method
-            return resolve_dataset_for_method("tabular", {}, cfg, paths=self.paths)
-
-        env = self._get(cfg, "env")
-        name = self._get(env, "dataset_name") or self._get(env, "name")
-        if not name:
-            raise FileNotFoundError("TabularNpzDataModule needs dataset_path, or dataset_name on the env config.")
-        stem = str(name).replace(".npz", "")
-        for candidate in (
-            self.paths.datasets / stem / f"{stem}.npz",
-            self.paths.datasets / f"{stem}.npz",
-            self.paths.datasets / stem,
-        ):
-            if candidate.is_file():
-                return candidate
-        raise FileNotFoundError(
-            f"No dataset for '{stem}' under {self.paths.datasets}. Set dataset_path to an existing input, "
-            f"or generate an example with `python -m src.app.core.paradigm_impls.base.prepare_tabular`."
-        )
+        """The dataset file: the experiment's dataset_path."""
+        if not self._get(cfg, "dataset_path"):
+            raise FileNotFoundError(
+                "TabularNpzDataModule needs the experiment's dataset_path (generate an example with "
+                "`python -m src.app.core.paradigm_impls.base.prepare_tabular`).")
+        from src.app.pipeline.datasets import resolve_dataset_for_method
+        return resolve_dataset_for_method("tabular", {}, cfg, paths=self.paths)
 
     # -- BaseDataModule ---------------------------------------------------
 

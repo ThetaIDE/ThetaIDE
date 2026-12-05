@@ -181,14 +181,21 @@ python -m frontend</code></pre>
     <td>On</td>
     <td>Actions</td>
   </tr>
-  <tr><td>An experiment</td><td><b>Load in Config Viewer</b>, <b>Open in New Tab</b>, <b>Duplicate Experiment&hellip;</b>, <b>Rename&hellip;</b> (the <code>experiment_id</code> inside is updated to match), <b>Delete&hellip;</b></td></tr>
+  <tr><td>An experiment</td><td><b>Open</b>, <b>Open in New Tab</b>, <b>Open to the Right</b>, <b>Duplicate Experiment&hellip;</b>, <b>Rename&hellip;</b> (the <code>experiment_id</code> inside is updated to match), <b>Delete&hellip;</b></td></tr>
   <tr><td>A group</td><td><b>New Experiment in this group&hellip;</b>, <b>New Subfolder&hellip;</b>, <b>Refresh Group</b>, <b>Delete Group&hellip;</b></td></tr>
   <tr><td>A subfolder</td><td><b>New Experiment&hellip;</b>, <b>New Subfolder&hellip;</b>, <b>Rename Folder&hellip;</b>, <b>Delete Folder&hellip;</b></td></tr>
   <tr><td>Anywhere</td><td><b>Collapse All</b> / <b>Expand All</b></td></tr>
 </table>
 
 <h3>Tabs</h3>
-<p>Click an experiment to switch to it or preview it. Double-click it, or choose <b>Open in New Tab</b>, to open a new tab. <i>File &rarr; Close tab</i> (<code>Ctrl+W</code>) closes the current tab.</p>
+<p>Clicking an experiment shows it in the current tab, replacing what that tab showed. If the experiment is already open, its tab comes to the front instead. If the current tab is pinned, the experiment opens in a new tab beside it. Double-clicking does the same as one click.</p>
+<ul>
+  <li><b>New tab:</b> <code>Option</code>-click or middle-click an experiment, or choose <b>Open in New Tab</b>.</li>
+  <li><b>Side by side:</b> <code>Option</code>-<code>Shift</code>-click an experiment, or choose <b>Open to the Right</b>. Right-click a tab for <b>Split Right</b> or <b>Split Down</b>, which show that tab's file in a new pane, or press <code>Cmd+\</code>. Drag a tab onto another pane's tabs to move it there.</li>
+  <li><b>Pin:</b> double-click a tab, or right-click it and choose <b>Pin</b>. A pinned tab shows a pin and is never replaced; <b>Close Others</b> keeps it.</li>
+  <li><b>Close:</b> the tab's &times;, a middle-click on the tab, or <i>File &rarr; Close tab</i> (<code>Ctrl+W</code>). A pane closes with its last tab.</li>
+</ul>
+<p>Clicks open files in the active pane, the one you last clicked in; its current tab is highlighted. The panes, their tabs and pins are restored on the next launch.</p>
 
 <div style="background-color: rgba(251, 73, 52, 0.12); border-left: 4px solid #fb4934; padding: 10px 14px; margin: 12px 0; border-radius: 4px;">
   <b>Protected base files:</b> A group's <code>_base.yaml</code> can't be deleted while experiments in that group still inherit from it, because Hydra could no longer load them. Delete or move those experiments first.
@@ -332,37 +339,17 @@ python -m frontend</code></pre>
 </table>
 <p>The rules live in the <code>paradigms/&lt;name&gt;.yaml</code> profiles (override one by saving a copy in <code>src/usr/config/paradigms/</code>): what each method needs, the training budget, the default data module and callbacks, and the constraints the pre-flight check enforces before a run starts.</p>
 
-<h3>Transition Dataset Schema</h3>
-<p>When online agents collect experience or offline datasets are loaded into replay buffers, transitions adhere to standard Gym / Gymnasium conventions:</p>
-
-<h4>1. Core Standard RL Fields (Required &amp; Native)</h4>
-<p>All standard Gym / Gymnasium environments and baseline offline datasets produce and consume the clean standard RL 5-tuple:</p>
-<pre><code>{
-  "obs": np.ndarray,            # Primary observation vector or image tensor
-  "action": int | np.ndarray,   # Selected discrete action index or continuous action vector
-  "reward": float,              # Scalar transition reward
-  "next_obs": np.ndarray,       # Subsequent observation state
-  "done": bool                  # Episode termination flag
-}</code></pre>
-
-<h4>2. Optional Domain-Specific Extensions</h4>
-<p>Theta-IDE's open architecture allows community plugins and custom models (such as neurosymbolic hybrids, goal-conditioned agents, or multi-modal policies) to store or consume optional auxiliary fields via dataset adapters:</p>
-<pre><code>{
-  "logic_obs": np.ndarray,      # Optional: symbolic facts for logic reasoner plugins (e.g. BlendRL)
-  "next_logic_obs": np.ndarray, # Optional: subsequent symbolic facts
-  "info": dict                  # Optional: environment metadata or diagnostic flags
-}</code></pre>
-
-<div style="background-color: rgba(69, 133, 136, 0.12); border-left: 4px solid #458588; padding: 10px 14px; margin: 12px 0; border-radius: 4px;">
-  <b>Standard Environments vs. Plugin Extensions:</b>
-  <ul style="margin: 6px 0 0 0; padding-left: 18px;">
-    <li><b>Standard environments do NOT emit domain-specific logic natively:</b> Gym, Gymnasium, and standard benchmark environments produce clean observation vectors or images.</li>
-    <li><b>Pure neural algorithms:</b> Baseline algorithms like PPO, IQL, and CQL train strictly on the core 5 fields and completely ignore auxiliary fields.</li>
-    <li><b>Extensible adapters:</b> Specialized plugins (such as hybrid reasoners) compute relational groundings or custom representations on the fly via their own internal wrappers, leaving the core dataset schema clean and universal.</li>
-  </ul>
-</div>
-
-<p>Online dataset generation via <code>DatasetWriter</code> automatically writes chunked <code>.pkl</code> archives (typically 100,000 transitions per chunk) accompanied by a <code>dataset_manifest.json</code> capturing git provenance, random seed, transition count, and environment metadata.</p>
+<h3>Transition Datasets</h3>
+<p>Online and offline RL exchange experience as <code>theta.transitions/v1</code> datasets. An online run writes its training experience when the experiment sets <code>save_dataset: true</code> and its algorithm declares the format; the dataset lives in the run's own <code>dataset/</code> folder beside its checkpoints, so the run implies its address. An offline method reads one through <code>dataset_path</code>.</p>
+<p>A dataset is a folder of <code>.npz</code> chunks with a <code>manifest.json</code> written last. A folder without its manifest is incomplete and is never read. Each transition holds:</p>
+<pre><code>obs          # observation before the action
+action       # the action the environment received
+reward       # scalar reward
+next_obs     # observation after the action, before any automatic reset
+terminated   # the environment reached a terminal state
+truncated    # a time limit, or the producer stopped recording mid-episode
+timestep     # the producer's transition index when the step happened</code></pre>
+<p>Episodes are stored contiguously. The manifest records the environment (<code>env_id</code>), observation and action shapes, the producing run and the transition count. Selecting <code>timestep &lt; n</code> gives exactly what the producer had experienced after <code>n</code> transitions; an episode cut there ends in a truncation.</p>
 """,
     ),
     DocArticle(
@@ -1203,13 +1190,13 @@ python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</c
 <p>The <a href="ide://results">Results</a> pane (<code>Action + 4</code>) shows everything your runs produced, from every logged value to every file, whichever engine trained them and however they were launched (Theta-IDE, the command line, or Slurm). It reads <code>src/usr/results/</code> directly; the refresh button re-reads it.</p>
 
 <h3>Choosing Runs</h3>
-<p>The tree on the left lists every run in <code>src/usr/results/logs</code>: group &rarr; experiment &rarr; agent. Tick a group, an experiment or an agent; ticking a parent ticks everything under it. When an agent has several <b>versions</b> (repeated runs, e.g. seeds, stored as <code>version_N</code> folders) they appear as children, with the newest ticked. Use the filter box to find runs by name.</p>
+<p>The tree groups saved runs by experiment. A stamped launch appears under its experiment, with methods and any recorded seeds or trial versions beneath the run. Check the rows you want to compare. Use the filter box to find runs by name.</p>
 
 <h3>Monitors</h3>
-<p>The Monitors page combines saved metric curves and diagnostics. Charts use the same renderer as the live Monitor. Saved curves have no corner value readout or Hide button; use <b>Plots ▾</b> to choose visible metrics. Axis, smoothing, version aggregation and export controls remain available. Diagnostics appear only when the selected completed run has diagnostic snapshots.</p>
+<p>Monitors shows saved metric curves. Use <b>Plots ▾</b> to choose visible metrics and the chart controls to adjust axes, smoothing, and aggregation or export data. Open Diagnostics for saved diagnostic snapshots.</p>
 <p>Running experiments appear in the tree and their generated artifacts are refreshed while Results is visible. Their Monitors page says <b>In progress — see Monitor</b>; it does not stream live curves. The Sweeps tab appears only for runs with sweep artifacts.</p>
-<h3>Files, Reports and Config</h3>
-<p>Files shows the selected experiment's contents directly and previews tables, images and text. Reports contains rendered reports. Config shows the saved experiment YAML without an extra file tree or title. Finished-run curves remain snapshots until refreshed. Export offers CSV data and chart images.</p>
+<h3>Files and Config</h3>
+<p>Files lists the selected run's artifacts and previews supported files, including tables, images and text. Config shows the saved experiment and resolved configuration.</p>
 
 """,
     ),
@@ -1221,7 +1208,7 @@ python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</c
         keywords=["tensorboard", "logs", "dashboard", "scalars", "webengine", "browser"],
         html_content=r"""
 <h2>TensorBoard Tab</h2>
-<p>Runs with <b>Log to TensorBoard</b> turned on write event logs to <code>src/usr/results/tensorboard/</code>. Add the option from the <b>+</b> beside the Experiment heading or set <code>tensorboard: true</code> in YAML. The <a href="ide://tensorboard">TensorBoard</a> tab runs a server over that folder. It is hidden by default; open it with <code>Action + 6</code> or <i>View &rarr; TensorBoard</i>. It comes from the TensorBoard core plugin in <i>Settings &rarr; Core Plugins</i>. Turning that plugin off removes its pane and Experiment control, and disables TensorBoard logging for runs launched by Theta-IDE.</p>
+<p>Enable the TensorBoard core plugin in <i>Settings &rarr; Core Plugins</i>, then turn on <b>Log to TensorBoard</b> in the experiment or set <code>logging.backends.tensorboard.enabled: true</code> using the nested <code>logging</code> mapping in YAML. Event logs go under <code>src/usr/results/tensorboard/</code>. Open the <a href="ide://tensorboard">TensorBoard</a> tab from the View menu to serve those logs.</p>
 
 <h3>How It Works</h3>
 <ul>

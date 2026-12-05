@@ -15,7 +15,7 @@ if __name__ == "__main__":
 
 
 def cli():
-    """The ``theta`` command: experiments, plus the headless ``component`` and ``site`` tooling."""
+    """The ``theta`` command: experiments, workflows and headless tooling."""
     command = sys.argv[1] if len(sys.argv) > 1 else None
     # Dispatch component and site tooling before importing training/configuration backends.
     if command == "component":
@@ -24,9 +24,16 @@ def cli():
     if command == "site":
         from src.app.sites.__main__ import main as site_main
         return site_main(sys.argv[2:])
+    if command == "link":
+        from src.app.artifact_links import main as link_main
+        return link_main(sys.argv[2:])
     from src.app.workspace import WorkspacePaths
     paths = WorkspacePaths.for_process()
     os.environ.update(paths.process_environment())
+    if command == "workflow":
+        # Each node's pipeline freezes its own config, so the workflow itself takes no snapshot.
+        from src.app.pipeline.workflow.executor import main as workflow_main
+        return workflow_main(sys.argv[2:])
     if command not in (None, "-h", "--help"):
         print(f"Initializing Theta pipeline for: {command} ...", flush=True)
     if command in (None, "-h", "--help", "scaffold", "new-plugin"):
@@ -54,6 +61,7 @@ def main(paths):
         print("Usage: python run_pipeline.py <group>/<experiment_id> [Hydra Overrides]")
         print("Component development: python run_pipeline.py component --help")
         print("Cluster workflow: python run_pipeline.py site --help")
+        print("Workflow: python run_pipeline.py workflow <group>/<name>")
         print("Standard Orchestration Overrides (use Hydra syntax, e.g. key=value):")
         print(
             "  site=local            Interactive CLI execution (default, for local machine or cluster interactive node)"
@@ -68,7 +76,8 @@ def main(paths):
         print("  dash=true             Launch the selected tuner's dashboard during the run")
         print("  dash_only=true        Launch the selected tuner's dashboard and exit")
         print("  remake=true           Force recalculation of summaries")
-        print("  consolidate=true      Ask the selected scheduler to consolidate methods into one allocation")
+        print("  one_job_per_method=true  Submit each enabled method as a separate batch job")
+        print("  consolidate=true      Use the scheduler's larger resource defaults")
         print("  experiment_id=...     Override the experiment directory name")
         sys.exit(0)
 
@@ -169,8 +178,6 @@ def main(paths):
         print(f"\n{e}\n")
         sys.exit(1)
 
-    if os.environ.get("THETA_IN_ALLOCATION") == "1" and cfg.get("variability") is not None:
-        cfg.variability.parallel_runs = 1
     if cfg.get("dry_run", False):
         print(f"\n[Validation Success] Experiment config '{experiment_arg}' is valid and ready to run.")
         sys.exit(0)
@@ -297,17 +304,8 @@ def main(paths):
 
     # An open ThetaIDE follows terminal launches as its own jobs.
     with announced(composed, enabled=not (nested or in_allocation)):
-        # Dispatch: workflow engine or direct paradigm runner
-        workflow_id = cfg.get("workflow", None)
         if variability_plan is not None and cfg.get("objective") is None and not uses_tuning:
             run_execution(cfg, context, variability_plan)
-        elif workflow_id:
-            from src.app.pipeline.workflow.executor import run_workflow
-
-            from src.app.pipeline.experiment_snapshot import save_run_config
-
-            save_run_config(cfg, paths=composed.workspace)
-            run_workflow(workflow_id, cfg, context)
         else:
             # Scheduler submissions returned above; this process is local or inside an allocation.
             from src.app.pipeline.local_runner import run_local_training

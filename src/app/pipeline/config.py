@@ -13,6 +13,22 @@ def normalize_agent_name(agent_config: str) -> str:
     return agent_config.replace("/", "_").replace("(", "_").replace(")", "").replace("__", "_").rstrip("_")
 
 
+def method_result_dir(method_name: str, settings) -> str:
+    """The folder a method's results use inside its experiment folder."""
+    return str(settings.get("name") or normalize_agent_name(method_name)).replace("/", "_")
+
+
+def site_method_dir(cfg, *, paths=None) -> str | None:
+    """The method folder a one-job-per-method launch's job owns in the launch's shared result folder.
+
+    None for any other run, which owns its whole result folder.
+    """
+    name = cfg.get("theta_site_method")
+    if name is None:
+        return None
+    return method_result_dir(name, parse_methods_dict(cfg, paths=paths)[name])
+
+
 def parse_method_list(val):
     """Parse a method list from Hydra config.
     Hydra/YAML returns a Python list for `[a, b]` syntax but a string for `"a, b"` syntax.
@@ -257,6 +273,20 @@ def method_is_enabled(method_cfg: Any) -> bool:
         return method_cfg.get("enabled", True) is not False
     except Exception:
         return True
+
+
+def select_site_method(cfg, name: str) -> None:
+    """Keep shared settings and limit a scheduler child configuration to one method."""
+    from omegaconf import open_dict
+    from src.app.pipeline.exceptions import ConfigurationError
+
+    methods = cfg.get("methods")
+    if not hasattr(methods, "keys") or name in _RESERVED_METHOD_KEYS or name not in methods:
+        raise ConfigurationError(f"Unknown scheduler method {name!r}.")
+    with open_dict(methods):
+        for key in list(methods):
+            if key != name and key not in _RESERVED_METHOD_KEYS:
+                del methods[key]
 
 
 def parse_methods_dict(cfg, *, paths=None) -> dict[str, dict]:

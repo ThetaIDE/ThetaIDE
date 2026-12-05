@@ -2,12 +2,13 @@
 
 Uses psutil when it is installed (CPU and memory of the process and its children, and of the machine);
 otherwise only what the standard library can tell (this process's CPU time, and its memory on Linux).
-GPU memory comes from torch when the run already uses CUDA. No dependency is added for any of it.
+CUDA runs report PyTorch allocator memory and GPU utilization when available.
 """
 
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -103,7 +104,7 @@ def _linux_rss_mb() -> float | None:
 
 
 def _gpu_sample() -> dict[str, float]:
-    """CUDA memory this process holds, per device, if the run already imported torch and uses CUDA."""
+    """Sample CUDA devices visible to the training process."""
     torch = sys.modules.get("torch")  # never import torch just to look
     if torch is None:
         return {}
@@ -114,9 +115,36 @@ def _gpu_sample() -> dict[str, float]:
         for i in range(torch.cuda.device_count()):
             data[f"gpu{i}_mem_allocated_mb"] = round(torch.cuda.memory_allocated(i) / 2**20, 1)
             data[f"gpu{i}_mem_reserved_mb"] = round(torch.cuda.memory_reserved(i) / 2**20, 1)
+            utilization = _gpu_utilization(torch, i)
+            if utilization is not None:
+                data[f"gpu{i}_utilization_percent"] = utilization
         return data
     except Exception:  # a CUDA error must never stop training
         return {}
+
+
+def _gpu_utilization(torch, index: int) -> float | None:
+    try:
+        return float(torch.cuda.utilization(index))
+    except Exception:  # optional NVML bindings and drivers have their own error types
+        pass
+    # Match the CUDA device by UUID. Slurm can remap CUDA indices relative to nvidia-smi.
+    uuid = getattr(torch.cuda.get_device_properties(index), "uuid", None)
+    command = ["nvidia-smi"]
+    if uuid:
+        uuid = str(uuid)
+        command.extend(["--id", uuid if uuid.startswith("GPU-") else f"GPU-{uuid}"])
+    elif torch.cuda.device_count() != 1:
+        return None
+    command.extend(["--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"])
+    try:
+        reading = subprocess.check_output(
+            command, stderr=subprocess.DEVNULL, text=True, timeout=1,
+        )
+        # Without a UUID, float() accepts the reading only when nvidia-smi sees one GPU as well.
+        return float(reading.strip())
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
 
 
 class SystemSampler:

@@ -14,6 +14,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QComboBox,
     QFileDialog,
     QHBoxLayout,
@@ -31,6 +32,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from src.app.pipeline.result_paths import format_run_path
 
 from ..plots import ImageCanvas, PlotCanvas, read_metrics_csv_text
 from ..tree_tools import FileTreeWidget, folder_icon
@@ -150,14 +153,44 @@ class TableViewer(QWidget):
 
 
 class FigureViewer(QWidget):
+    """An image, or a saved figure spec (``*.vl.json``) drawn with the Discussion view's Vega builds."""
+
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.pages = QStackedWidget()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.pages)
         self.canvas = ImageCanvas()
-        layout.addWidget(self.canvas)
+        self.pages.addWidget(self.canvas)
+        self.web = None  # created on the first spec
+
+    def show_spec(self, data: bytes) -> str:
+        from src.app.pipeline.result_paths import FIGURE_SPEC_SUFFIX
+        try:
+            spec = json.loads(decode_text(data))
+        except ValueError as exc:
+            raise ValueError(f"This {FIGURE_SPEC_SUFFIX} file is not valid JSON: {exc}") from exc
+        if not isinstance(spec, dict) or "vega-lite" not in str(spec.get("$schema", "")):
+            raise ValueError("This file is not a Vega-Lite figure.")
+        try:
+            from PyQt6.QtWebEngineWidgets import QWebEngineView
+
+            from ..discussion.vega_page import VENDOR_URL, figure_page
+        except ImportError as exc:
+            raise ValueError(f"Drawing figures needs PyQt6-WebEngine ({exc}).") from exc
+        if self.web is None:
+            self.web = QWebEngineView()
+            self.pages.addWidget(self.web)
+        self.web.setHtml(figure_page(spec), VENDOR_URL)
+        self.pages.setCurrentWidget(self.web)
+        return str(spec.get("title") or "figure") if not isinstance(spec.get("title"), dict) else "figure"
 
     def show_data(self, name: str, data: bytes) -> str:
+        from src.app.pipeline.result_paths import FIGURE_SPEC_SUFFIX
+        if name.endswith(FIGURE_SPEC_SUFFIX):
+            return self.show_spec(data)
+        self.pages.setCurrentWidget(self.canvas)
         pixmap = QPixmap()
         if not pixmap.loadFromData(data):
             raise ValueError("This image format cannot be previewed here. Use Save a copy to open it.")
@@ -304,6 +337,7 @@ class ArtifactBrowser(FileTreeWidget):
         splitter.setSizes([480, 700])
         layout.addWidget(splitter)
         loader.file_loaded.connect(self._file_loaded)
+        loader.file_failed.connect(self._file_failed)
         loader.file_renamed.connect(self._file_renamed)
         self.set_manifests([])
 
@@ -320,7 +354,7 @@ class ArtifactBrowser(FileTreeWidget):
             if not artifacts:
                 continue
             run_item = (self.tree.invisibleRootItem() if len(manifests) == 1
-                        else QTreeWidgetItem(self.tree, [manifest.run_key]))
+                        else QTreeWidgetItem(self.tree, [format_run_path(manifest.run_key)]))
             run_item.setData(0, _FOLDER, (manifest.run_key, ""))
             run_item.setIcon(0, folder_icon())
             run_item.setFirstColumnSpanned(False)
@@ -434,6 +468,22 @@ class ArtifactBrowser(FileTreeWidget):
         if data:
             menu.addAction("Rename…", lambda: self._ask_rename(*data))
             menu.addAction("Save a copy…", self._ask_save)
+            workspace = getattr(self.loader.backend, "paths", None)
+            if workspace is not None:
+                from src.app.artifact_links import ViewerLink
+
+                try:
+                    link = ViewerLink("artifact", workspace.identity, data[1]["path"], data[0])
+                except (KeyError, OSError, ValueError):
+                    return
+                menu.addAction("Copy Theta Link", lambda: QApplication.clipboard().setText(link.url()))
+
+    def _file_failed(self, run_key, path, error):
+        self._save_to.pop((run_key, path), None)
+        if self.current and (self.current[0], self.current[1]["path"]) == (run_key, path):
+            self.info.show_info(self.current[1], error)
+            self.stack.setCurrentWidget(self.info)
+            self.detail.setText("Could not load file")
 
     def deletion_targets(self, items):
         targets = []

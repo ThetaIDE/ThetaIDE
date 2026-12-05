@@ -51,11 +51,11 @@ def workspace(tmp_path_factory):
                                                                                .replace('experiment_id: tuned', 'experiment_id: grid'))
     scheduler = root / 'src/usr/packages/independent-scheduler'
     scheduler.mkdir(parents=True)
-    (scheduler / 'scheduler.py').write_text('class Scheduler:\n    api_version = 2\n')
+    (scheduler / 'scheduler.py').write_text('class Scheduler:\n    api_version = 3\n')
     write_json(scheduler / '.theta_component.json', {
         'id': 'independent-scheduler', 'name': 'Independent', 'version': '1.0.0', 'kind': 'package',
         'storage_version': 3, 'api_version': 1, 'dependencies': {'pip': ['lattice-batch-client>=2']},
-        'capabilities': [{'id': 'lattice-batch', 'kind': 'scheduler', 'entry_point': 'scheduler.py:Scheduler', 'scheduler_api': 2}],
+        'capabilities': [{'id': 'lattice-batch', 'kind': 'scheduler', 'entry_point': 'scheduler.py:Scheduler', 'scheduler_api': 3}],
         'payload': {'implementations': ['scheduler.py'], 'resources': [], 'configs': {}}})
     from src.app.sites.catalog import create
     create(root, 'lattice', {'scheduler': 'lattice-batch'}, {'cpu': {'scheduler': 'lattice-batch'}})
@@ -123,7 +123,7 @@ def test_a_differently_named_scheduler_travels_with_its_site(selected, tmp_path)
     manifest = bundle.prepare(selected, 'thetaide/lattice', [], tmp_path / 'bundle')
     assert manifest['experiment']['site'] == 'lattice/cpu'
     scheduler = next(item for item in manifest['providers'] if item['id'] == 'independent-scheduler')
-    assert scheduler['capabilities'] == [{'kind': 'scheduler', 'id': 'lattice-batch', 'scheduler_api': 2}]
+    assert scheduler['capabilities'] == [{'kind': 'scheduler', 'id': 'lattice-batch', 'scheduler_api': 3}]
     assert 'lattice-batch-client>=2' in manifest['requirements']['providers']
     # Other experiments' sites and schedulers stay home.
     assert 'independent-scheduler' not in providers(bundle.prepare(selected, 'thetaide/cartpole_ppo_reference', [], tmp_path / 'plain'))

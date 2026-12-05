@@ -15,6 +15,50 @@ from frontend.live_run import LiveRun
 from frontend.monitor.live_view import ChartsView, SystemView
 
 
+def test_offscreen_charts_catch_up_when_scrolled_into_view():
+    from frontend.monitor.workspace import MonitorWorkspace, embed_grid
+
+    view = ChartsView()
+    embed_grid(view)
+    scroll = MonitorWorkspace(view)
+    view.use_scroll_viewport(scroll)
+    scroll.resize(640, 380)
+    scroll.show()
+    live = LiveRun()
+    live.rows = [{"step": 1, **{f"custom/{i:02d}": i for i in range(24)}}]
+    view.show_lives({"agent": live})
+    app.processEvents()
+    app.processEvents()
+    chart = view.grid.charts()["custom/23"]
+    assert not chart.series
+    scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
+    app.processEvents()
+    assert chart.series[0][1][-1]["custom/23"] == 23
+    series = chart.series
+    view.show_lives({"agent": live})
+    app.processEvents()
+    assert chart.series is series
+    scroll.close()
+
+
+def test_history_worker_snapshots_keep_prior_rows_stable(tmp_path):
+    import json
+    from frontend.live_run import LiveRunCache
+
+    directory = tmp_path / "version_0"
+    directory.mkdir()
+    stream = directory / "events.jsonl"
+    cache = LiveRunCache(snapshots=True)
+    with stream.open("w") as output:
+        output.write(json.dumps({"type": "metrics", "step": 1, "data": {"eval/reward": 2}}) + "\n")
+    first = cache.load_version(tmp_path, "version_0")
+    with stream.open("a") as output:
+        output.write(json.dumps({"type": "metrics", "step": 2, "data": {"eval/reward": 3}}) + "\n")
+    second = cache.load_version(tmp_path, "version_0")
+    assert len(first.rows) == 1 and len(second.rows) == 2
+    assert first._rows_identity is second._rows_identity
+
+
 def test_nested_monitor_groups_preserve_independent_collapse_states():
     from frontend.results.plot_grid import PlotGrid
 

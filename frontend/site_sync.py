@@ -1,7 +1,7 @@
 """Pull-only site controls, with network work on a dedicated background worker."""
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QFileSystemWatcher, QObject, Qt, pyqtSignal
 from PyQt6.QtWidgets import QApplication, QHBoxLayout, QMenu, QMessageBox, QPushButton, QWidget
 
 from src.app.core.provider_discovery import provider_discovery_snapshot
@@ -9,6 +9,43 @@ from src.app.sites import transfer
 from src.app.workspace import WorkspacePaths
 from .local_backend import LocalBackend
 from .widgets import label
+
+
+class SiteSyncRecords(QObject):
+    """Announces each sync recorded in ``.thetaide/site_sync.json``, by this window or any other process.
+
+    ``transfer.sync`` writes that file once, when a pull finishes. Watching it lets a
+    ``run_pipeline.py site sync`` from a terminal update an open desktop the way its own Sync
+    controls do. The directory is watched because the file is replaced atomically. Changes
+    arrive as filesystem notifications, never from a timer. Only the file's stamp is compared,
+    because the state file can be large. ``recorded`` fires once per recorded sync, whichever
+    of the notification and a control's own completion arrives first.
+    """
+    recorded = pyqtSignal()
+
+    def __init__(self, paths, parent=None):
+        super().__init__(parent)
+        self.path = paths.root / '.thetaide' / 'site_sync.json'
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._seen = self._stamp()
+        self._watcher = QFileSystemWatcher([str(self.path.parent)], self)
+        self._watcher.directoryChanged.connect(lambda _path: self.check())
+
+    def _stamp(self):
+        try:
+            stat = self.path.stat()
+        except FileNotFoundError:
+            return None
+        return stat.st_ino, stat.st_mtime_ns, stat.st_size
+
+    def check(self):
+        """Emit ``recorded`` if a sync was recorded since the last check; return whether one was."""
+        stamp = self._stamp()
+        if stamp is None or stamp == self._seen:
+            return False
+        self._seen = stamp
+        self.recorded.emit()
+        return True
 
 
 class SiteSyncControl(QWidget):
@@ -178,7 +215,10 @@ class SiteSyncControl(QWidget):
     def sync_run(self):
         remote = (self.run_provider() or {}).get('remote') or {}
         if remote.get('site') and remote.get('execution_id'):
-            self.start(remote['site'], 'experiment', execution_id=remote['execution_id'])
+            if remote.get('members'):  # a launch split one job per method: pull every job
+                self.start(remote['site'], 'experiment', launch=remote['launch']['id'])
+            else:
+                self.start(remote['site'], 'experiment', execution_id=remote['execution_id'])
 
     @provider_discovery_snapshot()
     def populate(self):
@@ -200,16 +240,17 @@ class SiteSyncControl(QWidget):
         notice = self.menu.addAction('Edit site profiles in Components')
         notice.setEnabled(False)
 
-    def start(self, site, action, *, execution_id=None, experiment=None):
+    def start(self, site, action, *, execution_id=None, experiment=None, launch=None):
         if getattr(self, '_transferring', False):
             return
         if action not in ('sync', 'diagnostics', 'experiment'):
             raise ValueError('Sync controls only download results. Use Run to upload experiment code.')
-        if action == 'experiment' and not (execution_id or experiment):
+        if action == 'experiment' and not (execution_id or experiment or launch):
             raise ValueError('Select a remote experiment run before syncing the experiment.')
         transfer_mode = 'results' if action == 'experiment' else self.mode
         options = {'execution_id': execution_id} if execution_id else {}
         if experiment: options['experiment'] = experiment
+        if launch: options['launch'] = launch
         self._transferring = True
         import threading
         self.cancel_event = threading.Event()
@@ -217,8 +258,10 @@ class SiteSyncControl(QWidget):
         self.cancel_button.show()
         self.button.setEnabled(False)
         self.status.setText(f'{site}: downloading…')
-        if action == 'diagnostics': function = lambda: transfer.sync(self.paths.root, site, transfer_mode, **options, diagnostics=True, cancel_event=self.cancel_event, progress=self.transfer_progress.emit)
-        else: function = lambda: transfer.sync(self.paths.root, site, transfer_mode, **options, cancel_event=self.cancel_event, progress=self.transfer_progress.emit)
+        # Another sync may hold the project lock; wait for it.
+        options['waiting'] = lambda: self.console_output.emit(f'[site {site}] Waiting for another sync to finish…')
+        if action == 'diagnostics': options['diagnostics'] = True
+        function = lambda: transfer.sync(self.paths.root, site, transfer_mode, **options, cancel_event=self.cancel_event, progress=self.transfer_progress.emit)
         def done(result, error):
             self._transferring = False
             self.button.setEnabled(True)
@@ -233,21 +276,7 @@ class SiteSyncControl(QWidget):
                 return
             self.status.setText(f'{site}: synced {result["last_sync"][11:19]}')
             self.status.setToolTip(str(result.get('last_sync') or result))
-            prefix = f'[site {site}] {action} complete'
-            updated, unchanged = result.get('transferred', 0), result.get('skipped', 0)
-            if updated:
-                summary = f'{updated} files saved, {unchanged} unchanged'
-            elif unchanged:
-                summary = f'No new files; everything is up to date ({unchanged} unchanged)'
-            else:
-                summary = 'No published files available to download'
-            if 'bytes' in result:
-                summary += f'; {result["bytes"]:,} bytes downloaded'
-            self.console_output.emit(f'{prefix}: {summary}.')
-            self.console_output.emit(f'[site {site}] Local destination: {self.paths.results}')
-            for error in result.get('diagnostic_report_errors', []):
-                self.console_output.emit(f'[site {site}] Monitor report warning: {error}')
-            self.synced.emit(site)
+            self._report(site, action, result)
             self._finish_terminal(True)
         def logged_transfer():
             from src.app.sites.transfer_output import output_to
@@ -256,6 +285,108 @@ class SiteSyncControl(QWidget):
                 emit(f'Starting download from {site} (mode={transfer_mode}, execution={execution_id or "all"}, workspace={self.paths.root})')
                 return function()
         self.backend._submit(logged_transfer, callback=done)
+
+    def _report(self, site, action, result):
+        prefix = f'[site {site}] {action} complete'
+        updated, unchanged = result.get('transferred', 0), result.get('skipped', 0)
+        if updated:
+            summary = f'{updated} files saved, {unchanged} unchanged'
+        elif unchanged:
+            summary = f'No new files; everything is up to date ({unchanged} unchanged)'
+        else:
+            summary = 'No published files available to download'
+        if 'bytes' in result:
+            summary += f'; {result["bytes"]:,} bytes downloaded'
+        self.console_output.emit(f'{prefix}: {summary}.')
+        self.console_output.emit(f'[site {site}] Local destination: {self.paths.results}')
+        for error in result.get('diagnostic_report_errors', []):
+            self.console_output.emit(f'[site {site}] Monitor report warning: {error}')
+        self.synced.emit(site)
+
+
+class MonitorSiteSyncControl(SiteSyncControl):
+    """Monitor's Sync: one pull of everything not yet downloaded from every site with in-progress jobs.
+
+    Each site is pulled whole (all its executions, results mode), so every running
+    experiment's new metrics, logs and outputs arrive in one click. The displayed
+    run's site is included even after its job has finished.
+    """
+
+    def __init__(self, parent=None, *, runs_provider, run_provider):
+        self.runs_provider = runs_provider
+        super().__init__('results', parent, run_provider=run_provider)
+
+    def sites(self):
+        from .model import remote_run_is_active
+        sites = {run['remote']['site'] for run in self.runs_provider() or []
+                 if (run.get('remote') or {}).get('site') and remote_run_is_active(run)}
+        displayed = ((self.run_provider() or {}).get('remote') or {}).get('site')
+        return sorted(sites | ({displayed} if displayed else set()))
+
+    def refresh_target(self):
+        sites = self.sites()
+        if not getattr(self, '_transferring', False) and tuple(sites) != getattr(self, '_availability_target', None):
+            self._availability_target = tuple(sites)
+            self._refresh_availability()
+        self.button.setEnabled(bool(sites) and not getattr(self, '_transferring', False))
+        self.button.setToolTip('Download everything not yet pulled from ' + ', '.join(sites) if sites
+                               else 'No remote jobs to sync')
+
+    def _refresh_availability(self):
+        ready = bool(self.sites())
+        self.button.setVisible(ready)
+        return ready
+
+    def sync_run(self):
+        sites = self.sites()
+        if sites and not getattr(self, '_transferring', False):
+            self.start_sites(sites)
+
+    def start_sites(self, sites):
+        import threading
+        from src.app.sites.transfer_output import output_to
+        self._transferring = True
+        self.cancel_event = threading.Event()
+        self.cancel_button.show()
+        self.button.setEnabled(False)
+        self.status.setText(f'{", ".join(sites)}: downloading…')
+        root = self.paths.root
+        def pull_all():
+            outcomes = []
+            for site in sites:
+                if self.cancel_event.is_set():
+                    break
+                emit = lambda message, site=site: self.console_output.emit(f'[site {site}] {message}')
+                try:
+                    with output_to(emit):
+                        emit(f'Starting download from {site} (mode=results, execution=all, workspace={root})')
+                        outcomes.append((site, transfer.sync(
+                            root, site, 'results', cancel_event=self.cancel_event, progress=self.transfer_progress.emit,
+                            waiting=lambda: emit('Waiting for another sync to finish…')), None))
+                except Exception as exc:  # one unreachable site must not stop the others
+                    outcomes.append((site, None, str(exc) or type(exc).__name__))
+            return outcomes
+        def done(outcomes, error):
+            self._transferring = False
+            self.cancel_button.hide()
+            self.refresh_target()
+            failures = [(site, error)] if error else []
+            latest = ''
+            for site, result, failure in outcomes or []:
+                if failure:
+                    failures.append((site, failure))
+                    self.console_output.emit(f'[site {site}] sync failed: {failure}')
+                else:
+                    latest = max(latest, result.get('last_sync') or '')
+                    self._report(site, 'sync', result)
+            if failures:
+                self.status.setText('Sync failed: ' + ', '.join(site for site, _ in failures))
+                self.status.setToolTip('\n'.join(f'{site}: {text}' for site, text in failures))
+                QMessageBox.warning(self, 'Site Transfer', '\n\n'.join(f'{site}: {text}' for site, text in failures))
+            elif latest:
+                self.status.setText(f'Synced {latest[11:19]}')
+                self.status.setToolTip(latest)
+        self.backend._submit(pull_all, callback=done)
 
 
 class ExperimentSiteSyncControl(SiteSyncControl):

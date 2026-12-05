@@ -217,6 +217,8 @@ def _clean_redundant_params(self):
             self.raw_data.pop("save_dataset", None)
         if self.raw_data.get("recover") is False:
             self.raw_data.pop("recover", None)
+        if self.raw_data.get("save_models") is True:
+            self.raw_data.pop("save_models", None)
 
 
 def _has_component_override(kind: str, data: dict) -> bool:
@@ -508,6 +510,7 @@ def _has_experiment_lower_params(self, data: dict, resolved: dict) -> bool:
         "eval_every_n_epochs",
         "num_checkpoints",
         "checkpoint_every_steps",
+        "save_models",
         "run_in_parallel",
         "save_dataset",
         "recover",

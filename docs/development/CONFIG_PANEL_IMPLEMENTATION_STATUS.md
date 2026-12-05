@@ -1,6 +1,6 @@
 # Config panel implementation and extension guide
 
-Date: 2026-11-13. Implements the shared document/presentation/section migration from the [seven-stage plan](../plans/CONFIG_PANEL_REFACTOR_PLAN.md), informed by the [audit](../reports/CONFIG_PANEL_AUDIT_20261113.md). The final integration acceptance gate is **not fully green**: missing installed providers and existing wider-suite failures are recorded below.
+Date: 2026-11-13. Implements the shared document/presentation/section migration from the [seven-stage plan](../archive/plans/CONFIG_PANEL_REFACTOR_PLAN.md), informed by the [audit](../reports/CONFIG_PANEL_AUDIT_20261113.md). The final integration acceptance gate is **not fully green**: missing installed providers and existing wider-suite failures are recorded below.
 
 ## Ownership
 

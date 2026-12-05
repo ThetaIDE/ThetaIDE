@@ -30,7 +30,7 @@ def test_selected_site_button_pulls_results_and_hides_for_local():
 
 def test_remote_work_keeps_monitor_visible_without_local_jobs():
     host = SimpleNamespace(runs=[{'remote': {'site': 'cluster', 'scheduler_state': 'running'}, 'status': 'running'}],
-                           tabs=SimpleNamespace(set_tab_visible=Mock()), pane_sliders={},
+                           tabs=SimpleNamespace(set_tab_visible=Mock(), tabs={}, currentWidget=lambda: None), pane_sliders={},
                            _queue_has_active_jobs=False)
     Window._set_monitor_active(host, False)
     host.tabs.set_tab_visible.assert_called_with('monitor', True)
@@ -51,7 +51,7 @@ def test_remote_queued_run_does_not_need_local_job_id():
 
 
 def test_idle_monitor_is_hidden_even_if_it_was_opened_while_already_idle():
-    host = SimpleNamespace(runs=[], tabs=SimpleNamespace(set_tab_visible=Mock()),
+    host = SimpleNamespace(runs=[], tabs=SimpleNamespace(set_tab_visible=Mock(), tabs={}, currentWidget=lambda: None),
                            pane_sliders={}, _queue_has_active_jobs=False)
     Window._set_monitor_active(host, False)
     host.tabs.set_tab_visible.assert_called_once_with('monitor', False)
@@ -60,7 +60,7 @@ def test_idle_monitor_is_hidden_even_if_it_was_opened_while_already_idle():
 def test_unconfirmed_remote_status_does_not_keep_monitor_visible():
     host = SimpleNamespace(runs=[{'remote': {'site': 'cluster', 'scheduler_state': 'unknown',
                                            'status_error': 'accounting unavailable'}, 'status': 'running'}],
-                           tabs=SimpleNamespace(set_tab_visible=Mock()), pane_sliders={},
+                           tabs=SimpleNamespace(set_tab_visible=Mock(), tabs={}, currentWidget=lambda: None), pane_sliders={},
                            _queue_has_active_jobs=True)
     Window._set_monitor_active(host, False)
     host.tabs.set_tab_visible.assert_called_once_with('monitor', False)

@@ -52,7 +52,7 @@ def test_tree_shows_only_branches_with_figures(app, paths):
     assert tree.mode == "discussion"
     groups = tree.header_widget.header_layout.groups
     assert [b.button_id for b in groups["row1_left"]] == ["reload", "collapse_all", "expand_all", "search"]
-    assert [b.button_id for b in groups["row1_right"]] == ["trash"]
+    assert [b.button_id for b in groups["row1_right"]] == ["new_document", "trash"]
     assert all(b.width() == b.height() == 30 for g in groups.values() for b in g)
 
 
@@ -395,6 +395,12 @@ class RecordingView(QWidget):
     def reset_view(self):
         self.calls.append(("reset",))
 
+    def select_figure(self, key):
+        self.calls.append(("select", key))
+
+    def discard_figure(self, key):
+        self.calls.append(("discard", key))
+
     def request_image(self, scale=2.0):
         self.calls.append(("image", scale))
 
@@ -441,6 +447,29 @@ def test_panel_empty_selection_and_open_figure(panel, paths):
     panel.tree.tree.setCurrentItem(find(panel.tree, "figs/online"))
     assert panel.doc is None and not panel.discussion.isEnabled()
     assert panel.parameter_stack.currentIndex() == panel.figure_stack.currentIndex() == 0
+
+
+def test_warm_figure_selection_keeps_controls_and_skips_redraw(panel, paths):
+    path = open_fixture(panel, paths)
+    parameters = panel.parameters
+    panel.discussion.setPlainText("Kept on reopen")
+    panel.select_figure(None)
+    before = sum(call[0] == "render" for call in panel.figure_view.calls)
+    panel.select_figure(path)
+    assert panel.parameters is parameters
+    assert panel.discussion.toPlainText() == "Kept on reopen"
+    assert sum(call[0] == "render" for call in panel.figure_view.calls) == before
+
+
+def test_warm_figure_checks_for_new_result_data_after_showing_cached_chart(panel, paths):
+    path = open_fixture(panel, paths)
+    previous = panel._display_key
+    panel.select_figure(None)
+    csv = next((paths.results / "logs/figs/online").glob("**/metrics.csv"))
+    csv.write_text(csv.read_text() + "\n")
+    panel.select_figure(path)
+    assert panel._display_key == previous
+    assert wait_until(lambda: panel._display_key is not None and panel._display_key != previous)
 
 
 def test_panel_is_laid_out_like_the_experiment_tab(panel, paths):
@@ -779,13 +808,16 @@ def shortcut(tree, key):
 def test_figure_context_menu_and_shortcuts(app, paths, monkeypatch):
     tree = DiscussionTree(paths)
     menu = tree.build_context_menu(figure_item(tree, paths))
-    assert [a.text() for a in menu.actions()] == ["Rename…", "Duplicate", "", "Delete…"]
+    assert [a.text() for a in menu.actions()] == ["Rename…", "Duplicate", "Copy Theta Link", "", "Delete…"]
     renames = []
     tree.rename_requested.connect(renames.append)
     menu.actions()[0].trigger()
     shortcut(tree, "F2").activated.emit()
     figure = paths.discussion / "figs/online/fixture_curve.yaml"
     assert renames == [figure, figure]
+    from src.app.artifact_links import ViewerLink
+    menu.actions()[2].trigger()
+    assert ViewerLink.parse(app.clipboard().text()).resolve_file(paths) == figure
 
     menu.actions()[1].trigger()
     copy = figure.with_name("fixture_curve_copy.yaml")
@@ -827,8 +859,9 @@ def test_folder_delete_removes_every_figure_and_its_discussion(app, paths, monke
     tree.btn_delete.click()
     assert recipe_figure.exists() and run_figure.exists()
     menu = tree.build_context_menu(folder)
-    assert [action.text() for action in menu.actions()] == ["Delete…"]
-    menu.actions()[0].trigger()
+    texts = [action.text() for action in menu.actions()]
+    assert texts == ["New report in figs", "New presentation in figs", "", "Delete…"]
+    menu.actions()[-1].trigger()
 
     assert len(prompts) == 2 and all("all 2 figures" in message for message in prompts)
     for figure in (recipe_figure, run_figure):

@@ -1,6 +1,6 @@
 """Methods cards retain their specialized layout and domain actions."""
 
-from PyQt6.QtCore import QTimer
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QVBoxLayout
 
 from ...config_model import component_selection
@@ -70,6 +70,15 @@ def build(self, data, resolved, tree, paradigm, is_base):
         btn_create_params.clicked.connect(lambda: self.add_block("params"))
         methods_header.addWidget(btn_create_params)
     m_layout.addLayout(methods_header)
+
+    if not is_base:
+        inherited_label = label("", "muted")
+        inherited_label.setObjectName("inheritedMethods")
+        inherited_label.setTextFormat(Qt.TextFormat.PlainText)
+        inherited_label.setWordWrap(True)
+        m_layout.addWidget(inherited_label)
+        self._inherited_methods_label = inherited_label
+        self.set_composed_methods(self._composed_method_names)
 
     if show_params:
         p_card = QFrame()

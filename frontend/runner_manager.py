@@ -89,6 +89,8 @@ class JobManager(QObject):
         self._feeds: dict[tuple[str, str], AgentFeed] = {}
         self._focused_replicates: dict[str, str] = {}
         self._execution_signatures: dict[str, tuple] = {}
+        self._queue_details: dict[str, list] = {}
+        self._observed_sources: dict[str, list] = {}
         self._last_hardware: dict[str, float] = {}
         self._streamed_hardware: set[str] = set()  # jobs whose training process reports its own resource use
         self._followed_terminal: set[str] = set()  # terminal jobs whose result folders are watched
@@ -116,11 +118,20 @@ class JobManager(QObject):
                 self.store.save_job(job)
             self.jobs[job["job_id"]] = job
         self.queue_order = [job_id for job_id in self.store.get_queue() if self.jobs.get(job_id, {}).get("status") == "queued"]
+        # Recover records written by desktop versions that saved enqueue in two steps.
+        known = set(self.queue_order)
+        missing = (job for job in self.jobs.values() if job.get("status") == "queued" and job["job_id"] not in known)
+        self.queue_order.extend(job["job_id"] for job in sorted(missing, key=lambda job: (job.get("created") or 0, job["job_id"])))
         self.store.set_queue(self.queue_order)
 
-    def _save(self, job: dict[str, Any]):
-        self.store.save_job(job)
-        self.job_changed.emit(self.public(job))
+    def _save(self, job: dict[str, Any], *, queue_order=None, notify=True):
+        self.store.save_job(job, queue_order=queue_order)
+        self.jobs[job["job_id"]] = job
+        if queue_order is not None:
+            self.queue_order = queue_order
+        self._queue_details.pop(job["job_id"], None)
+        if notify:
+            self.job_changed.emit(self.public(job))
 
     @staticmethod
     def public(job: dict[str, Any]) -> dict[str, Any]:
@@ -203,7 +214,12 @@ class JobManager(QObject):
         """The active job(s), queued jobs in run order, and the ten most recent finished jobs."""
         finished = sorted((j for j in self.jobs.values() if j.get("status") in FINAL_STATUSES),
                           key=lambda j: j.get("finished") or 0, reverse=True)[:10]
-        active = [item for job in self.active_jobs() for item in self._execution_queue_items(job)]
+        active = []
+        for job in self.active_jobs():
+            job_id = job["job_id"]
+            if job_id not in self._queue_details:
+                self._queue_details[job_id] = self._execution_queue_items(job)
+            active.extend(self._queue_details[job_id])
         return {
             "running": self.queue_running,
             "hierarchy_version": 2,
@@ -366,20 +382,23 @@ class JobManager(QObject):
         return None
 
     def _emit_queue(self):
-        self.store.set_queue(self.queue_order)
         self.queue_changed.emit(self.queue_state())
 
     # ── Launching ────────────────────────────────────────────────────────────
 
     def launch(self, experiment: str, overrides: list[str] | None = None, queue: bool = False,
-               overwrite: bool = False, _plan: dict | None = None) -> dict[str, Any]:
+               overwrite: bool = False, _plan: dict | None = None, _request_id: str | None = None) -> dict[str, Any]:
         """Validate exactly as the pipeline will, then start the run (or queue it). Raises LaunchError."""
+        if _request_id is not None and _request_id in self.jobs:
+            job = self.public(self.jobs[_request_id])
+            position = self.queue_order.index(_request_id) if _request_id in self.queue_order else None
+            return dict(job, position=position, queue_running=self.queue_running)
         self._load_resource_settings()
         taken = [self.public(j) for j in self.jobs.values() if j.get("status") in ("queued", *ACTIVE_STATUSES)]
         plan = _plan or prepare_launch(experiment, overrides, overwrite=overwrite, active_jobs=taken)
         if _plan and any((j.get("group"), j.get("experiment_id")) == (plan["group"], plan["experiment_id"]) for j in taken):
             raise LaunchError("An active or queued job already uses these results.", conflict=True)
-        job_id = str(uuid.uuid4())
+        job_id = _request_id or str(uuid.uuid4())
         job = {
             "job_id": job_id,
             "status": "queued" if queue else "pending",
@@ -396,13 +415,11 @@ class JobManager(QObject):
             "created": time.time(),
         }
         must_wait = bool(self._resource_reason(job))
-        self.jobs[job_id] = job
         if queue or must_wait:
             job['status'] = 'queued'
+            self._save(job, queue_order=[*self.queue_order, job_id])
             if not queue:
                 self.queue_running = True
-            self.queue_order.append(job_id)
-            self._save(job)
             self._emit_queue()
             return dict(self.public(job), position=self.queue_order.index(job_id), queue_running=self.queue_running)
         self._save(job)
@@ -650,6 +667,7 @@ class JobManager(QObject):
                 after = self._execution_status_signature(job)
                 self._execution_signatures[job_id] = after
                 if before != after:
+                    self._queue_details.pop(job_id, None)
                     queue_changed = True
         if queue_changed:
             self._emit_queue()
@@ -671,12 +689,15 @@ class JobManager(QObject):
                                     for t in summary.get("trials", []))))
         return tuple(signature)
 
-    def _scan_metrics(self, job_id: str):
+    def _scan_metrics(self, job_id: str, sources=None):
         """Read what each agent's run appended since the last scan and signal it."""
         job = self.jobs.get(job_id)
         if not job:
             return
-        sources = self._run_sources(job)
+        if sources is None:
+            sources = self._run_sources(job)
+        if hasattr(self, "_observed_sources"):
+            self._observed_sources[job_id] = sources
         for source in sources:
             if source[4] in ("queued", "pending"):
                 continue
@@ -725,10 +746,8 @@ class JobManager(QObject):
             request_path(directory, target).touch()
             return self.public(job)
         if status == "queued":  # never started: take it out of the queue
-            if job_id in self.queue_order:
-                self.queue_order.remove(job_id)
-            job.update(status="cancelled", finished=time.time())
-            self._save(job)
+            job = dict(job, status="cancelled", finished=time.time())
+            self._save(job, queue_order=[key for key in self.queue_order if key != job_id])
             self._emit_queue()
             return self.public(job)
         if status not in ACTIVE_STATUSES:
@@ -811,8 +830,10 @@ class JobManager(QObject):
     def move(self, job_id: str, position: int) -> int:
         if job_id not in self.queue_order:
             raise LaunchError("Only queued jobs can be moved.", conflict=True)
-        self.queue_order.remove(job_id)
-        self.queue_order.insert(max(0, min(position, len(self.queue_order))), job_id)
+        order = [key for key in self.queue_order if key != job_id]
+        order.insert(max(0, min(position, len(order))), job_id)
+        self.store.set_queue(order)
+        self.queue_order = order
         self._emit_queue()
         return self.queue_order.index(job_id)
 
@@ -824,10 +845,11 @@ class JobManager(QObject):
             self.waiting_reason = self._resource_reason(self.jobs[self.queue_order[0]])
             if self.waiting_reason:
                 break
-            job = self.jobs[self.queue_order.pop(0)]
-            job["status"] = "pending"
+            job = dict(self.jobs[self.queue_order[0]], status="pending")
+            self._save(job, queue_order=self.queue_order[1:], notify=False)
             self._start(job)
             # Let the next resource tick observe this coordinator's startup.
+            self._last_resource_tick = time.monotonic()
             break
         if self.queue_running and not self.queue_order and not self.running_count():
             self.queue_running = False  # drained and the last job finished: jobs added later wait for Start

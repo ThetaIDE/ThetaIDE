@@ -12,7 +12,7 @@ from hydra.core.hydra_config import HydraConfig
 from omegaconf import OmegaConf, open_dict
 
 from src.app.pipeline.variability import make_plan, run_execution
-from src.app.pipeline.result_paths import result_experiment_id, trial_result_version
+from src.app.pipeline.result_paths import owns_run_folder, trial_result_version
 from src.app.services.cancellation import TrainingCancelled
 from src.app.workspace import WorkspacePaths
 
@@ -73,17 +73,24 @@ def run_objective(cfg, *, execute=None):
     version = trial_log_version(cfg) or "version_execution_" + uuid.uuid4().hex[:12]
     runtime = cfg.get("theta_tuning") or {}
     identity = str(cfg.experiment_id)
-    result_version = (trial_result_version(int(runtime.get("trial_number") or 0))
-                      if result_experiment_id(identity) != identity else version)
+    # A saved run keeps a tuning trial's score in its trial folder. An untuned
+    # objective scores the method itself, with its seeds directly below it.
+    if not owns_run_folder(identity):
+        result_version = version
+    elif runtime.get("trial_number") is not None:
+        result_version = trial_result_version(int(runtime["trial_number"]))
+    else:
+        result_version = None
     parent = {"kind": "trial" if runtime.get("study_name") else "method", "method": name,
               "study": runtime.get("study_name"), "trial_number": runtime.get("trial_number"),
               "log_version": version, "result_version": result_version}
     paths = WorkspacePaths.for_process()
     logs = paths.results / "logs" / str(cfg.group) / str(cfg.experiment_id) / name
-    output = logs / result_version
+    output = logs / result_version if result_version else logs
     output.mkdir(parents=True, exist_ok=True)
     checkpoint_root = paths.results / "checkpoints" / str(cfg.group) / str(cfg.experiment_id) / name
-    artifact_root = trial_checkpoint_dir_from_config(checkpoint_root, cfg) or checkpoint_root / result_version
+    artifact_root = (trial_checkpoint_dir_from_config(checkpoint_root, cfg) or
+                     (checkpoint_root / result_version if result_version else checkpoint_root))
     artifact_root.mkdir(parents=True, exist_ok=True)
 
     def dispatch(child, run, on_start, on_wait):
@@ -132,8 +139,8 @@ def run_objective(cfg, *, execute=None):
         raise TrainingCancelled()
     result, result_path = score_execution(scoring_cfg, path, output, artifact_root, paths=paths)
     from src.app import telemetry
-    run = telemetry.init(str(cfg.group), str(cfg.experiment_id), name,
-                         config=OmegaConf.to_container(cfg, resolve=True), version=result_version)
+    run = telemetry.init(str(cfg.group), str(cfg.experiment_id), name, version_dir=output,
+                         config=OmegaConf.to_container(cfg, resolve=True))
     run.log({metric: result.value}, step=0)
     run.artifact(result_path, kind="objective")
     run.finish()

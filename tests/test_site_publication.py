@@ -289,3 +289,25 @@ def test_oversized_monitor_metadata_leaves_no_partial_snapshot(tmp_path, monkeyp
         write_snapshot(tmp_path / 'monitors/m', context, Result(details={'huge': 'x' * 4096}),
                        model_hash='m', provider={}, elapsed=.1)
     assert list((tmp_path / 'monitors/m').iterdir()) == []
+
+
+def test_waiting_for_a_peer_publisher_turn_is_not_publication_lag(tmp_path):
+    import fcntl
+    runtime, work, record, logs = publisher_fixture(tmp_path)
+    control = tmp_path / 'control'
+    record = {**record, 'control_root': str(control)}
+    clock = [0]
+    publisher = Publisher(runtime, work, record, {**DEFAULTS, 'publisher_slots': 1, 'max_lag_seconds': 600},
+                          clock=lambda: clock[0])
+    (logs / 'metrics.csv').write_text('step,reward\n1,2\n')
+    slot = control / '.thetaide/publication-slots/0.lock'
+    slot.parent.mkdir(parents=True)
+    with slot.open('a') as peer:
+        fcntl.flock(peer, fcntl.LOCK_EX)  # another allocation holds the only turn
+        for clock[0] in (0, 400, 900):
+            assert publisher.tick() is False
+        fcntl.flock(peer, fcntl.LOCK_UN)
+    clock[0] = 1000
+    assert publisher.tick(final=True) is True
+    assert any(path.endswith('metrics.csv') for path in publisher.entries)
+    publisher.close()

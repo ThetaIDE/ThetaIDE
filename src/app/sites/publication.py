@@ -6,7 +6,7 @@ chunks are closed and copied. Scheduler termination is a separate contract.
 from __future__ import annotations
 
 import hashlib
-from contextlib import closing
+from contextlib import closing, contextmanager
 import os
 import shutil
 import sqlite3
@@ -17,7 +17,7 @@ from pathlib import Path
 from .storage import read_json, results_relative, results_root, safe_path, write_json
 
 SCHEMA = 'theta.publication/v1'
-SMALL = {'.json', '.jsonl', '.csv', '.yaml', '.yml', '.log', '.out', '.err', '.sbatch'}
+SMALL = {'.json', '.jsonl', '.csv', '.yaml', '.yml', '.log', '.out', '.err'}
 
 
 def committed(path, position=None):
@@ -63,6 +63,26 @@ def sqlite_export(source, target, *, seconds=20):
         raise
 
 
+@contextmanager
+def publisher_turn(control, slots):
+    """Hold one of the project's publisher slots, or yield False when all are taken."""
+    import fcntl
+    directory = control / '.thetaide/publication-slots'
+    directory.mkdir(parents=True, exist_ok=True)
+    for index in range(slots):
+        with (directory / f'{index}.lock').open('a') as stream:
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            try:
+                yield True
+            finally:
+                fcntl.flock(stream, fcntl.LOCK_UN)
+            return
+    yield False
+
+
 class Publisher:
     def __init__(self, runtime, work, record, policy, *, clock=time.monotonic):
         self.runtime, self.work = Path(runtime).resolve(), Path(work)
@@ -85,6 +105,7 @@ class Publisher:
         self.final_artifacts = set()
         self.deferred = 0
         self.last_progress = self.clock()
+        self.waiting_since = None
         self.stop_path = self.runtime / '.thetaide/publication-stop'
         self.object_bytes = 0
         self.budget_stamp = None
@@ -162,6 +183,7 @@ class Publisher:
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(budget, destination)
             self.budget_stamp = budget.stat().st_mtime_ns
+        from .execution import is_submission_file
         paths = list(owned_files(self.runtime, self.record))
         stable = []
         total = 0
@@ -187,7 +209,7 @@ class Publisher:
             category = ('metrics' if path.name == 'tuning_summary.json' else
                         'checkpoints' if relative.startswith(results_relative(self.runtime, 'checkpoints/')) else
                         'diagnostics' if '/monitors/' in relative else 'metrics')
-            small = path.suffix in SMALL and category != 'checkpoints'
+            small = (path.suffix in SMALL or is_submission_file(self.runtime, self.record, path)) and category != 'checkpoints'
             try: info = path.stat()
             except FileNotFoundError: continue
             stamp = (info.st_size, info.st_mtime_ns)
@@ -237,14 +259,26 @@ class Publisher:
             raise RuntimeError('Publication backlog exceeds configured limit')
 
     def tick(self, *, final=False):
-        # One bounded publisher turn across the project; all SQLite work stays on
-        # the calling allocation's compute node, even while this lock is shared.
-        from .storage import record_lock
+        """Run one bounded publisher turn. Return False when every project slot is busy."""
+        # Allocations of one project share publisher_slots turns, which bounds export
+        # load on the shared filesystem. Slots are tried without blocking: a blocked
+        # flock on NFS backs off while peers keep winning, so one allocation could wait
+        # past max_lag_seconds. Time spent without a turn is not this publisher's lag.
+        # All SQLite work stays on the calling allocation's compute node.
         control = self.record.get('control_root')
-        if control:
-            with record_lock(Path(control) / '.thetaide/publication'):
-                return self._tick(final=final)
-        return self._tick(final=final)
+        if not control:
+            self._tick(final=final)
+            return True
+        with publisher_turn(Path(control), self.policy['publisher_slots']) as turn:
+            now = self.clock()
+            if not turn:
+                self.waiting_since = now if self.waiting_since is None else self.waiting_since
+                return False
+            if self.waiting_since is not None:
+                self.last_progress += now - self.waiting_since
+                self.waiting_since = None
+            self._tick(final=final)
+            return True
 
     def _tick(self, *, final=False):
         self.discover(final)
@@ -354,10 +388,13 @@ class Publisher:
                 item['path'].unlink(missing_ok=True)
                 del self.pending[relative]
         self.final_artifacts.clear()
-        self.tick(final=True)
+        while not self.tick(final=True):
+            if self.clock() > deadline: raise TimeoutError('Final stage-out allowance exceeded')
+            time.sleep(0.2)
         while self.pending or self.deferred:
             if self.clock() > deadline: raise TimeoutError('Final stage-out allowance exceeded')
-            self.tick()  # DB is already coalesced; immutable files are skipped by stamp
+            if not self.tick():  # DB is already coalesced; immutable files are skipped by stamp
+                time.sleep(0.2)
         self.manifest.update(sealed=True, sealed_at=time.time())
         write_json(self.manifest_path, self.manifest)
 
