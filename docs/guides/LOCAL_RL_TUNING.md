@@ -8,7 +8,7 @@ no external Python requirements of its own. These packages require Theta SDK 3.5
 
 ## Install from Theta Hub
 
-In a workspace running Theta SDK 3.5 or later, open **Components → Hub**, click
+In a workspace running Theta SDK 3.6 or later, open **Components → Hub**, click
 **Refresh**, and install **HPO Pendulum examples**. The package declares its
 dependencies, including `sb3-suite` 2.3 or later in the 2.x series, DEHB and PBT.
 If you have an older SB3 suite installed, update it before installing HPO.
@@ -16,6 +16,8 @@ The DEHB package requires NumPy below 2. Use a separate Python environment if
 your other experiments need NumPy 2.
 
 ## Install from archives
+
+For an IDE on SDK 3.5, use the pinned SB3 2.3.0 archive. The current Hub version of SB3 requires SDK 3.6.
 
 Use a disposable workspace and the Python environment of a compatible Theta
 build. Install the dependencies before the HPO archive. Run the following
