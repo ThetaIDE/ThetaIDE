@@ -208,3 +208,13 @@ def test_a_relisted_file_without_a_ledger_entry_is_adopted_when_it_matches(site)
     again = transfer.sync(local, 'cluster', 'results')
     assert again['transferred'] == 0
     assert any(key.endswith('model.ckpt') for key in read_json(ledger_path))
+
+
+def test_a_sync_drops_file_lists_from_every_profiles_status(site):
+    remote, local, _ = site
+    managed(remote, 'a' * 32)
+    stale = {'execution_id': 'b' * 32, 'publication_manifest': {'sealed': True, 'files': [{'path': 'x'}]}}
+    write_json(local / '.thetaide/site_sync.json', {'cluster/other': {'executions': [stale]}})
+    transfer.sync(local, 'cluster', 'metrics')
+    state = read_json(local / '.thetaide/site_sync.json')
+    assert state['cluster/other']['executions'] == [{'execution_id': 'b' * 32, 'publication_manifest': {'sealed': True}}]

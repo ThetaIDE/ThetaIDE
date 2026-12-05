@@ -563,6 +563,9 @@ def _sync(root, site, config, mode, *, execution_id=None, experiment=None, launc
             else:
                 result = _sync_files(root, site, config, listing, cancel_event=cancel_event)
             status.update(last_sync=now(), mode=mode, executions=synced_executions, error=None)
+            for other in state.values():  # every profile's display records, not only this one's
+                if isinstance(other, dict) and other.get('executions'):
+                    other['executions'] = [_status_record(record) for record in other['executions']]
             write_json(state_path, state)
         except Exception as exc:
             status['error'] = str(exc)
