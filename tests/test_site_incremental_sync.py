@@ -177,3 +177,34 @@ def test_an_outdated_site_asks_for_a_push(tmp_path, monkeypatch):
     monkeypatch.setattr(transfer, 'remote', remote)
     with pytest.raises(ValueError, match='predates this sync'):
         transfer.sync(tmp_path, 'cluster', 'results')
+
+
+def test_the_ledger_keeps_little_and_forgets_executions_held_in_full(site):
+    remote, local, _ = site
+    finished, running = 'a' * 32, 'b' * 32
+    managed(remote, finished)
+    managed(remote, running, state='running', sealed=False)
+    ledger_path = local / '.thetaide/site_transfers.json'
+    transfer.sync(local, 'cluster', 'metrics')
+    entries = read_json(ledger_path)
+    metrics = next(value for key, value in entries.items() if key.endswith('metrics.csv'))
+    # A checksum, a stamp and the execution; an append-only file also keeps its chunk checksums.
+    assert set(metrics) == {'sha256', 'execution_id', 'local_stamp', 'chunks'}
+    assert set(metrics['chunks'][0]) == {'sha256'}
+    transfer.sync(local, 'cluster', 'results')
+    entries = read_json(ledger_path)
+    assert entries and {value['execution_id'] for value in entries.values()} == {running}
+    checkpoint = next(key for key in entries if key.endswith('model.ckpt'))
+    assert set(entries[checkpoint]) == {'sha256', 'execution_id', 'local_stamp'}
+
+
+def test_a_relisted_file_without_a_ledger_entry_is_adopted_when_it_matches(site):
+    remote, local, _ = site
+    execution_id = 'a' * 32
+    managed(remote, execution_id, state='running', sealed=False)
+    transfer.sync(local, 'cluster', 'results')
+    ledger_path = local / '.thetaide/site_transfers.json'
+    write_json(ledger_path, {})
+    again = transfer.sync(local, 'cluster', 'results')
+    assert again['transferred'] == 0
+    assert any(key.endswith('model.ckpt') for key in read_json(ledger_path))

@@ -574,6 +574,7 @@ def _sync(root, site, config, mode, *, execution_id=None, experiment=None, launc
                 except Exception: pass  # Remote scratch snapshots can be released on the next visit.
         # After the release: the site refuses cleanup while a transfer lease is active.
         cleanup = _auto_clean(root, site, config, pulled)
+        prune_ledger(root)
         if cleanup['cleaned']:
             stamps = {item['execution_id']: item['remote_cleaned_at'] for item in cleanup['cleaned']}
             status['executions'] = [{**record, 'remote_cleaned_at': stamps[record['execution_id']]}
@@ -598,7 +599,7 @@ def _sync_files(root, site, config, listing, *, cancel_event=None):
         unchanged = previous and previous.get('sha256') == item['sha256'] and previous.get('local_stamp') == stamp
         # The ledger avoids rereading unchanged checkpoints on every metrics refresh.
         if path.is_file() and (unchanged or digest(path) == item['sha256']):
-            ledger[ledger_key(config, item['path'])] = {**item, 'local_stamp': stamp}
+            ledger[ledger_key(config, item['path'])] = ledger_entry(item, stamp)
         else:
             previous = ledger.get(ledger_key(config, item['path']))
             if path.exists() and previous is None:
@@ -615,7 +616,7 @@ def _sync_files(root, site, config, listing, *, cancel_event=None):
                         config['host'] + ':' + config['remote_root'] + '/', str(stage) + '/'],
                        cancel_event=cancel_event)
     for item in pending:  # claimed first, as in sync_objects
-        ledger[ledger_key(config, item['path'])] = {**item, 'local_stamp': None}
+        ledger[ledger_key(config, item['path'])] = ledger_entry(item, None)
     write_json(ledger_path, ledger)
     for item in pending:
         source = safe_path(stage, item['source'])
@@ -625,7 +626,7 @@ def _sync_files(root, site, config, listing, *, cancel_event=None):
         target.parent.mkdir(parents=True, exist_ok=True)
         os.replace(source, target)
         transfer_output.emit(f'Saved {target} ({target.stat().st_size:,} bytes)')
-        ledger[ledger_key(config, item['path'])] = {**item, 'local_stamp': [target.stat().st_size, target.stat().st_mtime_ns]}
+        ledger[ledger_key(config, item['path'])] = ledger_entry(item, [target.stat().st_size, target.stat().st_mtime_ns])
     write_json(ledger_path, ledger)
     shutil.rmtree(stage)
     return {'transferred': len(pending), 'skipped': len(listing['files']) - len(pending),
@@ -863,6 +864,39 @@ def release(root, generation):
     return {'released': generation}
 
 
+# Files that grow by appending: a sync downloads only the chunks past their cached prefix.
+APPEND_ONLY = ('.csv', '.jsonl', '.log', '.out', '.err')
+
+
+def ledger_entry(item, stamp):
+    """What the transfer ledger keeps of a downloaded file.
+
+    Its checksum and the local size/mtime it was saved with let a later sync skip rereading it;
+    its execution lets the entry go once that execution is held in full; an append-only file
+    keeps its chunk checksums, whose cached objects let it grow incrementally. The rest of the
+    manifest entry already sits in the execution's downloaded manifests.
+    """
+    entry = {'sha256': item['sha256'], 'execution_id': item.get('execution_id'), 'local_stamp': stamp}
+    if Path(item['path']).suffix in APPEND_ONLY and item.get('chunks'):
+        entry['chunks'] = [{'sha256': chunk['sha256']} for chunk in item['chunks']]
+    return entry
+
+
+def prune_ledger(root):
+    """Drop the ledger entries of executions held in full: no sync lists their files again.
+
+    A file whose entry is gone and that a sync does list again is checksummed: a match is
+    adopted, a difference is a collision, as for any file the ledger does not know.
+    """
+    path = root / '.thetaide/site_transfers.json'
+    known = set(known_executions(root))
+    ledger = read_json(path)
+    kept = {key: value for key, value in ledger.items() if value.get('execution_id') not in known}
+    if len(kept) != len(ledger):
+        write_json(path, kept)
+    return len(ledger) - len(kept)
+
+
 def ledger_key(config, path):
     """Key a synced file by its remote project, not by the site profile that fetched it.
 
@@ -893,8 +927,12 @@ def sync_objects(root, site, config, listing, *, cancel_event=None, progress=Non
         previous = ledger.get(ledger_key(config, item['path']))
         stamp = [target.stat().st_size, target.stat().st_mtime_ns] if target.is_file() else None
         if previous and previous.get('sha256') == item['sha256'] and previous.get('local_stamp') == stamp: continue
-        if target.exists() and previous is None and digest(target) != item['sha256']:
-            raise ValueError(f'Local output collision: {item["path"]}')
+        if target.exists() and previous is None:
+            if digest(target) != item['sha256']:
+                raise ValueError(f'Local output collision: {item["path"]}')
+            # Already here, as downloaded before its entry was pruned: adopt it.
+            ledger[ledger_key(config, item['path'])] = ledger_entry(item, stamp)
+            continue
         chunks = item.get('chunks', [{key: item[key] for key in ('source', 'size', 'sha256')}]) if 'chunks' not in item else item['chunks']
         if sum(chunk.get('length', chunk['size']) for chunk in chunks) != item['size']: raise ValueError('Invalid chunk lengths')
         for chunk in chunks:
@@ -961,7 +999,7 @@ def sync_objects(root, site, config, listing, *, cancel_event=None, progress=Non
         # sync may replace, not collisions. The ledger is one JSON file covering every synced
         # file, so it is written once here and then in batches, never once per file.
         for item, _ in pending:
-            ledger[ledger_key(config, item['path'])] = {**item, 'local_stamp': None}
+            ledger[ledger_key(config, item['path'])] = ledger_entry(item, None)
         write_json(ledger_path, ledger)
         saved_at = time.monotonic()
         for item, chunks in pending:
@@ -985,7 +1023,7 @@ def sync_objects(root, site, config, listing, *, cancel_event=None, progress=Non
                 transfer_output.emit(f'Saved {target} ({target.stat().st_size:,} bytes)')
             finally:
                 temporary.unlink(missing_ok=True)
-            ledger[ledger_key(config, item['path'])] = {**item, 'local_stamp': [target.stat().st_size, target.stat().st_mtime_ns]}
+            ledger[ledger_key(config, item['path'])] = ledger_entry(item, [target.stat().st_size, target.stat().st_mtime_ns])
             if time.monotonic() - saved_at >= 10:
                 write_json(ledger_path, ledger)
                 saved_at = time.monotonic()
@@ -1024,8 +1062,7 @@ def sync_objects(root, site, config, listing, *, cancel_event=None, progress=Non
         # Keep only latest append prefixes for incremental growth. Failed attempts
         # retain verified objects above; collection happens after complete success.
         retained = {chunk['sha256'] for key, value in ledger.items() if key.startswith(ledger_key(config, ''))
-                    and Path(value['path']).suffix in ('.csv', '.jsonl', '.log', '.out', '.err')
-                    for chunk in value.get('chunks', [])}
+                    and Path(key).suffix in APPEND_ONLY for chunk in value.get('chunks', [])}
         for cached in cache.iterdir():
             if re.fullmatch(r'[a-f0-9]{64}', cached.name) and cached.name not in retained and not cached.is_symlink(): cached.unlink()
         incoming = cache / 'incoming'
