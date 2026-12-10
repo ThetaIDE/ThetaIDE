@@ -39,6 +39,8 @@ class Reference:
     doi: str
     url: str
     tags: tuple[str, ...]
+    date_added: str = ""
+    date_modified: str = ""
 
     @property
     def source_url(self) -> str:
@@ -202,4 +204,5 @@ class ZoteroLibrary:
             date=data.get("date", ""), publication=data.get("publicationTitle", ""),
             abstract=data.get("abstractNote", ""), doi=data.get("DOI", ""), url=data.get("url", ""),
             tags=tuple(tag["tag"] for tag in data.get("tags", ())),
+            date_added=data.get("dateAdded", ""), date_modified=data.get("dateModified", ""),
         )

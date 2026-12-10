@@ -8,8 +8,10 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QAbstractItemView, QLineEdit, QMessageBox, QTreeWidget, QTreeWidgetItem, QVBoxLayout
 
+from src.app.services.knowledge_archive import copy_entry
+
 from ..sidetabs import svg_icon
-from ..tree_tools import (TOOL_ICON_COLORS, DraggableToolButton, FileTreeWidget, GroupItemDelegate,
+from ..tree_tools import (TOOL_ICON_COLORS, DraggableToolButton, FileTreeItem, FileTreeWidget, GroupItemDelegate,
                           group_heading_font, refresh_tool_icons, style_tool_button)
 
 
@@ -104,7 +106,8 @@ class WorkflowTree(FileTreeWidget):
         item.setIcon(0, svg_icon("workflow", TOOL_ICON_COLORS) if data.get("type") == "file" else QIcon())
 
     def _item(self, text, data, tooltip=""):
-        item = QTreeWidgetItem([text])
+        item = FileTreeItem([text], folder=data["type"] == "group",
+                            path=Path(data["path"]) if "path" in data else None)
         item.setData(0, Qt.ItemDataRole.UserRole, data)
         if tooltip:
             item.setToolTip(0, tooltip)
@@ -142,6 +145,7 @@ class WorkflowTree(FileTreeWidget):
                         parent.addChild(folders[rel])
                     parent = folders[rel]
                 parent.addChild(self._item(path.stem, {"type": "file", "path": str(path)}, str(path)))
+            self._sort_file_items(self.tree)
             for rel, item in folders.items():
                 item.setExpanded(first or rel not in collapsed)
             if self.search.text():
@@ -205,6 +209,15 @@ class WorkflowTree(FileTreeWidget):
     def deletion_targets(self, items):
         key = self._key(items[0]) if items else None
         return [key] if key is not None else []
+
+    def archive_entries(self, items):
+        entries = []
+        for item in items:
+            data = item.data(0, Qt.ItemDataRole.UserRole)
+            path = self._key(item) or self.directory / data["rel"]
+            if path.exists():
+                entries.append(copy_entry(path))
+        return entries
 
     def _prompt_delete_targets(self, targets):
         path = targets[0]

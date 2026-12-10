@@ -33,6 +33,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..live_run import LiveRun, format_duration
+from ..model import reads_static_dataset
 from ..results.data import IncrementalXYThinner, chart_points, group_metrics, thin
 from ..results.inspector import format_value
 from ..results.metrics_catalog import describe
@@ -384,14 +385,17 @@ class ChartsView(QWidget):
         )
         additions = {name: values[0 if rebuild else previous[name][1]:] for name, values in rows.items()}
         axis = getattr(self, "_point_axis", "step")
-        if axis != "transitions" and any("transitions" in r for rs in additions.values() for r in rs):
-            axis, rebuild = "transitions", True
+        by_updates = any(reads_static_dataset(each.config.get("paradigm")) for each in lives.values())
+        if by_updates:
+            rebuild = rebuild or axis != "step"
+        elif axis != "transitions" and any("transitions" in r for rs in additions.values() for r in rs):
+            rebuild = True
         # Removing a source can also change the common x-axis.
         if set(previous) - set(rows):
-            axis = "transitions" if any("transitions" in r for rs in rows.values() for r in rs) else "step"
             rebuild = True
         if rebuild:
-            axis = "transitions" if any("transitions" in r for rs in rows.values() for r in rs) else "step"
+            axis = "step" if by_updates else (
+                "transitions" if any("transitions" in r for rs in rows.values() for r in rs) else "step")
             additions = rows
             self.points = {name: {} for name in rows}
             self._point_metrics = {}
@@ -421,7 +425,8 @@ class ChartsView(QWidget):
         self._point_sources = sources
         self._point_axis = axis
         axis, metrics = self._point_axis, self._point_metrics
-        self.axis_name = "environment steps" if axis == "transitions" else "logged step"
+        self.axis_name = ("environment steps" if axis == "transitions"
+                          else "training updates" if by_updates else "logged step")
         self._series_colors = {
             name: (colors or {}).get(name) or PALETTE[i % len(PALETTE)] for i, name in enumerate(rows)
         }

@@ -102,7 +102,7 @@ Discussion also retains up to four rendered figures and their parameter forms. R
 
 | Capability | Card label | Shows |
 |---|---|---|
-| `convergence` | Learning curve | A metric's smoothed mean per method with a `sem` / `ci95` / `std` band; optional faint per-run traces (`show_runs`) |
+| `convergence` | Learning curve | A metric's smoothed mean per method with a `sem` / `ci95` / `std` band; optional faint per-run traces (`show_runs`) and a log x axis (`x_scale`) |
 | `final_performance` | Final performance | Each run reduced to its final (last `final_fraction` of points), best or lowest value; bar with bootstrap interval, box or strip chart, aggregated by mean, median or IQM |
 | `performance_profile` | Performance profile | The fraction of each method's runs scoring above each threshold |
 | `run_variability` | Run variability | One panel per method with every run and the mean |

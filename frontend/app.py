@@ -70,6 +70,7 @@ from .model import (
     remote_run_is_active,
     metric_points,
     metric_points_from_api,
+    reads_static_dataset,
     new_run,
     sample,
 )
@@ -542,7 +543,8 @@ class Window(QMainWindow):
 
         from .knowledge_panel import KnowledgePanel
         self.knowledge_panel = KnowledgePanel(self.tabs, docs_dir=self.workspace_paths.root / "docs",
-                                              settings_manager=self.settings_manager)
+                                              settings_manager=self.settings_manager,
+                                              archive_dir=self.workspace_paths.knowledge_archive)
         self.tabs.addTab(self.knowledge_panel, "Knowledge Base", "knowledge", "Knowledge", tab_id="knowledge")
         self.results_view.explorer.add_figure_requested.connect(self.open_discussion_figure_picker)
 
@@ -690,6 +692,9 @@ class Window(QMainWindow):
 
     def on_config_saved(self, saved=None):
         viewer = self.config_viewer
+        saved_viewer = saved if saved is not None else viewer
+        if saved_viewer is not None and saved_viewer.current_path:
+            self.config_tree.file_saved(saved_viewer.current_path)
         if viewer and viewer.current_rel_path:
             self.statusBar().showMessage(f"Saved {viewer.current_rel_path}", 4000)
         if saved is not None and saved is viewer and Window._last_check_covers(self, viewer):
@@ -2455,7 +2460,7 @@ class Window(QMainWindow):
             from .model import load_run_metrics
             load_run_metrics(run)
         if rows:
-            run["metrics"].extend(metric_points(rows))
+            run["metrics"].extend(metric_points(rows, by_updates=reads_static_dataset(run.get("paradigm"))))
         if self.selected is run:
             self.render_run()
         elif hasattr(self, "monitor"):
@@ -2976,7 +2981,7 @@ class Window(QMainWindow):
         run["metrics_backfilled"] = True  # try once; the results folder may have been deleted
         if error:
             return
-        points = metric_points_from_api(data["metrics"])
+        points = metric_points_from_api(data["metrics"], by_updates=reads_static_dataset(run.get("paradigm")))
         if points:
             run.pop("_metrics_deferred", None)
             run.pop("_metric_summary", None)
@@ -3088,7 +3093,8 @@ class Window(QMainWindow):
             return
         run.pop("_metrics_deferred", None)
         run.pop("_metric_summary", None)
-        run["metrics"] = metric_points_from_api(data["metrics"])
+        run["metrics"] = metric_points_from_api(data["metrics"],
+                                                by_updates=reads_static_dataset(run.get("paradigm")))
         if not run.get("transient"):
             self.persist(run)
         if self.selected is run:

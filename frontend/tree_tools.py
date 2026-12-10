@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 import re
+from itertools import count
 
 from PyQt6.QtCore import QByteArray, QMimeData, QPoint, QRect, QSettings, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QDrag, QFont, QIcon, QPainter, QPen, QPixmap
-from PyQt6.QtWidgets import (QApplication, QLayout, QMenu, QStyledItemDelegate, QStyleOptionViewItem,
-                             QToolButton, QTreeWidget, QWidget, QWidgetItem)
+from PyQt6.QtGui import QActionGroup, QColor, QDrag, QFont, QIcon, QPainter, QPen, QPixmap
+from PyQt6.QtWidgets import (QApplication, QLayout, QMenu, QMessageBox, QStyledItemDelegate, QStyleOptionViewItem,
+                             QToolButton, QTreeWidget, QTreeWidgetItem, QWidget, QWidgetItem)
+
+from src.app.services.file_activity import NO_ACTIVITY, latest, path_activity
 
 from .sidetabs import svg_icon
 from .theme import theme_color
@@ -484,23 +487,67 @@ class TreeToolbarPersistence:
         self._save_toolbar_layout()
 
 
+class FileTreeItem(QTreeWidgetItem):
+    """A row whose sort key is computed once before Qt compares siblings."""
+
+    _sequence = count()
+
+    def __init__(self, *args, folder=False, path=None, activity=None):
+        super().__init__(*args)
+        self.sort_folder = folder
+        self.sort_path = path
+        self.sort_activity = activity
+        self.default_order = next(self._sequence)
+        self.sort_key = (self.default_order,)
+
+    def __lt__(self, other):
+        if isinstance(other, FileTreeItem):
+            return self.sort_key < other.sort_key
+        return super().__lt__(other)
+
+
 class FileTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
     """Filetree chrome and commands. Subclasses resolve items to targets and confirm deletion."""
 
+    sort_toolbar_group = "row1_left"
     delete_toolbar_group = "row1_right"
+    archive_toolbar_group = "row1_right"
+    archive_directory = None
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._file_views = set()
         self._active_file_view = None
+        self.sort_mode = "default"
+        self.btn_sort = style_tool_button(DraggableToolButton("sort"), "sort", "Sort files")
+        menu = QMenu(self.btn_sort)
+        actions = QActionGroup(menu)
+        for mode, label in (("default", "Default"), ("name", "Alphabetical"),
+                            ("created", "Last created"), ("updated", "Last updated")):
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(mode == self.sort_mode)
+            action.triggered.connect(lambda _checked, mode=mode: self._change_sort_mode(mode))
+            actions.addAction(action)
+        menu.setAccessibleName("Sort files")
+        self.btn_sort.clicked.connect(
+            lambda: menu.popup(self.btn_sort.mapToGlobal(QPoint(0, self.btn_sort.height()))))
         self.btn_delete = style_tool_button(DraggableToolButton("trash"), "trash", "Delete selected items")
         self.btn_delete.setEnabled(False)
         self.btn_delete.clicked.connect(self._request_delete)
+        self.btn_add_to_archive = style_tool_button(
+            DraggableToolButton("add_to_archive"), "archive", "Add selected items to Archive")
+        self.btn_add_to_archive.setEnabled(False)
+        self.btn_add_to_archive.clicked.connect(self._request_archive)
 
     def _default_toolbar_groups(self):
         groups = self._toolbar_groups()
+        if self.sort_toolbar_group is not None:
+            groups.setdefault(self.sort_toolbar_group, []).append(self.btn_sort)
         if self.delete_toolbar_group is not None:
             groups.setdefault(self.delete_toolbar_group, []).append(self.btn_delete)
+        if self.archive_toolbar_group is not None:
+            groups.setdefault(self.archive_toolbar_group, []).append(self.btn_add_to_archive)
         return groups
 
     def _toolbar_groups(self):
@@ -512,6 +559,59 @@ class FileTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         self.header_widget.layout_changed.connect(self._save_toolbar_layout)
         self.header_layout = self.header_widget.header_layout
         layout.addWidget(self.header_widget)
+
+    def _change_sort_mode(self, mode):
+        if self.sort_mode == "default" and mode != "default":
+            for tree in self._file_views:
+                if isinstance(tree, QTreeWidget):
+                    parents = [tree.invisibleRootItem()]
+                    while parents:
+                        parent = parents.pop()
+                        for index in range(parent.childCount()):
+                            item = parent.child(index)
+                            if isinstance(item, FileTreeItem):
+                                item.default_order = index
+                                parents.append(item)
+        self.sort_mode = mode
+        self._apply_file_sort()
+
+    def _apply_file_sort(self):
+        for tree in self._file_views:
+            if isinstance(tree, QTreeWidget):
+                self._sort_file_items(tree, restore_default=True)
+
+    def _item_activity(self, item):
+        if item.sort_activity is not None:
+            return item.sort_activity
+        return path_activity(item.sort_path) if item.sort_path is not None else NO_ACTIVITY
+
+    def _sort_file_items(self, tree, *, restore_default=False):
+        mode = self.sort_mode
+        if mode == "default" and not restore_default:
+            return
+        date_index = {"created": 0, "updated": 1}.get(mode)
+
+        def visit(parent):
+            activity = NO_ACTIVITY
+            for index in range(parent.childCount()):
+                item = parent.child(index)
+                if not isinstance(item, FileTreeItem):
+                    continue
+                children = visit(item)
+                if mode == "default":
+                    item.sort_key = (item.default_order,)
+                    continue
+                item_activity = NO_ACTIVITY
+                if date_index is not None:
+                    item_activity = latest(self._item_activity(item), children)
+                    activity = latest(activity, item_activity)
+                date_key = () if date_index is None else (-item_activity[date_index],)
+                name = item.text(0)
+                item.sort_key = (not item.sort_folder, *date_key, name.casefold(), name, item.default_order)
+            return activity
+
+        visit(tree.invisibleRootItem())
+        tree.sortItems(0, Qt.SortOrder.AscendingOrder)
 
     def _connect_file_tree(self, tree):
         self._file_views.add(tree)
@@ -527,6 +627,8 @@ class FileTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
 
     @staticmethod
     def _selected_items(tree):
+        if tree is None:
+            return []
         if isinstance(tree, QTreeWidget):
             return tree.selectedItems()
         return tree.selectionModel().selectedRows(0)
@@ -541,21 +643,75 @@ class FileTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
             if event.type() == event.Type.FocusIn:
                 self._active_file_view = obj
                 self._update_delete_action()
-            elif event.type() == event.Type.KeyPress and event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            elif (self.delete_toolbar_group is not None and event.type() == event.Type.KeyPress
+                  and event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace)):
                 self._delete_from_view(obj)
                 return True
         return super().eventFilter(obj, event)
 
     def _update_delete_action(self):
-        self.btn_delete.setEnabled(bool(self.deletion_targets(self._selected_items(self._active_file_view))))
+        items = self._selected_items(self._active_file_view)
+        self.btn_delete.setEnabled(self.delete_toolbar_group is not None and bool(self.deletion_targets(items)))
+        self.btn_add_to_archive.setEnabled(bool(self._archive_entries(items)))
 
     def _request_delete(self):
         self._delete_from_view(self._active_file_view)
 
     def _delete_from_view(self, tree):
-        targets = self.deletion_targets(self._selected_items(tree))
+        targets = self.deletion_targets(self._selected_items(tree)) if self.delete_toolbar_group is not None else []
         if targets:
             self._prompt_delete_targets(targets)
+
+    def _archive_path(self):
+        workspace = getattr(self.window(), "workspace_paths", None)
+        return self.archive_directory or (workspace.knowledge_archive if workspace is not None else None)
+
+    def archive_entries(self, items):
+        """Return (name, writer) pairs for the selection. Writers save to a staging path."""
+        return []
+
+    def _archive_entries(self, items):
+        if items and self.archive_toolbar_group is not None and self._archive_path() is not None:
+            return self.archive_entries(items)
+        return []
+
+    def _request_archive(self):
+        self._save_archive(self._archive_entries(self._selected_items(self._active_file_view)))
+
+    def _save_archive(self, entries):
+        if not entries:
+            return
+        directory = self._archive_path()
+        window = self.window()
+        submit = getattr(getattr(window, "backend", None), "save_to_knowledge_archive", None)
+        if submit is not None:
+            submit(directory, entries, self._archive_finished)
+        else:
+            from src.app.services.knowledge_archive import save_entries
+
+            try:
+                result = save_entries(directory, entries)
+            except OSError as exc:
+                self._archive_finished(None, str(exc))
+            else:
+                self._archive_finished(result, None)
+
+    def _archive_finished(self, result, error):
+        saved, errors = result if result is not None else ([], [error])
+        window = self.window()
+        if saved:
+            panel = getattr(window, "knowledge_panel", None)
+            if panel is not None:
+                panel.refresh_archive()
+            if hasattr(window, "statusBar"):
+                message = ("Added to Knowledge Base Archive" if len(saved) == 1
+                           else f"Added {len(saved)} items to Knowledge Base Archive")
+                window.statusBar().showMessage(message, 5000)
+        if errors:
+            QMessageBox.warning(self, "Could not archive items", "\n".join(errors))
+
+    def _add_context_actions(self, menu, item, items):
+        pass
 
     def build_context_menu(self, item, tree=None):
         tree = self._active_file_view if tree is None else tree
@@ -563,10 +719,14 @@ class FileTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         selected = self._selected_items(tree)
         items = selected if item in selected else [item]
         self._add_context_actions(menu, item, items)
-        targets = self.deletion_targets(items)
-        if targets:
+        entries = self._archive_entries(items)
+        targets = self.deletion_targets(items) if self.delete_toolbar_group is not None else []
+        if entries or targets:
             if menu.actions():
                 menu.addSeparator()
+        if entries:
+            menu.addAction(self.btn_add_to_archive.icon(), "Add to Archive", lambda: self._save_archive(entries))
+        if targets:
             menu.addAction(self.btn_delete.icon(), "Delete…", lambda: self._prompt_delete_targets(targets))
         if menu.actions():
             return menu

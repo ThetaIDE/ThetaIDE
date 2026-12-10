@@ -117,6 +117,16 @@
       "x-theta-live": true,
       "x-theta-group": "Axes"
      },
+     "x_scale": {
+      "type": "string",
+      "enum": [
+       "linear",
+       "log"
+      ],
+      "default": "linear",
+      "description": "The x scale. Log suits quantities that span orders of magnitude, such as dataset sizes; it hides values at or below zero.",
+      "x-theta-group": "Axes"
+     },
      "y_scale": {
       "type": "string",
       "enum": [

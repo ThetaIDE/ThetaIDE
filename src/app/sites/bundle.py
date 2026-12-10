@@ -248,6 +248,18 @@ def prepare(root, experiment, overrides, destination):
     return manifest
 
 
+def _staged(entry, inputs, directory):
+    """A missing dataset the site stages at submission (an execution.inputs target or below one)."""
+    if not entry.startswith('dataset: '):
+        return False
+    path, directory = Path(entry.split(': ', 1)[1]), Path(directory).resolve()
+    try:
+        relative = path.resolve().relative_to(directory) if path.is_absolute() else path
+    except ValueError:
+        return False
+    return any(relative == Path(item['target']) or Path(item['target']) in relative.parents for item in inputs)
+
+
 def check(directory, manifest):
     """The experiment composes inside the bundle and every provider it names is there."""
     from src.app.pipeline.validation import find_unavailable_components
@@ -258,10 +270,13 @@ def check(directory, manifest):
         selection = select(directory, experiment['selector'], experiment['overrides'], paths=paths)
     except Exception as exc:
         raise ValueError(f'The bundle of {experiment["selector"]} does not compose on its own: {exc}') from exc
-    missing = find_unavailable_components(selection.cfg, paths=paths)
+    missing = [entry for entry in find_unavailable_components(selection.cfg, paths=paths)
+               if not _staged(entry, manifest.get('inputs') or [], directory)]
     absent = {package.id for package in selection.packages} - {item['id'] for item in manifest['providers']}
     if missing or absent:
-        raise ValueError(f'The bundle of {experiment["selector"]} lacks ' + ', '.join(sorted({*missing, *absent})))
+        hint = " (datasets stay home: declare it in the site's execution.inputs)" if any(
+            entry.startswith('dataset:') for entry in missing) else ''
+        raise ValueError(f'The bundle of {experiment["selector"]} lacks ' + ', '.join(sorted({*missing, *absent})) + hint)
     from src.app.core.requirements import compatibility
     blocked = [str(finding) for finding in compatibility(selection.cfg, paths=paths) if finding.level == 'block']
     if blocked:

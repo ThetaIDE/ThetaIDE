@@ -8,10 +8,11 @@ from pathlib import Path
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 try:
-    from PyQt6.QtCore import QUrl
+    from PyQt6.QtCore import Qt, QUrl
+    from PyQt6.QtTest import QTest
     from PyQt6.QtWidgets import QApplication, QWidget
     app = QApplication.instance() or QApplication(sys.argv[:1])
-    from frontend.knowledge_panel import PROJECT_DOCS, KnowledgePanel
+    from frontend.knowledge_panel import ARCHIVE, PROJECT_DOCS, KnowledgePanel
     from frontend.project_docs import source_position
     from frontend.tree_tools import FileTreeWidget
     from frontend.sidetabs import SideTabs
@@ -131,11 +132,146 @@ class TestProjectDocs(unittest.TestCase):
         self.assertEqual(view.current, self.docs / "plans" / "PLAN.md")
         self.assertIn("Step one.", view.browser.toPlainText())
 
+    def test_expanding_a_folder_previews_its_only_nested_document(self):
+        outer = self.docs / "reports"
+        inner = outer / "weekly"
+        inner.mkdir(parents=True)
+        report = inner / "SUMMARY.md"
+        report.write_text("# Summary\n\nThis week's report.", encoding="utf-8")
+        view = self.open_docs()
+        docs_tree = view.docs_tree
+        tree = docs_tree.tree
+        self.panel.resize(800, 600)
+        self.panel.show()
+        self.addCleanup(self.panel.close)
+        app.processEvents()
+
+        folder = docs_tree.item_for(outer)
+        index = tree.indexFromItem(folder)
+        rect = tree.visualRect(index)
+        QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
+        self.assertTrue(folder.isExpanded())
+        self.assertTrue(docs_tree.item_for(inner).isExpanded())
+        self.assertEqual(docs_tree.current_path(), report)
+        self.assertEqual(view.current, report)
+        self.assertIn("This week's report.", view.browser.toPlainText())
+
+        view.select(self.docs / "README.md")
+        arrow = rect.center()
+        arrow.setX(rect.left() - tree.indentation() // 2)
+        QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=arrow)
+        self.assertFalse(folder.isExpanded())
+        QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=arrow)
+        self.assertTrue(folder.isExpanded())
+        self.assertEqual(view.current, report)
+
+    def test_folder_expansion_stops_at_choices_and_bulk_expansion_keeps_the_preview(self):
+        outer = self.docs / "reports"
+        inner = outer / "weekly"
+        inner.mkdir(parents=True)
+        for name in ("one.md", "two.md"):
+            (inner / name).touch()
+        singleton = self.docs / "reference" / "README.md"
+        singleton.parent.mkdir()
+        singleton.touch()
+        view = self.open_docs()
+        tree = view.docs_tree
+        readme = self.docs / "README.md"
+
+        tree.item_for(outer).setExpanded(True)
+        self.assertTrue(tree.item_for(inner).isExpanded())
+        self.assertEqual(view.current, readme)
+
+        tree.btn_expand.click()
+        self.assertTrue(tree.item_for(singleton.parent).isExpanded())
+        self.assertEqual(view.current, readme)
+
+        tree.collapse_all()
+        tree.search.setText("reference")
+        self.assertTrue(tree.item_for(singleton.parent).isExpanded())
+        self.assertEqual(view.current, readme)
+
     def test_uses_the_shared_filetree_toolbar(self):
         tree = self.open_docs().docs_tree
         self.assertIsInstance(tree, FileTreeWidget)
         buttons = {b.button_id for group in tree.header_layout.groups.values() for b in group}
-        self.assertEqual(buttons, {"reload", "collapse_all", "expand_all", "search", "trash"})
+        self.assertEqual(buttons, {"reload", "collapse_all", "expand_all", "search", "sort", "trash", "add_to_archive"})
+
+    def test_context_menu_and_toolbar_save_copies_to_the_archive(self):
+        docs = self.open_docs()
+        tree = docs.docs_tree
+        source = self.docs / "plans" / "PLAN.md"
+        tree.select(source)
+        item = tree.item_for(source)
+        menu = tree.build_context_menu(item)
+        action = next(action for action in menu.actions() if action.text() == "Add to Archive")
+        self.assertFalse(action.icon().isNull())
+        action.trigger()
+        original = source.read_text(encoding="utf-8")
+        source.write_text("# Updated plan\n", encoding="utf-8")
+        self.assertTrue(tree.btn_add_to_archive.isEnabled())
+        tree.btn_add_to_archive.click()
+
+        self.panel.open_space(ARCHIVE)
+        archive = self.panel.archive_view
+        archive.reload()
+        self.assertEqual(self.panel.space_title.text(), "Archive")
+        first = self.panel.archive_dir / "PLAN.md"
+        second = self.panel.archive_dir / "PLAN (2).md"
+        self.assertEqual(first.read_text(encoding="utf-8"), original)
+        self.assertEqual(second.read_text(encoding="utf-8"), "# Updated plan\n")
+        self.assertEqual(source.read_text(encoding="utf-8"), "# Updated plan\n")
+        archive.select(first)
+        self.assertIn("Step one.", archive.browser.toPlainText())
+        self.assertNotIn("Add to Archive", [action.text() for action in
+                         archive.docs_tree.build_context_menu(archive.docs_tree.item_for(first)).actions()])
+
+    def test_archiving_a_folder_keeps_its_relative_paths(self):
+        tree = self.open_docs().docs_tree
+        tree.select(self.docs / "plans")
+        tree.btn_add_to_archive.click()
+        self.assertTrue((self.panel.archive_dir / "plans" / "PLAN.md").is_file())
+        self.assertTrue((self.panel.archive_dir / "plans" / "notes.yaml").is_file())
+        self.assertTrue((self.docs / "plans" / "PLAN.md").is_file())
+
+    def test_results_archive_uses_the_workspace_data_directory(self):
+        from zipfile import ZipFile
+
+        from PyQt6.QtWidgets import QMainWindow
+        from frontend.local_backend import LocalBackend
+        from frontend.results.explorer import RunExplorer
+        from src.app.workspace import WorkspacePaths
+
+        paths = WorkspacePaths(self.root, data_dir=self.root / "custom-state")
+        source = paths.results / "logs" / "team" / "example" / "output.txt"
+        source.parent.mkdir(parents=True)
+        source.write_text("Example result", encoding="utf-8")
+        window = QMainWindow()
+        self.addCleanup(window.close)
+        window.workspace_paths = paths
+        window.backend = LocalBackend(window, workspace=paths)
+        self.addCleanup(window.backend.shutdown)
+        tabs = SideTabs()
+        window.setCentralWidget(tabs)
+        explorer = RunExplorer()
+        tabs.addTab(explorer, "Results", "results", "Results", tab_id="results")
+        panel = window.knowledge_panel = KnowledgePanel(tabs, archive_dir=paths.knowledge_archive)
+        tabs.addTab(panel, "Knowledge Base", "knowledge", "Knowledge", tab_id="knowledge")
+        window.show()
+        explorer.set_runs([{"group": "team", "experiment_id": "example", "has_run_logs": True}])
+        explorer.tree.setCurrentItem(explorer.tree.topLevelItem(0))
+        self.assertTrue(explorer.btn_add_to_archive.isEnabled())
+        explorer.btn_add_to_archive.click()
+        tabs.setCurrentWidget(panel)
+        panel.open_space(ARCHIVE)
+        window.backend.wait(5000)
+        app.processEvents()
+
+        destination = paths.knowledge_archive / "team.zip"
+        with ZipFile(destination) as archive:
+            self.assertEqual(archive.read("logs/team/example/output.txt"), b"Example result")
+        self.assertIsNotNone(panel.archive_view.docs_tree.item_for(destination))
+        self.assertTrue(source.is_file())
 
     def test_search_button_reveals_the_filter_and_hides_non_matching_files(self):
         tree = self.open_docs().docs_tree

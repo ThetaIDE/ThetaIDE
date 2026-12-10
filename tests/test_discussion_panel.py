@@ -50,9 +50,9 @@ def test_tree_shows_only_branches_with_figures(app, paths):
     assert item_texts(tree, figs) == ["online"]
     assert item_texts(tree, find(tree, "figs/online")) == ["fixture_curve"]
     assert tree.mode == "discussion"
-    groups = tree.header_widget.header_layout.groups
-    assert [b.button_id for b in groups["row1_left"]] == ["reload", "collapse_all", "expand_all", "search"]
-    assert [b.button_id for b in groups["row1_right"]] == ["new_document", "trash"]
+    groups = tree._default_toolbar_groups()
+    assert [b.button_id for b in groups["row1_left"]] == ["reload", "collapse_all", "expand_all", "search", "sort"]
+    assert [b.button_id for b in groups["row1_right"]] == ["new_document", "trash", "add_to_archive"]
     assert all(b.width() == b.height() == 30 for g in groups.values() for b in g)
 
 
@@ -88,7 +88,7 @@ def test_picker_omits_blocked_candidates_and_marks_warned_ones(app, paths):
     assert status.text() == "Off-label: Fixture curves are tuned for DQN."
     assert not [w for w in cards["convergence"].findChildren(QLabel) if w.objectName() == "compatibilityStatus"]
     texts = [w.text() for w in cards["convergence"].findChildren(QLabel)]
-    assert "Learning curve" in texts and "17 parameters · 7 live" in texts
+    assert "Learning curve" in texts and "18 parameters · 7 live" in texts
 
     _, cards = picker_for(paths, "figs/sweeps/offline")
     assert set(cards) == {"convergence", "final_performance", "performance_profile", "run_variability", "losses", "metric_table"}
@@ -144,6 +144,43 @@ def test_search_filters_figures_and_experiments(app, paths):
     assert find(tree, "other").isHidden() and find(tree, "figs/sweeps").isHidden()
     tree.toggle_search(False)
     assert not find(tree, "other").isHidden()
+
+
+def test_file_type_filters_combine_with_search_and_survive_refresh(app, paths):
+    tree = DiscussionTree(paths)
+    figure = paths.discussion / "figs/online/fixture_curve.yaml"
+    document = tree.add_document("figs/online", "report")
+    tree.add_figure("other/solo", "convergence")
+    tree.toggle_search(True)
+    assert not tree.type_filters.isHidden()
+    assert not find(tree, figure).isHidden()
+    assert not find(tree, document).isHidden()
+
+    figures = tree.file_type_toggles["figure"]
+    documents = tree.file_type_toggles["document"]
+    figures.click()
+    assert find(tree, figure).isHidden()
+    assert find(tree, "other").isHidden()
+    assert not find(tree, document).isHidden()
+    assert not find(tree, "figs/online").isHidden()
+    tree.search.setText("fixture")
+    assert find(tree, "figs").isHidden()
+    tree.search.setText(document.stem)
+    tree.populate()
+    assert not find(tree, document).isHidden()
+    assert find(tree, figure).isHidden()
+
+    documents.click()
+    assert all(tree.tree.topLevelItem(i).isHidden() for i in range(tree.tree.topLevelItemCount()))
+    figures.click()
+    tree.search.clear()
+    assert find(tree, document).isHidden()
+    assert not find(tree, figure).isHidden()
+
+    tree.toggle_search(False)
+    assert tree.type_filters.isHidden()
+    assert figures.isChecked() and documents.isChecked()
+    assert not find(tree, document).isHidden()
 
 
 # ── Parameters box ───────────────────────────────────────────────────────────

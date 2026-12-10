@@ -92,6 +92,28 @@ def test_charts_view_plots_every_metric_per_agent_and_hides_on_request():
     assert set(view.grid.cards) == {"eval/reward", "losses/total_loss"}
 
 
+def test_an_offline_run_is_charted_against_training_updates(monkeypatch):
+    """An offline learner logs `transitions` as its dataset size, the same on every row it trains: on that
+    axis all its points stacked into one vertical line at the dataset size."""
+    from types import SimpleNamespace
+
+    import frontend.config_panel.catalogs as catalogs
+
+    paradigms = {"offline_rl": SimpleNamespace(uses_static_dataset=True)}
+    monkeypatch.setattr(catalogs, "config_tree", lambda: SimpleNamespace(paradigms=paradigms))
+    live = LiveRun()
+    records = [record("start", run={"version": "seed_1"}, config={"paradigm": "offline_rl"})]
+    records += [record("metrics", step=1000 * i, data={"train/critic_loss": 1.0 / i, "transitions": 5000.0})
+                for i in range(1, 4)]
+    records.append(record("metrics", step=3000, data={"eval/reward": -160.0, "transitions": 5000.0}))
+    live.add(records)
+    view = ChartsView()
+    view.show_lives({"cql": live})
+    assert [p["step"] for p in view.grid.cards["train/critic_loss"].chart.series[0][1]] == [1000.0, 2000.0, 3000.0]
+    assert [p["step"] for p in view.grid.cards["eval/reward"].chart.series[0][1]] == [3000.0]
+    assert "x-axis: training updates" in view.caption.text()
+
+
 def test_system_view_plots_samples_over_time_without_hide_buttons():
     view = SystemView()
     view.show_lives({"ppo": sample_live()})

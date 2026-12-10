@@ -229,3 +229,34 @@ def test_double_click_folder_and_parent_navigation(explorer, tmp_path):
     explorer.up_button.click()
     assert explorer.root == tmp_path.parent
     assert explorer.related_section.isHidden()
+
+def test_date_sort_uses_unopened_descendants_and_updates_after_save(explorer, tmp_path):
+    first, second = tmp_path / "alpha", tmp_path / "zeta"
+    deep = second / "one" / "two"
+    first.mkdir()
+    deep.mkdir(parents=True)
+    old = first / "old.txt"
+    newer = deep / "newer.txt"
+    top_file = tmp_path / "top.txt"
+    for path in (old, newer, top_file):
+        path.touch()
+    stamp = time.time() + 60
+    for path in (first, second, deep.parent, deep, old):
+        os.utime(path, (stamp, stamp))
+    os.utime(newer, (stamp + 10, stamp + 10))
+    explorer.open_root(tmp_path)
+    tree = explorer.source_tree
+    wait_for(lambda: index_for(explorer, first).isValid())
+    menu = explorer.btn_sort.findChild(QMenu)
+    actions = {action.text(): action for action in menu.actions()}
+    actions["Last updated"].trigger()
+    wait_for(lambda: tree.model().index(0, 0, tree.rootIndex()).data() == "zeta")
+    assert not tree.isExpanded(index_for(explorer, second))
+    assert tree.model().index(2, 0, tree.rootIndex()).data() == "top.txt"
+
+    old.write_text("saved")
+    os.utime(old, (stamp + 20, stamp + 20))
+    explorer.path_changed(old)
+    wait_for(lambda: tree.model().index(0, 0, tree.rootIndex()).data() == "alpha")
+    actions["Default"].trigger()
+    assert tree.model().index(0, 0, tree.rootIndex()).data() == "alpha"

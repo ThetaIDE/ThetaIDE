@@ -486,6 +486,8 @@ class ComponentsPanel(QWidget):
 
     def _on_viewer_saved(self):
         """Fired when viewer saves to disk."""
+        if self.viewer.current_path:
+            self.components_tree.file_saved(self.viewer.current_path)
         self._update_raw_yaml_view()
         if self.active_rel_path:
             self.log_fn(f"Saved component configuration: {self.active_rel_path}")

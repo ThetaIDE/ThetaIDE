@@ -74,6 +74,7 @@ class ConvergencePlotter(BasePlotter):
         layers.append(hover_points("datum.kind === 'mean'", y, tips))
         return vega_lite_figure(
             params, LIVE, rows, title=auto_text("title", f"{data_title(exp_id, params)} · {metric}"),
-            encoding={"x": {"field": "x", "type": "quantitative", "axis": x_axis(x_title)},
+            encoding={"x": {"field": "x", "type": "quantitative", "axis": x_axis(x_title),
+                            "scale": {"type": params.get("x_scale", "linear")}},
                       "color": colors(styles, methods, params["legend"])},
             layer=layers)

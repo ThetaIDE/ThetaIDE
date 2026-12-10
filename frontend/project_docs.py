@@ -7,18 +7,22 @@ its default application on double-click.
 """
 from datetime import datetime
 from pathlib import Path
+from stat import S_ISDIR
 import re
 
-from PyQt6.QtCore import QEvent, QFile, QPoint, Qt, QUrl, pyqtSignal
+from PyQt6.QtCore import QEvent, QFile, QPoint, QSignalBlocker, Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import (QColor, QDesktopServices, QFont, QKeySequence, QPalette, QSyntaxHighlighter,
                          QTextBlockFormat, QTextCharFormat, QTextCursor)
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
-                             QSplitter, QStackedWidget, QTextBrowser, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                             QSplitter, QStackedWidget, QTextBrowser, QTreeWidget, QVBoxLayout,
                              QWidget)
+
+from src.app.services.file_activity import NO_ACTIVITY, stat_activity
+from src.app.services.knowledge_archive import copy_entry
 
 from .sidetabs import svg_icon
 from .theme import theme_color
-from .tree_tools import (TOOL_ICON_COLORS, DraggableToolButton, FileTreeWidget, folder_icon, refresh_tool_icons,
+from .tree_tools import (TOOL_ICON_COLORS, DraggableToolButton, FileTreeItem, FileTreeWidget, folder_icon, refresh_tool_icons,
                          style_tool_button)
 
 TEXT_SUFFIXES = {".md", ".markdown", ".txt", ".rst", ".yaml", ".yml", ".json", ".toml", ".csv", ".log", ".py"}
@@ -34,11 +38,14 @@ def open_externally(path):
     QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
 
-class DocItem(QTreeWidgetItem):
+class DocItem(FileTreeItem):
     """Folders sort before files by name; the Modified column sorts by time, not text."""
 
     def __lt__(self, other):
-        column = self.treeWidget().sortColumn() if self.treeWidget() else 0
+        tree = self.treeWidget()
+        if tree is not None and not tree.isSortingEnabled():
+            return super().__lt__(other)
+        column = tree.sortColumn() if tree else 0
         if column == 1:
             return (self.data(0, MTIME_ROLE) or 0) < (other.data(0, MTIME_ROLE) or 0)
         mine, theirs = self.is_dir(), other.is_dir()
@@ -50,7 +57,7 @@ class DocItem(QTreeWidgetItem):
         return Path(self.data(0, PATH_ROLE))
 
     def is_dir(self):
-        return self.data(0, MTIME_ROLE) is None
+        return self.sort_folder
 
 
 class DocsTree(FileTreeWidget):
@@ -66,25 +73,30 @@ class DocsTree(FileTreeWidget):
 
     mode = "project_docs"
 
-    def __init__(self, docs_dir, parent=None, settings_manager=None):
+    def __init__(self, docs_dir, parent=None, settings_manager=None, *, archive=False):
         super().__init__(parent)
         self.docs_dir = Path(docs_dir).resolve()
         self.settings_manager = settings_manager
+        self.archive = archive
+        self.folder_label = "Archive" if archive else "docs"
+        if archive:
+            self.mode = "knowledge_archive"
+            self.archive_toolbar_group = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
-        self.btn_refresh = self._tool_button("reload", "Reload the docs folder from disk", "reload")
+        self.btn_refresh = self._tool_button("reload", f"Reload {self.folder_label} from disk", "reload")
         self.btn_refresh.clicked.connect(self.refresh)
         self.btn_collapse = self._tool_button("collapse_all", "Collapse all folders in the tree", "collapse_all")
         self.btn_collapse.clicked.connect(self.collapse_all)
         self.btn_expand = self._tool_button("expand_all", "Expand all folders in the tree", "expand_all")
         self.btn_expand.clicked.connect(self.expand_all)
-        self.btn_search = self._tool_button("search", "Filter docs", "search")
+        self.btn_search = self._tool_button("search", f"Filter {self.folder_label}", "search")
         self._init_tree_toolbar(layout)
 
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Filter docs…")
+        self.search.setPlaceholderText(f"Filter {self.folder_label}…")
         self.search.textChanged.connect(self.filter_tree)
         self.watch_search()
         layout.addWidget(self.search)
@@ -93,10 +105,14 @@ class DocsTree(FileTreeWidget):
         self.tree.setHeaderLabels(["Name", "Modified"])
         self.tree.setIndentation(20)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.tree.setExpandsOnDoubleClick(False)
         self.tree.setSortingEnabled(True)
         self.tree.sortByColumn(0, Qt.SortOrder.AscendingOrder)
+        self._default_column_sort = (0, Qt.SortOrder.AscendingOrder)
         self.tree.setColumnWidth(0, 240)
         self.tree.currentItemChanged.connect(self._current_changed)
+        self.tree.itemClicked.connect(self._toggle_folder)
+        self.tree.itemExpanded.connect(self._follow_only_child)
         self.tree.itemActivated.connect(self._activated)
         self._connect_file_tree(self.tree)
         layout.addWidget(self.tree, 1)
@@ -150,8 +166,11 @@ class DocsTree(FileTreeWidget):
             self.tree.setSortingEnabled(False)
             self.tree.clear()
             if self.docs_dir.is_dir():
-                self._add_children(self.tree.invisibleRootItem(), self.docs_dir)
-            self.tree.setSortingEnabled(True)
+                self._add_children(self.tree.invisibleRootItem(), self.docs_dir, (self.docs_dir,))
+            if self.sort_mode == "default":
+                self.tree.setSortingEnabled(True)
+            else:
+                self._sort_file_items(self.tree)
             for item in self.items():
                 if item.data(0, PATH_ROLE) in expanded:
                     item.setExpanded(True)
@@ -160,11 +179,30 @@ class DocsTree(FileTreeWidget):
         finally:
             self.tree.blockSignals(blocked)
         self.filter_tree(self.search.text())
+        self._update_delete_action()
+
+    def _apply_file_sort(self):
+        header = self.tree.header()
+        if self.sort_mode == "default":
+            self.tree.setSortingEnabled(True)
+            self.tree.sortByColumn(*self._default_column_sort)
+            return
+        if self.tree.isSortingEnabled():
+            self._default_column_sort = (header.sortIndicatorSection(), header.sortIndicatorOrder())
+        self.tree.setSortingEnabled(False)
+        if self.sort_mode in ("created", "updated"):
+            for item in self.items():
+                try:
+                    item.sort_activity = stat_activity(item.path().stat())
+                except OSError:
+                    item.sort_activity = NO_ACTIVITY
+        self._sort_file_items(self.tree)
 
     def _set_icon(self, item):
         item.setIcon(0, folder_icon() if item.is_dir() else svg_icon("file", TOOL_ICON_COLORS))
 
-    def _add_children(self, parent, folder):
+    def _add_children(self, parent, folder, ancestors):
+        canonical = ancestors[-1]
         try:
             entries = sorted(folder.iterdir(), key=lambda p: p.name.lower())
         except OSError:
@@ -172,20 +210,26 @@ class DocsTree(FileTreeWidget):
         for path in entries:
             if path.name in SKIPPED_NAMES or path.name.startswith("."):
                 continue
-            item = DocItem(parent, [path.name, ""])
-            item.setData(0, PATH_ROLE, str(path))
-            item.setToolTip(0, path.relative_to(self.docs_dir).as_posix())
-            if path.is_dir():
-                self._set_icon(item)
-                self._add_children(item, path)
+            if self.archive and path.is_symlink():
                 continue
             try:
-                mtime = path.stat().st_mtime
+                info = path.stat()
             except OSError:
-                mtime = 0.0
-            item.setData(0, MTIME_ROLE, mtime)
-            item.setText(1, datetime.fromtimestamp(mtime).strftime("%Y-%m-%d") if mtime else "")
+                info = None
+            is_dir = info is not None and S_ISDIR(info.st_mode)
+            activity = stat_activity(info) if info is not None else NO_ACTIVITY
+            item = DocItem(parent, [path.name, ""], folder=is_dir, activity=activity)
+            item.setData(0, PATH_ROLE, str(path))
+            item.setToolTip(0, path.relative_to(self.docs_dir).as_posix())
             self._set_icon(item)
+            if is_dir:
+                target = path.resolve() if path.is_symlink() else canonical / path.name
+                if target not in ancestors:
+                    self._add_children(item, path, (*ancestors, target))
+            else:
+                mtime = info.st_mtime if info is not None else 0.0
+                item.setData(0, MTIME_ROLE, mtime)
+                item.setText(1, datetime.fromtimestamp(mtime).strftime("%Y-%m-%d") if mtime else "")
 
     def filter_tree(self, text):
         """Show files whose path under docs/ contains the text, and the folders that hold them."""
@@ -203,18 +247,24 @@ class DocsTree(FileTreeWidget):
             return shown
 
         root = self.tree.invisibleRootItem()
-        for i in range(root.childCount()):
-            visit(root.child(i))
+        with QSignalBlocker(self.tree):
+            for i in range(root.childCount()):
+                visit(root.child(i))
+
+    def expand_all(self):
+        with QSignalBlocker(self.tree):
+            super().expand_all()
 
     def select(self, path, notify=True):
         """Reveal and select ``path``; with notify False, ``file_selected`` is not emitted."""
         item = self.item_for(path)
         if item is None:
             return
-        parent = item.parent()
-        while parent is not None:
-            parent.setExpanded(True)
-            parent = parent.parent()
+        with QSignalBlocker(self.tree):
+            parent = item.parent()
+            while parent is not None:
+                parent.setExpanded(True)
+                parent = parent.parent()
         blocked = self.tree.blockSignals(not notify or self.tree.signalsBlocked())
         try:
             self.tree.setCurrentItem(item)
@@ -224,6 +274,24 @@ class DocsTree(FileTreeWidget):
         self._update_delete_action()
 
     # ── Selection and actions ────────────────────────────────────────────────
+
+    def _toggle_folder(self, item, _column):
+        if item.is_dir() and item.childCount():
+            item.setExpanded(not item.isExpanded())
+
+    def _follow_only_child(self, folder):
+        """Follow the visible branch until there is a choice or a file to preview."""
+        with QSignalBlocker(self.tree):
+            while folder.is_dir():
+                children = (folder.child(i) for i in range(folder.childCount()))
+                visible = [child for child in children if not child.isHidden()]
+                if len(visible) != 1:
+                    return
+                folder = visible[0]
+                if folder.is_dir():
+                    folder.setExpanded(True)
+        self.tree.setCurrentItem(folder)
+        self.tree.scrollToItem(folder)
 
     def _current_changed(self, item, _previous):
         if item is not None and not item.is_dir():
@@ -238,7 +306,7 @@ class DocsTree(FileTreeWidget):
         menu.addAction(svg_icon("open_external", TOOL_ICON_COLORS), "Open externally", lambda: open_externally(path))
         menu.addAction("Reveal in file manager", lambda: open_externally(path if path.is_dir() else path.parent))
         menu.addAction("Copy path", lambda: QApplication.clipboard().setText(str(path)))
-        if path.suffix.lower() in TEXT_SUFFIXES and path.is_file():
+        if not self.archive and path.suffix.lower() in TEXT_SUFFIXES and path.is_file():
             from src.app.artifact_links import file_link
             from src.app.workspace import WorkspacePaths
 
@@ -256,10 +324,18 @@ class DocsTree(FileTreeWidget):
                 targets.append(path)
         return targets
 
+    def archive_entries(self, items):
+        return [copy_entry(path) for path in self.deletion_targets(items)
+                if path.parent.resolve().is_relative_to(self.docs_dir)]
+
+    def _save_archive(self, entries):
+        self.about_to_refresh.emit()
+        super()._save_archive(entries)
+
     def _prompt_delete_targets(self, targets):
-        names = "\n".join(f"docs/{path.relative_to(self.docs_dir).as_posix()}" for path in targets)
+        names = "\n".join(f"{self.folder_label}/{path.relative_to(self.docs_dir).as_posix()}" for path in targets)
         answer = QMessageBox.question(
-            self, "Delete docs", f"Move to the system Trash?\n\n{names}",
+            self, "Delete archived items" if self.archive else "Delete docs", f"Move to the system Trash?\n\n{names}",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
@@ -398,7 +474,7 @@ class ProjectDocsView(QWidget):
     """The docs/ filetree on the left; the selected file on the right, rendered until it is clicked or typed
     into, then edited as source until Esc or focus leaves it (which saves and renders it again)."""
 
-    def __init__(self, docs_dir, parent=None, settings_manager=None):
+    def __init__(self, docs_dir, parent=None, settings_manager=None, *, archive=False):
         super().__init__(parent)
         self.docs_dir = Path(docs_dir).resolve()
         self.current = None
@@ -408,7 +484,7 @@ class ProjectDocsView(QWidget):
         outer.setContentsMargins(16, 12, 16, 16)
         outer.setSpacing(12)
 
-        self.docs_tree = DocsTree(self.docs_dir, settings_manager=settings_manager)
+        self.docs_tree = DocsTree(self.docs_dir, settings_manager=settings_manager, archive=archive)
         self.docs_tree.file_selected.connect(self.show_file)
         self.docs_tree.path_trashed.connect(self._trashed)
         self.docs_tree.about_to_refresh.connect(self.commit_edit)
@@ -467,13 +543,20 @@ class ProjectDocsView(QWidget):
         selected = self.current
         scroll = self.browser.verticalScrollBar().value()
         self.docs_tree.populate()
-        target = selected if selected and selected.exists() else self.docs_dir / "README.md"
-        if target.is_file():
+        target = selected if selected and selected.exists() else None
+        if target is None and not self.docs_tree.archive:
+            target = self.docs_dir / "README.md"
+        if target is not None and target.is_file():
             self.select(target)
             if target == selected:
                 self.browser.verticalScrollBar().setValue(scroll)
         else:
-            self._clear("" if self.docs_dir.is_dir() else f"No docs folder at {self.docs_dir}")
+            if self.docs_tree.archive:
+                message = ("Select an archived item to preview it." if self.docs_tree.tree.topLevelItemCount()
+                           else "Use Add to Archive in a file tree to save a copy here.")
+            else:
+                message = "" if self.docs_dir.is_dir() else f"No docs folder at {self.docs_dir}"
+            self._clear(message)
 
     def _clear(self, message=""):
         self.current = None
@@ -499,7 +582,7 @@ class ProjectDocsView(QWidget):
             self.path_label.setText("")
             return
         try:
-            shown = f"docs/{path.relative_to(self.docs_dir).as_posix()}"
+            shown = f"{self.docs_tree.folder_label}/{path.relative_to(self.docs_dir).as_posix()}"
         except ValueError:
             shown = str(path)
         try:
@@ -528,7 +611,7 @@ class ProjectDocsView(QWidget):
             return
         try:
             text = path.read_text(encoding="utf-8")
-            self._editable = True
+            self._editable = not self.docs_tree.archive
         except UnicodeDecodeError:
             text = path.read_text(encoding="utf-8", errors="replace")  # shown, but never written back
         except OSError as exc:

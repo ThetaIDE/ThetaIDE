@@ -37,7 +37,7 @@ Documentation is organized by purpose and shared by human contributors and codin
 - [Experiment monitor contract](reference/MONITOR_CONTRACT.md) — declarations, hover descriptions, nested chart sections, and stream selection.
 - [Configuration parameter form conventions](reference/CONFIG_PARAMETER_FORMS.md)
 - [Experiment config tabs and panes](reference/CONFIG_TABS.md) — Obsidian-style opening rules, pins, side-by-side panes and the saved layout.
-- [Filetree delete conventions](reference/FILETREE_ACTIONS.md)
+- [Filetree sorting and actions](reference/FILETREE_ACTIONS.md)
 - [Third-party libraries and licenses](reference/THIRD_PARTY_LIBRARIES.md)
 
 ## Development
@@ -60,6 +60,8 @@ Proposals, intended behavior and remaining work, by kind. Consult the current gu
 
 - [BlendRL Bets plan](plans/research/BLENDRL_BETS_PLAN.md) — phases 0–3 implemented (component `blendrl_bets`, sb3-suite 2.2.0 protocols); confidence-aware blending (free signals, per-expert value bets, GPI arbitration) and module dropout as one `blendrl_bets` component, the SB3 adapter protocols it needs, and the CartPole ablation matrix.
 - [Rule trust plan](plans/research/RULE_TRUST_PLAN.md) — P and E1 done; LunarLander rulesets (incomplete coverage vs overgeneral); proposed: learned global trust, value and effect checks of rules against a world model (oracle, MLP ensemble, predicate-anchored JEPA), offline guideline fallback, and a sepsis-simulator toy environment.
+
+- [NeSy offline RL plan](plans/research/OFFLINE_NESY_PLAN.md) — in progress: offline LunarLander with model-free (CQL) and model-based (MOPO-style) learning, rules, SPIBB with a rule baseline and a per-state regulator; world-model feasibility by dataset size, coverage hole and dynamics shift; MiniGrid as the second environment.
 
 ### Development
 

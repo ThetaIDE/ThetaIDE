@@ -92,6 +92,13 @@ def test_convergence_aggregates_seeds_into_a_mean_and_band_and_can_show_runs(pat
     assert {row["method"] for row in rows(spec)} == {"ppo"} and len({row["run"] for row in runs}) == 3
 
 
+def test_convergence_x_scale_is_linear_by_default_and_can_be_log(paths, target):
+    _, spec = figure(paths, target, "convergence")
+    assert spec["encoding"]["x"]["scale"] == {"type": "linear"}
+    _, spec = figure(paths, target, "convergence", x_scale="log")
+    assert spec["encoding"]["x"]["scale"] == {"type": "log"}
+
+
 @pytest.mark.parametrize("plotter", [p for p in FIGURES if not p.startswith("sweep_")])
 def test_standard_metric_figures_combine_selected_sources(paths, target, plotter):
     other = write_seeded_runs(paths, "other/solo/20261117-100000")

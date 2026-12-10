@@ -135,6 +135,8 @@ class WorkspacePaths:
     @property
     def discussion(self): return self.research / "discussion"
     @property
+    def knowledge_archive(self): return self.data_dir / "archive"
+    @property
     def results_relative(self):
         """The results root as a workspace-relative POSIX path, the prefix of portable result paths."""
         return self.results.relative_to(self.root).as_posix()

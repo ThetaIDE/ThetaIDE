@@ -29,6 +29,7 @@ from src.app.pipeline.result_paths import (
     result_version_order,
 )
 
+from .file_activity import stat_activity
 from .metrics import latest_version_file, read_metrics_table
 
 from src.app.core.agent_registry import list_registered_agents
@@ -977,6 +978,7 @@ def run_manifest(group: str, experiment_id: str, completed_only: bool = False, *
                         "version": version,
                         "size": stat.st_size,
                         "modified": stat.st_mtime,
+                        "created": stat_activity(stat)[0],
                     }
                 )
     return {
@@ -1034,13 +1036,17 @@ def read_run_file(group: str, experiment_id: str, path: str, *, workspace=None) 
     Only files inside this run's own results/<root>/<group>/<experiment_id> folders are read: anything
     else raises PermissionError. A missing file raises FileNotFoundError.
     """
+    return readable_run_file(group, experiment_id, path, workspace=workspace).read_bytes()
+
+
+def readable_run_file(group: str, experiment_id: str, path: str, *, workspace=None) -> Path:
     dirs = _readable_run_dirs(group, experiment_id, workspace=workspace)
     target = (results_dir(workspace=workspace).resolve() / path).resolve()
     if not any(target.is_relative_to(d.resolve()) for d in dirs.values()):
         raise PermissionError("Path is outside this run's results")
     if not target.is_file():
         raise FileNotFoundError(f"File not found: {path}")
-    return target.read_bytes()
+    return target
 
 
 def list_plots(group: str, experiment_id: str, *, workspace=None) -> list[str]:

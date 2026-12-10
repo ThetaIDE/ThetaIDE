@@ -198,6 +198,11 @@ class LocalBackend(QObject):
     def archive_run(self, group: str, experiment_id: str, destination: str, callback: Callback):
         self._submit(partial(catalog.archive_run, workspace=self.paths), group, experiment_id, destination, callback=callback)
 
+    def save_to_knowledge_archive(self, directory, entries, callback: Callback):
+        from src.app.services.knowledge_archive import save_entries
+
+        self._submit(save_entries, directory, entries, callback=callback)
+
     def delete_run(self, group: str, experiment_id: str, callback: Callback):
         self._submit(partial(catalog.delete_run, workspace=self.paths), group, experiment_id, callback=callback)
 

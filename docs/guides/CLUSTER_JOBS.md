@@ -91,7 +91,7 @@ execution:
       target: src/usr/datasets/pilot.csv
 ```
 
-Sources are control-project-relative, links/traversal are rejected, and targets must be below `src/usr/datasets/`. `site push SITE EXPERIMENT --include-datasets` uploads datasets to control storage explicitly; submission stages only declared inputs to work, then the allocation copies them to scratch. Input byte/file/free-space limits apply. Relative runtime paths resolve from scratch. Large shared read-only dataset mappings are not qualified in this pilot; declare bounded copies or defer the experiment.
+Sources are control-project-relative, links/traversal are rejected, and targets must be below `src/usr/datasets/`. Every push and launch uploads the declared input sources to control storage (a missing source stops the push), and the bundle check accepts a dataset the experiment reads from a declared input target. `site push SITE EXPERIMENT --include-datasets` uploads every dataset instead. Submission stages only declared inputs to work, then the allocation copies them to scratch. Input byte/file/free-space limits apply. Relative runtime paths resolve from scratch. Large shared read-only dataset mappings are not qualified in this pilot; declare bounded copies or defer the experiment.
 
 New work uploads/publications get current mtimes, while bundle archive/input metadata retains original timestamps. Do not touch older results to defeat `/work`'s documented 75-day mtime purge. Scientific results need independent durable backups.
 

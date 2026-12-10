@@ -206,8 +206,13 @@ def push(root, site, experiment, *, overrides=(), datasets=False, live_output=Fa
             'project_id': manifest['project_id'], 'expires_at': time.time() + lease_seconds,
         })
         files = [*manifest['files'], bundle.MANIFEST, '.theta-managed.json']
-        if datasets and (root / DATASET_ROOT).is_dir():
-            for path in (root / DATASET_ROOT).rglob('*'):
+        # Every dataset with --include-datasets; otherwise the inputs the site declares, which its jobs stage.
+        sources = [root / DATASET_ROOT] if datasets else [safe_path(root, item['source']) for item in manifest['inputs']]
+        for source in sources:
+            if not source.exists():
+                if datasets: continue
+                raise ValueError(f'Declared site input {source.relative_to(root).as_posix()} does not exist')
+            for path in [source, *source.rglob('*')] if source.is_dir() else [source]:
                 if path.is_symlink(): raise ValueError('Dataset symlinks need a cluster-side dataset mapping')
                 if path.is_file():
                     relative = path.relative_to(root).as_posix()

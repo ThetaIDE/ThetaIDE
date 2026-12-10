@@ -2,7 +2,7 @@
 
 Most spaces are sidebar tabs, and a space is shown only while its tab exists, so optional plugin spaces
 (Documentation, arXiv, Zotero) appear and disappear as their plugins are enabled or disabled.
-Project Docs is a page inside this panel, shown while the project has a docs/ folder.
+Project Docs and the workspace Archive are shown inside this panel.
 """
 from pathlib import Path
 
@@ -16,8 +16,8 @@ from .sidetabs import svg_icon
 
 PROJECT_DOCS = "project_docs"
 PROJECT_DOCS_ICON = "notes"
+ARCHIVE = "archive"
 
-# (space id, title, description), in display order. An id is a sidebar tab id, or PROJECT_DOCS.
 KNOWLEDGE_SPACES = (
     ("documentation", "Documentation", "Guides and reference for every part of Theta."),
     (PROJECT_DOCS, "Project Docs", "Plans, reports and notes in the project's docs/ folder."),
@@ -25,6 +25,7 @@ KNOWLEDGE_SPACES = (
     ("discussion", "Discussion", "Figures and notes on what the experiments show."),
     ("arxiv_papers", "arXiv Papers", "Papers behind your methods, models and environments."),
     ("zotero", "Zotero", "Your library's collections, papers and citations."),
+    (ARCHIVE, "Archive", "Copies of items saved from your file trees."),
 )
 
 SPACE_ICON_SIZE = 34
@@ -78,16 +79,22 @@ class KnowledgePanel(QWidget):
 
     Opening a space shows it here, under a "‹ Knowledge Base" bar: a sidebar tab's page is lent by the
     sidebar (SideTabs.lend) and goes back to its own tab on Back, or when that tab is opened any other
-    way. Project Docs is this panel's own page.
+    way. Project Docs and Archive are this panel's own pages.
     """
 
-    def __init__(self, tabs, docs_dir=None, settings_manager=None, parent=None):
+    def __init__(self, tabs, docs_dir=None, settings_manager=None, parent=None, *, archive_dir=None):
         super().__init__(parent)
         self.tabs = tabs
         self.settings_manager = settings_manager
         self.docs_dir = Path(docs_dir) if docs_dir is not None else None
+        self.archive_dir = Path(archive_dir) if archive_dir is not None else None
+        if self.archive_dir is None and self.docs_dir is not None:
+            from src.app.workspace import WorkspacePaths
+
+            self.archive_dir = WorkspacePaths(self.docs_dir.parent).knowledge_archive
         self.buttons = []
         self.docs_view = None
+        self.archive_view = None
         self.current_space = None  # the space on the space page, or None on the home page
         self.stack = QStackedWidget()
         layout = QVBoxLayout(self)
@@ -146,9 +153,12 @@ class KnowledgePanel(QWidget):
 
     def available_spaces(self):
         return [(space_id, title, description) for space_id, title, description in KNOWLEDGE_SPACES
-                if space_id in self.tabs.tabs or (space_id == PROJECT_DOCS and self.has_project_docs())]
+                if (space_id in self.tabs.tabs or (space_id == PROJECT_DOCS and self.has_project_docs())
+                    or (space_id == ARCHIVE and self.archive_dir is not None))]
 
     def icon_for(self, space_id):
+        if space_id == ARCHIVE:
+            return "archive"
         return PROJECT_DOCS_ICON if space_id == PROJECT_DOCS else self.tabs.tabs[space_id]["icon"]
 
     def showEvent(self, event):
@@ -187,7 +197,14 @@ class KnowledgePanel(QWidget):
                 return
             if self.docs_view is None:
                 self.docs_view = ProjectDocsView(self.docs_dir, settings_manager=self.settings_manager)
+                self.docs_view.docs_tree.archive_directory = self.archive_dir
             widget = self.docs_view
+        elif space_id == ARCHIVE:
+            if self.archive_dir is None:
+                return
+            if self.archive_view is None:
+                self.archive_view = ProjectDocsView(self.archive_dir, settings_manager=self.settings_manager, archive=True)
+            widget = self.archive_view
         else:
             widget = self.tabs.lend(space_id, release=lambda sid=space_id: self._released(sid))
             if widget is None:
@@ -197,7 +214,7 @@ class KnowledgePanel(QWidget):
         self.space_body.addWidget(widget, 1)
         widget.show()
         self.stack.setCurrentWidget(self.space_page)
-        if space_id != PROJECT_DOCS and callable(getattr(widget, "activate", None)):
+        if callable(getattr(widget, "activate", None)):
             widget.activate()
 
     def open_project_docs(self):
@@ -208,10 +225,11 @@ class KnowledgePanel(QWidget):
         space_id = self.current_space
         if space_id is None:
             return
-        if space_id == PROJECT_DOCS:
-            self.docs_view.leave()
-            self.space_body.removeWidget(self.docs_view)
-            self.docs_view.hide()
+        if space_id in (PROJECT_DOCS, ARCHIVE):
+            view = self.docs_view if space_id == PROJECT_DOCS else self.archive_view
+            view.leave()
+            self.space_body.removeWidget(view)
+            view.hide()
             self.current_space = None
         else:
             self.tabs.return_lent(space_id)  # calls _released
@@ -233,3 +251,9 @@ class KnowledgePanel(QWidget):
             button.refresh_icon()
         if self.docs_view is not None:
             self.docs_view.refresh_icons()
+        if self.archive_view is not None:
+            self.archive_view.refresh_icons()
+
+    def refresh_archive(self):
+        if self.current_space == ARCHIVE:
+            self.archive_view.reload()

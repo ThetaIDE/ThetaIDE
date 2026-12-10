@@ -12,7 +12,8 @@ from src.app.sites.bundle import extract
 from bundle_fixtures import fake_bundles
 
 
-def test_push_transfers_only_changed_files_and_retains_pinned_archives(tmp_path, monkeypatch):
+def remote_project(tmp_path, monkeypatch):
+    """A local project, a remote directory, and push transport that uses real rsync without SSH."""
     local, remote = tmp_path / 'local', tmp_path / 'remote'
     local.mkdir()
     remote.mkdir()
@@ -62,6 +63,12 @@ def test_push_transfers_only_changed_files_and_retains_pinned_archives(tmp_path,
 
     monkeypatch.setattr(transfer, 'ssh', ssh)
     monkeypatch.setattr(transfer, 'run_transfer', rsync)
+    return local, remote, batches
+
+
+def test_push_transfers_only_changed_files_and_retains_pinned_archives(tmp_path, monkeypatch):
+    local, remote, batches = remote_project(tmp_path, monkeypatch)
+    component, yaml = local / 'src/app/component.py', local / 'src/usr/config/group/run.yaml'
     from omegaconf import OmegaConf
     fake_bundles(monkeypatch, OmegaConf.create({'site': {'name': 'cluster', 'scheduler': 'batch'}}))
     push = lambda: transfer.push(local, 'cluster', 'group/run')
@@ -109,3 +116,25 @@ def test_push_transfers_only_changed_files_and_retains_pinned_archives(tmp_path,
     assert (remote / 'src/usr/config/group/run.yaml').read_text() == 'seed: 2\n'
     transfer.activate(root, source, bundle_sha256=digest)
     assert (remote / 'src/usr/config/group/run.yaml').read_text() == 'seed: 3\n'
+
+
+def test_push_uploads_the_inputs_the_site_declares_and_no_other_dataset(tmp_path, monkeypatch):
+    local, remote, _ = remote_project(tmp_path, monkeypatch)
+    pool = local / 'src/usr/datasets/pool'
+    (pool / 'chunks').mkdir(parents=True)
+    (pool / 'manifest.json').write_text('{}')
+    (pool / 'chunks/chunk_0.npz').write_bytes(b'rows')
+    (local / 'src/usr/datasets/other.npz').write_bytes(b'unrelated')
+    from omegaconf import OmegaConf
+    inputs = [{'source': 'src/usr/datasets/pool', 'target': 'src/usr/datasets/pool'}]
+    fake_bundles(monkeypatch, OmegaConf.create({'site': {'name': 'cluster', 'scheduler': 'batch',
+                                                         'execution': {'inputs': inputs}}}))
+    transfer.push(local, 'cluster', 'group/run')
+    assert (remote / 'src/usr/datasets/pool/chunks/chunk_0.npz').read_bytes() == b'rows'
+    assert (remote / 'src/usr/datasets/pool/manifest.json').is_file()
+    assert not (remote / 'src/usr/datasets/other.npz').exists()
+    inputs[0]['source'] = 'src/usr/datasets/missing'
+    fake_bundles(monkeypatch, OmegaConf.create({'site': {'name': 'cluster', 'scheduler': 'batch',
+                                                         'execution': {'inputs': inputs}}}))
+    with pytest.raises(ValueError, match='Declared site input src/usr/datasets/missing does not exist'):
+        transfer.push(local, 'cluster', 'group/run')

@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from PyQt6.QtCore import QDir, QFile, QSize, QSortFilterProxyModel, Qt, pyqtSignal
+from PyQt6.QtCore import QDir, QFile, QObject, QSize, QSortFilterProxyModel, QThreadPool, QTimer, Qt, pyqtSignal
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -31,8 +31,37 @@ from src.app.api.desktop import (
     style_tool_button,
     svg_icon,
 )
+from src.app.services.file_activity import NO_ACTIVITY, directory_activity, invalidate_activity, latest, path_activity
+from src.app.services.knowledge_archive import copy_entry
 
 _GENERATED_DIRECTORIES = {"__pycache__", ".git", ".venv", "venv", "node_modules", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+
+
+class _ActivityScan(QObject):
+    finished = pyqtSignal(object, object, object, object)
+
+
+def _editor_activity(root, related, cache):
+    def include(path, folder):
+        return not folder or path.name not in _GENERATED_DIRECTORIES
+
+    directory_activity(root, include, cache)
+    related_activity = {}
+    for path in related:
+        try:
+            folder = path.is_dir()
+        except OSError:
+            continue
+        if folder:
+            dates = directory_activity(path, include, cache)
+            related_activity.update((child, activity) for child, activity in cache.items()
+                                    if child.is_relative_to(path))
+        else:
+            dates = cache[path] if path in cache else path_activity(path)
+            cache[path] = dates
+        for ancestor in (path, *path.parents):
+            related_activity[ancestor] = latest(related_activity.get(ancestor, NO_ACTIVITY), dates)
+    return cache, related_activity
 
 
 class _ScopeFilter(QSortFilterProxyModel):
@@ -43,6 +72,8 @@ class _ScopeFilter(QSortFilterProxyModel):
         self.setSourceModel(source)
         self.owned: tuple[Path, ...] | None = None
         self.anchor: Path | None = None
+        self.date_index = None
+        self.activity = {}
         self.refresh_icons()
         self.sort(0)
 
@@ -62,7 +93,17 @@ class _ScopeFilter(QSortFilterProxyModel):
         left_dir, right_dir = model.isDir(left), model.isDir(right)
         if left_dir != right_dir:
             return left_dir
+        if self.date_index is not None:
+            left_date = self.activity.get(model.filePath(left), NO_ACTIVITY)[self.date_index]
+            right_date = self.activity.get(model.filePath(right), NO_ACTIVITY)[self.date_index]
+            if left_date != right_date:
+                return left_date > right_date
         return model.fileName(left).casefold() < model.fileName(right).casefold()
+
+    def set_activity(self, date_index, activity):
+        self.date_index = date_index
+        self.activity = activity
+        self.invalidate()
 
     def set_owned_paths(self, paths):
         self.owned = tuple(paths)
@@ -87,6 +128,7 @@ class FileExplorer(FileTreeWidget):
     actionRequested = pyqtSignal(str)
     toggleRequested = pyqtSignal()
     delete_toolbar_group = "row2_right"
+    archive_toolbar_group = "row2_right"
 
     def __init__(self, parent=None, settings_manager=None, *, is_managed=None):
         super().__init__(parent)
@@ -106,6 +148,20 @@ class FileExplorer(FileTreeWidget):
         self.file_model.setFilter(QDir.Filter.AllDirs | QDir.Filter.Files | QDir.Filter.Hidden | QDir.Filter.NoDotAndDotDot)
         self.file_model.sort(0, Qt.SortOrder.AscendingOrder)
         self.file_model.directoryLoaded.connect(self._directory_loaded)
+        self._activity_cache = {}
+        self._related_activity = {}
+        self._activity_dirty = set()
+        self._activity_reset = False
+        self._activity_running = False
+        self._activity_relay = _ActivityScan()
+        self._activity_relay.finished.connect(self._activity_finished)
+        self._activity_timer = QTimer(self)
+        self._activity_timer.setSingleShot(True)
+        self._activity_timer.setInterval(80)
+        self._activity_timer.timeout.connect(self._scan_activity)
+        self.file_model.rowsInserted.connect(self._changed_rows)
+        self.file_model.rowsAboutToBeRemoved.connect(self._changed_rows)
+        self.file_model.dataChanged.connect(self._changed_entry)
         self.source_filter = _ScopeFilter(self.file_model, self)
         self.related_filter = _ScopeFilter(self.file_model, self)
         self.related_filter.set_owned_paths(())
@@ -264,9 +320,13 @@ class FileExplorer(FileTreeWidget):
         if answer == QMessageBox.StandardButton.Yes:
             moved, _ = QFile.moveToTrash(str(path))
             if moved:
+                self.path_changed(path)
                 self.pathTrashed.emit(path)
             else:
                 QMessageBox.warning(self, "Delete failed", f"Could not move {path} to the system Trash.")
+
+    def archive_entries(self, items):
+        return [copy_entry(path) for path in self.deletion_targets(items)]
 
     def _click(self, tree, index):
         source = tree.model().mapToSource(index)
@@ -323,6 +383,68 @@ class FileExplorer(FileTreeWidget):
         self.related_section.setVisible(bool(related))
         self._update_delete_action()
         self.setToolTip(str(root))
+        self._apply_file_sort()
+
+    def _apply_file_sort(self):
+        self._activity_reset = True
+        self._activity_cache = {}
+        self._related_activity = {}
+        self._activity_dirty.clear()
+        self._update_sort_proxies()
+        if self.root and self.sort_mode in ("created", "updated"):
+            self._activity_timer.start()
+
+    def _update_sort_proxies(self):
+        index = {"created": 0, "updated": 1}.get(self.sort_mode)
+        for proxy, activity in ((self.source_filter, self._activity_cache),
+                                (self.related_filter, self._related_activity)):
+            proxy.set_activity(index, {str(path): dates for path, dates in activity.items()} if index is not None else {})
+
+    def path_changed(self, path):
+        path = Path(path)
+        if self.root and self.sort_mode in ("created", "updated") and (
+                path.is_relative_to(self.root) or any(path.is_relative_to(owned) for owned in self._related_paths)):
+            self._activity_dirty.add(path)
+            self._activity_timer.start()
+
+    def _changed_rows(self, parent, first, last):
+        if self.sort_mode in ("created", "updated"):
+            for row in range(first, last + 1):
+                index = self.file_model.index(row, 0, parent)
+                if index.isValid():
+                    self.path_changed(self.file_model.filePath(index))
+
+    def _changed_entry(self, first, last, _roles):
+        self._changed_rows(first.parent(), first.row(), last.row())
+
+    def _scan_activity(self):
+        if self._activity_running or not self.root or self.sort_mode not in ("created", "updated"):
+            return
+        self._activity_running = True
+        self._activity_reset = False
+        root, related = self.root, self._related_paths
+        dirty, self._activity_dirty = self._activity_dirty, set()
+        previous = self._activity_cache
+        relay = self._activity_relay
+
+        def scan():
+            cache = previous.copy()
+            invalidate_activity(cache, dirty)
+            cache, related_dates = _editor_activity(root, related, cache)
+            relay.finished.emit(root, related, cache, related_dates)
+
+        QThreadPool.globalInstance().start(scan)
+
+    def _activity_finished(self, root, related, cache, related_dates):
+        self._activity_running = False
+        if self.sort_mode not in ("created", "updated"):
+            return
+        if not self._activity_reset and (root, related) == (self.root, self._related_paths):
+            self._activity_cache = cache
+            self._related_activity = related_dates
+            self._update_sort_proxies()
+        if self._activity_reset or self._activity_dirty:
+            self._activity_timer.start()
 
     def collapse_all(self):
         self.source_tree.collapseAll()

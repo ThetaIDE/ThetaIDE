@@ -129,8 +129,25 @@ def position_column(rows):
     return None
 
 
-def metric_points(rows):
+def reads_static_dataset(paradigm) -> bool:
+    """Whether a paradigm trains on a fixed dataset rather than stepping an environment.
+
+    Such a run logs `transitions` as the size of the dataset a learner trained on, constant while that
+    learner trains, so its points are placed by training updates (`step`) instead.
+    """
+    if not paradigm:
+        return False
+    from .config_panel.catalogs import config_tree
+
+    tree = config_tree()
+    rules = tree.paradigms.get(paradigm) if tree is not None else None
+    return bool(rules is not None and rules.uses_static_dataset)
+
+
+def metric_points(rows, *, by_updates=False):
     """Convert metrics.csv rows into chart points keyed by the run's position column.
+
+    `by_updates` places them by `step` whatever else the rows log: see reads_static_dataset().
 
     Every numeric column is kept, whatever runtime logged it: the METRIC_COLUMNS under their
     short run-record keys, and any other column under its own metrics.csv name. Evaluation rows carry eval/*
@@ -138,7 +155,7 @@ def metric_points(rows):
     report and simply lacks other columns it does not report.
     """
     rows = list(rows)
-    position = position_column(rows)
+    position = "step" if by_updates else position_column(rows)
     if position is None:
         return []
     aliased = set(METRIC_COLUMNS.values())
@@ -155,7 +172,7 @@ def metric_points(rows):
     return points
 
 
-def metric_points_from_api(rows):
+def metric_points_from_api(rows, *, by_updates=False):
     """metric_points() for the rows of catalog.run_metrics, whose values arrive as text."""
     numeric_rows = []
     for row in rows:
@@ -166,7 +183,7 @@ def metric_points_from_api(rows):
             except (TypeError, ValueError):
                 pass
         numeric_rows.append(numeric)
-    return metric_points(numeric_rows)
+    return metric_points(numeric_rows, by_updates=by_updates)
 
 
 def available_metrics(run):
@@ -287,6 +304,7 @@ def disk_run(entry):
         "config": asdict(config), "status": _remote_status(entry) if entry.get('remote') else ("completed" if entry.get("finished") else "incomplete"),
         **({'remote': entry['remote']} if entry.get('remote') else {}),
         "simulated": False, "metrics": [], "notes": "", "origin": "cli", "transient": True,
+        "paradigm": cfg.get("paradigm"),
         "builder_compatible": len(methods) == 1,
         "backend": {"group": entry["group"], "experiment_id": entry["experiment_id"],
                     "agents": [agent["name"] for agent in agents], "total_timesteps": cfg.get("total_timesteps")},

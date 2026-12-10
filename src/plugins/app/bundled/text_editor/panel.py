@@ -376,8 +376,10 @@ class TextEditorPanel(QWidget):
         except (OSError, ValueError) as exc:
             self._error("Cannot save file", str(exc))
             return False
-        if doc.path and doc.path.suffix.lower() in (".yaml", ".yml", ".json"):
-            self.context.notify_config_files_changed()
+        if doc.path:
+            self.file_explorer.path_changed(doc.path)
+            if doc.path.suffix.lower() in (".yaml", ".yml", ".json"):
+                self.context.notify_config_files_changed()
         self._update_tab(self.documents.index(doc))
         self._watch_files()
         self._show_current()  # updates language after Save As, preserving history

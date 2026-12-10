@@ -12,6 +12,7 @@ button, like the Experiment tab's, shows only for a run that ran on a site other
 from __future__ import annotations
 
 from datetime import datetime
+from functools import partial
 from pathlib import PurePosixPath
 
 from PyQt6.QtCore import Qt, pyqtSignal
@@ -20,13 +21,14 @@ from PyQt6.QtWidgets import (
     QTreeWidget, QTreeWidgetItem, QVBoxLayout,
 )
 
-from ..tree_tools import (DraggableToolButton, FileTreeWidget, GroupItemDelegate, TOOL_ICON_COLORS,
+from ..tree_tools import (DraggableToolButton, FileTreeItem, FileTreeWidget, GroupItemDelegate, TOOL_ICON_COLORS,
                           refresh_tool_icons, style_tool_button, svg_icon)
 from .data import Manifest, Source
 from src.app.pipeline.result_paths import (
     LEGACY_TRIAL_VERSION, SAVED_RUN_NAME, SEED_NAME, TRIAL_NAME, format_run_path, result_experiment_id, saved_run_label,
 )
-from src.app.services.catalog import runtime_finished
+from src.app.services.file_activity import timestamp
+from src.app.services.catalog import archive_group, archive_run, runtime_finished
 
 
 def _results_label() -> str:
@@ -87,6 +89,7 @@ class RunExplorer(FileTreeWidget):
     rename_requested = pyqtSignal(str, str, str)  # kind, group, experiment/run ID (empty for groups)
     add_figure_requested = pyqtSignal(str)  # group/experiment or group/run ID
     delete_toolbar_group = "row2_left"
+    archive_toolbar_group = "row2_left"
 
     def __init__(self, parent=None, settings_manager=None):
         super().__init__(parent)
@@ -112,7 +115,7 @@ class RunExplorer(FileTreeWidget):
         self.btn_add_figure = button("plus", "Add figure in Discussion")
         self.btn_add_figure.setEnabled(False)
         self.btn_add_figure.clicked.connect(self._request_add_figure)
-        self.btn_archive = button("archive", "Archive selected run")
+        self.btn_archive = style_tool_button(DraggableToolButton("archive"), "export", "Export selected run as ZIP")
         self.btn_sync = button("sync", "Sync site data")  # driven by the panel's RunSiteSyncControl
         self.btn_sync.hide()
         self.btn_archive.clicked.connect(lambda: self._request_selected(self.archive_requested))
@@ -177,7 +180,7 @@ class RunExplorer(FileTreeWidget):
         text = "Show results folders" if showing else "Show experiment history"
         self.btn_history.setToolTip(text)
         self.btn_history.setAccessibleName(text)
-        for button in (self.btn_collapse, self.btn_expand, self.btn_archive):
+        for button in (self.btn_collapse, self.btn_expand, self.btn_archive, self.btn_sort):
             button.setEnabled(not showing)
         self.btn_add_figure.setEnabled(not showing and bool(self._figure_target()))
         if showing:
@@ -285,7 +288,11 @@ class RunExplorer(FileTreeWidget):
             times = [a.get("started") for a in entry.get("agents") or [] if isinstance(a.get("started"), str)]
             stamp = SAVED_RUN_NAME.fullmatch(PurePosixPath(exp).name)
             fallback_time = stamp.group()[:15].replace("-", "T") if stamp and stamp.group()[8:9] == "-" else ""
-            run_item.setData(0, _TIME, max(times, default=entry.get("started") or fallback_time))
+            started = max(times, default=entry.get("started") or fallback_time)
+            run_item.setData(0, _TIME, started)
+            created = timestamp(entry.get("started") or min(times, default=fallback_time))
+            updated = max(timestamp(started), timestamp(_completion_time(entry)))
+            run_item.sort_activity = (created, updated)
             note = f"{_results_label()}/logs/{group}/{exp}"
             if not entry.get("finished"):
                 note += "\nIn progress — see Monitor for live monitoring. Generated files are available here."
@@ -297,6 +304,7 @@ class RunExplorer(FileTreeWidget):
                 method = self._item(run_item, agent or "Run files", "agent", Source(group, exp, agent), _CHECKABLE)
                 if manifest:
                     self._set_method_versions(method, manifest)
+        self._sort_file_items(self.tree)
         for item in self._items():
             group = item.data(0, _KIND) == "group"
             if (group and item.data(0, _DATA) not in self._collapsed_groups) or (item.data(0, _KIND), item.data(0, _DATA)) in expanded:
@@ -344,6 +352,7 @@ class RunExplorer(FileTreeWidget):
             source = item.data(0, _DATA)
             if source.run_key == manifest.run_key:
                 self._set_method_versions(item, manifest)
+        self._sort_file_items(self.tree)
         restored = next((s for s in self._restore_sources if s.run_key == manifest.run_key), selected)
         if restored:
             target = next((item for item in self._items() if item.data(0, _KIND) == "version"
@@ -420,7 +429,8 @@ class RunExplorer(FileTreeWidget):
         return True
 
     def _item(self, parent, text, kind, data, flags):
-        item = QTreeWidgetItem(parent, [text])
+        folder = kind in ("group", "folder", "experiment", "run", "workflow") or (kind == "agent" and bool(data.agent))
+        item = FileTreeItem(parent, [text], folder=folder)
         item.setData(0, _KIND, kind)
         item.setData(0, _DATA, data)
         item.setFlags(flags)
@@ -552,11 +562,22 @@ class RunExplorer(FileTreeWidget):
                 menu.addAction("Rename…", lambda: self.rename_requested.emit(kind, group, experiment))
             if item.data(0, _KIND) == "group":
                 group = item.data(0, _DATA)
-                menu.addAction("Archive group…", lambda: self.archive_group_requested.emit(group))
+                menu.addAction("Export group as ZIP…", lambda: self.archive_group_requested.emit(group))
             else:
                 run = self._run_for_item(item)
                 if run:
-                    menu.addAction("Archive run…", lambda: self.archive_requested.emit(*run))
+                    menu.addAction("Export run as ZIP…", lambda: self.archive_requested.emit(*run))
+
+    def archive_entries(self, items):
+        workspace = self.window().workspace_paths
+        entries = []
+        for group, run in self.deletion_targets(items):
+            if run is None:
+                entries.append((f"{group}.zip", partial(archive_group, group, workspace=workspace)))
+            else:
+                name = f"{group}-{run.replace('/', '-')}.zip"
+                entries.append((name, partial(archive_run, group, run, workspace=workspace)))
+        return entries
 
     def _current_changed(self, item, _previous):
         if not self._emitting:

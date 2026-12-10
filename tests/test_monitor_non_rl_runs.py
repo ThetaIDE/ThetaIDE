@@ -119,6 +119,23 @@ def test_an_unsupervised_run_charts_its_reconstruction_loss():
     assert [p["val/recon_loss"] for p in points] == [0.91, 0.28]
 
 
+def test_an_offline_run_is_placed_by_training_updates(monkeypatch):
+    """Its `transitions` is the dataset size, constant while a learner trains, so it cannot place points."""
+    from types import SimpleNamespace
+
+    import frontend.config_panel.catalogs as catalogs
+    from frontend.model import reads_static_dataset
+
+    paradigms = {"offline_rl": SimpleNamespace(uses_static_dataset=True),
+                 "online_rl": SimpleNamespace(uses_static_dataset=False)}
+    monkeypatch.setattr(catalogs, "config_tree", lambda: SimpleNamespace(paradigms=paradigms))
+    assert reads_static_dataset("offline_rl") and not reads_static_dataset("online_rl")
+    assert not reads_static_dataset(None)
+    rows = [{"step": 1000.0 * i, "transitions": 5000.0, "train/critic_loss": 1.0 / i} for i in range(1, 4)]
+    assert [p["step"] for p in metric_points(rows, by_updates=True)] == [1000, 2000, 3000]
+    assert [p["step"] for p in metric_points(rows)] == [5000, 5000, 5000]
+
+
 def _run(simulated=False, env="breast_cancer", agents=("clf",)):
     return {"simulated": simulated, "backend": {"agents": list(agents)}}, {"env": env}
 

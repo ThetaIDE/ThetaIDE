@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 from pathlib import Path
+from functools import partial
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QSignalBlocker, Qt, pyqtSignal
 from PyQt6.QtGui import QIcon, QKeySequence, QShortcut
-from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QLineEdit, QMenu, QMessageBox, QTreeWidget, QTreeWidgetItem,
-                             QVBoxLayout)
+from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout, QLineEdit, QMenu, QMessageBox,
+                             QTreeWidget, QVBoxLayout, QWidget)
 
 from src.app.artifact_links import file_link
+from src.app.services.knowledge_archive import copy_entry
 
 from ..sidetabs import svg_icon
-from ..tree_tools import (TOOL_ICON_COLORS, DraggableToolButton, FileTreeWidget, GroupItemDelegate,
+from ..tree_tools import (TOOL_ICON_COLORS, DraggableToolButton, FileTreeItem, FileTreeWidget, GroupItemDelegate,
                           folder_icon, group_heading_font,
                           refresh_tool_icons, style_tool_button)
+from ..widgets import ToggleSlider, label
 from . import latex, model
 
 class DiscussionTree(FileTreeWidget):
@@ -74,17 +77,39 @@ class DiscussionTree(FileTreeWidget):
         self.btn_collapse.clicked.connect(self.collapse_all)
         self.btn_expand = self._tool_button("expand_all", "Expand all folders in the tree", "expand_all")
         self.btn_expand.clicked.connect(self.expand_all)
-        self.btn_search = self._tool_button("search", "Filter experiments, runs and figures", "search")
+        self.btn_search = self._tool_button("search", "Filter Discussion files", "search")
         self.btn_new_document = self._tool_button("new_file", "New LaTeX report or presentation", "new_document")
         self.btn_new_document.clicked.connect(self._new_document_menu)
 
         self._init_tree_toolbar(layout)
 
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Filter experiments, runs and figures…")
+        self.search.setPlaceholderText("Search Discussion…")
         self.search.textChanged.connect(self.filter_tree)
         self.watch_search()
         layout.addWidget(self.search)
+        self.type_filters = QWidget()
+        self.type_filters.hide()
+        filters = QVBoxLayout(self.type_filters)
+        filters.setContentsMargins(0, 0, 0, 0)
+        filters.addWidget(label("File types", "muted"))
+        switches = QHBoxLayout()
+        self.file_type_toggles = {}
+        for kind, title in (("document", "LaTeX"), ("figure", "Figure")):
+            toggle = ToggleSlider()
+            toggle.setAccessibleName(title)
+            toggle.toggled.connect(lambda: self.filter_tree(self.search.text()))
+            caption = label(title)
+            caption.setBuddy(toggle)
+            switches.addWidget(caption)
+            switches.addWidget(toggle)
+            self.file_type_toggles[kind] = toggle
+        switches.addStretch()
+        filters.addLayout(switches)
+        layout.addWidget(self.type_filters)
+        close_filters = QShortcut(QKeySequence(Qt.Key.Key_Escape), self.type_filters)
+        close_filters.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        close_filters.activated.connect(lambda: self.toggle_search(False))
 
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
@@ -97,6 +122,20 @@ class DiscussionTree(FileTreeWidget):
         shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
         shortcut.activated.connect(self._rename_selected)
         layout.addWidget(self.tree, 1)
+
+    def toggle_search(self, checked: bool | None = None):
+        if checked is None:
+            checked = self.search.isHidden()
+        reset_types = not checked and not all(toggle.isChecked() for toggle in self.file_type_toggles.values())
+        if reset_types:
+            for toggle in self.file_type_toggles.values():
+                with QSignalBlocker(toggle):
+                    toggle.setChecked(True)
+        had_query = bool(self.search.text())
+        self.type_filters.setVisible(checked)
+        super().toggle_search(checked)
+        if reset_types and not had_query:
+            self.filter_tree("")
 
     def refresh_icons(self):
         refresh_tool_icons(self)
@@ -130,7 +169,8 @@ class DiscussionTree(FileTreeWidget):
             item.setIcon(0, QIcon())
 
     def _item(self, text, data):
-        item = QTreeWidgetItem([text])
+        item = FileTreeItem([text], folder=data["type"] not in ("figure", "document"),
+                            path=Path(data["path"]) if "path" in data else None)
         item.setData(0, Qt.ItemDataRole.UserRole, data)
         item.setToolTip(0, data["rel"])
         self._set_icon(item, data)
@@ -151,22 +191,18 @@ class DiscussionTree(FileTreeWidget):
             for node in model.experiment_tree(self.paths, self.runs):
                 self._add_node(self.tree.invisibleRootItem(), node)
             self._add_documents(self.tree.invisibleRootItem(), "")
+            self._sort_file_items(self.tree)
             self._visit(lambda item: item.setExpanded(
                 item.data(0, Qt.ItemDataRole.UserRole)["rel"] in expanded
                 or (first and bool(item.data(0, Qt.ItemDataRole.UserRole).get("is_group")))))
-            if self.search.text():
+            if self.search.text() or any(not toggle.isChecked() for toggle in self.file_type_toggles.values()):
                 self.filter_tree(self.search.text())
         finally:
             self.tree.blockSignals(blocked)
         item = self._find(current) if current else None
         if item is not None:
             if select is not None:
-                if item.isHidden():
-                    self.search.clear()
-                parent = item.parent()
-                while parent is not None:
-                    parent.setExpanded(True)
-                    parent = parent.parent()
+                self._reveal_item(item)
             self.tree.setCurrentItem(item)  # emits the selection again
         elif current:
             self._current_changed(None, True)  # the selection is gone
@@ -216,16 +252,22 @@ class DiscussionTree(FileTreeWidget):
         return found[0] if found else None
 
     def filter_tree(self, text):
-        query = text.strip().lower()
+        query = text.strip().casefold()
+        enabled_types = {kind for kind, toggle in self.file_type_toggles.items() if toggle.isChecked()}
+        restrict_types = len(enabled_types) != len(self.file_type_toggles)
 
         def match(item):
             data = item.data(0, Qt.ItemDataRole.UserRole) or {}
-            own = query in item.text(0).lower() or query in data.get("rel", "").lower()
-            children = [match(item.child(i)) for i in range(item.childCount())]
-            visible = own or any(children) or not query
+            kind = data.get("type")
+            matches_text = query in item.text(0).casefold() or query in data.get("rel", "").casefold()
+            if kind in self.file_type_toggles:
+                visible = kind in enabled_types and matches_text
+            else:
+                children = [match(item.child(i)) for i in range(item.childCount())]
+                visible = any(children) or (not restrict_types and matches_text)
+                if visible and (query or restrict_types):
+                    item.setExpanded(True)
             item.setHidden(not visible)
-            if query and visible:
-                item.setExpanded(True)
             return visible
 
         for index in range(self.tree.topLevelItemCount()):
@@ -265,7 +307,19 @@ class DiscussionTree(FileTreeWidget):
     def select_figure(self, path: Path):
         item = self._find(Path(path))
         if item is not None:
+            self._reveal_item(item)
             self.tree.setCurrentItem(item)
+
+    def _reveal_item(self, item):
+        if item.isHidden():
+            kind = item.data(0, Qt.ItemDataRole.UserRole)["type"]
+            self.file_type_toggles[kind].setChecked(True)
+            if item.isHidden():
+                self.search.clear()
+        parent = item.parent()
+        while parent is not None:
+            parent.setExpanded(True)
+            parent = parent.parent()
 
     def _current_changed(self, current, previous):
         if previous is None and current is None:
@@ -366,6 +420,24 @@ class DiscussionTree(FileTreeWidget):
         errors = self._delete_figures(paths)
         if errors:
             QMessageBox.warning(self, "Delete failed", "\n".join(f"{path.name}: {error}" for path, error in errors))
+
+    def archive_entries(self, items):
+        entries = []
+        for _, paths in self.deletion_targets(items):
+            for path in paths:
+                sidecar = model.discussion_path(path)
+                if path.suffix != latex.SUFFIX and sidecar.is_file():
+                    entries.append((path.stem, partial(self._archive_figure, path, sidecar)))
+                else:
+                    entries.append(copy_entry(path))
+        return entries
+
+    @staticmethod
+    def _archive_figure(path, sidecar, target):
+        target.mkdir()
+        for source in (path, sidecar):
+            _, write = copy_entry(source)
+            write(target / source.name)
 
     def _rename_selected(self):
         path = self._figure_at(self.tree.currentItem())

@@ -7,6 +7,7 @@
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -14,11 +15,12 @@ from unittest.mock import patch
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from PyQt6.QtCore import QPoint, QSettings, Qt
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QMenu, QTreeWidget
 
 app = QApplication.instance() or QApplication(sys.argv[:1])
 
 from frontend.config_tree import ConfigTreeWidget, DraggableToolButton, TreeHeaderWidget
+from frontend.tree_tools import FileTreeItem, FileTreeWidget
 
 
 class TestFileTreeToolbar(unittest.TestCase):
@@ -86,7 +88,7 @@ class TestFileTreeToolbar(unittest.TestCase):
                 self.assertEqual(restored.header_layout.groups["row1_left"][0].button_id, "archive")
                 restored.reset_toolbar_layout()
                 self.assertEqual([b.button_id for b in restored.header_layout.groups["row2_left"]],
-                                 ["archive", "trash"])
+                                 ["archive", "trash", "add_to_archive"])
             finally:
                 restored.close()
         finally:
@@ -99,10 +101,10 @@ class TestFileTreeToolbar(unittest.TestCase):
         try:
             hw = tree_comp.header_widget
             groups = hw.header_layout.groups
-            self.assertEqual([b.button_id for b in groups["row1_left"]], ["reload", "collapse_all", "expand_all", "search"])
+            self.assertEqual([b.button_id for b in groups["row1_left"]], ["reload", "collapse_all", "expand_all", "search", "sort"])
             self.assertEqual([b.button_id for b in groups["row1_right"]], ["plus", "hub", "raw_yaml"])
             self.assertEqual([b.button_id for b in groups["row2_left"]], ["copy", "deep_copy"])
-            self.assertEqual([b.button_id for b in groups["row2_right"]], ["trash"])
+            self.assertEqual([b.button_id for b in groups["row2_right"]], ["trash", "add_to_archive"])
         finally:
             tree_comp.close()
 
@@ -121,6 +123,65 @@ class TestFileTreeToolbar(unittest.TestCase):
                 self.assertEqual(action.text(), "Delete…")
                 action.trigger()
                 self.assertEqual([call.args for call in delete.call_args_list], [(path,), (path,)])
+
+    def test_updated_sort_reorders_collapsed_ancestors_and_restores_default(self):
+        root = self.root / "experiment"
+        older = root / "alpha" / "zulu"
+        newer = root / "alpha" / "other"
+        sibling = root / "zeta"
+        for folder in (older, newer, sibling):
+            folder.mkdir(parents=True)
+            file = folder / "existing.yaml"
+            file.touch()
+        original = time.time() + 60
+        for folder in (older, newer, sibling, root / "alpha"):
+            os.utime(folder, (original, original))
+            file = folder / "existing.yaml"
+            if file.exists():
+                stamp = original + (30 if folder == sibling else 20 if folder == newer else 10)
+                os.utime(file, (stamp, stamp))
+        widget = self.tree_exp
+        widget.populate()
+        tree = widget.tree
+        alpha = widget._directory_item("experiment/alpha")
+        self.assertEqual(alpha.childCount(), 0)
+        menu = widget.btn_sort.findChild(QMenu)
+        actions = {action.text(): action for action in menu.actions()}
+        self.assertEqual(list(actions), ["Default", "Alphabetical", "Last created", "Last updated"])
+        actions["Last updated"].trigger()
+        self.assertEqual(tree.topLevelItem(0).text(0), "zeta")
+        self.assertEqual(alpha.childCount(), 0)
+        new_file = older / "deep.yaml"
+        new_file.touch()
+        os.utime(new_file, (original + 50, original + 50))
+        os.utime(older, (original, original))
+        widget._refresh_changed_files(added=[new_file])
+        self.assertIs(tree.topLevelItem(0), alpha)
+        self.assertEqual(alpha.childCount(), 0)
+        alpha.setExpanded(True)
+        self.assertEqual(alpha.child(0).text(0), "zulu")
+        tree.setCurrentItem(alpha.child(0))
+        actions["Default"].trigger()
+        self.assertEqual([alpha.child(i).text(0) for i in range(2)], ["other", "zulu"])
+        self.assertIs(tree.currentItem(), alpha.child(1))
+        self.assertTrue(alpha.isExpanded())
+
+    def test_date_modes_use_distinct_timestamps_and_keep_folders_first(self):
+        widget = FileTreeWidget()
+        self.addCleanup(widget.close)
+        tree = QTreeWidget(widget)
+        widget._connect_file_tree(tree)
+        alpha = FileTreeItem(tree, ["alpha"], folder=True)
+        beta = FileTreeItem(tree, ["beta"], folder=True)
+        FileTreeItem(alpha, ["edited"], activity=(1, 20))
+        FileTreeItem(beta, ["created"], activity=(10, 10))
+        FileTreeItem(tree, ["latest file"], activity=(50, 50))
+        widget._change_sort_mode("created")
+        self.assertEqual([tree.topLevelItem(i).text(0) for i in range(3)], ["beta", "alpha", "latest file"])
+        widget._change_sort_mode("updated")
+        self.assertEqual([tree.topLevelItem(i).text(0) for i in range(3)], ["alpha", "beta", "latest file"])
+        widget._change_sort_mode("name")
+        self.assertEqual([tree.topLevelItem(i).text(0) for i in range(3)], ["alpha", "beta", "latest file"])
 
 
 if __name__ == "__main__":

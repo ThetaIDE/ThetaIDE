@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import time
+from functools import partial
 from pathlib import PurePosixPath
 
 from PyQt6.QtCore import Qt
@@ -28,15 +29,17 @@ from PyQt6.QtWidgets import (
     QTableWidget,
     QTextBrowser,
     QTreeWidget,
-    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from src.app.pipeline.result_paths import format_run_path
+from src.app.services.catalog import readable_run_file
+from src.app.services.file_activity import timestamp
+from src.app.services.knowledge_archive import copy_entry
 
 from ..plots import ImageCanvas, PlotCanvas, read_metrics_csv_text
-from ..tree_tools import FileTreeWidget, folder_icon
+from ..tree_tools import FileTreeItem, FileTreeWidget, folder_icon
 from ..widgets import SortableItem, YamlHighlighter, label
 from .data import Manifest, decode_text, read_csv_rows, to_float
 
@@ -354,7 +357,7 @@ class ArtifactBrowser(FileTreeWidget):
             if not artifacts:
                 continue
             run_item = (self.tree.invisibleRootItem() if len(manifests) == 1
-                        else QTreeWidgetItem(self.tree, [format_run_path(manifest.run_key)]))
+                        else FileTreeItem(self.tree, [format_run_path(manifest.run_key)], folder=True))
             run_item.setData(0, _FOLDER, (manifest.run_key, ""))
             run_item.setIcon(0, folder_icon())
             run_item.setFirstColumnSpanned(False)
@@ -365,15 +368,14 @@ class ArtifactBrowser(FileTreeWidget):
                 for i, part in enumerate(parts[:-1]):
                     path = "/".join(parts[:i + 1])
                     if path not in folders:
-                        folder = QTreeWidgetItem(parent, [part])
+                        folder = FileTreeItem(parent, [part], folder=True)
                         folder.setData(0, _FOLDER, (manifest.run_key, path))
                         folder.setIcon(0, folder_icon())
                         folders[path] = folder
                     parent = folders[path]
-                item = QTreeWidgetItem(
-                    parent,
-                    [parts[-1]],
-                )
+                modified = timestamp(artifact.get("modified"))
+                created = timestamp(artifact.get("created", artifact.get("modified")))
+                item = FileTreeItem(parent, [parts[-1]], activity=(created, max(created, modified)))
                 item.setData(0, _ARTIFACT, (manifest.run_key, artifact))
                 item.setToolTip(0, f"{_results_label()}/{artifact['path']}")
                 if keep == (manifest.run_key, artifact["path"]):
@@ -382,6 +384,7 @@ class ArtifactBrowser(FileTreeWidget):
             for path, folder in folders.items():
                 if path and (manifest.run_key, path) in expanded:
                     folder.setExpanded(True)
+        self._sort_file_items(self.tree)
         self.tree.blockSignals(False)
         if restore is not None:
             self.tree.setCurrentItem(restore)
@@ -492,6 +495,33 @@ class ArtifactBrowser(FileTreeWidget):
             if data and not data[1]["path"].startswith("sites/"):
                 targets.append((data[0], data[1]["path"]))
         return targets
+
+    def archive_entries(self, items):
+        workspace = self.window().workspace_paths
+        entries = []
+        seen = set()
+
+        def visit(item):
+            data = item.data(0, _ARTIFACT)
+            if data:
+                run_key, artifact = data
+                group, run = run_key.split("/", 1)
+                path = artifact["path"]
+                if (run_key, path) not in seen:
+                    seen.add((run_key, path))
+                    source = partial(readable_run_file, group, run, path, workspace=workspace)
+                    entries.append((PurePosixPath(path).name, partial(self._archive_artifact, source)))
+            for index in range(item.childCount()):
+                visit(item.child(index))
+
+        for item in items:
+            visit(item)
+        return entries
+
+    @staticmethod
+    def _archive_artifact(source, target):
+        _, write = copy_entry(source())
+        write(target)
 
     def _prompt_delete_targets(self, targets):
         run_key, path = targets[0]

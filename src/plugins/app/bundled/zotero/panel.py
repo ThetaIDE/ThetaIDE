@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import partial
+import json
 import logging
 
 from PyQt6.QtCore import QObject, QPointF, QRunnable, QSignalBlocker, Qt, QThreadPool, QUrl, pyqtSignal
@@ -24,6 +26,7 @@ from PyQt6.QtWidgets import (
 
 from src.app.api.desktop import (
     DraggableToolButton,
+    FileTreeItem,
     FileTreeWidget,
     Plugin,
     label,
@@ -31,6 +34,8 @@ from src.app.api.desktop import (
     style_tool_button,
     svg_icon,
 )
+from src.app.services.file_activity import timestamp
+from src.app.services.knowledge_archive import copy_entry
 
 from .library import CollectionSelection, ZoteroError, ZoteroLibrary
 
@@ -121,6 +126,7 @@ class ZoteroPanel(FileTreeWidget):
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
         self.tree.currentItemChanged.connect(self._selection_changed)
+        self._connect_file_tree(self.tree)
         browser_layout.addWidget(self.tree, 1)
 
         self.reader = QStackedWidget()
@@ -261,11 +267,12 @@ class ZoteroPanel(FileTreeWidget):
                 matches = [reference for reference in references if reference.matches(query)]
                 if query and not matches:
                     continue
-                group = QTreeWidgetItem(self.tree, [collection.path])
+                group = FileTreeItem(self.tree, [collection.path], folder=True)
                 group.setData(0, _COLLECTION, collection.key)
                 group.setIcon(0, folder)
                 for reference in sorted(matches, key=lambda item: item.title.casefold()):
-                    row = QTreeWidgetItem(group, [reference.title])
+                    row = FileTreeItem(group, [reference.title], activity=(
+                        timestamp(reference.date_added), timestamp(reference.date_modified or reference.date_added)))
                     row.setData(0, _REFERENCE, reference)
                     row.setData(0, _COLLECTION, collection.key)
                     row.setIcon(0, file)
@@ -273,7 +280,31 @@ class ZoteroPanel(FileTreeWidget):
                     if collection.key == current_group and selected is not None and selected.key == reference.key:
                         self.tree.setCurrentItem(row)
                 group.setExpanded(True)
+            self._sort_file_items(self.tree)
         self._selection_changed(force=reload_paper)
+        self._update_delete_action()
+
+    def archive_entries(self, items):
+        entries = []
+        library = self.library
+        for item in items:
+            collection = item.data(0, _COLLECTION)
+            reference = item.data(0, _REFERENCE)
+            if reference is not None:
+                references = [reference]
+            else:
+                references = next((refs for group, refs in self.references.items() if group.key == collection), ())
+            entries.extend((ref.title, partial(self._archive_reference, library, collection, ref)) for ref in references)
+        return entries
+
+    @staticmethod
+    def _archive_reference(library, collection, reference, target):
+        target.mkdir()
+        metadata = reference.metadata()
+        (target / "Reference.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+        if (pdf := library.paper_pdf(collection, reference.key)) is not None:
+            _, write = copy_entry(pdf)
+            write(target / "Paper.pdf")
 
     def _selected_reference(self):
         item = self.tree.currentItem()

@@ -180,3 +180,16 @@ def test_push_refuses_an_experiment_of_another_site(selected, tmp_path, monkeypa
     monkeypatch.setattr(transfer, 'ssh', lambda *_a, **_k: pytest.fail('network attempted'))
     with pytest.raises(ValueError, match='runs on site local/default, not cluster/cpu'):
         transfer.push(selected, 'cluster/cpu', 'thetaide/cartpole_ppo_reference')
+
+
+def test_an_offline_dataset_travels_as_a_declared_site_input_not_in_the_bundle(selected, tmp_path):
+    (WorkspacePaths(selected).config / 'experiment/thetaide/offline.yaml').write_text(
+        '# @package _global_\ndefaults:\n  - /experiment/thetaide/cartpole_ppo_reference\n  - _self_\n\n'
+        'experiment_id: offline\nparadigm: offline_rl\ndataset_path: src/usr/datasets/big.npz\nmethods:\n'
+        '  ppo:\n    enabled: false\n  bc:\n    agent:\n      name: d3rlpy-dev/bc\n    model:\n      name: d3rlpy-dev/vector\n')
+    with pytest.raises(ValueError, match="lacks dataset: .*declare it in the site's execution.inputs"):
+        bundle.prepare(selected, 'thetaide/offline', [], tmp_path / 'undeclared')
+    declared = ['+site.execution.inputs=[{source: src/usr/datasets/big.npz, target: src/usr/datasets/big.npz}]']
+    manifest = bundle.prepare(selected, 'thetaide/offline', declared, tmp_path / 'declared')
+    assert manifest['inputs'] == [{'source': 'src/usr/datasets/big.npz', 'target': 'src/usr/datasets/big.npz'}]
+    assert not (tmp_path / 'declared/src/usr/datasets').exists()
