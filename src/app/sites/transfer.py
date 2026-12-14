@@ -304,8 +304,9 @@ def _launch_entries(root, record, cache, listed):
 
 def index(root, mode, execution_id=None, diagnostics=False, *, experiment=None, launch=None, known=()):
     from .maintenance import collect
-    collect(root, apply=True, temporary_only=True)
     with transfer_lock(root):
+        # Expired leases of syncs that never released them, and staging left by failed uploads.
+        collect(root, apply=True, temporary_only=True, locked=True)
         return _index(root, mode, execution_id, diagnostics, experiment=experiment, launch=launch, known=known)
 
 
@@ -440,12 +441,17 @@ def _index(root, mode, execution_id=None, diagnostics=False, *, experiment=None,
                 files.append({'path': relative, 'source': source, 'size': info.st_size,
                               'sha256': expected, 'execution_id': record['execution_id'],
                               'finalized': bool(finalized and relative in known_files)})
-        # The lease pins only the publications this listing offers; the project lock covers
-        # the listing itself, so cleanup cannot run before the lease exists.
-        pinned = [record['execution_id'] for record in records
-                  if record.get('execution_policy') and not record.get('remote_cleaned_at')]
-        write_json(cache / '.theta-managed.json', {'project_id': workspace_id(root),
-                   'expires_at': __import__('time').time() + 7200, 'executions': pinned}, durable=False)
+        from .maintenance import LEASE_SECONDS, collect_terminated
+        collect_terminated(root, records)
+        # The lease pins only the publications this listing offers, and in them only the objects
+        # it offers, so a running publisher keeps collecting its stale objects during a transfer.
+        # The project lock covers the listing itself, so cleanup cannot run before the lease exists.
+        offered = [record for record in records if record.get('execution_policy') and not record.get('remote_cleaned_at')]
+        objects = {record['execution_id']: sorted({Path(chunk['source']).name
+                                                   for item in (record.get('publication_manifest') or {}).get('files', [])
+                                                   for chunk in item['chunks']}) for record in offered}
+        write_json(cache / '.theta-managed.json', {'project_id': workspace_id(root), 'expires_at': time.time() + LEASE_SECONDS,
+                   'executions': [record['execution_id'] for record in offered], 'objects': objects}, durable=False)
         return {'project_id': workspace_id(root), 'executions': records, 'known': stubs, 'files': files,
                 'generation': generation}
     except BaseException:
@@ -676,10 +682,23 @@ def _mark_cleaned(root, execution_id, stamp):
 CLEAN_BATCH_FILES = 4000
 
 
-def _auto_clean(root, site, config, executions):
-    """Free the site's copy of each terminated execution whose final results are all here and verified.
+def incomplete_cleanable(record):
+    """Whether a terminated execution's unsealed publication may be freed once it is downloaded.
 
-    Only a managed execution qualifies: its sealed publication is final. A shared-workspace run's
+    Its publisher died (a failed job), so the publication it left never changes again. A tuning
+    run keeps it: a study continuation reads the parent's retained publication.
+    """
+    publication = record.get('publication_manifest') or {}
+    return (bool(record.get('execution_policy')) and not record.get('tuner_execution')
+            and not record.get('artifacts_finalized') and bool(publication.get('files'))
+            and not publication.get('sealed'))
+
+
+def _auto_clean(root, site, config, executions):
+    """Free the site's copy of each terminated execution whose results are all here and verified.
+
+    Only a managed execution qualifies: its sealed publication is final, or, for a failed run
+    without a study, the unsealed publication its dead publisher left. A shared-workspace run's
     tree can still receive post-run outputs; `clean` removes it explicitly.
     Runs after a successful sync and never raises: a refusal leaves the site copy for the next sync.
     """
@@ -688,12 +707,16 @@ def _auto_clean(root, site, config, executions):
     candidates = []
     for record in executions:
         if (not record.get('execution_policy') or record.get('remote_cleaned_at')
-                or record.get('state') == 'submission_failed' or not execution_terminal(record)
-                or not record.get('artifacts_finalized') or not results_complete(record)):
+                or record.get('state') == 'submission_failed' or not execution_terminal(record)):
             continue
-        manifest = read_json(receipt_path(root, record['execution_id']).parent / 'artifacts.json')
-        if manifest.get('files'):
-            candidates.append((record['execution_id'], manifest['files']))
+        if record.get('artifacts_finalized') and results_complete(record):
+            files = read_json(receipt_path(root, record['execution_id']).parent / 'artifacts.json').get('files')
+        elif incomplete_cleanable(record):
+            files = record['publication_manifest'].get('files')
+        else:
+            continue
+        if files:
+            candidates.append((record['execution_id'], files))
     if not candidates:
         return result
     ledger = read_json(root / '.thetaide/site_transfers.json')
@@ -773,8 +796,13 @@ def _clean_remote(root, execution_id, manifest_sha256, records, *, preview=False
     manifest = read_json(path.parent / 'artifacts.json')
     if record.get('remote_cleaned_at'):
         return {'execution_id': execution_id, 'removed': 0, 'remote_cleaned_at': record['remote_cleaned_at']}
+    if not record.get('artifacts_finalized') and record.get('execution_policy'):
+        publication = read_json(results_root(record['execution_policy']['work_root']) / 'sites' / execution_id / 'publication.json')
+        if incomplete_cleanable({**record, 'publication_manifest': publication}):
+            # A failed run's last publication is its final manifest; the receipt stays as the tombstone.
+            manifest = {'files': publication['files']}
     if (record.get('state') not in TERMINAL or record.get('scheduler_state') not in TERMINAL
-            or not record.get('artifacts_finalized') or not manifest.get('files')
+            or not manifest.get('files')
             or manifest_digest(manifest['files']) != manifest_sha256):
         raise ValueError('Cleanup requires a matching verified terminal execution')
     if not record.get('execution_policy') and any(
@@ -1092,7 +1120,8 @@ def renew(root, generation):
         path = safe_path(root, results_relative(root, 'sites/.sync/' + generation + '/.theta-managed.json'))
         lease = read_json(path)
         if lease.get('project_id') != workspace_id(root): raise ValueError('Transfer lease is missing or owned by another project')
-        lease['expires_at'] = __import__('time').time() + 7200
+        from .maintenance import LEASE_SECONDS
+        lease['expires_at'] = time.time() + LEASE_SECONDS
         write_json(path, lease)
     return {'renewed': generation}
 

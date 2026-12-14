@@ -7,6 +7,7 @@ import io
 import json
 import shutil
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -238,3 +239,57 @@ def test_a_lease_pins_only_the_publications_its_listing_offered(site):
     (results_root(remote) / 'sites/.sync' / ('c' * 32) / '.theta-managed.json').unlink()
     result = transfer.sync(local, 'cluster', 'results')
     assert [item['execution_id'] for item in result['cleaned']] == [finished]
+
+
+def test_a_lease_expires_in_minutes_and_names_the_objects_it_offered(site):
+    remote, local, _ = site
+    from src.app.sites.maintenance import LEASE_SECONDS, leased_objects
+    running = 'b' * 32
+    work = managed(remote, running, state='running', sealed=False)
+    listing = transfer.index(remote, 'results')
+    lease = read_json(results_root(remote) / 'sites/.sync' / listing['generation'] / '.theta-managed.json')
+    assert lease['expires_at'] - time.time() <= LEASE_SECONDS == 900
+    published = {item.name for item in (results_root(work) / 'sites' / running / 'objects').iterdir()}
+    assert set(lease['objects'][running]) == published == leased_objects(remote, running)
+    transfer.renew(remote, listing['generation'])
+    assert read_json(results_root(remote) / 'sites/.sync' / listing['generation'] / '.theta-managed.json')['expires_at'] - time.time() <= 900
+    # The next listing removes a lease its sync never released, once it expires.
+    write_json(results_root(remote) / 'sites/.sync' / listing['generation'] / '.theta-managed.json', {**lease, 'expires_at': 0})
+    transfer.index(remote, 'results')
+    assert not (results_root(remote) / 'sites/.sync' / listing['generation']).exists()
+
+
+def test_a_listing_frees_objects_that_a_dead_publisher_left(site):
+    remote, local, _ = site
+    failed, running = 'a' * 32, 'b' * 32
+    work = managed(remote, failed, state='failed', sealed=False)
+    managed(remote, running, state='running', sealed=False)
+    garbage = {name: results_root(work) / 'sites' / execution_id / 'objects' / name
+               for execution_id, name in ((failed, 'f' * 64), (failed, 'e' * 64), (running, 'd' * 64))}
+    for path in garbage.values(): path.write_bytes(b'stale tail')
+    # Another machine's transfer offered one stale object of the failed run.
+    other = results_root(remote) / 'sites/.sync' / ('c' * 32) / '.theta-managed.json'
+    write_json(other, {'project_id': workspace_id(remote), 'expires_at': time.time() + 600,
+                       'executions': [failed], 'objects': {failed: ['e' * 64]}})
+    transfer.index(remote, 'metrics')
+    assert not garbage['f' * 64].exists() and garbage['e' * 64].exists()
+    assert garbage['d' * 64].exists(), 'a running publisher collects its own objects'
+    files = read_json(results_root(work) / 'sites' / failed / 'publication.json')['files']
+    assert all((work / chunk['source']).is_file() for item in files for chunk in item['chunks'])
+
+
+def test_a_failed_run_is_freed_once_its_partial_results_are_here(site):
+    remote, local, _ = site
+    failed, study = 'a' * 32, 'b' * 32
+    work = managed(remote, failed, state='failed', sealed=False)
+    managed(remote, study, state='failed', sealed=False, experiment='demo/study')
+    path = execution.receipt_path(remote, study)
+    write_json(path, {**read_json(path), 'tuner_execution': {'component': 'search-tuner'}})
+    metrics = transfer.sync(local, 'cluster', 'metrics')
+    assert not metrics['cleaned'], 'the checkpoint is not downloaded yet'
+    result = transfer.sync(local, 'cluster', 'results')
+    # A failed study keeps its publication: a continuation reads it.
+    assert [item['execution_id'] for item in result['cleaned']] == [failed]
+    assert not (results_root(work) / 'sites' / failed).exists() and (results_root(work) / 'sites' / study).exists()
+    assert (local / 'src/usr/results/checkpoints/demo' / ('exp__' + failed) / 'model.ckpt').is_file()
+    assert read_json(execution.receipt_path(local, failed))['remote_cleaned_at']

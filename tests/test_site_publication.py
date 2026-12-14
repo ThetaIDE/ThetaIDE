@@ -37,7 +37,7 @@ def test_input_limits_and_fresh_mtimes(tmp_path):
     root.mkdir(); destination.mkdir()
     (root / 'data').write_bytes(b'payload')
     os.utime(root / 'data', (1, 1))
-    policy = {**DEFAULTS, 'inputs': [{'source': 'data', 'target': 'src/usr/datasets/data'}]}
+    policy = {**DEFAULTS, 'work_root': str(tmp_path / 'work'), 'inputs': [{'source': 'data', 'target': 'src/usr/datasets/data'}]}
     stage_inputs(root, destination, policy)
     assert (destination / 'src/usr/datasets/data').stat().st_mtime > time.time() - 10
     assert read_json(destination / '.theta-inputs.json')['files'][0]['original_mtime_ns'] == 1000000000
@@ -311,3 +311,65 @@ def test_waiting_for_a_peer_publisher_turn_is_not_publication_lag(tmp_path):
     assert publisher.tick(final=True) is True
     assert any(path.endswith('metrics.csv') for path in publisher.entries)
     publisher.close()
+
+
+def test_a_transfer_lease_keeps_only_the_objects_it_offered_from_collection(tmp_path):
+    """A sync that died holding its lease no longer stops a running job from collecting stale objects."""
+    runtime, work, record, logs = publisher_fixture(tmp_path)
+    control = tmp_path / 'control'
+    workspace_id(control)
+    record = {**record, 'control_root': str(control)}
+    clock = [0]
+    publisher = Publisher(runtime, work, record, {**DEFAULTS, 'chunk_bytes': 16, 'tick_bytes': 4096, 'metrics_seconds': 1},
+                          clock=lambda: clock[0])
+    path = logs / 'metrics.csv'
+    path.write_bytes(b'a,b\n' + b'1,2\n' * 10)
+    publisher.tick()
+    objects = work / 'src/usr/results/sites' / record['execution_id'] / 'objects'
+    offered = {item.name for item in objects.iterdir()}
+    for step in range(3):  # each append republishes the file's tail as a new object
+        with path.open('ab') as output: output.write(b'3,4\n' * 3)
+        clock[0] += 2
+        publisher.tick()
+    entry = publisher.entries[path.relative_to(runtime).as_posix()]
+    referenced = {Path(chunk['source']).name for chunk in entry['chunks']}
+    stale = {item.name for item in objects.iterdir()} - referenced
+    assert stale - offered, 'the appends left objects no listing offered'
+    lease = control / 'src/usr/results/sites/.sync' / ('d' * 32) / '.theta-managed.json'
+    write_json(lease, {'project_id': workspace_id(control), 'expires_at': time.time() + 600,
+                       'executions': [record['execution_id']], 'objects': {record['execution_id']: sorted(offered)}})
+    clock[0] += 100
+    publisher.collect_obsolete()
+    left = {item.name for item in objects.iterdir()}
+    assert left == referenced | (offered & stale)
+    assert b''.join((work / chunk['source']).read_bytes() for chunk in entry['chunks']) == path.read_bytes()
+
+    # A lease that names no objects (an older site helper) still pins the whole publication.
+    with path.open('ab') as output: output.write(b'5,6\n' * 3)
+    clock[0] += 2
+    publisher.tick()
+    before = {item.name for item in objects.iterdir()}
+    write_json(lease, {'project_id': workspace_id(control), 'expires_at': time.time() + 600,
+                       'executions': [record['execution_id']]})
+    clock[0] += 100
+    publisher.collect_obsolete()
+    assert {item.name for item in objects.iterdir()} == before
+    publisher.close()
+
+
+def test_a_launch_is_refused_while_the_work_root_is_over_budget(tmp_path):
+    from src.app.sites.policy import work_usage
+    root, work = tmp_path / 'root', tmp_path / 'work'
+    root.mkdir()
+    (work / 'src/usr/results/sites/x/objects').mkdir(parents=True)
+    (work / 'src/usr/results/sites/x/objects' / ('e' * 64)).write_bytes(b'x' * 2000)
+    policy = {**DEFAULTS, 'work_root': str(work), 'max_work_bytes': 1000}
+    with pytest.raises(ValueError, match='max_work_bytes'):
+        stage_inputs(root, tmp_path / 'staged', policy)
+    # One launch submits many executions; they share a measurement for a minute.
+    (work / 'src/usr/results/sites/x/objects' / ('e' * 64)).unlink()
+    assert work_usage(work) >= 2000
+    write_json(work / '.theta-usage.json', {'at': 0, 'bytes': 2000})
+    assert work_usage(work) < 1000
+    (tmp_path / 'staged').mkdir()
+    stage_inputs(root, tmp_path / 'staged', policy)

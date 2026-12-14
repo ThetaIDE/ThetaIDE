@@ -359,19 +359,16 @@ class Publisher:
         control = self.record.get('control_root')
         if not control or self.clock() - self.last_gc < 60: return
         from .storage import transfer_lock
-        from .maintenance import active_leases
+        from .maintenance import drop_unreferenced, leased_objects
         try:
             with transfer_lock(control):
-                if active_leases(control, self.record['execution_id']): return
-                referenced = {chunk['source'] for item in self.entries.values() for chunk in item['chunks']}
-                referenced.update(chunk['source'] for item in self.pending.values() for chunk in item['chunks'])
-                removed = 0
-                for path in (self.directory / 'objects').glob('*'):
-                    if path.relative_to(self.work).as_posix() not in referenced and not path.is_symlink():
-                        self.object_bytes -= path.stat().st_size
-                        path.unlink()
-                        removed += 1
-                        if removed >= 100: break
+                # A transfer keeps exactly the objects its listing offered; the rest may go.
+                pinned = leased_objects(control, self.record['execution_id'])
+                if pinned is None: return
+                referenced = {Path(chunk['source']).name for item in [*self.entries.values(), *self.pending.values()]
+                              for chunk in item['chunks']}
+                _, freed = drop_unreferenced(self.directory / 'objects', referenced | pinned, limit=1000)
+                self.object_bytes -= freed
                 self.last_gc = self.clock()
         except RuntimeError:
             pass  # an active mutation/transfer pins the old generation
