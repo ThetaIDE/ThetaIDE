@@ -11,11 +11,12 @@ from src.plugins.app.bundled.zotero.library import CollectionSelection, ZoteroEr
 
 @pytest.fixture
 def library(tmp_path, monkeypatch):
-    a, b, c = "COLLECT1", "COLLECT2", "COLLECT3"
+    a, b, c, d = "COLLECT1", "COLLECT2", "COLLECT3", "COLLECT4"
     collections = [
         {"key": a, "data": {"name": "RL"}},
         {"key": b, "data": {"name": "Offline", "parentCollection": a}},
         {"key": c, "data": {"name": "Private"}},
+        {"key": d, "data": {"name": "Datasets", "parentCollection": b}},
     ]
     shared = {"key": "ABCDEFGH", "data": {
         "itemType": "journalArticle", "title": "Policy Evaluation", "collections": [a, b],
@@ -24,6 +25,9 @@ def library(tmp_path, monkeypatch):
     }, "bibtex": "@article{doe2024}"}
     private = {"key": "PRIVATE1", "data": {
         "itemType": "journalArticle", "title": "Private paper", "collections": [c],
+    }}
+    dataset = {"key": "DATASET1", "data": {
+        "itemType": "dataset", "title": "Benchmark dataset", "collections": [d],
     }}
     attachment = {"key": "ATTACH01", "data": {
         "itemType": "attachment", "title": "PDF", "collections": [a],
@@ -37,6 +41,8 @@ def library(tmp_path, monkeypatch):
             return collections
         if path == "items/ABCDEFGH/children":
             return [attachment, pdf]
+        if path == f"collections/{d}/items/top":
+            return [dataset]
         assert path in {f"collections/{a}/items/top", f"collections/{b}/items/top"}
         if "include" in params:
             assert params["include"] == "data,bibtex"
@@ -116,18 +122,37 @@ def test_bundled_plugin_picker_persists_and_filters(library, monkeypatch):
         child = parent.child(0)
         assert child.text(0) == "Offline"
         child.setCheckState(0, Qt.CheckState.Checked)
+        child.child(0).setCheckState(0, Qt.CheckState.Checked)
         assert parent.checkState(0) == Qt.CheckState.Unchecked
         return QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(QDialog, "exec", choose)
     panel.btn_collections.click()
     wait_until(panel.btn_refresh.isEnabled)
-    assert library.selection.read() == ("COLLECT2",)
+    assert library.selection.read() == ("COLLECT2", "COLLECT4")
     assert panel.tree.topLevelItemCount() == 1
+    parent = panel.tree.topLevelItem(0)
+    assert parent.text(0) == "RL"
+    assert parent.childCount() == 1
+    assert parent.isExpanded()
+    offline = parent.child(0)
+    assert offline.text(0) == "Offline"
+    assert offline.isExpanded()
+    assert [offline.child(i).text(0) for i in range(offline.childCount())] == [
+        "Policy Evaluation", "Datasets",
+    ]
+    panel.search.setText("benchmark")
+    offline = panel.tree.topLevelItem(0).child(0)
+    assert offline.childCount() == 1
+    datasets = offline.child(0)
+    assert datasets.text(0) == "Datasets"
+    assert datasets.child(0).text(0) == "Benchmark dataset"
     panel.search.setText("no match")
     assert panel.tree.topLevelItemCount() == 0
     panel.search.setText("offline")
-    panel.tree.setCurrentItem(panel.tree.topLevelItem(0).child(0))
+    offline = panel.tree.topLevelItem(0).child(0)
+    assert offline.childCount() == 1
+    panel.tree.setCurrentItem(offline.child(0))
     wait_until(lambda: "No local PDF" in panel.preview.toPlainText())
     assert "A saved abstract." in panel.preview.toPlainText()
 

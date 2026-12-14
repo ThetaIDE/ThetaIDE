@@ -109,7 +109,7 @@ def main():
     if not lock.tryLock(0):
         return
     manager = JobManager(**config)
-    allowed = {'launch', 'cancel', 'move', 'start_queue', 'pause_queue', 'set_max_parallel'}
+    allowed = {'site_launch', 'launch', 'cancel', 'move', 'start_queue', 'pause_queue', 'set_max_parallel'}
     lifecycle = RunnerLifecycle(directory, manager, app)
     publisher = StatePublisher(directory)
     last_snapshot = [0.0]
@@ -136,7 +136,7 @@ def main():
 
     def tick():
         nonlocal dirty, previous_live
-        for request in sorted(directory.glob('*.request')):
+        for request in sorted(directory.glob('*.request'), key=lambda path: (path.stat().st_mtime_ns, path.name)):
             lifecycle.last_request = time.monotonic()
             try:
                 data = json.loads(request.read_text())
@@ -153,7 +153,7 @@ def main():
                     if plugins is not None:
                         manager.enabled_plugins_provider = lambda p=plugins: p
                     kwargs = data.get('kwargs', {})
-                    if method == 'launch' and kwargs.get('queue'):
+                    if method == 'site_launch' or (method == 'launch' and kwargs.get('queue')):
                         kwargs['_request_id'] = request.stem
                     result = getattr(manager, method)(*data.get('args', []), **kwargs)
                 else:
@@ -184,7 +184,7 @@ def main():
             previous_live = (len(manager.jobs), manager.queue_running, manager.max_parallel, manager.waiting_reason,
                              {key: tuple(sources) for key, sources in manager._observed_sources.items()})
             dirty = False
-            if clients - {"2", "3"}:
+            if clients - {"2", "3"} or not (directory / "state.json").exists():
                 write_json(directory / "state.json", state if state is not None else snapshot())
         # Remove replies left behind by a client that exited during a request.
         for reply in directory.glob('*.reply'):

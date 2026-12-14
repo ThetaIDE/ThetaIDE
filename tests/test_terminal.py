@@ -168,17 +168,15 @@ class TestTerminalPanelAndWidget(unittest.TestCase):
         content = HTML_PATH.read_text(encoding="utf-8")
         self.assertIn("Symbols Nerd Font Mono", content)
         self.assertIn("Symbols Nerd Font", content)
-        self.assertIn("xterm-addon-canvas.js", content)
-        self.assertIn("xterm-addon-unicode11.js", content)
-        self.assertIn("lineHeight: 1.0", content)
-        self.assertIn("customGlyphs: true", content)
+        self.assertIn("vendor/ghostty-web.js", content)
+        self.assertNotIn("xterm", content)
 
         vendor_dir = HTML_PATH.parent / "vendor"
         self.assertTrue((vendor_dir / "SymbolsNerdFontMono-Regular.ttf").is_file())
         self.assertTrue((vendor_dir / "SymbolsNerdFont-Regular.ttf").is_file())
-        self.assertTrue((vendor_dir / "xterm-addon-canvas.js").is_file())
-        self.assertTrue((vendor_dir / "xterm-addon-unicode11.js").is_file())
-
+        self.assertTrue((vendor_dir / "ghostty-web.js").is_file())
+        self.assertIn("libghostty-vt", (vendor_dir / "THIRD_PARTY_LICENSES.txt").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(p.name for p in vendor_dir.glob("xterm*")), [])
 
 if __name__ == "__main__":
     unittest.main()

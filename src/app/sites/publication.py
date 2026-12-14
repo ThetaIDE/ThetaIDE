@@ -294,9 +294,16 @@ class Publisher:
                 self.counters['source_bytes_read'] += len(data)
                 remaining -= len(data)
                 if data:
+                    try:
+                        chunk = self._object(data)
+                    except BaseException:
+                        # Not stored (a full disk, the byte cap): reread these bytes next tick, so the
+                        # entry's size, hash and chunks always describe the same bytes.
+                        item['stream'].seek(item['size'])
+                        raise
                     item['hash'].update(data)
                     item['size'] += len(data)
-                    item['chunks'].append(self._object(data))
+                    item['chunks'].append(chunk)
                     if item['path'].suffix in ('.jsonl', '.csv', '.log', '.out', '.err') and item['size'] % self.policy['chunk_bytes'] == 0:
                         item['prefix'] = {'chunks': list(item['chunks']), 'hash': item['hash'].copy(),
                                           'length': item['size'], 'inode': item['path'].stat().st_ino,

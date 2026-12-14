@@ -3,19 +3,17 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Dict, List, Optional
+from typing import TYPE_CHECKING, Dict, List
 
-from PyQt6.QtCore import QByteArray, QEvent, QKeyCombination, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QFont, QIcon, QKeyEvent, QKeySequence, QPainter, QPixmap
+from PyQt6.QtCore import QByteArray, QEvent, QKeyCombination, QRectF, QSignalBlocker, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QIcon, QKeyEvent, QKeySequence, QPainter, QPixmap
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import (
     QApplication,
     QComboBox,
     QFileDialog,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
-    QKeySequenceEdit,
     QLabel,
     QLineEdit,
     QPushButton,
@@ -23,7 +21,6 @@ from PyQt6.QtWidgets import (
     QSizePolicy,
     QSlider,
     QStackedWidget,
-    QStyle,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -32,8 +29,10 @@ from PyQt6.QtWidgets import (
 from src.app.workspace import PROJECT_ROOT
 
 from .hotkeys import parse_action_key
+from .settings_controls import SettingsSection, settings_page, settings_row
 from .settings import default_hotkey_bindings
-from .theme import current_theme, theme_color
+from .theme import theme_color
+from .theme_gallery import ThemeGallery
 from .widgets import SmoothScrollArea, SpinBox as QSpinBox, ToggleSlider, label
 
 if TYPE_CHECKING:
@@ -82,13 +81,13 @@ TAB_SPECS = [
     {
         "id": "appearance",
         "title": "Appearance",
-        "subtitle": "Themes, sidebar panel navigation & display options",
+        "subtitle": "Theme, display scale, and workspace layout",
         "icon": "appearance",
     },
     {
         "id": "core_plugins",
         "title": "Core Plugins",
-        "subtitle": "Built-in core extensions bundled natively into Theta-IDE",
+        "subtitle": "Enable and configure the plugins bundled with ThetaIDE.",
         "icon": "plugins_core",
     },
     {
@@ -100,7 +99,7 @@ TAB_SPECS = [
     {
         "id": "hotkeys",
         "title": "Hotkeys",
-        "subtitle": "Action-key leader navigation & keyboard shortcuts",
+        "subtitle": "Keyboard shortcuts for panes and menu actions",
         "icon": "hotkeys",
     },
     {
@@ -112,7 +111,7 @@ TAB_SPECS = [
     {
         "id": "terminal",
         "title": "Terminal",
-        "subtitle": "Shell, start folder and Python environment for the Terminal pane",
+        "subtitle": "Appearance, shell, start folder and Python environment for the Terminal pane",
         "icon": "terminal",
     },
     {
@@ -124,7 +123,7 @@ TAB_SPECS = [
     {
         "id": "storage",
         "title": "Workspace & Storage",
-        "subtitle": "Data roots, UI layout reset, and settings.toml",
+        "subtitle": "Workspace data and the settings file",
         "icon": "storage",
     },
 ]
@@ -340,11 +339,9 @@ class SettingsDetailWindow(QFrame):
         title_layout = QVBoxLayout()
         title_layout.setSpacing(2)
         self.title_label = label("Settings", "heading")
-        self.title_label.setStyleSheet("font-size: 20px; font-weight: 700;")
         title_layout.addWidget(self.title_label)
 
-        self.subtitle_label = label("", "muted")
-        self.subtitle_label.setStyleSheet("font-size: 12px;")
+        self.subtitle_label = label("", "muted", wrap=True)
         title_layout.addWidget(self.subtitle_label)
         header_row.addLayout(title_layout, 1)
 
@@ -416,6 +413,13 @@ def normalize_menu_shortcut(shortcut_str: str) -> str:
     return re.sub(r"(?i)\b(cmd|command)\b", "Ctrl", str(shortcut_str).strip())
 
 
+def _set_shortcut_state(editor, state):
+    if editor.property("shortcutState") != state:
+        editor.setProperty("shortcutState", state)
+        editor.style().polish(editor)
+        editor.update()
+
+
 class HotkeyComboEdit(QLineEdit):
     """Interactive hotkey input field for pane navigation chords.
 
@@ -430,11 +434,14 @@ class HotkeyComboEdit(QLineEdit):
         super().__init__(parent)
         self._canonical_combo = canonical_combo
         self.setText(canonical_combo)
-        self.setPlaceholderText("Unassigned (click to set)")
+        self.setPlaceholderText("Unassigned")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setStyleSheet("font-family: Menlo, Monaco, 'Consolas', monospace; font-size: 12px; font-weight: 600;")
         self.editingFinished.connect(self._on_editing_finished)
+
+    def clear_binding(self):
+        self.set_canonical_combo("")
+        self.comboChanged.emit("")
 
     def get_canonical_combo(self) -> str:
         return self._canonical_combo
@@ -507,7 +514,7 @@ class MenuShortcutEdit(QLineEdit):
         self.setReadOnly(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setPlaceholderText("Unassigned (click to record)")
+        self.setPlaceholderText("Unassigned")
         if key_sequence:
             self.setKeySequence(key_sequence)
         else:
@@ -526,7 +533,7 @@ class MenuShortcutEdit(QLineEdit):
         self._is_recording = False
         self.setText(norm)
         if not norm:
-            self.setPlaceholderText("Unassigned (click to record)")
+            self.setPlaceholderText("Unassigned")
         self._update_appearance()
         if not self.signalsBlocked():
             self.keySequenceChanged.emit(self.keySequence())
@@ -538,23 +545,8 @@ class MenuShortcutEdit(QLineEdit):
             self._update_appearance()
 
     def _update_appearance(self):
-        if self._is_recording:
-            self.setStyleSheet(
-                "font-family: Menlo, Monaco, 'Consolas', monospace; font-size: 12px; font-weight: 600; "
-                "border: 1.5px solid #8aadf4; background: rgba(138, 173, 244, 0.15); "
-                "color: #b7bdf8; border-radius: 4px; padding: 4px 8px;"
-            )
-        elif self._has_conflict:
-            self.setStyleSheet(
-                "font-family: Menlo, Monaco, 'Consolas', monospace; font-size: 12px; font-weight: 700; "
-                "border: 1.5px solid #fb4934; background: rgba(251, 73, 52, 0.15); "
-                "color: #ff9999; border-radius: 4px; padding: 4px 8px;"
-            )
-        else:
-            self.setStyleSheet(
-                "font-family: Menlo, Monaco, 'Consolas', monospace; font-size: 12px; font-weight: 600; "
-                "border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 4px; padding: 4px 8px;"
-            )
+        state = "recording" if self._is_recording else "conflict" if self._has_conflict else ""
+        _set_shortcut_state(self, state)
 
     def mousePressEvent(self, event):
         super().mousePressEvent(event)
@@ -571,7 +563,7 @@ class MenuShortcutEdit(QLineEdit):
 
     def _start_recording(self):
         self._is_recording = True
-        self.setPlaceholderText("Press key combination… (Esc to cancel)")
+        self.setPlaceholderText("Press shortcut…")
         self.setText("")
         self._update_appearance()
 
@@ -580,7 +572,7 @@ class MenuShortcutEdit(QLineEdit):
         if revert:
             self.setText(self._canonical_sc)
         if not self._canonical_sc:
-            self.setPlaceholderText("Unassigned (click to record)")
+            self.setPlaceholderText("Unassigned")
         self._update_appearance()
 
     def keyPressEvent(self, event: QKeyEvent):
@@ -659,7 +651,6 @@ class SettingsView(QWidget):
         # ── 1. Left Side-Tab ───────────────────────────────────────────────────
         self.sidebar_frame = QFrame()
         self.sidebar_frame.setObjectName("settingsSidebar")
-        self.sidebar_frame.setFixedWidth(220)
 
         sb_layout = QVBoxLayout(self.sidebar_frame)
         sb_layout.setContentsMargins(10, 16, 10, 14)
@@ -717,72 +708,16 @@ class SettingsView(QWidget):
             self.settings_window.pages_stack.addWidget(page)
 
     def _build_appearance_page(self) -> QWidget:
-        container = QWidget()
-        layout = QVBoxLayout(container)
-        layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(14)
+        page = settings_page()
+        layout = page.layout()
+        theme = SettingsSection("Color theme")
+        self.theme_gallery = ThemeGallery(self.window.theme_manager)
+        self.theme_gallery.theme_selected.connect(self.window.settings_theme_selected)
+        theme.add_widget(self.theme_gallery)
+        theme.add_action("Customize palette…", self.window.show_theme_builder)
+        layout.addWidget(theme)
 
-        # Card 1: Active Theme
-        theme_card = QFrame()
-        theme_card.setObjectName("card")
-        tc_layout = QVBoxLayout(theme_card)
-        tc_layout.setContentsMargins(16, 14, 16, 14)
-        tc_layout.setSpacing(10)
-
-        tc_layout.addWidget(label("Color Theme & Palette", "cardTitle"))
-        tc_sub = label("Select an active color palette or create custom theme roles.", "muted")
-        tc_sub.setWordWrap(True)
-        tc_layout.addWidget(tc_sub)
-
-        theme_row = QHBoxLayout()
-        theme_row.addWidget(label("Active Theme:", "muted"))
-        self.window.settings_theme_select = QComboBox()
-        for name in self.window.theme_manager.themes():
-            self.window.settings_theme_select.addItem(name)
-        self.window.settings_theme_select.setCurrentText(self.window.theme_manager.active["name"])
-        self.window.settings_theme_select.currentTextChanged.connect(self.window.settings_theme_selected)
-        self.window.settings_theme_select.setMaximumWidth(320)
-        theme_row.addWidget(self.window.settings_theme_select, 1)
-
-        btn_builder = QPushButton("Customize palette…")
-        btn_builder.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_builder.clicked.connect(self.window.show_theme_builder)
-        theme_row.addWidget(btn_builder)
-        theme_row.addStretch()
-        tc_layout.addLayout(theme_row)
-
-        settings_icon_row = QHBoxLayout()
-        settings_icon_row.setSpacing(10)
-        self.window.settings_button_logo_toggle = ToggleSlider(
-            checked=self.window.settings_manager.settings_button_logo
-        )
-        self.window.settings_button_logo_toggle.setToolTip(
-            "Show the Theta logo on the Settings button instead of the gear"
-        )
-        self.window.settings_button_logo_toggle.toggled.connect(
-            lambda enabled: self.window.settings_manager.set(
-                "appearance", "settings_button_logo", bool(enabled)
-            )
-        )
-        settings_icon_row.addWidget(self.window.settings_button_logo_toggle)
-        settings_icon_label = label("Use Theta logo for the Settings button", "muted")
-        settings_icon_label.setWordWrap(True)
-        settings_icon_row.addWidget(settings_icon_label, 1)
-        tc_layout.addLayout(settings_icon_row)
-        layout.addWidget(theme_card)
-
-        # Card 2: Display & Text Scaling (Zoom)
-        zoom_card = QFrame()
-        zoom_card.setObjectName("card")
-        zc_layout = QVBoxLayout(zoom_card)
-        zc_layout.setContentsMargins(16, 14, 16, 14)
-        zc_layout.setSpacing(10)
-
-        zc_layout.addWidget(label("Display & Text Scaling", "cardTitle"))
-        zc_sub = label("Resize interface text and elements. Use Cmd++ / Cmd+- or bind custom hotkeys in Hotkeys.", "muted")
-        zc_sub.setWordWrap(True)
-        zc_layout.addWidget(zc_sub)
-
+        zoom = SettingsSection("Display scale")
         current_zoom = getattr(self.window, "zoom_factor", 1.0)
         current_pct = int(round(current_zoom * 100))
 
@@ -791,12 +726,13 @@ class SettingsView(QWidget):
 
         btn_zoom_out = QPushButton("−")
         btn_zoom_out.setToolTip("Zoom out (decrease text size)")
-        btn_zoom_out.setFixedSize(32, 28)
+        btn_zoom_out.setAccessibleName("Zoom out")
         btn_zoom_out.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_zoom_out.clicked.connect(self.window.zoom_out)
         zoom_row.addWidget(btn_zoom_out)
 
         self.window.zoom_slider = QSlider(Qt.Orientation.Horizontal)
+        self.window.zoom_slider.setAccessibleName("Display scale")
         self.window.zoom_slider.setRange(60, 240)
         self.window.zoom_slider.setSingleStep(10)
         self.window.zoom_slider.setValue(current_pct)
@@ -806,142 +742,83 @@ class SettingsView(QWidget):
 
         btn_zoom_in = QPushButton("+")
         btn_zoom_in.setToolTip("Zoom in (increase text size)")
-        btn_zoom_in.setFixedSize(32, 28)
+        btn_zoom_in.setAccessibleName("Zoom in")
         btn_zoom_in.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_zoom_in.clicked.connect(self.window.zoom_in)
         zoom_row.addWidget(btn_zoom_in)
 
         self.window.zoom_percent_label = label(f"{current_pct}%", "badge")
-        self.window.zoom_percent_label.setFixedWidth(54)
         self.window.zoom_percent_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         zoom_row.addWidget(self.window.zoom_percent_label)
 
-        btn_reset_zoom = QPushButton("Reset (100%)")
-        btn_reset_zoom.setToolTip("Reset text and interface zoom to 100%")
-        btn_reset_zoom.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_reset_zoom.clicked.connect(self.window.reset_zoom)
-        zoom_row.addWidget(btn_reset_zoom)
+        zoom.add_layout(zoom_row)
+        zoom.add_action("Reset to 100%", self.window.reset_zoom)
+        layout.addWidget(zoom)
 
-        zc_layout.addLayout(zoom_row)
-        layout.addWidget(zoom_card)
-
-        # Card 3: Sidebar Panels
-        sidebar_card = QFrame()
-        sidebar_card.setObjectName("card")
-        sb_layout = QVBoxLayout(sidebar_card)
-        sb_layout.setContentsMargins(16, 14, 16, 14)
-        sb_layout.setSpacing(10)
-
-        sb_layout.addWidget(label("Sidebar Panels Visibility", "cardTitle"))
-        sb_sub = label("Choose which navigation panels are visible in the left sidebar.", "muted")
-        sb_sub.setWordWrap(True)
-        sb_layout.addWidget(sb_sub)
-
-        self.panes_grid = QGridLayout()
-        self.panes_grid.setHorizontalSpacing(24)
-        self.panes_grid.setVerticalSpacing(8)
-        sb_layout.addLayout(self.panes_grid)
-        self.rebuild_pane_switches()
-        if getattr(self.window, "tabs", None) is not None:
-            # Plugins add their tabs after this page is built, and can be enabled or disabled later:
-            # keep a switch for every tab, and each switch in step with its tab.
-            self.window.tabs.tabsChanged.connect(self.rebuild_pane_switches)
-            self.window.tabs.tabVisibilityChanged.connect(self._sync_pane_switch)
-
-        auto_hide_row = QHBoxLayout()
-        auto_hide_info = QVBoxLayout()
-        auto_hide_info.setSpacing(1)
-        auto_hide_title = label("Auto-hide sidebar")
-        auto_hide_title.setStyleSheet("font-weight: 500; font-size: 12px;")
-        auto_hide_info.addWidget(auto_hide_title)
-        auto_hide_sub = label("Tuck the sidebar into a thin left edge; hover the edge to slide it out.", "muted")
-        auto_hide_sub.setWordWrap(True)
-        auto_hide_info.addWidget(auto_hide_sub)
-        auto_hide_row.addLayout(auto_hide_info, 1)
+        sidebar = SettingsSection("Sidebar and layout")
+        self.window.settings_button_logo_toggle = ToggleSlider(
+            checked=self.window.settings_manager.settings_button_logo
+        )
+        self.window.settings_button_logo_toggle.toggled.connect(
+            lambda enabled: self.window.settings_manager.set("appearance", "settings_button_logo", enabled)
+        )
+        sidebar.add_setting("Use Theta logo for Settings", self.window.settings_button_logo_toggle)
         self.window.auto_hide_slider = ToggleSlider(
             checked=bool(self.window.settings_manager.get("sidebar", "auto_hide", default=False)))
         self.window.auto_hide_slider.setToolTip("Hide the sidebar until you hover the left edge")
         self.window.auto_hide_slider.setAccessibleName("Toggle sidebar auto-hide")
         self.window.auto_hide_slider.toggled.connect(lambda on: self.window.tabs.set_auto_hide(on))
-        auto_hide_row.addWidget(self.window.auto_hide_slider)
-        sb_layout.addLayout(auto_hide_row)
+        sidebar.add_setting("Auto-hide sidebar", self.window.auto_hide_slider,
+                            help_text="Hover over the left edge to reveal the sidebar.")
+        sidebar.add_action("Reset UI layout", self._reset_ui_layout, "Restore default pane sizes and layout")
+        layout.addWidget(sidebar)
 
-        sb_btn_row = QHBoxLayout()
-        btn_reset_sidebar = QPushButton("Restore default sidebar")
-        btn_reset_sidebar.setToolTip("Show all panels and restore original sidebar order")
-        btn_reset_sidebar.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_reset_sidebar.clicked.connect(self.window.reset_sidebar_layout)
-        sb_btn_row.addWidget(btn_reset_sidebar)
-        sb_btn_row.addStretch()
-        sb_layout.addLayout(sb_btn_row)
+        panels = SettingsSection("Sidebar panels")
+        self.panes_grid = QVBoxLayout()
+        self.panes_grid.setSpacing(8)
+        panels.add_layout(self.panes_grid)
+        self.rebuild_pane_switches()
+        if getattr(self.window, "tabs", None) is not None:
+            self.window.tabs.tabsChanged.connect(self.rebuild_pane_switches)
+            self.window.tabs.tabVisibilityChanged.connect(self._sync_pane_switch)
+        panels.add_action("Restore default sidebar", self.window.reset_sidebar_layout,
+                          "Show all panels and restore their original order")
+        layout.addWidget(panels)
 
-        layout.addWidget(sidebar_card)
-
-        # Card 3: Experiment Panel Preferences
-        exp_card = QFrame()
-        exp_card.setObjectName("card")
-        ec_layout = QVBoxLayout(exp_card)
-        ec_layout.setContentsMargins(16, 14, 16, 14)
-        ec_layout.setSpacing(8)
-
-        ec_layout.addWidget(label("Experiment Panel Configuration", "cardTitle"))
-        ec_sub = label("Control how configurations and inherited defaults are displayed in the Experiment panel.", "muted")
-        ec_sub.setWordWrap(True)
-        ec_layout.addWidget(ec_sub)
-
-        row_defaults = QHBoxLayout()
-        row_defaults.addWidget(label("Show Resolved Defaults (Experiment Panel)", "muted"), 1)
+        defaults = SettingsSection("Experiment panel defaults")
         self.defaults_toggle = ToggleSlider(checked=self.window.settings_manager.show_resolved_defaults)
         self.defaults_toggle.toggled.connect(self._on_show_resolved_defaults_toggled)
         self.window.toggle_resolved_defaults = self.defaults_toggle
-        row_defaults.addWidget(self.defaults_toggle)
-        ec_layout.addLayout(row_defaults)
+        defaults.add_setting("Show resolved defaults", self.defaults_toggle)
 
-        row_agent_defs = QHBoxLayout()
-        row_agent_defs.addWidget(label("Show Defaults for Algorithms in Methods", "muted"), 1)
         self.method_agent_defaults_toggle = ToggleSlider(checked=self.window.settings_manager.show_method_agent_defaults)
         self.method_agent_defaults_toggle.toggled.connect(self._on_show_method_agent_defaults_toggled)
-        row_agent_defs.addWidget(self.method_agent_defaults_toggle)
-        ec_layout.addLayout(row_agent_defs)
+        defaults.add_setting("Show algorithm defaults in Methods", self.method_agent_defaults_toggle)
 
-        row_model_defs = QHBoxLayout()
-        row_model_defs.addWidget(label("Show Defaults for Models in Methods", "muted"), 1)
         self.method_model_defaults_toggle = ToggleSlider(checked=self.window.settings_manager.show_method_model_defaults)
         self.method_model_defaults_toggle.toggled.connect(self._on_show_method_model_defaults_toggled)
-        row_model_defs.addWidget(self.method_model_defaults_toggle)
-        ec_layout.addLayout(row_model_defs)
+        defaults.add_setting("Show model defaults in Methods", self.method_model_defaults_toggle)
 
-        row_all_defs = QHBoxLayout()
-        row_all_defs.addWidget(label("Show All Default Parameters", "muted"), 1)
         self.all_defaults_toggle = ToggleSlider(checked=self.window.settings_manager.show_all_default_params)
         self.all_defaults_toggle.toggled.connect(self._on_show_all_default_params_toggled)
-        row_all_defs.addWidget(self.all_defaults_toggle)
-        ec_layout.addLayout(row_all_defs)
-
-        layout.addWidget(exp_card)
-
+        defaults.add_setting("Show all default parameters", self.all_defaults_toggle)
+        layout.addWidget(defaults)
         layout.addWidget(self._build_developer_card())
+        return page
 
-        layout.addStretch()
-        return container
+    def _reset_ui_layout(self):
+        self.window.restoreState(self.window.default_layout)
+        self.window.statusBar().showMessage("Restored default UI layout.", 4000)
 
     def _build_developer_card(self) -> QFrame:
-        developer_card = QFrame()
-        developer_card.setObjectName("card")
-        developer_layout = QVBoxLayout(developer_card)
-        developer_layout.setContentsMargins(16, 14, 16, 14)
-        developer_layout.setSpacing(8)
-        developer_layout.addWidget(label("Developer", "cardTitle"))
-        reload_row = QHBoxLayout()
-        reload_row.addWidget(label("Show Reload button in footer", "muted"), 1)
+        developer_card = SettingsSection("Developer")
         self.reload_button_toggle = ToggleSlider(checked=self.window.settings_manager.show_reload_button)
         self.reload_button_toggle.setAccessibleName("Show Reload button in footer")
         self.reload_button_toggle.setToolTip("Show a button at the bottom right to restart ThetaIDE and load code changes.")
         self.reload_button_toggle.toggled.connect(
             lambda enabled: self.window.settings_manager.set("appearance", "show_reload_button", bool(enabled))
         )
-        reload_row.addWidget(self.reload_button_toggle)
-        developer_layout.addLayout(reload_row)
+        developer_card.add_setting("Show reload button in footer", self.reload_button_toggle)
         return developer_card
 
     def rebuild_pane_switches(self):
@@ -954,17 +831,9 @@ class SettingsView(QWidget):
         # then the old labels and switches stayed visible, piled up at the card's top-left corner.
         while grid.count():
             item = grid.takeAt(0)
-            row = item.layout()
-            while row is not None and row.count():
-                child = row.takeAt(0)
-                if child.widget() is not None:
-                    child.widget().hide()
-                    child.widget().deleteLater()
-            if row is not None:
-                row.deleteLater()  # takeAt hands the row layout to us; nothing else frees it
-            if item.widget() is not None:
-                item.widget().hide()
-                item.widget().deleteLater()
+            widget = item.widget()
+            widget.hide()
+            widget.deleteLater()
 
         tabs = getattr(self.window, "tabs", None)
         present = tabs.tabs if tabs is not None else {}
@@ -975,23 +844,15 @@ class SettingsView(QWidget):
                 pane_metadata.append((tid, entry.get("text") or entry.get("short") or tid.capitalize()))
 
         self.window.pane_sliders = {}
-        per_column = (len(pane_metadata) + 1) // 2
-        for i, (pid, name) in enumerate(pane_metadata):
-            item_row = QHBoxLayout()
-            item_row.setSpacing(8)
-            title_lbl = label(name)
-            title_lbl.setWordWrap(True)
-            title_lbl.setStyleSheet("font-weight: 500; font-size: 12px;")
-            item_row.addWidget(title_lbl, 1)
-
+        for pid, name in pane_metadata:
             slider = ToggleSlider(checked=tabs.is_tab_visible(pid))
             slider.setToolTip(f"Show or hide {name} in the sidebar")
             slider.setAccessibleName(f"Toggle {name} visibility in sidebar")
             slider.toggled.connect(lambda chk, p=pid: self.window.on_pane_slider_toggled(p, chk))
             self.window.pane_sliders[pid] = slider
-            item_row.addWidget(slider)
-
-            grid.addLayout(item_row, i % per_column, i // per_column)
+            row = QWidget()
+            row.setLayout(settings_row(name, slider))
+            grid.addWidget(row)
         if hasattr(self.window, "update_pane_sliders_state"):
             self.window.update_pane_sliders_state()
 
@@ -1020,128 +881,33 @@ class SettingsView(QWidget):
             self.window.settings_manager.show_all_default_params = checked
 
     def _build_core_plugins_page(self) -> QWidget:
-        container = QWidget()
-        layout = QVBoxLayout(container)
-        layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(12)
-
-        card = QFrame()
-        card.setObjectName("card")
-        c_layout = QVBoxLayout(card)
-        c_layout.setContentsMargins(18, 16, 18, 16)
-        c_layout.setSpacing(12)
-
-        c_layout.addWidget(label("Built-in Core Plugins", "cardTitle"))
-        sub = label("Core extensions bundled natively into Theta-IDE.", "muted")
-        sub.setWordWrap(True)
-        c_layout.addWidget(sub)
-
-        # Status badge pill
-        status_box = QHBoxLayout()
-        engine_badge = label("● Core Engine v1.0  ·  Ready", "badge")
-        engine_badge.setStyleSheet("font-weight: 600; padding: 4px 10px;")
-        status_box.addWidget(engine_badge)
-        status_box.addStretch()
-        c_layout.addLayout(status_box)
-
-        desc_lbl = label(
-            "Foundational pipeline runners, experiment builder, and telemetry engines\n"
-            "operate directly via the Theta-IDE core framework.",
-            "muted",
-        )
-        desc_lbl.setWordWrap(True)
-        c_layout.addWidget(desc_lbl)
-
-        # Dynamic core plugins grid populated by window.refresh_plugins_ui()
+        page = settings_page()
+        installed = SettingsSection("Bundled plugins")
         self.window.core_plugins_grid = QVBoxLayout()
-        self.window.core_plugins_grid.setSpacing(8)
-        c_layout.addLayout(self.window.core_plugins_grid)
-
-        if hasattr(self.window, "refresh_plugins_ui"):
-            self.window.refresh_plugins_ui()
-
-        layout.addWidget(card)
-        layout.addStretch()
-        return container
+        self.window.core_plugins_grid.setSpacing(10)
+        installed.add_layout(self.window.core_plugins_grid)
+        self.window.refresh_plugins_ui()
+        page.layout().addWidget(installed)
+        return page
 
     def _build_community_plugins_page(self) -> QWidget:
-        container = QWidget()
-        layout = QVBoxLayout(container)
-        layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(14)
-
-        plugins_card = QFrame()
-        plugins_card.setObjectName("card")
-        pc_layout = QVBoxLayout(plugins_card)
-        pc_layout.setContentsMargins(18, 16, 18, 16)
-        pc_layout.setSpacing(12)
-
-        header_row = QHBoxLayout()
-        header_row.addWidget(label("Community Plugins & Extensions", "cardTitle"), 1)
-
-        btn_browse_hub = QPushButton("Browse Community Hub…")
-        btn_browse_hub.setToolTip("Explore and install community plugins and extensions")
-        btn_browse_hub.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_browse_hub.clicked.connect(lambda: self.window.open_hub("plugin", mode="plugins"))
-        header_row.addWidget(btn_browse_hub)
-        pc_layout.addLayout(header_row)
-
-        sub = label("Install, configure, or remove community-created plugins.", "muted")
-        sub.setWordWrap(True)
-        pc_layout.addWidget(sub)
-
-        # Dynamic plugins grid populated by window.refresh_plugins_ui()
+        page = settings_page()
+        installed = SettingsSection("Installed plugins")
         self.window.plugins_grid = QVBoxLayout()
-        self.window.plugins_grid.setSpacing(8)
-        self.window.plugin_sliders = {}
-        pc_layout.addLayout(self.window.plugins_grid)
+        self.window.plugins_grid.setSpacing(10)
+        installed.add_layout(self.window.plugins_grid)
         self.window.refresh_plugins_ui()
-
-        layout.addWidget(plugins_card)
-
-        # ── Card 2: Component configuration lifecycle ───────────────────────
-        hub_card = QFrame()
-        hub_card.setObjectName("card")
-        hc_layout = QVBoxLayout(hub_card)
-        hc_layout.setContentsMargins(18, 16, 18, 16)
-        hc_layout.setSpacing(12)
-
-        hc_layout.addWidget(label("Component configurations", "cardTitle"))
-        hc_sub = label(
-            "Configs are hidden when their component is uninstalled and restored when it is installed again. "
-            "Your edits and copied profiles stay in local IDE storage while hidden.",
-            "muted",
-        )
-        hc_sub.setWordWrap(True)
-        hc_layout.addWidget(hc_sub)
-
-        layout.addWidget(hub_card)
-        layout.addStretch()
-        return container
+        installed.add_action("Browse Community Hub…", lambda: self.window.open_hub("plugin", mode="plugins"))
+        page.layout().addWidget(installed)
+        page.layout().addWidget(SettingsSection(
+            "Component configurations",
+            "Uninstalling a component hides its configurations. Reinstall it to restore your edits and copied profiles.",
+        ))
+        return page
 
     def _build_hotkeys_page(self) -> QWidget:
-        container = QWidget()
-        layout = QVBoxLayout(container)
-        layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(14)
-
-        # ── Card 1: Action Key & Terminal Precedence ──────────────────────────
-        action_card = QFrame()
-        action_card.setObjectName("card")
-        ak_layout = QVBoxLayout(action_card)
-        ak_layout.setContentsMargins(18, 16, 18, 16)
-        ak_layout.setSpacing(12)
-
-        ak_layout.addWidget(label("Action Key & Terminal Precedence", "cardTitle"))
-        sub = label("Select the primary leader key used to trigger navigation chords, and manage terminal precedence.", "muted")
-        ak_layout.addWidget(sub)
-
-        # 1. Action key selector row
-        ak_row = QHBoxLayout()
-        ak_lbl = label("Primary Action Key (Leader):", "muted")
-        ak_lbl.setFixedWidth(190)
-        ak_row.addWidget(ak_lbl)
-
+        page = settings_page()
+        action = SettingsSection("Action key")
         self.window.settings_action_key_combo = QComboBox()
         for k, title in ACTION_KEY_PRESETS:
             self.window.settings_action_key_combo.addItem(title, k)
@@ -1154,278 +920,69 @@ class SettingsView(QWidget):
             self.window.settings_action_key_combo.addItem(custom_title, cur_action_key)
             self.window.settings_action_key_combo.setCurrentText(custom_title)
         self.window.settings_action_key_combo.currentIndexChanged.connect(self._on_action_preset_changed)
-        self.window.settings_action_key_combo.setMaximumWidth(320)
-        ak_row.addWidget(self.window.settings_action_key_combo, 1)
-        ak_row.addStretch()
-        ak_layout.addLayout(ak_row)
-
-        # 2. Terminal precedence toggle
-        row_term = QHBoxLayout()
-        term_vbox = QVBoxLayout()
-        term_vbox.setSpacing(2)
-        term_title = label("Terminal Precedence")
-        term_title.setStyleSheet("font-weight: 500;")
-        term_vbox.addWidget(term_title)
-        term_sub = label("Pass action keys directly to terminal when terminal pane is focused.", "muted")
-        term_vbox.addWidget(term_sub)
-        row_term.addLayout(term_vbox, 1)
-
+        action.add_setting("Leader key", self.window.settings_action_key_combo,
+                           help_text="Press this key before a pane shortcut.")
         self.slider_term = ToggleSlider(checked=self.window.settings_manager.hotkeys_terminal_precedence)
         self.slider_term.toggled.connect(self._on_terminal_precedence_toggled)
-        row_term.addWidget(self.slider_term)
-        ak_layout.addLayout(row_term)
+        action.add_setting("Terminal takes precedence", self.slider_term,
+                           help_text="Send the action key to the shell when the terminal has focus.")
+        page.layout().addWidget(action)
 
-        layout.addWidget(action_card)
-
-        # ── Card 2: Interactive Pane Navigation Hotkey Menu ───────────────────
-        pane_card = QFrame()
-        pane_card.setObjectName("card")
-        pc_layout = QVBoxLayout(pane_card)
-        pc_layout.setContentsMargins(18, 16, 18, 16)
-        pc_layout.setSpacing(12)
-
-        pc_layout.addWidget(label("Pane Navigation Hotkey Menu", "cardTitle"))
-        pc_sub = label(
-            "Assign hotkeys (e.g. Action + 1, Action + T) to IDE panels. "
-            "Click an input and press a key to record, or Backspace to clear. "
-            "Hotkeys persist across panel reordering, sidebar toggling, and plugin states.",
-            "muted",
-        )
-        pc_layout.addWidget(pc_sub)
-
-        # Conflict Warning Banner (hidden by default; shown on shortcut collision)
-        self.conflict_banner = QFrame()
-        self.conflict_banner.setObjectName("hotkeyConflictBanner")
-        self.conflict_banner.setStyleSheet(
-            "QFrame#hotkeyConflictBanner {"
-            "  background-color: rgba(251, 73, 52, 0.12);"
-            "  border: 1.5px solid #fb4934;"
-            "  border-radius: 6px;"
-            "  padding: 10px 14px;"
-            "}"
-        )
-        banner_layout = QHBoxLayout(self.conflict_banner)
-        banner_layout.setContentsMargins(8, 6, 8, 6)
-        banner_layout.setSpacing(10)
-
-        self.conflict_banner_label = label("", "danger")
-        self.conflict_banner_label.setWordWrap(True)
-        self.conflict_banner_label.setStyleSheet("color: #ff9999; font-size: 12px; line-height: 1.4;")
-        banner_layout.addWidget(self.conflict_banner_label, 1)
-
-        self.conflict_banner.setVisible(False)
-        pc_layout.addWidget(self.conflict_banner)
-
-        # Pane Rows List
-        self.pane_hotkey_edits = {}
-        self.pane_conflict_labels = {}
-
-        current_bindings = self.window.settings_manager.hotkey_bindings
-        all_panes = self._get_all_tracked_panes()
-
-        rows_layout = QVBoxLayout()
-        rows_layout.setSpacing(8)
-
-        for pane_info in all_panes:
-            pid = pane_info["id"]
-            title = pane_info["title"]
-            status_text = pane_info["status"]
-            status_type = pane_info["status_type"]
-
-            row_frame = QFrame()
-            row_frame.setObjectName("hotkeyRowFrame")
-            row_frame.setStyleSheet(
-                "QFrame#hotkeyRowFrame {"
-                "  background: rgba(255, 255, 255, 0.03);"
-                "  border: 1px solid rgba(255, 255, 255, 0.07);"
-                "  border-radius: 6px;"
-                "}"
-                "QFrame#hotkeyRowFrame:hover {"
-                "  background: rgba(255, 255, 255, 0.05);"
-                "  border-color: rgba(255, 255, 255, 0.14);"
-                "}"
+        panes = SettingsSection("Pane shortcuts", "Select a shortcut and press a key to assign it.")
+        self.conflict_banner, self.conflict_banner_label = self._shortcut_banner(panes)
+        bindings = self.window.settings_manager.hotkey_bindings
+        for pane in self._get_all_tracked_panes():
+            pid, title = pane["id"], pane["title"]
+            edit = HotkeyComboEdit(bindings.get(pid) or "")
+            edit.comboChanged.connect(lambda combo, p=pid: self._on_pane_hotkey_changed(p, combo))
+            self.pane_hotkey_edits[pid] = edit
+            self.pane_conflict_labels[pid] = self._add_shortcut(
+                panes, title, edit, edit.clear_binding, tooltip=f"{pid} · {pane['status']}",
             )
-            rf_layout = QVBoxLayout(row_frame)
-            rf_layout.setContentsMargins(12, 10, 12, 10)
-            rf_layout.setSpacing(4)
+        panes.add_action("Restore default pane shortcuts", self._reset_pane_mappings_to_default)
+        page.layout().addWidget(panes)
 
-            top_row = QHBoxLayout()
-            top_row.setSpacing(10)
-
-            # Left: Title and ID
-            title_box = QVBoxLayout()
-            title_box.setSpacing(2)
-            t_lbl = label(title)
-            t_lbl.setStyleSheet("font-weight: 600; font-size: 13px;")
-            title_box.addWidget(t_lbl)
-
-            sub_lbl = label(f"ID: {pid}", "muted")
-            sub_lbl.setStyleSheet("font-size: 11px; font-family: Menlo, Monaco, 'Consolas', monospace; opacity: 0.75;")
-            title_box.addWidget(sub_lbl)
-            top_row.addLayout(title_box, 1)
-
-            # Center: Status pill badge
-            status_badge = label(status_text, "badge")
-            if status_type == "success":
-                status_badge.setStyleSheet("background: rgba(166, 218, 149, 0.15); color: #a6da95; border: 1px solid rgba(166, 218, 149, 0.3); font-size: 10px; font-weight: 600; padding: 2px 8px; border-radius: 10px;")
-            elif status_type == "warning":
-                status_badge.setStyleSheet("background: rgba(238, 212, 159, 0.15); color: #eed49f; border: 1px solid rgba(238, 212, 159, 0.3); font-size: 10px; font-weight: 600; padding: 2px 8px; border-radius: 10px;")
-            elif status_type == "accent":
-                status_badge.setStyleSheet("background: rgba(138, 173, 244, 0.15); color: #8aadf4; border: 1px solid rgba(138, 173, 244, 0.3); font-size: 10px; font-weight: 600; padding: 2px 8px; border-radius: 10px;")
-            else:
-                status_badge.setStyleSheet("background: rgba(255, 255, 255, 0.08); color: #a5adcb; border: 1px solid rgba(255, 255, 255, 0.12); font-size: 10px; font-weight: 500; padding: 2px 8px; border-radius: 10px;")
-            top_row.addWidget(status_badge)
-
-            # Right: HotkeyComboEdit + Clear button
-            init_combo = current_bindings.get(pid) or ""
-
-            combo_edit = HotkeyComboEdit(canonical_combo=init_combo)
-            combo_edit.setFixedWidth(160)
-            combo_edit.setToolTip("Click to record key (e.g. 1, T), or Backspace to clear")
-            combo_edit.comboChanged.connect(lambda c, p=pid: self._on_pane_hotkey_changed(p, c))
-            self.pane_hotkey_edits[pid] = combo_edit
-            top_row.addWidget(combo_edit)
-
-            btn_clear = QToolButton()
-            btn_clear.setText("✕")
-            btn_clear.setToolTip(f"Clear shortcut for {title}")
-            btn_clear.setFixedSize(28, 28)
-            btn_clear.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_clear.setStyleSheet("QToolButton { border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 4px; color: #a5adcb; } QToolButton:hover { border-color: #ed8796; color: #ed8796; }")
-            btn_clear.clicked.connect(lambda _, e=combo_edit: (e.set_canonical_combo(""), e.comboChanged.emit("")))
-            top_row.addWidget(btn_clear)
-
-            rf_layout.addLayout(top_row)
-
-            # Per-row conflict label
-            conflict_lbl = label("", "danger")
-            conflict_lbl.setStyleSheet("font-size: 11px; font-weight: 600; color: #fb4934; margin-top: 2px;")
-            conflict_lbl.setVisible(False)
-            self.pane_conflict_labels[pid] = conflict_lbl
-            rf_layout.addWidget(conflict_lbl)
-
-            rows_layout.addWidget(row_frame)
-
-        pc_layout.addLayout(rows_layout)
-
-        # Pane reset row
-        pane_btn_row = QHBoxLayout()
-        btn_reset_panes = QPushButton("Restore default pane shortcuts")
-        btn_reset_panes.setToolTip("Reset all panels to default Action + [0–9] mapping")
-        btn_reset_panes.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_reset_panes.clicked.connect(self._reset_pane_mappings_to_default)
-        pane_btn_row.addWidget(btn_reset_panes)
-        pane_btn_row.addStretch()
-        pc_layout.addLayout(pane_btn_row)
-
-        layout.addWidget(pane_card)
-
-        # ── Card 3: Global Menu & Application Shortcuts ───────────────────────
-        menu_card = QFrame()
-        menu_card.setObjectName("card")
-        mc_layout = QVBoxLayout(menu_card)
-        mc_layout.setContentsMargins(18, 16, 18, 16)
-        mc_layout.setSpacing(12)
-
-        mc_layout.addWidget(label("Application Menu Shortcuts", "cardTitle"))
-        mc_sub = label(
-            "Global shortcuts accessible anywhere in Theta-IDE. Click any shortcut to record a new key combination:",
-            "muted",
-        )
-        mc_layout.addWidget(mc_sub)
-
-        # Conflict Banner for Card 3
-        self.menu_conflict_banner = QFrame()
-        self.menu_conflict_banner.setObjectName("menuConflictBanner")
-        self.menu_conflict_banner.setStyleSheet(
-            "QFrame#menuConflictBanner {"
-            "  background-color: rgba(251, 73, 52, 0.12);"
-            "  border: 1.5px solid #fb4934;"
-            "  border-radius: 6px;"
-            "  padding: 8px 12px;"
-            "}"
-        )
-        m_banner_layout = QHBoxLayout(self.menu_conflict_banner)
-        m_banner_layout.setContentsMargins(8, 4, 8, 4)
-        self.menu_conflict_banner_label = label("", "danger")
-        self.menu_conflict_banner_label.setWordWrap(True)
-        self.menu_conflict_banner_label.setStyleSheet("color: #ff9999; font-size: 12px; line-height: 1.4;")
-        m_banner_layout.addWidget(self.menu_conflict_banner_label, 1)
-        self.menu_conflict_banner.setVisible(False)
-        mc_layout.addWidget(self.menu_conflict_banner)
-
-        m_grid = QGridLayout()
-        m_grid.setHorizontalSpacing(16)
-        m_grid.setVerticalSpacing(10)
-
-        self.menu_shortcut_edits = {}
-        self.menu_conflict_labels = {}
-        half = (len(DEFAULT_MENU_SHORTCUTS) + 1) // 2
-        for i, (aid, title, default_sc) in enumerate(DEFAULT_MENU_SHORTCUTS):
-            col_offset = 0 if i < half else 2
-            row = i if i < half else i - half
-
-            t_lbl = label(title)
-            t_lbl.setStyleSheet("font-weight: 500; font-size: 12px;")
-
-            current_sc = self.window.settings_manager.get("shortcuts", aid, default=default_sc)
-            if current_sc is None:
-                current_sc = default_sc
-            seq_edit = MenuShortcutEdit(normalize_menu_shortcut(current_sc))
-            seq_edit.setProperty("_action_id", aid)
-            seq_edit.setProperty("_default_sc", default_sc)
-            seq_edit.setToolTip("Click to record shortcut (e.g. Ctrl+Space, F5), or Backspace to clear")
-            seq_edit.keySequenceChanged.connect(lambda seq, a=aid: self._on_menu_shortcut_changed(a, seq))
-            self.menu_shortcut_edits[aid] = seq_edit
-
-            btn_clear = QToolButton()
-            btn_clear.setText("✕")
-            btn_clear.setToolTip(f"Clear shortcut for {title}")
-            btn_clear.setFixedSize(26, 26)
-            btn_clear.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_clear.setStyleSheet(
-                "QToolButton { border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 4px; color: #a5adcb; } "
-                "QToolButton:hover { border-color: #ed8796; color: #ed8796; }"
+        menu = SettingsSection("Menu shortcuts", "Select a shortcut and press a key combination. Escape cancels recording.")
+        self.menu_conflict_banner, self.menu_conflict_banner_label = self._shortcut_banner(menu)
+        for aid, title, default in DEFAULT_MENU_SHORTCUTS:
+            saved = self.window.settings_manager.get("shortcuts", aid, default=default)
+            edit = MenuShortcutEdit(normalize_menu_shortcut(default if saved is None else saved))
+            edit.setProperty("_action_id", aid)
+            edit.setProperty("_default_sc", default)
+            edit.keySequenceChanged.connect(lambda seq, a=aid: self._on_menu_shortcut_changed(a, seq))
+            self.menu_shortcut_edits[aid] = edit
+            self.menu_conflict_labels[aid] = self._add_shortcut(
+                menu, title, edit, lambda _, e=edit: e.setKeySequence(""),
             )
-            btn_clear.clicked.connect(lambda _, e=seq_edit: e.setKeySequence(""))
-
-            edit_box = QHBoxLayout()
-            edit_box.setSpacing(6)
-            edit_box.addWidget(seq_edit, 1)
-            edit_box.addWidget(btn_clear)
-
-            warn_lbl = label("", "danger")
-            warn_lbl.setStyleSheet("font-size: 11px; font-weight: 600; color: #fb4934; margin-top: 1px;")
-            warn_lbl.setVisible(False)
-            self.menu_conflict_labels[aid] = warn_lbl
-
-            cell_layout = QVBoxLayout()
-            cell_layout.setSpacing(2)
-            cell_layout.addLayout(edit_box)
-            cell_layout.addWidget(warn_lbl)
-
-            m_grid.addWidget(t_lbl, row, col_offset)
-            m_grid.addLayout(cell_layout, row, col_offset + 1)
-
-        mc_layout.addLayout(m_grid)
-
-        # Menu reset row
-        menu_btn_row = QHBoxLayout()
-        btn_reset_menu = QPushButton("Restore default menu shortcuts")
-        btn_reset_menu.setToolTip("Reset all application menu shortcuts to their factory defaults")
-        btn_reset_menu.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_reset_menu.clicked.connect(self._reset_menu_shortcuts_to_default)
-        menu_btn_row.addWidget(btn_reset_menu)
-        menu_btn_row.addStretch()
-        mc_layout.addLayout(menu_btn_row)
-
-        layout.addWidget(menu_card)
-        layout.addStretch()
-
-        # Run initial conflict check
+        menu.add_action("Restore default menu shortcuts", self._reset_menu_shortcuts_to_default)
+        page.layout().addWidget(menu)
         self._validate_hotkey_conflicts()
+        return page
 
-        return container
+    @staticmethod
+    def _shortcut_banner(section):
+        banner = QFrame()
+        layout = QVBoxLayout(banner)
+        layout.setContentsMargins(0, 0, 0, 0)
+        message = label("", "configError", wrap=True)
+        layout.addWidget(message)
+        banner.hide()
+        section.add_widget(banner)
+        return banner, message
+
+    @staticmethod
+    def _add_shortcut(section, title, editor, clear, *, tooltip=""):
+        button = QToolButton()
+        button.setText("×")
+        button.setToolTip(f"Clear shortcut for {title}")
+        button.setAccessibleName(button.toolTip())
+        button.clicked.connect(clear)
+        editor.setToolTip("Select to record a shortcut. Backspace clears it.")
+        section.add_setting(title, editor, actions=(button,), tooltip=tooltip)
+        warning = label("", "configError", wrap=True)
+        warning.hide()
+        section.add_widget(warning)
+        return warning
 
     def _get_pane_title(self, pane_id: str) -> str:
         """Resolve a human-readable title for a pane ID."""
@@ -1517,25 +1074,19 @@ class SettingsView(QWidget):
             pid = pane["id"]
             if pid == "settings":
                 pane["status"] = "Global Panel"
-                pane["status_type"] = "accent"
             elif hasattr(self.window, "tabs") and hasattr(self.window.tabs, "has_tab") and self.window.tabs.has_tab(pid):
                 pane["status"] = "Active"
-                pane["status_type"] = "success"
             elif sm:
                 sidebar_visible = sm.get("sidebar", "visible", default=[])
                 enabled_plugins = sm.get("plugins", "enabled", default=[])
                 if isinstance(sidebar_visible, list) and pid not in sidebar_visible and pid in sm.get("sidebar", "order", default=[]):
                     pane["status"] = "Hidden in sidebar"
-                    pane["status_type"] = "muted"
                 elif isinstance(enabled_plugins, list) and pid not in enabled_plugins and hasattr(self.window, "plugin_manager"):
                     pane["status"] = "Inactive plugin"
-                    pane["status_type"] = "warning"
                 else:
                     pane["status"] = "Active"
-                    pane["status_type"] = "success"
             else:
                 pane["status"] = "Active"
-                pane["status_type"] = "success"
 
         return tracked
 
@@ -1591,39 +1142,16 @@ class SettingsView(QWidget):
         conflicts = {c: items for c, items in combo_map.items() if len(items) > 1}
         has_conflicts = len(conflicts) > 0
 
-        # Update Top Pane Conflict Banner (Card 2)
-        if hasattr(self, "conflict_banner") and self.conflict_banner:
-            if has_conflicts:
-                conflict_details = []
-                for combo_key, items in sorted(conflicts.items()):
-                    disp = combo_display.get(combo_key, combo_key)
-                    names = " and ".join(title for _, _, title in items)
-                    conflict_details.append(f"• <b>{disp}</b> is assigned to <b>{names}</b>")
-                self.conflict_banner_label.setText(
-                    "<b>Hotkey conflict:</b> Multiple actions or panels share the same shortcut:<br>"
-                    + "<br>".join(conflict_details)
-                    + "<br><span style='font-size: 11px; opacity: 0.8;'>Conflicting shortcuts will only navigate to the first matching target.</span>"
-                )
-                self.conflict_banner.setVisible(True)
-            else:
-                self.conflict_banner.setVisible(False)
-
-        # Update Menu Conflict Banner (Card 3)
-        menu_conflicts = {c: items for c, items in conflicts.items() if any(cat == "menu" for cat, _, _ in items)}
-        if hasattr(self, "menu_conflict_banner") and self.menu_conflict_banner:
-            if menu_conflicts:
-                menu_details = []
-                for combo_key, items in sorted(menu_conflicts.items()):
-                    disp = combo_display.get(combo_key, combo_key)
-                    names = " and ".join(title for _, _, title in items)
-                    menu_details.append(f"• <b>{disp}</b> is assigned to <b>{names}</b>")
-                self.menu_conflict_banner_label.setText(
-                    "<b>Shortcut conflict:</b> Multiple actions share the same shortcut:<br>"
-                    + "<br>".join(menu_details)
-                )
-                self.menu_conflict_banner.setVisible(True)
-            else:
-                self.menu_conflict_banner.setVisible(False)
+        for banner, message, menu_only in (
+            (self.conflict_banner, self.conflict_banner_label, False),
+            (self.menu_conflict_banner, self.menu_conflict_banner_label, True),
+        ):
+            if banner is None:
+                continue
+            shortcuts = [combo_display[key] for key, items in sorted(conflicts.items())
+                         if not menu_only or any(category == "menu" for category, _, _ in items)]
+            message.setText("Conflicting shortcuts: " + ", ".join(shortcuts))
+            banner.setVisible(bool(shortcuts))
 
         # Update Pane hotkey per-row styling and warnings
         conflicting_pids = {target_id for items in conflicts.values() for cat, target_id, _ in items if cat == "pane"}
@@ -1635,19 +1163,12 @@ class SettingsView(QWidget):
                 other_titles = [t for cat, target_id, t in combo_map.get(combo, []) if target_id != pid]
                 other_str = ", ".join(other_titles)
 
-                edit.setStyleSheet(
-                    "font-family: Menlo, Monaco, 'Consolas', monospace; font-size: 12px; font-weight: 700; "
-                    "border: 1.5px solid #fb4934; background: rgba(251, 73, 52, 0.15); "
-                    "color: #ff9999; border-radius: 4px; padding: 4px 8px;"
-                )
+                _set_shortcut_state(edit, "conflict")
                 if warn_lbl:
                     warn_lbl.setText(f"Conflict: also assigned to {other_str}")
                     warn_lbl.setVisible(True)
             else:
-                edit.setStyleSheet(
-                    "font-family: Menlo, Monaco, 'Consolas', monospace; font-size: 12px; font-weight: 600; "
-                    "border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 4px; padding: 4px 8px;"
-                )
+                _set_shortcut_state(edit, "")
                 if warn_lbl:
                     warn_lbl.setText("")
                     warn_lbl.setVisible(False)
@@ -1786,6 +1307,10 @@ class SettingsView(QWidget):
         if not sm:
             return
 
+        if hasattr(self, "terminal_shell_sidebar_slider"):
+            with QSignalBlocker(self.terminal_shell_sidebar_slider):
+                self.terminal_shell_sidebar_slider.setChecked(sm.terminal_show_shell_sidebar)
+
         # 1. Terminal precedence
         if hasattr(self, "slider_term") and self.slider_term:
             self.slider_term.blockSignals(True)
@@ -1879,39 +1404,22 @@ class SettingsView(QWidget):
 
 
     def _build_terminal_page(self) -> QWidget:
-        """Shell, start folder and venv for the Terminal pane, saved to [terminal] in settings.toml."""
+        """Appearance and shell preferences for the Terminal pane."""
         from .terminal.pty_session import available_shells, get_default_shell
 
         sm = self.window.settings_manager
-        container = QWidget()
-        layout = QVBoxLayout(container)
-        layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(12)
+        page = settings_page()
+        layout = page.layout()
+        appearance = SettingsSection("Shell list")
+        self.terminal_shell_sidebar_slider = ToggleSlider(checked=sm.terminal_show_shell_sidebar)
+        self.terminal_shell_sidebar_slider.setAccessibleName("Show shell sidebar")
+        self.terminal_shell_sidebar_slider.setToolTip("Show the shell list and New shell button beside the terminal")
+        self.terminal_shell_sidebar_slider.toggled.connect(lambda on: sm.set("terminal", "show_frame", on))
+        appearance.add_setting("Show shell sidebar", self.terminal_shell_sidebar_slider)
+        layout.addWidget(appearance)
 
-        card = QFrame()
-        card.setObjectName("card")
-        c_layout = QVBoxLayout(card)
-        c_layout.setContentsMargins(18, 16, 18, 16)
-        c_layout.setSpacing(12)
-        c_layout.addWidget(label("Shell", "cardTitle"))
-        sub = label("Changes apply to the next shell you open. Use Restart terminal to apply them now.", "muted")
-        sub.setWordWrap(True)
-        c_layout.addWidget(sub)
-
-        def row(caption, *widgets):
-            line = QHBoxLayout()
-            line.setSpacing(10)
-            cap = label(caption, "muted")
-            cap.setFixedWidth(110)
-            line.addWidget(cap)
-            for widget in widgets:
-                line.addWidget(widget)
-            line.addStretch()
-            c_layout.addLayout(line)
-
-        # Shell picker: auto-detect, the shells found on this machine, or a custom command line
+        shell = SettingsSection("Shell sessions", "Changes apply to the next shell you open. Restart the current terminal to apply them now.")
         self.terminal_shell_combo = QComboBox()
-        self.terminal_shell_combo.setMaximumWidth(320)
         default = get_default_shell()
         self.terminal_shell_combo.addItem(f"Auto-detect ({Path(default[0]).stem})", "")
         self.terminal_shell_combo.setItemData(0, " ".join(default), Qt.ItemDataRole.ToolTipRole)
@@ -1920,54 +1428,31 @@ class SettingsView(QWidget):
             self.terminal_shell_combo.setItemData(self.terminal_shell_combo.count() - 1, command,
                                                   Qt.ItemDataRole.ToolTipRole)
         self.terminal_shell_combo.addItem("Custom command…", None)
-        row("Shell", self.terminal_shell_combo)
+        shell.add_setting("Shell", self.terminal_shell_combo)
 
         self.terminal_shell_edit = QLineEdit()
         self.terminal_shell_edit.setPlaceholderText('e.g. "C:/tools/nu.exe" or /bin/zsh -l')
-        self.terminal_shell_edit.setMaximumWidth(420)
-        self.terminal_shell_edit.setStyleSheet("font-family: Menlo, Monaco, 'Consolas', monospace; font-size: 12px;")
-        row("Command", self.terminal_shell_edit)
+        shell.add_setting("Command", self.terminal_shell_edit, expand=True)
 
         self.terminal_shell_status = label("", "muted")
         self.terminal_shell_status.setWordWrap(True)
-        c_layout.addWidget(self.terminal_shell_status)
+        shell.add_widget(self.terminal_shell_status)
 
         # Start folder
         self.terminal_cwd_edit = QLineEdit(sm.terminal_cwd)
         self.terminal_cwd_edit.setPlaceholderText(f"Launch folder ({Path.cwd().name})")
-        self.terminal_cwd_edit.setMaximumWidth(320)
         browse = QPushButton("Browse…")
         browse.setCursor(Qt.CursorShape.PointingHandCursor)
         browse.clicked.connect(self._browse_terminal_cwd)
-        row("Start folder", self.terminal_cwd_edit, browse)
+        shell.add_setting("Start folder", self.terminal_cwd_edit, expand=True, actions=(browse,))
 
-        # Project venv
-        venv_line = QHBoxLayout()
-        venv_info = QVBoxLayout()
-        venv_info.setSpacing(1)
-        venv_title = label("Use the project venv")
-        venv_title.setStyleSheet("font-weight: 500; font-size: 12px;")
-        venv_info.addWidget(venv_title)
-        venv_sub = label("Puts venv/ first on PATH, so python, pytest and run_pipeline.py use the backend environment.", "muted")
-        venv_sub.setWordWrap(True)
-        venv_info.addWidget(venv_sub)
-        venv_line.addLayout(venv_info, 1)
         self.terminal_venv_slider = ToggleSlider(checked=sm.terminal_activate_venv)
         self.terminal_venv_slider.setAccessibleName("Toggle project venv in the terminal")
         self.terminal_venv_slider.toggled.connect(lambda on: sm.set("terminal", "activate_venv", bool(on)))
-        venv_line.addWidget(self.terminal_venv_slider)
-        c_layout.addLayout(venv_line)
-
-        restart_row = QHBoxLayout()
-        btn_restart = QPushButton("Restart terminal")
-        btn_restart.setToolTip("Close the current shell and open a new one with these settings")
-        btn_restart.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_restart.clicked.connect(self._restart_terminal)
-        restart_row.addWidget(btn_restart)
-        restart_row.addStretch()
-        c_layout.addLayout(restart_row)
-
-        layout.addWidget(card)
+        shell.add_setting("Use project environment", self.terminal_venv_slider,
+                          help_text="Put the project venv first on PATH for commands run in this shell.")
+        shell.add_action("Restart terminal", self._restart_terminal, "Close the current shell and reopen it with these settings")
+        layout.addWidget(shell)
         from .extension_settings import ExtensionSettings
         layout.addWidget(ExtensionSettings("settings.site", self, workspace=self.window.workspace_paths))
         layout.addStretch()
@@ -1977,7 +1462,7 @@ class SettingsView(QWidget):
         self.terminal_shell_edit.editingFinished.connect(self._on_terminal_command_edited)
         self.terminal_cwd_edit.editingFinished.connect(
             lambda: sm.set("terminal", "cwd", self.terminal_cwd_edit.text().strip()))
-        return container
+        return page
 
     def _load_terminal_shell(self, shell: str):
         """Show the saved shell: a matching preset, auto-detect, or Custom with its command line."""
@@ -2037,85 +1522,35 @@ class SettingsView(QWidget):
         self.window.statusBar().showMessage("Terminal restarted with the new settings.", 4000)
 
     def _build_backend_page(self) -> QWidget:
-        container = QWidget()
-        layout = QVBoxLayout(container)
-        layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(12)
-
-        backend_card = QFrame()
-        backend_card.setObjectName("card")
-        bc_layout = QVBoxLayout(backend_card)
-        bc_layout.setContentsMargins(18, 16, 18, 16)
-        bc_layout.setSpacing(12)
-
-        bc_layout.addWidget(label("Training pipeline", "cardTitle"))
-        bc_sub = label("ThetaIDE composes configs in-process and runs run_pipeline.py with this Python, "
-                       "streaming its output and metrics. There is no server to start.", "muted")
-        bc_sub.setWordWrap(True)
-        bc_layout.addWidget(bc_sub)
-
-        # Status row
-        status_box = QHBoxLayout()
-        status_box.setSpacing(10)
-        self.window.settings_backend_status = label("Use Check pipeline to validate the training environment.", "muted")
-        self.window.settings_backend_status.setStyleSheet("font-size: 12px; font-weight: 600;")
-        status_box.addWidget(self.window.settings_backend_status, 1)
-
-        btn_test = QPushButton("Check pipeline")
-        btn_test.setToolTip("Compose the base experiment to confirm the training environment is installed")
-        btn_test.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_test.clicked.connect(self.window.test_backend_connection)
-        status_box.addWidget(btn_test)
-        bc_layout.addLayout(status_box)
-
-        mono = "font-family: Menlo, Monaco, 'Consolas', monospace; font-size: 12px;"
-        for caption, value in (("Python:", sys.executable), ("Project:", str(PROJECT_ROOT))):
-            row = QHBoxLayout()
-            row.setSpacing(10)
-            cap = label(caption, "muted")
-            cap.setStyleSheet("font-weight: 500;")
-            cap.setFixedWidth(60)
-            row.addWidget(cap)
+        page = settings_page()
+        layout = page.layout()
+        environment = SettingsSection("Python environment")
+        for caption, value in (("Interpreter", sys.executable), ("Project folder", str(PROJECT_ROOT))):
             field = QLineEdit(value)
             field.setReadOnly(True)
-            field.setStyleSheet(mono)
-            row.addWidget(field, 1)
-            bc_layout.addLayout(row)
-
-        tip_lbl = label('Start ThetaIDE from the project venv:  pip install -e ".[gui]"  then  python -m frontend',
-                        "muted")
-        tip_lbl.setWordWrap(True)
-        tip_lbl.setStyleSheet("font-family: Menlo, Monaco, 'Consolas', monospace; font-size: 11px; font-style: italic;")
-        bc_layout.addWidget(tip_lbl)
-
-        layout.addWidget(backend_card)
+            environment.add_setting(caption, field, expand=True)
+        environment.add_action("Check pipeline", self.window.test_backend_connection,
+                               "Compose the base experiment to check the training environment")
+        self.window.settings_backend_status = label("", "muted", wrap=True)
+        environment.add_widget(self.window.settings_backend_status)
+        layout.addWidget(environment)
         layout.addWidget(self._build_resource_budget_card())
         layout.addWidget(self._build_run_notifications_card())
-        layout.addStretch()
-        return container
+        return page
 
     def _build_resource_budget_card(self):
         from src.app.services.resource_budget import ResourceBudget, host_capacity, learned_usage, GIB
-        card = QFrame()
-        card.setObjectName('card')
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.addWidget(label('System usage limits', 'cardTitle'))
-        description = label(
-            'Choose how much of your system Theta can use. Job and trial sizes are estimated automatically '
-            'from the workload and learned usage. New work starts as capacity becomes available.', 'muted')
-        description.setWordWrap(True)
-        layout.addWidget(description)
+        card = SettingsSection("Local resource limits",
+                               "Theta starts new workers as CPU and memory become available.")
+        layout = card.layout
         settings = self.window.settings_manager
         self.resource_controls = {}
         for key, title, default, minimum, maximum, suffix in (
-            ('cpu_percent', 'Theta CPU budget (% of system)', 75, 1, 100, '%'),
-            ('memory_percent', 'Theta RAM budget (% of system)', 75, 10, 95, '%'),
+            ('cpu_percent', 'CPU budget', 75, 1, 100, '%'),
+            ('memory_percent', 'Memory budget', 75, 10, 95, '%'),
             ('max_parallel', 'Maximum training workers', 0, 0, 100000, ''),
             ('threads_per_job', 'CPU threads per worker', 2, 1, 1024, ''),
         ):
-            row = QHBoxLayout()
-            row.addWidget(label(title), 1)
             control = QSpinBox()
             control.setRange(minimum, maximum)
             control.setSuffix(suffix)
@@ -2129,8 +1564,7 @@ class SettingsView(QWidget):
             except (TypeError, ValueError, OverflowError):
                 control.setValue(default)
             control.setObjectName('training_' + key)
-            row.addWidget(control)
-            layout.addLayout(row)
+            card.add_setting(title, control, compact=True)
             self.resource_controls[key] = control
             control.valueChanged.connect(lambda value, k=key: settings.set('training', k, value))
         self.resource_budget_summary = label('', 'muted')
@@ -2184,51 +1618,25 @@ class SettingsView(QWidget):
         self.resource_budget_timer.timeout.connect(lambda: self.isVisible() and self.active_tab_id == "backend" and refresh())
         self.resource_budget_timer.start(2000)
         refresh()
-        actions = QHBoxLayout()
-        for title, running in (('Pause new starts', False), ('Resume waiting jobs', True)):
-            button = QPushButton(title)
-            button.clicked.connect(lambda _checked=False, start=running: self.window.set_queue_running(start))
-            actions.addWidget(button)
-        actions.addStretch()
-        layout.addLayout(actions)
-        note = label('CPU and RAM targets apply to Theta workers, with 5 percentage points of tolerance. '
-                     'Overshoots hold new starts; running tasks continue. Other applications do not block '
-                     'Theta admission or cause Theta to stop research jobs. '
-                     'Worker limits include evaluation performed by training workers. These controls apply to local '
-                     'work in this workspace; they are not OS quotas or GPU VRAM limits.', 'muted')
-        note.setWordWrap(True)
+        for title, running in (("Pause new starts", False), ("Resume waiting jobs", True)):
+            card.add_action(title, lambda _checked=False, start=running: self.window.set_queue_running(start))
+        note = label("Targets apply to local Theta workers, including evaluation. Usage may exceed a target "
+                     "by five percentage points before new starts pause. Running jobs continue.", "muted", wrap=True)
         layout.addWidget(note)
         return card
 
     def _build_run_notifications_card(self) -> QFrame:
         """Build controls for the completion toast and its chime."""
-        card = QFrame()
-        card.setObjectName("card")
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(18, 16, 18, 16)
-        card_layout.setSpacing(10)
-        card_layout.addWidget(label("Run notifications", "cardTitle"))
-
-        description = label("Choose what ThetaIDE shows when a run finishes.", "muted")
-        description.setWordWrap(True)
-        card_layout.addWidget(description)
-
+        card = SettingsSection("Run notifications")
         settings = self.window.settings_manager
         self.notification_toggles = {}
         for key, title in (("toast", "Show completion toast"), ("sound", "Play a chime")):
-            row = QHBoxLayout()
-            row.addWidget(label(title))
-            row.addStretch()
             toggle = ToggleSlider(checked=bool(settings.get("notifications", key, default=True)))
             toggle.toggled.connect(lambda checked, setting=key: settings.set("notifications", setting, checked))
-            row.addWidget(toggle)
-            card_layout.addLayout(row)
+            card.add_setting(title, toggle)
             self.notification_toggles[key] = toggle
 
-        try_button = QPushButton("Try notification")
-        try_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        try_button.clicked.connect(self._try_run_notification)
-        card_layout.addWidget(try_button, 0, Qt.AlignmentFlag.AlignLeft)
+        card.add_action("Try notification", self._try_run_notification)
         return card
 
     def _try_run_notification(self):
@@ -2246,40 +1654,21 @@ class SettingsView(QWidget):
             notifier.play("completed")
 
     def _build_editor_page(self) -> QWidget:
-        container = QWidget()
-        layout = QVBoxLayout(container)
-        layout.setContentsMargins(6, 6, 6, 6)
-        card = QFrame()
-        card.setObjectName("card")
-        content = QVBoxLayout(card)
-        content.setContentsMargins(18, 16, 18, 16)
-        content.setSpacing(12)
-        content.addWidget(label("Text Editor", "cardTitle"))
-        hint = label("Choose the editor Theta uses when opening text files. Enable the Text Editor core plugin to edit files in an Editor panel.", "muted")
-        hint.setWordWrap(True)
-        content.addWidget(hint)
-        row = QHBoxLayout()
-        row.addWidget(label("Default text editor:"))
+        page = settings_page()
+        card = SettingsSection("Editing")
         self.default_editor_combo = QComboBox()
-        self.default_editor_combo.setMinimumWidth(240)
-        row.addWidget(self.default_editor_combo, 1)
-        content.addLayout(row)
-        wrap_row = QHBoxLayout()
-        wrap_row.addWidget(label("Wrap long lines"), 1)
+        card.add_setting("Default text editor", self.default_editor_combo)
         self.editor_wrap_toggle = ToggleSlider()
-        wrap_row.addWidget(self.editor_wrap_toggle)
-        content.addLayout(wrap_row)
+        card.add_setting("Wrap long lines", self.editor_wrap_toggle)
         self.default_editor_combo.currentIndexChanged.connect(self._select_default_editor)
         self.editor_wrap_toggle.toggled.connect(lambda value: self.window.settings_manager.set("editor", "wrap_lines", value))
-        manage = QPushButton("Manage core plugins")
-        manage.clicked.connect(lambda: self.show_tab("core_plugins"))
-        content.addWidget(manage)
-        layout.addWidget(card)
-        layout.addStretch()
+        card.add_widget(label("Enable the Text Editor plugin to edit files inside ThetaIDE.", "muted", wrap=True))
+        card.add_action("Manage core plugins", lambda: self.show_tab("core_plugins"))
+        page.layout().addWidget(card)
         self.window.editor_service.providersChanged.connect(self._refresh_editor_settings)
         self.window.settings_manager.changed.connect(self._refresh_editor_settings)
         self._refresh_editor_settings()
-        return container
+        return page
 
     def _refresh_editor_settings(self):
         sm = self.window.settings_manager
@@ -2303,87 +1692,20 @@ class SettingsView(QWidget):
             self.window.settings_manager.default_text_editor = value
 
     def _build_storage_page(self) -> QWidget:
-        container = QWidget()
-        layout = QVBoxLayout(container)
-        layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(12)
+        page = settings_page()
+        data = SettingsSection("Workspace data")
+        path = QLineEdit(str(getattr(self.window.store, "root", "Unknown")))
+        path.setReadOnly(True)
+        data.add_setting("Data folder", path, expand=True)
+        self.window.settings_runs_count_label = label(str(len(getattr(self.window, "runs", []))))
+        data.add_setting("Run records", self.window.settings_runs_count_label)
+        page.layout().addWidget(data)
 
-        storage_card = QFrame()
-        storage_card.setObjectName("card")
-        sc_layout = QVBoxLayout(storage_card)
-        sc_layout.setContentsMargins(18, 16, 18, 16)
-        sc_layout.setSpacing(12)
-
-        sc_layout.addWidget(label("Workspace & Storage", "cardTitle"))
-        sc_sub = label("Manage local experiment databases, filesystems, and layout preferences.", "muted")
-        sc_sub.setWordWrap(True)
-        sc_layout.addWidget(sc_sub)
-
-        # Storage info
-        info_layout = QVBoxLayout()
-        info_layout.setSpacing(8)
-
-        root_path = getattr(self.window.store, "root", "Unknown")
-        row_root = QHBoxLayout()
-        lbl_root = label("Data root:", "muted")
-        lbl_root.setFixedWidth(90)
-        row_root.addWidget(lbl_root)
-        val_root = label(str(root_path))
-        val_root.setWordWrap(True)
-        val_root.setStyleSheet("font-family: Menlo, Monaco, 'Consolas', monospace; font-size: 11px;")
-        val_root.setToolTip(str(root_path))
-        row_root.addWidget(val_root, 1)
-        info_layout.addLayout(row_root)
-
-        row_runs = QHBoxLayout()
-        lbl_runs = label("Database:", "muted")
-        lbl_runs.setFixedWidth(90)
-        row_runs.addWidget(lbl_runs)
-        self.window.settings_runs_count_label = label(
-            f"Total run records:  {len(getattr(self.window, 'runs', []))} runs", "muted"
-        )
-        self.window.settings_runs_count_label.setStyleSheet("font-weight: 500; font-size: 12px;")
-        row_runs.addWidget(self.window.settings_runs_count_label, 1)
-        info_layout.addLayout(row_runs)
-
-        sc_layout.addLayout(info_layout)
-
-        # Buttons row
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(10)
-
-        btn_open_settings = QPushButton("Open settings.toml")
-        btn_open_settings.setToolTip(
-            f"Open settings file in your default editor\n{self.window.settings_manager.workspace_settings_path}"
-        )
-        btn_open_settings.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_open_settings.clicked.connect(self.window.open_settings_file)
-        btn_row.addWidget(btn_open_settings)
-
-        btn_reset_layout = QPushButton("Reset UI layout")
-        btn_reset_layout.setToolTip("Restore default pane sizes and layout")
-        btn_reset_layout.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_reset_layout.clicked.connect(
-            lambda: (
-                self.window.restoreState(self.window.default_layout),
-                self.window.statusBar().showMessage("Restored default UI layout.", 4000),
-            )
-        )
-        btn_row.addWidget(btn_reset_layout)
-        btn_row.addStretch()
-
-        sc_layout.addLayout(btn_row)
-
-        hint = label("Changes to settings.toml are automatically hot-reloaded across the IDE.", "muted")
-        hint.setWordWrap(True)
-        hint.setStyleSheet("font-size: 11px; font-style: italic;")
-        sc_layout.addWidget(hint)
-
-        layout.addWidget(storage_card)
-        layout.addStretch()
-        return container
-
-    # ── Interaction & View Control ───────────────────────────────────────────
+        settings_file = SettingsSection("Settings file", "ThetaIDE reloads changes when you save the file.")
+        settings_file.add_action("Open settings.toml", self.window.open_settings_file,
+                                 str(self.window.settings_manager.workspace_settings_path))
+        page.layout().addWidget(settings_file)
+        return page
 
     def showEvent(self, event):
         """Settings always shows a page: the first category until another is chosen."""
@@ -2429,13 +1751,6 @@ class SettingsView(QWidget):
 
         zoom = getattr(self.window, "zoom_factor", 1.0) if hasattr(self, "window") else 1.0
         font_12 = max(8, round(12 * zoom))
-        font_20 = max(12, round(20 * zoom))
-
-        if hasattr(self, "title_label") and self.title_label:
-            self.title_label.setStyleSheet(f"font-size: {font_20}px; font-weight: 700;")
-        if hasattr(self, "subtitle_label") and self.subtitle_label:
-            self.subtitle_label.setStyleSheet(f"font-size: {font_12}px;")
-
         # Sidebar styling
         self.sidebar_frame.setStyleSheet(f"""
             QFrame#settingsSidebar {{
@@ -2470,6 +1785,11 @@ class SettingsView(QWidget):
                 margin-bottom: 4px;
             }}
         """)
+
+        sidebar_width = self.sidebar_frame.layout().sizeHint().width()
+        self.sidebar_frame.setFixedWidth(max(220, sidebar_width))
+        for button in self.tab_buttons.values():
+            button.setFixedHeight(max(38, button.fontMetrics().height() + 12))
 
         # Settings detail window styling
         self.settings_window.setStyleSheet(f"""
@@ -2508,18 +1828,12 @@ class SettingsView(QWidget):
                 height: 0px;
                 border: none;
             }}
-            QKeySequenceEdit {{
-                background-color: {surface_col};
-                border: 1px solid {border_col};
-                border-radius: 4px;
-                padding: 4px 8px;
-                color: {text_col};
-                font-family: Menlo, Monaco, 'Consolas', monospace;
-                font-size: {font_12}px;
-                font-weight: 600;
+            QLineEdit[shortcutState="conflict"] {{
+                border-color: {theme_color("focus")};
             }}
-            QKeySequenceEdit:focus {{
-                border: 1px solid {accent_col};
+            QLineEdit[shortcutState="recording"] {{
+                border-color: {accent_col};
+                color: {accent_col};
             }}
         """)
 

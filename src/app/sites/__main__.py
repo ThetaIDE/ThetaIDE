@@ -10,7 +10,7 @@ from pathlib import Path
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
-    for name in ('list', 'cancel', 'configure', 'check', 'ssh', 'push', 'launch', 'sync', 'status', 'clean', '_index', '_run', '_clean', 'finalize', '_activate', '_release', '_renew', '_status', 'maintenance', 'inventory'):
+    for name in ('list', 'cancel', 'configure', 'check', 'ssh', 'push', 'launch', 'sync', 'status', 'clean', '_index', '_run', '_clean', 'finalize', '_activate', '_release', '_renew', '_status', 'maintenance', 'inventory', 'sync-queue'):
         command = commands.add_parser(name)
         command.add_argument('--root', type=Path, default=Path.cwd())
         if name in ('configure', 'check', 'ssh', 'push', 'launch', 'sync', 'status', 'clean'): command.add_argument('site')
@@ -25,7 +25,13 @@ def main(argv=None):
             command.add_argument('experiment')
             command.add_argument('overrides', nargs='*')
             command.add_argument('--include-datasets', action='store_true')
-        if name == 'launch': command.add_argument('--experiment', required=True)
+        if name == 'launch':
+            command.add_argument('--experiment', required=True, action='append',
+                                 help='Experiment selector. Repeat with --detach to queue a batch.')
+            command.add_argument('--detach', action='store_true', help='Queue submission and return a launch ticket')
+            command.add_argument('--override', action='append', default=[])
+        if name == 'status':
+            command.add_argument('--ticket', help='Show this detached launch ticket')
         if name in ('sync', '_index'):
             command.add_argument('--mode', choices=('metrics', 'results'), default='metrics')
             command.add_argument('--execution')
@@ -59,7 +65,15 @@ def main(argv=None):
             from .transport import ssh_arguments
             config = transfer.connection(args.root, args.site)
             os.execvp('ssh', [*ssh_arguments(args.root, config, True), '--', config['host']])
+        elif args.command == 'launch' and args.detach:
+            from frontend.runner_client import launch
+            experiments = args.experiment if len(args.experiment) > 1 else args.experiment[0]
+            result = launch(args.root, args.site, experiments, args.override)
         elif args.command == 'launch':
+            if len(args.experiment) != 1:
+                raise ValueError('Multiple experiments require --detach')
+            if args.override:
+                raise ValueError('--override requires --detach')
             from .catalog import load
             from .scheduler_api import get_scheduler
             from src.app.workspace import WorkspacePaths
@@ -68,11 +82,37 @@ def main(argv=None):
             launch = getattr(provider, 'launch_in_terminal', None)
             if not callable(launch):
                 raise ValueError('The selected scheduler does not support launching in a terminal')
-            return launch(args.root, args.site, args.experiment)
+            return launch(args.root, args.site, args.experiment[0])
         elif args.command == 'push': result = transfer.push(args.root, args.site, args.experiment, overrides=args.overrides, datasets=args.include_datasets)
-        elif args.command == 'sync': result = transfer.sync(args.root, args.site, args.mode, execution_id=args.execution, experiment=args.experiment,
-                                                            launch=args.launch, diagnostics=args.diagnostics)
-        elif args.command == 'status': result = transfer.remote(args.root, args.site, '_status')
+        elif args.command == 'sync':
+            from . import sync_queue, transfer_output
+            with transfer_output.output_to(lambda line: print(line, file=sys.stderr, flush=True)):
+                result = sync_queue.run(args.root, args.site, args.mode, execution_id=args.execution, experiment=args.experiment,
+                                        launch=args.launch, diagnostics=args.diagnostics)
+        elif args.command == 'sync-queue':
+            from .sync_queue import queued
+            result = queued(args.root)
+        elif args.command == 'status':
+            from .detached import tickets, reconcile
+            errors = reconcile(args.root, args.site)
+            local = tickets(args.root, args.site)
+            for record in local:
+                if record['ticket'] in errors:
+                    record['status_error'] = errors[record['ticket']]
+            if args.ticket:
+                result = next((r for r in local if r['ticket'] == args.ticket), None)
+                if result is None:
+                    raise ValueError('Unknown launch ticket')
+            else:
+                try:
+                    result = transfer.remote(args.root, args.site, '_status')
+                except Exception as exc:
+                    if not local:
+                        raise
+                    result = {'executions_error': str(exc), 'launches': local}
+                else:
+                    if local:
+                        result = {'executions': result, 'launches': local}
         elif args.command == 'clean': result = transfer.clean(args.root, args.site, args.execution_id, preview=args.preview)
         elif args.command == '_status': result = transfer.status_local(args.root)
         elif args.command == '_index':

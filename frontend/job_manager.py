@@ -5,9 +5,6 @@ The desktop rebuilds telemetry from durable files and tails them while open.
 """
 from __future__ import annotations
 import json
-import os
-import subprocess
-import sys
 import time
 import uuid
 from pathlib import Path
@@ -88,24 +85,11 @@ class JobManager(RunnerManager):
         self.timer.start()
 
     def _ensure_runner(self):
-        # A unique config avoids concurrent desktop startups overwriting each other's file.
-        config_path = self.ipc_dir / (uuid.uuid4().hex + '.config')
-        write_json(config_path, self._runner_config)
-        env = os.environ.copy()
-        # Runs execute experiment and Hub component code: they get no access to an MCP server's tools.
-        for name in ('THETA_MCP_URL', 'THETA_MCP_TOKEN'):
-            env.pop(name, None)
-        source_root = str(Path(__file__).resolve().parent.parent)
-        env['PYTHONPATH'] = source_root + os.pathsep + env.get('PYTHONPATH', '')
-        options = {'start_new_session': True} if os.name != 'nt' else {
-            'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS}
-        with open(self.ipc_dir / 'runner.log', 'ab') as output:
-            try:
-                subprocess.Popen([sys.executable, '-m', 'frontend.job_runner', str(config_path)],
-                                 cwd=source_root, env=env, stdin=subprocess.DEVNULL,
-                                 stdout=output, stderr=output, **options)
-            except OSError as exc:
-                self.readiness_error = f"Could not start training runner: {exc}"
+        from .runner_client import start_runner
+        try:
+            start_runner(self._runner_config)
+        except OSError as exc:
+            self.readiness_error = f"Could not start training runner: {exc}"
 
     def _send_request(self, method, *args, **kwargs):
         path = self.ipc_dir / (uuid.uuid4().hex + '.request')

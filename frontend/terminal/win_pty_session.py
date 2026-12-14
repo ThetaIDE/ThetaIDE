@@ -7,9 +7,9 @@ pywinpty's read() blocks, so a daemon thread reads output and hands it to the Qt
 through a signal (Qt queues signals emitted from another thread).
 
 ConPTY opens with a Primary Device Attributes query (ESC [ c) and holds back all output until
-the terminal answers, or for about 3 seconds. xterm.js would answer, but the shell starts while
-the page is still loading, so the session answers that first query itself and removes it from
-the output (otherwise xterm.js would reply a second time and the shell would read it as input).
+the terminal answers, or for about 3 seconds. The terminal engine would answer, but the shell
+starts while the page is still loading, so the session answers that first query itself and removes
+it from the output (otherwise the engine would reply a second time and the shell would read it as input).
 """
 import os
 import shutil
@@ -27,7 +27,7 @@ except ImportError:
     HAS_WINPTY = False
 
 DA1_QUERY = "[c"
-DA1_REPLY = "[?1;2c"  # VT100 with advanced video option: what xterm.js reports
+DA1_REPLY = "[?62;22c"  # VT220 with ANSI colour: what libghostty-vt reports
 
 
 def get_default_windows_shell() -> list[str]:

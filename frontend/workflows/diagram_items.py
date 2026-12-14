@@ -1,7 +1,7 @@
 """Qt graphics items for the workflow diagram: node boxes, their derived ports, and connection wires.
 
 A node's ports come from its components' declarations (``src.app.pipeline.workflow.ports``); the
-items only draw them. Outputs sit on the right edge, inputs on the left.
+items only draw them. Inputs sit on the top edge and outputs on the bottom.
 """
 
 from __future__ import annotations
@@ -99,17 +99,37 @@ class PortItem(QGraphicsObject):
         return self.mapToScene(QPointF(0, 0))
 
 
-def _wire_path(p1: QPointF, p2: QPointF) -> QPainterPath:
-    path = QPainterPath()
-    path.moveTo(p1)
-    dx, dy = p2.x() - p1.x(), p2.y() - p1.y()
-    if dx > 40:
-        offset = max(40.0, dx * 0.5)
-        path.cubicTo(QPointF(p1.x() + offset, p1.y()), QPointF(p2.x() - offset, p2.y()), p2)
+def _wire_path(p1: QPointF, p2: QPointF, scene) -> QPainterPath:
+    path = QPainterPath(p1)
+    dy = p2.y() - p1.y()
+    offset = max(40.0, abs(dy) * 0.5)
+    start_control = p1 + QPointF(0, offset)
+    end_control = p2 - QPointF(0, offset)
+    if dy < 0 and abs(p2.x() - p1.x()) < NodeBoxItem.MIN_WIDTH:
+        # Loop beside the nodes when the target is directly upstream.
+        side = max(p1.x(), p2.x()) + NodeBoxItem.MIN_WIDTH * 0.65
+        middle = QPointF(side, (p1.y() + p2.y()) / 2)
+        path.cubicTo(start_control, QPointF(side, start_control.y()), middle)
+        path.cubicTo(QPointF(side, end_control.y()), end_control, p2)
     else:
-        loop = max(70.0, abs(dy) * 0.5 + 40.0)
-        bend = 50 if dy >= 0 else -50
-        path.cubicTo(QPointF(p1.x() + loop, p1.y() + bend), QPointF(p2.x() - loop, p2.y() + bend), p2)
+        path.cubicTo(start_control, end_control, p2)
+    if dy > 0 and scene is not None:
+        # A connection can skip a stage, e.g. two experiments feeding the same plot.
+        obstacles = QRectF()
+        for item in scene.items(path):
+            if isinstance(item, NodeBoxItem):
+                rect = item.sceneBoundingRect()
+                if p1.y() < rect.top() and rect.bottom() < p2.y():
+                    obstacles = obstacles.united(rect)
+        if not obstacles.isEmpty():
+            sides = (obstacles.left() - 24, obstacles.right() + 24)
+            side = min(sides, key=lambda x: abs(p1.x() - x) + abs(p2.x() - x))
+            upper = (p1.y() + obstacles.top()) / 2
+            lower = (obstacles.bottom() + p2.y()) / 2
+            path = QPainterPath(p1)
+            path.cubicTo(QPointF(p1.x(), upper), QPointF(side, upper), QPointF(side, obstacles.top()))
+            path.lineTo(side, obstacles.bottom())
+            path.cubicTo(QPointF(side, lower), QPointF(p2.x(), lower), p2)
     return path
 
 
@@ -128,7 +148,8 @@ class StringItem(QGraphicsPathItem):
         self.update_path()
 
     def update_path(self) -> None:
-        self.setPath(_wire_path(self.src_port_item.scene_center(), self.tgt_port_item.scene_center()))
+        start, end = self.src_port_item.scene_center(), self.tgt_port_item.scene_center()
+        self.setPath(_wire_path(start, end, self.src_port_item.scene()))
 
     def paint(self, painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget | None = None) -> None:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -161,11 +182,9 @@ class TempStringItem(QGraphicsPathItem):
 
     def update_path(self) -> None:
         p1, p2 = self.src_port_item.scene_center(), self.target_pos
-        offset = max(30.0, abs(p2.x() - p1.x()) * 0.5) * (-1 if self.src_port_item.is_input else 1)
-        path = QPainterPath()
-        path.moveTo(p1)
-        path.cubicTo(QPointF(p1.x() + offset, p1.y()), QPointF(p2.x() - offset, p2.y()), p2)
-        self.setPath(path)
+        if self.src_port_item.is_input:
+            p1, p2 = p2, p1
+        self.setPath(_wire_path(p1, p2, self.src_port_item.scene()))
 
     def paint(self, painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget | None = None) -> None:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -182,19 +201,26 @@ class NodeBoxItem(QGraphicsObject):
 
     position_changed = pyqtSignal(object)  # self
 
-    WIDTH = 250.0
-    HEADER_HEIGHT = 36.0
-    PORT_ROW_HEIGHT = 24.0
+    MIN_WIDTH = 224.0
+    PORT_SLOT_WIDTH = 76.0
+    PORT_BAND_HEIGHT = 26.0
+    TITLE_HEIGHT = 46.0
+
+    # Saved diagrams use the original horizontal canvas axes. Map their spacing
+    # to the wider, shorter footprint of a node in the vertical view.
+    DEPTH_SCALE = 0.625
+    LANE_SCALE = 1.6
+
+    @classmethod
+    def document_position(cls, x: float, y: float) -> tuple[float, float]:
+        return (y / cls.DEPTH_SCALE, x / cls.LANE_SCALE)
 
     def __init__(self, node: ExperimentNode | PlotNode, ports: NodePorts | None = None, extra_inputs=(),
                  extra_outputs=()):
         super().__init__()
         self.node = node
         self.ports = ports
-        self.setFlags(QGraphicsItem.GraphicsItemFlag.ItemIsMovable | QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
-                      | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges)
         self.setAcceptHoverEvents(True)
-        self.setPos(*node.pos)
         self.input_items: dict[str, PortItem] = {}
         self.output_items: dict[str, PortItem] = {}
         inputs = dict(ports.inputs) if ports else {}
@@ -204,6 +230,12 @@ class NodeBoxItem(QGraphicsObject):
             inputs.setdefault(name, ())
         for name in extra_outputs:
             outputs.setdefault(name, ())
+        self.width = max(self.MIN_WIDTH, self.PORT_SLOT_WIDTH * max(len(inputs), len(outputs)))
+        self.title_y = self.PORT_BAND_HEIGHT if inputs else 0.0
+        self.height = self.title_y + self.TITLE_HEIGHT + (self.PORT_BAND_HEIGHT if outputs else 0.0)
+        self.setPos(node.pos[1] * self.LANE_SCALE, node.pos[0] * self.DEPTH_SCALE)
+        self.setFlags(QGraphicsItem.GraphicsItemFlag.ItemIsMovable | QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
+                      | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges)
         self._build_ports(inputs, outputs)
         if ports is not None and ports.error:
             self.setToolTip(ports.error)
@@ -218,30 +250,19 @@ class NodeBoxItem(QGraphicsObject):
     def title(self) -> str:
         return self.node.label or self.node.id
 
-    def _height(self) -> float:
-        rows = max(len(self.input_items), len(self.output_items), 1)
-        return self.HEADER_HEIGHT + rows * self.PORT_ROW_HEIGHT + 14.0
-
     def boundingRect(self) -> QRectF:
-        return QRectF(0, 0, self.WIDTH, self._height())
+        return QRectF(0, 0, self.width, self.height)
 
     def _build_ports(self, inputs, outputs) -> None:
-        y = self.HEADER_HEIGHT + 16.0
-        for name, formats in inputs.items():
-            item = PortItem(name, formats, True, self)
-            item.setPos(0, y)
-            self.input_items[name] = item
-            y += self.PORT_ROW_HEIGHT
-        y = self.HEADER_HEIGHT + 16.0
-        for name, formats in outputs.items():
-            item = PortItem(name, formats, False, self)
-            item.setPos(self.WIDTH, y)
-            self.output_items[name] = item
-            y += self.PORT_ROW_HEIGHT
+        for is_input, ports, items in ((True, inputs, self.input_items), (False, outputs, self.output_items)):
+            for index, (name, formats) in enumerate(ports.items()):
+                item = PortItem(name, formats, is_input, self)
+                item.setPos(self.width * (index + 0.5) / len(ports), 0 if is_input else self.height)
+                items[name] = item
 
     def itemChange(self, change: QGraphicsItem.GraphicsItemChange, value):
         if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
-            self.node.pos = (self.pos().x(), self.pos().y())
+            self.node.pos = self.document_position(self.x(), self.y())
             self.position_changed.emit(self)
         return super().itemChange(change, value)
 
@@ -254,42 +275,28 @@ class NodeBoxItem(QGraphicsObject):
         painter.setBrush(QBrush(QColor(theme_color("surface"))))
         painter.drawRoundedRect(rect, 8.0, 8.0)
 
-        header = QPainterPath()
-        header.addRoundedRect(QRectF(0, 0, self.WIDTH, self.HEADER_HEIGHT), 8.0, 8.0)
-        cut = QPainterPath()
-        cut.addRect(0, self.HEADER_HEIGHT - 6, self.WIDTH, 6)
-        painter.fillPath(header.united(cut), QBrush(QColor(theme_color("panel"))))
-        painter.setPen(QPen(QColor(theme_color("border")), 1.0))
-        painter.drawLine(0, int(self.HEADER_HEIGHT), int(self.WIDTH), int(self.HEADER_HEIGHT))
-
         title_font = QFont()
         title_font.setPointSize(10)
         title_font.setBold(True)
         painter.setFont(title_font)
         painter.setPen(QColor(theme_color("text")))
-        title = painter.fontMetrics().elidedText(self.title, Qt.TextElideMode.ElideRight, int(self.WIDTH - 20))
-        painter.drawText(QRectF(10, 4, self.WIDTH - 20, 16), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                         title)
+        title_rect = QRectF(10, self.title_y + 3, self.width - 20, 22)
+        align = Qt.AlignmentFlag.AlignCenter
+        elide = Qt.TextElideMode.ElideRight
+        painter.drawText(title_rect, align, painter.fontMetrics().elidedText(self.title, elide, int(title_rect.width())))
 
         small = QFont()
-        small.setPointSize(7)
+        small.setPointSize(8)
         painter.setFont(small)
         painter.setPen(QColor(theme_color(ERROR if failed else "muted")))
         text = self.ports.error if failed else (self.subtitle if self.ports is not None else f"{self.subtitle} · …")
-        text = painter.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, int(self.WIDTH - 20))
-        painter.drawText(QRectF(10, 20, self.WIDTH - 20, 12), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                         text)
-
-        port_font = QFont()
-        port_font.setPointSize(8)
-        painter.setFont(port_font)
+        subtitle_rect = QRectF(10, self.title_y + 24, self.width - 20, 17)
         metrics = painter.fontMetrics()
+        painter.drawText(subtitle_rect, align, metrics.elidedText(text, elide, int(subtitle_rect.width())))
+
         painter.setPen(QColor(theme_color("muted")))
-        for name, item in self.input_items.items():
-            rect = QRectF(12, item.pos().y() - 10, self.WIDTH * 0.46 - 12, 20)
-            painter.drawText(rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                             metrics.elidedText(name, Qt.TextElideMode.ElideRight, int(rect.width())))
-        for name, item in self.output_items.items():
-            rect = QRectF(self.WIDTH * 0.54, item.pos().y() - 10, self.WIDTH * 0.46 - 12, 20)
-            painter.drawText(rect, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                             metrics.elidedText(name, Qt.TextElideMode.ElideRight, int(rect.width())))
+        for items, top in ((self.input_items, 6), (self.output_items, self.height - self.PORT_BAND_HEIGHT)):
+            for name, item in items.items():
+                slot_width = self.width / len(items)
+                rect = QRectF(item.x() - slot_width / 2 + 4, top, slot_width - 8, self.PORT_BAND_HEIGHT - 6)
+                painter.drawText(rect, align, metrics.elidedText(name, elide, int(rect.width())))

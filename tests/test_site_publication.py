@@ -45,6 +45,26 @@ def test_input_limits_and_fresh_mtimes(tmp_path):
     with pytest.raises(ValueError, match='max_input_bytes'): stage_inputs(root, tmp_path / 'other', policy)
 
 
+def test_executions_share_one_stored_copy_of_their_inputs(tmp_path):
+    from src.app.sites.policy import INPUT_OBJECTS, collect_input_objects
+    root = tmp_path / 'root'
+    (root / 'data').mkdir(parents=True)
+    (root / 'data/replay.npz').write_bytes(b'x' * 1000)
+    policy = {**DEFAULTS, 'work_root': str(tmp_path / 'work'), 'inputs': [{'source': 'data', 'target': 'src/usr/datasets/data'}]}
+    staged = []
+    for execution in ('a', 'b'):
+        destination = tmp_path / 'work/inputs' / execution
+        destination.mkdir(parents=True)
+        stage_inputs(root, destination, policy)
+        staged.append(destination / 'src/usr/datasets/data/replay.npz')
+    assert staged[0].read_bytes() == staged[1].read_bytes() == b'x' * 1000
+    assert staged[0].stat().st_ino == staged[1].stat().st_ino and staged[0].stat().st_nlink == 3
+    store = tmp_path / 'work' / INPUT_OBJECTS
+    for path in staged: path.unlink()  # both executions cleaned
+    assert collect_input_objects(store) == 0  # within the grace period
+    assert collect_input_objects(store, grace_seconds=-1) == 1 and not any(store.iterdir())
+
+
 def publisher_fixture(tmp_path):
     runtime, work = tmp_path / 'runtime', tmp_path / 'work'
     runtime.mkdir(); work.mkdir()
@@ -236,6 +256,27 @@ def test_append_segments_reuse_prefix_but_detect_csv_header_rewrite(tmp_path):
     path.write_bytes(b'a,b,c\n' + b'1,2,3\n' * 100)
     clock[0] = 3; publisher.tick()
     entry = publisher.entries[path.relative_to(runtime).as_posix()]
+    assert b''.join((work / chunk['source']).read_bytes() for chunk in entry['chunks']) == path.read_bytes()
+
+
+def test_a_failed_object_write_leaves_the_entry_consistent(tmp_path, monkeypatch):
+    # A full disk failed one chunk's write; the entry kept the bytes but not the chunk (ARC, 2026-12-14).
+    runtime, work, record, logs = publisher_fixture(tmp_path)
+    publisher = Publisher(runtime, work, record, {**DEFAULTS, 'chunk_bytes': 16, 'tick_bytes': 4096})
+    path = logs / 'metrics.csv'
+    path.write_bytes(b'a,b\n' + b'1,2\n' * 20)
+    write, calls = publisher._object, []
+
+    def full_disk_once(data):
+        calls.append(len(data))
+        if len(calls) == 2: raise OSError(122, 'Disk quota exceeded')
+        return write(data)
+
+    monkeypatch.setattr(publisher, '_object', full_disk_once)
+    with pytest.raises(OSError): publisher.tick()
+    publisher.tick()
+    entry = publisher.entries[path.relative_to(runtime).as_posix()]
+    assert sum(chunk['size'] for chunk in entry['chunks']) == entry['size'] == path.stat().st_size
     assert b''.join((work / chunk['source']).read_bytes() for chunk in entry['chunks']) == path.read_bytes()
 
 

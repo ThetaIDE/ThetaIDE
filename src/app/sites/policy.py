@@ -1,11 +1,13 @@
 """Declarative site storage policy and bounded input staging (no shell expansion)."""
 from __future__ import annotations
 
+import hashlib
 import os
 import pwd
 import shutil
 import string
 import time
+import uuid
 from pathlib import Path
 
 from .storage import read_json, safe_path, workspace_id, write_json
@@ -120,12 +122,54 @@ def stage_inputs(root, destination, policy):
             if len(files) > policy['max_input_files']: raise ValueError('Declared inputs exceed max_input_files')
     if shutil.disk_usage(destination.parent).free < total + policy['scratch_reserve_bytes']:
         raise ValueError('Insufficient free storage for declared inputs')
+    # Every execution of a launch stages the same datasets. Each file is stored once, by
+    # content, under work_root/input-objects and hard-linked into the execution's inputs:
+    # the quota counts it once, however many executions are queued.
+    store = Path(policy['work_root']) / INPUT_OBJECTS
     metadata = []
     for source, target in files:
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
+        os.link(_input_object(store, source), target)
+        os.utime(target)  # a fresh mtime, for shared-storage purge policies
         metadata.append({'path': target.relative_to(destination).as_posix(), 'original_mtime_ns': source.stat().st_mtime_ns})
     write_json(destination / '.theta-inputs.json', {'files': metadata, 'bytes': total})
+    collect_input_objects(store)
+
+
+INPUT_OBJECTS = 'input-objects'
+
+
+def _input_object(store, source):
+    """The read-only stored copy of `source`, named by its SHA-256; created once."""
+    digest = hashlib.sha256()
+    with open(source, 'rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(block)
+    stored = store / digest.hexdigest()
+    if not stored.is_file():
+        store.mkdir(parents=True, exist_ok=True)
+        temporary = store / ('.' + uuid.uuid4().hex + '.tmp')
+        try:
+            shutil.copyfile(source, temporary)
+            os.chmod(temporary, 0o444)  # shared by every execution that links it
+            os.replace(temporary, stored)
+        finally:
+            temporary.unlink(missing_ok=True)
+    return stored
+
+
+def collect_input_objects(store, *, grace_seconds=3600):
+    """Remove stored inputs no execution links any more (link count 1), after a grace period
+    that covers a concurrent staging between storing an object and linking it."""
+    store = Path(store)
+    if not store.is_dir(): return 0
+    removed = 0
+    for path in store.iterdir():
+        info = path.lstat()
+        if path.is_file() and info.st_nlink == 1 and time.time() - info.st_ctime > grace_seconds:
+            path.unlink()
+            removed += 1
+    return removed
 
 
 def assert_local_scratch(path):

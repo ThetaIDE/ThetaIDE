@@ -97,7 +97,11 @@ class JobManager(QObject):
         self.watcher = QFileSystemWatcher(self)
         self.watcher.directoryChanged.connect(self._on_path_changed)
         self.watcher.fileChanged.connect(self._on_path_changed)
+        from .site_queue import recover, watch_receipts
+        self._site_process = None
+        self._site_watcher = watch_receipts(self)
         self._recover()
+        recover(self)
 
     # ── State ────────────────────────────────────────────────────────────────
 
@@ -191,8 +195,9 @@ class JobManager(QObject):
         try:
             self.resource_pool.sample()
         except (OSError, RuntimeError, psutil.Error):
-            self.waiting_reason = 'Waiting: system resource measurements are unavailable.'
-            return
+            if not self.queue_order or not self.jobs[self.queue_order[0]].get('request', {}).get('site_ticket'):
+                self.waiting_reason = 'Waiting: system resource measurements are unavailable.'
+                return
         before = self.waiting_reason
         self._start_next_queued()
         if before != self.waiting_reason:
@@ -214,7 +219,7 @@ class JobManager(QObject):
         """The active job(s), queued jobs in run order, and the ten most recent finished jobs."""
         finished = sorted((j for j in self.jobs.values() if j.get("status") in FINAL_STATUSES),
                           key=lambda j: j.get("finished") or 0, reverse=True)[:10]
-        active = []
+        active = [self.public(j) for j in self.jobs.values() if j.get("status") == "submitted"]
         for job in self.active_jobs():
             job_id = job["job_id"]
             if job_id not in self._queue_details:
@@ -272,6 +277,8 @@ class JobManager(QObject):
 
     def _execution_queue_items(self, job):
         """Expand one pipeline job into its visible replicate cards when a manifest exists."""
+        if job.get('request', {}).get('site_ticket'):
+            return [self.public(job)]
         sweeps = self._sweep_summaries(job)
         if sweeps:
             items = []
@@ -660,7 +667,7 @@ class JobManager(QObject):
     def _on_path_changed(self, _path: str):
         queue_changed = False
         for job_id, job in self.jobs.items():
-            if job.get("status") == "running":
+            if job.get("status") == "running" and not job.get('request', {}).get('site_ticket'):
                 before = self._execution_signatures.get(job_id, ())
                 self._watch(job)  # folders created since the last change (agent, version_N, metrics.csv)
                 self._scan_metrics(job_id)
@@ -745,6 +752,13 @@ class JobManager(QObject):
             directory.mkdir(parents=True, exist_ok=True)
             request_path(directory, target).touch()
             return self.public(job)
+        if job.get('request', {}).get('site_ticket'):
+            if status != 'queued':
+                raise LaunchError('Only a queued site submission can be cancelled here.')
+            from src.app.sites.detached import status as ticket_status
+            directory = self.jobs_dir / 'site-launch' / job_id
+            ticket_status(directory, 'cancelled')
+            shutil.rmtree(directory / 'workspace', ignore_errors=True)
         if status == "queued":  # never started: take it out of the queue
             job = dict(job, status="cancelled", finished=time.time())
             self._save(job, queue_order=[key for key in self.queue_order if key != job_id])
@@ -837,6 +851,10 @@ class JobManager(QObject):
         self._emit_queue()
         return self.queue_order.index(job_id)
 
+    def site_launch(self, *args, **kwargs):
+        from .site_queue import enqueue
+        return enqueue(self, *args, **kwargs)
+
     def _start_next_queued(self):
         """Admit by resources, staggering coordinator startup for measurement."""
         self._load_resource_settings()
@@ -844,6 +862,10 @@ class JobManager(QObject):
         while self.queue_running and self.queue_order:
             self.waiting_reason = self._resource_reason(self.jobs[self.queue_order[0]])
             if self.waiting_reason:
+                break
+            if self.jobs[self.queue_order[0]]['request'].get('site_ticket'):
+                from .site_queue import start
+                start(self)
                 break
             job = dict(self.jobs[self.queue_order[0]], status="pending")
             self._save(job, queue_order=self.queue_order[1:], notify=False)

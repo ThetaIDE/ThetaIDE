@@ -258,10 +258,11 @@ class SiteSyncControl(QWidget):
         self.cancel_button.show()
         self.button.setEnabled(False)
         self.status.setText(f'{site}: downloading…')
-        # Another sync may hold the project lock; wait for it.
-        options['waiting'] = lambda: self.console_output.emit(f'[site {site}] Waiting for another sync to finish…')
+        # Syncs are queued; a sync that already covers this one answers it.
+        options['waiting'] = lambda: self.console_output.emit(f'[site {site}] Queued behind other syncs…')
         if action == 'diagnostics': options['diagnostics'] = True
-        function = lambda: transfer.sync(self.paths.root, site, transfer_mode, **options, cancel_event=self.cancel_event, progress=self.transfer_progress.emit)
+        from src.app.sites import sync_queue
+        function = lambda: sync_queue.run(self.paths.root, site, transfer_mode, **options, cancel_event=self.cancel_event, progress=self.transfer_progress.emit)
         def done(result, error):
             self._transferring = False
             self.button.setEnabled(True)
@@ -344,6 +345,7 @@ class MonitorSiteSyncControl(SiteSyncControl):
 
     def start_sites(self, sites):
         import threading
+        from src.app.sites import sync_queue
         from src.app.sites.transfer_output import output_to
         self._transferring = True
         self.cancel_event = threading.Event()
@@ -360,9 +362,9 @@ class MonitorSiteSyncControl(SiteSyncControl):
                 try:
                     with output_to(emit):
                         emit(f'Starting download from {site} (mode=results, execution=all, workspace={root})')
-                        outcomes.append((site, transfer.sync(
+                        outcomes.append((site, sync_queue.run(
                             root, site, 'results', cancel_event=self.cancel_event, progress=self.transfer_progress.emit,
-                            waiting=lambda: emit('Waiting for another sync to finish…')), None))
+                            waiting=lambda: emit('Queued behind other syncs…')), None))
                 except Exception as exc:  # one unreachable site must not stop the others
                     outcomes.append((site, None, str(exc) or type(exc).__name__))
             return outcomes

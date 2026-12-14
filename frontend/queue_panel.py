@@ -121,6 +121,13 @@ class ProcessCard(QFrame):
             self.experiment_id.setText(format_run_path(str(job['queue_title'])))
         self.experiment_id.setToolTip(self.experiment_id.text())
         self.status.setText(str(job.get("status") or "Starting").capitalize())
+        request = job.get('request') or {}
+        if request.get('site_ticket'):
+            receipt = request.get('receipt') or {}
+            self.experiment_id.setText(job['experiment'])
+            self.status.setText(receipt.get('state', job['status']).capitalize())
+            detail = receipt.get('error') or ', '.join(map(str, receipt.get('job_ids', [])))
+            self.description.setText(f"Submission to {request['site']} · {detail or receipt.get('submission_job_id') or self.job_id}")
         self.status.setToolTip(str(job.get("waiting_reason") or ""))
         self._training_budget = job.get("effective_timesteps") or job.get("total_timesteps")
         progress = job.get('queue_progress') or {
@@ -410,6 +417,7 @@ class QueuePanel(QWidget):
                 if self.on_cancel is not None:
                     card.cancel_requested.connect(self.on_cancel)
             else:
+                card._can_cancel = self.on_cancel is not None and not job.get('remote')
                 card.update_job(job)
             card.expand_button.blockSignals(True)
             card.expand_button.setVisible(bool(children))

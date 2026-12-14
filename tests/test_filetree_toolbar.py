@@ -124,6 +124,45 @@ class TestFileTreeToolbar(unittest.TestCase):
                 action.trigger()
                 self.assertEqual([call.args for call in delete.call_args_list], [(path,), (path,)])
 
+    def test_archiving_an_experiment_updates_its_tree_and_reports_its_removed_path(self):
+        from src.app.services.knowledge_archive import restore_entry
+
+        widget = self.tree_exp
+        widget.archive_directory = Path(self.temp_dir.name) / "archive"
+        relative = "experiment/cartpole/exp1.yaml"
+        removed = []
+        widget.file_deleted.connect(removed.append)
+        widget.select_file(relative, emit_signal=False)
+        widget.btn_add_to_archive.click()
+        self.assertEqual(removed, [relative])
+        self.assertFalse(widget.select_file(relative, emit_signal=False))
+        self.assertFalse((self.root / relative).exists())
+        self.assertEqual(restore_entry(widget.archive_directory / "exp1.yaml"), ((self.root / relative).resolve(),))
+        widget.populate()
+        widget.select_file(relative, emit_signal=False)
+        self.assertEqual(widget.tree.currentItem().text(0), "exp1")
+
+    def test_expanding_a_group_follows_lazy_single_subfolders(self):
+        widget = self.tree_exp
+        folder = self.root / "experiment" / "nested"
+        leaf = folder / "only" / "deeper"
+        leaf.mkdir(parents=True)
+        (folder / "alongside.yaml").touch()
+        (leaf / "experiment.yaml").touch()
+        widget.populate()
+        top = widget._directory_item("experiment/nested")
+        self.assertEqual(top.childCount(), 0)
+
+        top.setExpanded(True)
+
+        only = widget._directory_item("experiment/nested/only", load=False)
+        deeper = widget._directory_item("experiment/nested/only/deeper", load=False)
+        self.assertEqual(only.text(0), "only")
+        self.assertEqual(deeper.text(0), "deeper")
+        self.assertTrue(only.isExpanded())
+        self.assertTrue(deeper.isExpanded())
+        self.assertEqual(deeper.child(0).text(0), "experiment")
+
     def test_updated_sort_reorders_collapsed_ancestors_and_restores_default(self):
         root = self.root / "experiment"
         older = root / "alpha" / "zulu"

@@ -1,4 +1,4 @@
-"""A connection's settings box: what transfers between two nodes, edited under the diagram.
+"""A connection's settings box: what transfers between two nodes, edited in the parameters column.
 
 Each connection has one box, titled with its name (its ``id``, or ``source ⇒ target``); click the
 title to name it. The rows come from the connection's settings schema
@@ -56,6 +56,10 @@ class ConnectionParametersBox(ParametersBox):
         self.setProperty("workflowConnection", True)
         self.live_changed.connect(lambda *_: self.changed.emit())
         self.regenerate_needed.connect(self.changed.emit)
+
+    def make_title_renamable(self):
+        super().make_title_renamable()
+        self.title_label.setWordWrap(True)
 
     def rename_value(self) -> str:
         return self.connection.id or ""

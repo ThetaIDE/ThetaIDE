@@ -199,3 +199,14 @@ def test_ledger_is_written_in_batches_not_once_per_file(tmp_path, monkeypatch):
     monkeypatch.setattr(transfer, 'write_json', counting)
     assert transfer.sync_objects(local, 'cluster', config, listing)['transferred'] == 6
     assert len(ledger_writes) == 2  # claims before placing files, stamps after
+
+
+def test_a_malformed_entry_is_skipped_and_the_rest_sync(tmp_path, monkeypatch):
+    local, config, listing = fixture(tmp_path)
+    listing['files'][2]['size'] += 5  # a chunk missing from its publication
+    monkeypatch.setattr(transfer, 'run_transfer', lambda args, **kwargs: copy_objects(args))
+    result = transfer.sync_objects(local, 'cluster', config, listing)
+    assert result['transferred'] == 5
+    assert result['rejected'] == [{'path': 'src/usr/results/output-2.bin', 'error': 'Invalid chunk lengths'}]
+    assert not (local / 'src/usr/results/output-2.bin').exists()
+    assert (local / 'src/usr/results/output-3.bin').read_bytes() == b'payload-3'

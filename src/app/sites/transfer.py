@@ -302,9 +302,14 @@ def _launch_entries(root, record, cache, listed):
     return entries
 
 
+# Site helpers wait this long for another holder of the site's lock (a launch activating its
+# bundle, a publisher collecting objects, another machine's sync) before giving up.
+REMOTE_LOCK_SECONDS = 300
+
+
 def index(root, mode, execution_id=None, diagnostics=False, *, experiment=None, launch=None, known=()):
     from .maintenance import collect
-    with transfer_lock(root):
+    with transfer_lock(root, timeout=REMOTE_LOCK_SECONDS):
         # Expired leases of syncs that never released them, and staging left by failed uploads.
         collect(root, apply=True, temporary_only=True, locked=True)
         return _index(root, mode, execution_id, diagnostics, experiment=experiment, launch=launch, known=known)
@@ -471,6 +476,8 @@ def sync(root, site, mode='metrics', *, execution_id=None, experiment=None, laun
     config = connection(root, site)
     from .transport import ssh_session
     with ssh_session(root, config):
+        from .detached import reconcile
+        reconcile(root, site)
         return _sync(root, site, config, mode, execution_id=execution_id, experiment=experiment, launch=launch,
                      diagnostics=diagnostics, cancel_event=cancel_event, progress=progress, waiting=waiting)
 
@@ -776,7 +783,7 @@ def clean(root, site, execution_id, *, preview=False):
 
 def clean_remote(root, request, *, preview=False):
     """Login helper: remove the site copy of each requested execution, refusing each one separately."""
-    with transfer_lock(root):
+    with transfer_lock(root, timeout=REMOTE_LOCK_SECONDS):
         root = Path(root).resolve()
         if request.get('project_id') != workspace_id(root): raise ValueError('Cleanup request is for another project')
         records = refresh_many(root, [read_json(path) for path in sorted((results_root(root) / 'sites').glob('*/submission.json'))])
@@ -954,13 +961,24 @@ def status_local(root):
             for path in sorted((results_root(root) / 'sites').glob('*/submission.json'))])
 
 
+def _listed_chunks(root, item):
+    """A listed file's chunks, checked: lengths add up to its size, IDs and sources are object paths."""
+    chunks = item['chunks'] if 'chunks' in item else [{key: item[key] for key in ('source', 'size', 'sha256')}]
+    if sum(chunk.get('length', chunk['size']) for chunk in chunks) != item['size']: raise ValueError('Invalid chunk lengths')
+    for chunk in chunks:
+        if not re.fullmatch(r'[a-f0-9]{64}', chunk['sha256']): raise ValueError('Invalid object ID')
+        safe_path(root, chunk['source'])
+        if not chunk['source'].startswith(results_relative(root) + '/'): raise ValueError('Object outside results')
+    return chunks
+
+
 def sync_objects(root, site, config, listing, *, cancel_event=None, progress=None):
     """Fetch immutable missing chunks, verify, then materialize the existing result layout."""
     ledger_path = root / '.thetaide/site_transfers.json'
     ledger = read_json(ledger_path)
     cache = root / '.thetaide/site-objects' / digest_name(site)
     cache.mkdir(parents=True, exist_ok=True)
-    pending, objects = [], {}
+    pending, objects, rejected = [], {}, []
     transferred_bytes = 0
     for item in listing['files']:
         target = safe_path(root, item['path'])
@@ -974,12 +992,15 @@ def sync_objects(root, site, config, listing, *, cancel_event=None, progress=Non
             # Already here, as downloaded before its entry was pruned: adopt it.
             ledger[ledger_key(config, item['path'])] = ledger_entry(item, stamp)
             continue
-        chunks = item.get('chunks', [{key: item[key] for key in ('source', 'size', 'sha256')}]) if 'chunks' not in item else item['chunks']
-        if sum(chunk.get('length', chunk['size']) for chunk in chunks) != item['size']: raise ValueError('Invalid chunk lengths')
+        try:
+            chunks = _listed_chunks(root, item)
+        except ValueError as exc:
+            # One malformed entry (a publication cut short by a full disk, say) must not stop the
+            # rest. Its execution is not fully here, so it is neither stubbed nor cleaned remotely.
+            rejected.append({'path': item['path'], 'error': str(exc)})
+            transfer_output.emit(f'Skipped {item["path"]}: {exc}')
+            continue
         for chunk in chunks:
-            if not re.fullmatch(r'[a-f0-9]{64}', chunk['sha256']): raise ValueError('Invalid object ID')
-            safe_path(root, chunk['source'])
-            if not chunk['source'].startswith(results_relative(root) + '/'): raise ValueError('Object outside results')
             objects[(item.get('remote_root', config['remote_root']), chunk['sha256'])] = chunk
         pending.append((item, chunks))
     try:
@@ -1108,7 +1129,8 @@ def sync_objects(root, site, config, listing, *, cancel_event=None, progress=Non
             if re.fullmatch(r'[a-f0-9]{64}', cached.name) and cached.name not in retained and not cached.is_symlink(): cached.unlink()
         incoming = cache / 'incoming'
         if incoming.exists(): shutil.rmtree(incoming)
-        return {'transferred': len(pending), 'bytes': transferred_bytes, 'skipped': len(listing['files']) - len(pending), 'diagnostic_report_errors': report_errors}
+        return {'transferred': len(pending), 'bytes': transferred_bytes, 'skipped': len(listing['files']) - len(pending) - len(rejected),
+                'rejected': rejected, 'diagnostic_report_errors': report_errors}
     finally:
         # Successful chunks remain resumable; partial rsync objects retain their names.
         pass

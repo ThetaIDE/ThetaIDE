@@ -794,18 +794,66 @@ def test_sweep_header_adder_reveals_but_child_adders_remain_visible(viewer):
     assert button.isVisible()
 
 
-def test_section_move_buttons_are_square_and_keep_directions():
-    from frontend.config_panel.controls import _SectionMoveControls
-    box = QWidget()
-    caption = QLabel("Section", box)
-    directions = []
-    controls = _SectionMoveControls(caption, box, directions.append)
-    buttons = controls.findChildren(QToolButton)
-    assert len(buttons) == 2
-    assert all(button.width() == button.height() for button in buttons)
-    for button in buttons:
-        button.click()
-    assert directions == [-1, 1]
+def test_section_move_buttons_expand_the_header_only_while_hovered(viewer):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+
+    widget = load(viewer, {"methods": {}, "description": "Reorder these boxes"})
+    order = widget._visible_experiment_boxes()
+    assert order[0] == "Experiment" and len(order) > 1
+    box = boxes(widget)[0]
+    caption = box.findChild(QLabel, "heading")
+    controls = box.findChild(QWidget, "sectionMoveControls")
+    body = widget.txt_description.viewport()
+    QTest.mouseMove(body, body.rect().center())
+    app.processEvents()
+    assert controls.isHidden()
+    caption_geometry = caption.geometry()
+    assert caption.x() == box.contentsRect().left() + box.layout.contentsMargins().left()
+
+    # Enter from the left, where the title moves away from the original cursor position.
+    QTest.mouseMove(caption, QPoint(1, caption.rect().center().y()))
+    app.processEvents()
+    assert controls.isVisible()
+    up, down = controls.findChildren(QToolButton)
+    assert up.arrowType() == Qt.ArrowType.UpArrow and down.arrowType() == Qt.ArrowType.DownArrow
+    assert up.width() == up.height() == down.width() == down.height()
+    assert up.width() >= 24
+    assert up.x() == down.x() and up.geometry().bottom() < down.y()
+    assert controls.geometry().right() < caption.x()
+    assert caption.x() >= caption_geometry.x() + controls.width()
+    expanded_caption = caption.geometry()
+
+    # The gap between the shifted title and the buttons stays traversable.
+    QTest.mouseMove(caption, caption.rect().center())
+    QTest.mouseMove(box, QPoint(controls.geometry().right() + 1, expanded_caption.center().y()))
+    app.processEvents()
+    assert controls.isVisible()
+    QTest.mouseMove(down, down.rect().center())
+    app.processEvents()
+    assert controls.isVisible()
+    assert caption.geometry() == expanded_caption
+    QTest.mouseMove(body, body.rect().center())
+    app.processEvents()  # The hover timer hides the controls.
+    app.processEvents()  # Qt then processes the header layout request.
+    assert controls.isHidden()
+    assert caption.geometry() == caption_geometry
+
+    QTest.mouseMove(caption, caption.rect().center())
+    app.processEvents()
+    QTest.mouseClick(down, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    assert widget._visible_experiment_boxes() == [order[1], order[0], *order[2:]]
+    box = boxes(widget)[1]
+    caption = box.findChild(QLabel, "heading")
+    QTest.mouseMove(caption, caption.rect().center())
+    app.processEvents()
+    controls = box.findChild(QWidget, "sectionMoveControls")
+    assert controls.isVisible()
+    QTest.mouseClick(controls.findChildren(QToolButton)[0], Qt.MouseButton.LeftButton)
+    assert widget._visible_experiment_boxes() == order
+    assert widget.raw_data == {"methods": {}, "description": "Reorder these boxes"}
+    assert not widget.is_dirty
 
 
 def test_objective_uses_shared_nested_forms_and_opens_source(viewer):
@@ -1248,7 +1296,7 @@ def test_figure_parameters_box_follows_the_shared_conventions(tmp_path, monkeypa
 
 
 def test_workflow_parameters_box_follows_the_shared_conventions():
-    """The Workflows tab's box under the diagram (frontend/workflows/params.py) is an ordinary box."""
+    """The Workflows tab's box in the middle column (frontend/workflows/params.py) is an ordinary box."""
     from frontend.widgets import ToggleSlider
     from frontend.workflows.params import WorkflowParametersBox
     from src.app.pipeline.workflow.document import WorkflowGraph
@@ -1307,7 +1355,7 @@ def test_workflow_parameters_box_follows_the_shared_conventions():
 
 
 def test_workflow_connection_box_follows_the_shared_conventions(tmp_path):
-    """Each connection's box under the Workflows diagram (frontend/workflows/connection_params.py)."""
+    """Each connection's box in the Workflows parameters column (frontend/workflows/connection_params.py)."""
     from frontend.workflows.connection_params import ConnectionParametersBox
     from src.app.pipeline.workflow.document import WorkflowGraph
     from src.app.workspace import WorkspacePaths

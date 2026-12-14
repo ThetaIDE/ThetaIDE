@@ -72,6 +72,34 @@ def test_selection_emits_the_figure_and_its_target(app, paths):
     assert figures[-1] is None and experiments[-1] == ""
 
 
+def test_archived_figure_disappears_with_its_text_and_restores_together(app, paths):
+    from src.app.services.knowledge_archive import restore_entry
+
+    tree = DiscussionTree(paths)
+    tree.archive_directory = paths.knowledge_archive
+    figure = paths.discussion / "figs/online/fixture_curve.yaml"
+    note = figure.with_suffix(".md")
+    text = note.read_text()
+    tree.select_figure(figure)
+    assert tree.btn_add_to_archive.isEnabled()
+    tree.btn_add_to_archive.click()
+    assert tree._find(figure) is None
+    assert not figure.exists() and not note.exists()
+    entry = paths.knowledge_archive / figure.stem
+    assert (entry / note.name).read_text() == text
+
+    # A conflict in either half prevents both writes and keeps the archive intact.
+    note.write_text("replacement")
+    with pytest.raises(FileExistsError):
+        restore_entry(entry)
+    assert not figure.exists() and note.read_text() == "replacement"
+    assert entry.is_dir()
+    note.unlink()
+    assert restore_entry(entry) == (figure, note)
+    tree.populate()
+    assert tree._find(figure) is not None and note.read_text() == text
+
+
 def picker_for(paths, experiment, **kwargs):
     picker = FigurePicker(experiment, kwargs.get("candidates") or (lambda rel: model.figure_candidates(paths, rel)))
     return picker, {card.selector: card for card in picker.cards}
@@ -151,8 +179,9 @@ def test_file_type_filters_combine_with_search_and_survive_refresh(app, paths):
     figure = paths.discussion / "figs/online/fixture_curve.yaml"
     document = tree.add_document("figs/online", "report")
     tree.add_figure("other/solo", "convergence")
-    tree.toggle_search(True)
-    assert not tree.type_filters.isHidden()
+    assert tree.type_filters.isVisibleTo(tree)
+    tree.btn_search.click()
+    assert tree.search.isVisibleTo(tree)
     assert not find(tree, figure).isHidden()
     assert not find(tree, document).isHidden()
 
@@ -177,10 +206,42 @@ def test_file_type_filters_combine_with_search_and_survive_refresh(app, paths):
     assert find(tree, document).isHidden()
     assert not find(tree, figure).isHidden()
 
-    tree.toggle_search(False)
-    assert tree.type_filters.isHidden()
-    assert figures.isChecked() and documents.isChecked()
-    assert not find(tree, document).isHidden()
+    tree.btn_search.click()
+    assert tree.search.isHidden()
+    assert tree.type_filters.isVisibleTo(tree)
+    assert figures.isChecked() and not documents.isChecked()
+    assert find(tree, document).isHidden()
+
+
+def test_opening_a_folder_follows_its_only_subfolder(app, paths):
+    tree = DiscussionTree(paths)
+    tree.add_figure("figs/sweeps/offline", "convergence")
+    tree.add_document("figs/sweeps", "report")
+    tree.tree.setCurrentItem(None)
+    tree.collapse_all()
+    tree.resize(300, 460)
+    tree.show()
+    app.processEvents()
+    try:
+        def click_arrow(item):
+            rect = tree.tree.visualItemRect(item)
+            arrow = rect.center()
+            arrow.setX(rect.left() - tree.tree.indentation() // 2)
+            QTest.mouseClick(tree.tree.viewport(), Qt.MouseButton.LeftButton, pos=arrow)
+
+        group = find(tree, "figs")
+        QTest.mouseClick(tree.tree.viewport(), Qt.MouseButton.LeftButton, pos=tree.tree.visualItemRect(group).center())
+        assert group.isExpanded()
+        sweeps = find(tree, "figs/sweeps")
+        offline = find(tree, "figs/sweeps/offline")
+        assert not sweeps.isExpanded()
+        assert not offline.isExpanded()
+        click_arrow(sweeps)
+        assert sweeps.isExpanded()
+        assert offline.isExpanded()
+        assert tree.selected_figure() is None
+    finally:
+        tree.close()
 
 
 # ── Parameters box ───────────────────────────────────────────────────────────

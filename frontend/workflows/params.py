@@ -1,4 +1,4 @@
-"""The workflow's parameter box under the diagram: one ordinary ConfigBox on the shared parameter controls.
+"""The workflow's parameter box in the middle column: one ordinary ConfigBox on the shared parameter controls.
 
 Name and Group are the workflow's identity, ``config/workflow/<group>/<name>.yaml``. Timestamp
 stamps each run into its own folder. **Params** are configuration overrides for every experiment

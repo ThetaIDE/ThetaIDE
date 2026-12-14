@@ -64,7 +64,7 @@ Selecting a document replaces the figure columns: the **Source** box on the left
 
 - The source saves after about half a second without typing, and immediately when switching selection or closing the app.
 - **Recompile** (the play button), **⌘S** or **⌘↵** saves and compiles. While a compile runs, the button stops it. Nothing compiles on its own; opening a document shows its last PDF.
-- The Preview header shows when the PDF was compiled, its page count and the engine. Its tools zoom out, zoom in, fit the page width and **Save the PDF as…**. Reloading keeps your zoom and scroll position.
+- The Preview header shows when the PDF was compiled, its page count and the engine. Its tools zoom out, zoom in, fit the page width, open the PDF fullscreen and **Save the PDF as…**. Press Esc or click **Exit fullscreen** to return to the editor. Reloading keeps your zoom and scroll position.
 - The Log lists errors and warnings. Click one to jump to its line. A problem in a file the document inputs opens that file. The gutter and line background mark problem lines. The console button shows the raw log. If a compile fails but an earlier PDF exists, the preview keeps it.
 
 ### Including figures

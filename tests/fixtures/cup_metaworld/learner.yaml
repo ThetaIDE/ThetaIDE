@@ -1,0 +1,11 @@
+agent:
+  learning_rate: 0.0003
+  gamma: 0.99
+  tau: 0.005
+  init_temperature: 1.0
+  kl_weight: 30.0
+  advantage_clip: 0.003
+model:
+  hidden_dim: 16
+  num_layers: 2
+  log_std_bounds: [-20, 2]

@@ -96,6 +96,7 @@ exclude = ["*.installed", "*.installed.*", "*.node_modules", "*.node_modules.*"]
 "src.plugins.app.bundled" = ["**/*.json", "**/*.svg", "**/*.html", "**/*.js", "**/*.css", "**/*.png", "**/*.md", "**/*.txt", "**/*.mjs"]
 "frontend" = ["icons/*.svg", "icons/*.png"]
 "frontend.discussion" = ["vega.html", "vendor/*.js", "vendor/*.txt"]
+"frontend.terminal" = ["terminal.html", "vendor/*.js", "vendor/*.ttf", "vendor/*.txt"]
 
 # ── Ruff (linting + formatting) ─────────────────────────────
 [tool.ruff]

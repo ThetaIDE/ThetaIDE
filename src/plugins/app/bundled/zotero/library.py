@@ -137,13 +137,20 @@ class ZoteroLibrary:
         return sorted(collections, key=lambda collection: collection.path.casefold())
 
     def selected_references(self) -> dict[Collection, list[Reference]]:
+        _, references = self.collection_contents()
+        return references
+
+    def collection_contents(self) -> tuple[list[Collection], dict[Collection, list[Reference]]]:
+        """Return collection metadata and references from the workspace selection."""
         keys = self.selection.read()
         if not keys:
-            return {}
-        return {
+            return [], {}
+        collections = self.collections()
+        references = {
             collection: [self._reference(row) for row in self._items(collection.key)]
-            for collection in self.collections() if collection.key in keys
+            for collection in collections if collection.key in keys
         }
+        return collections, references
 
     def search(self, query: str, limit: int) -> list[dict]:
         matches: dict[str, dict] = {}

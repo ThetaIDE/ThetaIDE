@@ -20,7 +20,7 @@ from PyQt6.QtCore import QBuffer, QByteArray, QIODevice, QObject, QProcess, QPro
     QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QKeySequence, QPainter, QShortcut, QSyntaxHighlighter, QTextCharFormat, \
     QTextCursor, QTextFormat
-from PyQt6.QtWidgets import (QFileDialog, QLabel, QListWidget, QListWidgetItem, QMenu, QPlainTextEdit, QSplitter,
+from PyQt6.QtWidgets import (QDialog, QFileDialog, QLabel, QListWidget, QListWidgetItem, QMenu, QPlainTextEdit, QSplitter,
                              QStackedLayout, QStackedWidget, QTextEdit, QVBoxLayout, QWidget)
 
 from ..config_panel.controls import ConfigBox, _make_subtle_tool_button, _parameter_header
@@ -504,6 +504,7 @@ class DocumentPage(QWidget):
         self.paths = paths
         self.path: Path | None = None
         self.result: BuildResult | None = None
+        self._fullscreen_dialog: QDialog | None = None
         self._dirty = False
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
@@ -530,7 +531,8 @@ class DocumentPage(QWidget):
                 ("compile", "play", f"Recompile ({SHORTCUT_HINT})", self.compile),
                 ("zoom_out", "zoom_out", "Zoom out", lambda: self.preview.zoom(1 / ZOOM_STEP)),
                 ("zoom_in", "zoom_in", "Zoom in", lambda: self.preview.zoom(ZOOM_STEP)),
-                ("fit", "zoom_fit", "Fit the page width", self.preview.fit_width),
+                ("fit", "fit_width", "Fit the page width", self.preview.fit_width),
+                ("fullscreen", "zoom_fit", "Open PDF fullscreen", self.toggle_fullscreen),
                 ("save_pdf", "export", "Save the PDF as…", self.save_pdf)):
             button = _make_subtle_tool_button(icon, tip, size=26, icon_size=15)
             button.setObjectName(f"documentTool_{name}")
@@ -617,6 +619,8 @@ class DocumentPage(QWidget):
         return stamp(path), stamp(latex.output_pdf(self.paths, path))
 
     def close_document(self):
+        if self._fullscreen_dialog is not None:
+            self._fullscreen_dialog.reject()
         self.flush_pending_save()
         self.build.cancel()
         self.path = None
@@ -692,6 +696,34 @@ class DocumentPage(QWidget):
     def _set_status(self, text):
         self.status_label.setText(text)
 
+    def toggle_fullscreen(self):
+        if self._fullscreen_dialog is not None:
+            self._fullscreen_dialog.reject()
+            return
+        if not self.preview.has_pdf():
+            return
+
+        sizes = self.right_splitter.sizes()
+        dialog = QDialog(self)
+        dialog.setWindowTitle(self.path.name)
+        dialog.setWindowModality(Qt.WindowModality.WindowModal)
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.preview_box)
+
+        def restore_preview():
+            self.right_splitter.insertWidget(0, self.preview_box)
+            self.preview_box.show()
+            self.right_splitter.setSizes(sizes)
+            self._fullscreen_dialog = None
+            self._update_tools()
+            dialog.deleteLater()
+
+        dialog.finished.connect(restore_preview)
+        self._fullscreen_dialog = dialog
+        self._update_tools()
+        dialog.showFullScreen()
+
     def _update_tools(self):
         running = self.build.running
         compile_button = self.tools["compile"]
@@ -701,6 +733,13 @@ class DocumentPage(QWidget):
         has_pdf = self.path is not None and self.preview.has_pdf()
         for name in ("zoom_out", "zoom_in", "fit", "save_pdf"):
             self.tools[name].setEnabled(has_pdf)
+        fullscreen = self.tools["fullscreen"]
+        active = self._fullscreen_dialog is not None
+        tip = "Exit fullscreen (Esc)" if active else "Open PDF fullscreen"
+        fullscreen.setEnabled(has_pdf or active)
+        fullscreen.setIcon(self._icon("close" if active else "zoom_fit"))
+        fullscreen.setToolTip(tip)
+        fullscreen.setAccessibleName(tip)
         self.source_box.insert_button.setEnabled(self.path is not None)
 
     @staticmethod
@@ -780,6 +819,8 @@ class DocumentPage(QWidget):
             Path(target).write_bytes(self.preview.path.read_bytes())
 
     def shutdown(self):
+        if self._fullscreen_dialog is not None:
+            self._fullscreen_dialog.reject()
         self.flush_pending_save()
         if self.build.running:
             self.build.cancel()

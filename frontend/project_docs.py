@@ -13,12 +13,12 @@ import re
 from PyQt6.QtCore import QEvent, QFile, QPoint, QSignalBlocker, Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import (QColor, QDesktopServices, QFont, QKeySequence, QPalette, QSyntaxHighlighter,
                          QTextBlockFormat, QTextCharFormat, QTextCursor)
-from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
+from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
                              QSplitter, QStackedWidget, QTextBrowser, QTreeWidget, QVBoxLayout,
                              QWidget)
 
 from src.app.services.file_activity import NO_ACTIVITY, stat_activity
-from src.app.services.knowledge_archive import copy_entry
+from src.app.services.knowledge_archive import move_entry, original_paths, restore_entry, trash_entry
 
 from .sidetabs import svg_icon
 from .theme import theme_color
@@ -69,15 +69,17 @@ class DocsTree(FileTreeWidget):
 
     file_selected = pyqtSignal(object)
     path_trashed = pyqtSignal(object)
+    paths_restored = pyqtSignal(object)
     about_to_refresh = pyqtSignal()
 
     mode = "project_docs"
 
-    def __init__(self, docs_dir, parent=None, settings_manager=None, *, archive=False):
+    def __init__(self, docs_dir, parent=None, settings_manager=None, *, archive=False, prepare_archive=None):
         super().__init__(parent)
         self.docs_dir = Path(docs_dir).resolve()
         self.settings_manager = settings_manager
         self.archive = archive
+        self._prepare_archive_edit = prepare_archive
         self.folder_label = "Archive" if archive else "docs"
         if archive:
             self.mode = "knowledge_archive"
@@ -93,6 +95,10 @@ class DocsTree(FileTreeWidget):
         self.btn_expand = self._tool_button("expand_all", "Expand all folders in the tree", "expand_all")
         self.btn_expand.clicked.connect(self.expand_all)
         self.btn_search = self._tool_button("search", f"Filter {self.folder_label}", "search")
+        if archive:
+            self.btn_restore = self._tool_button("undo", "Restore selected archive entry", "restore")
+            self.btn_restore.setEnabled(False)
+            self.btn_restore.clicked.connect(self._restore_selected)
         self._init_tree_toolbar(layout)
 
         self.search = QLineEdit()
@@ -112,7 +118,6 @@ class DocsTree(FileTreeWidget):
         self.tree.setColumnWidth(0, 240)
         self.tree.currentItemChanged.connect(self._current_changed)
         self.tree.itemClicked.connect(self._toggle_folder)
-        self.tree.itemExpanded.connect(self._follow_only_child)
         self.tree.itemActivated.connect(self._activated)
         self._connect_file_tree(self.tree)
         layout.addWidget(self.tree, 1)
@@ -123,7 +128,7 @@ class DocsTree(FileTreeWidget):
     def _toolbar_groups(self):
         return {
             "row1_left": [self.btn_refresh, self.btn_collapse, self.btn_expand, self.btn_search],
-            "row1_right": [],
+            "row1_right": [self.btn_restore] if self.archive else [],
             "row2_left": [],
             "row2_right": [],
         }
@@ -279,19 +284,23 @@ class DocsTree(FileTreeWidget):
         if item.is_dir() and item.childCount():
             item.setExpanded(not item.isExpanded())
 
-    def _follow_only_child(self, folder):
-        """Follow the visible branch until there is a choice or a file to preview."""
-        with QSignalBlocker(self.tree):
+    def _follow_folder_chain(self, folder):
+        """Follow a lone subfolder and preview a document if it is the only choice."""
+        if self._following_folders:
+            return
+        preview = True
+        with self._without_folder_following():
             while folder.is_dir():
-                children = (folder.child(i) for i in range(folder.childCount()))
-                visible = [child for child in children if not child.isHidden()]
-                if len(visible) != 1:
+                visible = [folder.child(i) for i in range(folder.childCount()) if not folder.child(i).isHidden()]
+                preview = preview and len(visible) == 1
+                child = self._only_folder(item for item in visible if item.is_dir())
+                if child is None:
+                    if preview:
+                        self.tree.setCurrentItem(visible[0])
+                        self.tree.scrollToItem(visible[0])
                     return
-                folder = visible[0]
-                if folder.is_dir():
-                    folder.setExpanded(True)
-        self.tree.setCurrentItem(folder)
-        self.tree.scrollToItem(folder)
+                folder = child
+                folder.setExpanded(True)
 
     def _current_changed(self, item, _previous):
         if item is not None and not item.is_dir():
@@ -306,6 +315,13 @@ class DocsTree(FileTreeWidget):
         menu.addAction(svg_icon("open_external", TOOL_ICON_COLORS), "Open externally", lambda: open_externally(path))
         menu.addAction("Reveal in file manager", lambda: open_externally(path if path.is_dir() else path.parent))
         menu.addAction("Copy path", lambda: QApplication.clipboard().setText(str(path)))
+        if self.archive and (entries := self.deletion_targets([item])):
+            entry = entries[0]
+            try:
+                label = "Restore" if original_paths(entry) else "Restore to…"
+            except (OSError, ValueError):
+                label = "Restore"
+            menu.addAction(self.btn_restore.icon(), label, lambda: self._restore(entry))
         if not self.archive and path.suffix.lower() in TEXT_SUFFIXES and path.is_file():
             from src.app.artifact_links import file_link
             from src.app.workspace import WorkspacePaths
@@ -321,16 +337,63 @@ class DocsTree(FileTreeWidget):
         for item in items:
             path = item.path()
             if path != self.docs_dir and path.is_relative_to(self.docs_dir) and path.exists():
+                if self.archive:
+                    path = self.docs_dir / path.relative_to(self.docs_dir).parts[0]
                 targets.append(path)
-        return targets
+        return list(dict.fromkeys(targets))
 
     def archive_entries(self, items):
-        return [copy_entry(path) for path in self.deletion_targets(items)
+        return [move_entry(path) for path in self.deletion_targets(items)
                 if path.parent.resolve().is_relative_to(self.docs_dir)]
 
-    def _save_archive(self, entries):
-        self.about_to_refresh.emit()
-        super()._save_archive(entries)
+    def _prepare_archive(self, entries):
+        if self._prepare_archive_edit is not None and not self._prepare_archive_edit():
+            return []
+        return entries
+
+    def _archive_sources_removed(self, sources):
+        for path in sources:
+            self.path_trashed.emit(path)
+        self.populate()
+
+    def _update_delete_action(self):
+        super()._update_delete_action()
+        if self.archive:
+            self.btn_restore.setEnabled(self.btn_delete.isEnabled())
+
+    def _restore_selected(self):
+        targets = self.deletion_targets(self.tree.selectedItems())
+        if targets:
+            self._restore(targets[0])
+
+    def _restore(self, path):
+        try:
+            folder = None
+            if not original_paths(path):
+                folder = QFileDialog.getExistingDirectory(self, "Restore archive entry to folder")
+                if not folder:
+                    return
+        except (OSError, ValueError) as exc:
+            self._restore_finished(path, None, str(exc))
+            return
+        submit = getattr(getattr(self.window(), "backend", None), "restore_from_knowledge_archive", None)
+        if submit is not None:
+            submit(path, folder, lambda paths, error: self._restore_finished(path, paths, error))
+        else:
+            try:
+                paths = restore_entry(path, folder=folder)
+            except (OSError, ValueError) as exc:
+                self._restore_finished(path, None, str(exc))
+            else:
+                self._restore_finished(path, paths, None)
+
+    def _restore_finished(self, path, paths, error):
+        if error is not None:
+            QMessageBox.warning(self, "Restore failed", error)
+            return
+        self.path_trashed.emit(path)
+        self.populate()
+        self.paths_restored.emit(paths)
 
     def _prompt_delete_targets(self, targets):
         names = "\n".join(f"{self.folder_label}/{path.relative_to(self.docs_dir).as_posix()}" for path in targets)
@@ -341,9 +404,13 @@ class DocsTree(FileTreeWidget):
         if answer != QMessageBox.StandardButton.Yes:
             return
         for path in targets:
-            moved, _ = QFile.moveToTrash(str(path))
-            if not moved:
-                QMessageBox.warning(self, "Delete failed", f"Could not move {path} to the system Trash.")
+            try:
+                if self.archive:
+                    trash_entry(path, lambda item: QFile.moveToTrash(str(item))[0])
+                elif not QFile.moveToTrash(str(path))[0]:
+                    raise OSError(f"Could not move {path} to the system Trash.")
+            except OSError as exc:
+                QMessageBox.warning(self, "Delete failed", str(exc))
                 continue
             self.path_trashed.emit(path)
         self.populate()
@@ -484,7 +551,8 @@ class ProjectDocsView(QWidget):
         outer.setContentsMargins(16, 12, 16, 16)
         outer.setSpacing(12)
 
-        self.docs_tree = DocsTree(self.docs_dir, settings_manager=settings_manager, archive=archive)
+        self.docs_tree = DocsTree(self.docs_dir, settings_manager=settings_manager, archive=archive,
+                                  prepare_archive=self._save_before_archive)
         self.docs_tree.file_selected.connect(self.show_file)
         self.docs_tree.path_trashed.connect(self._trashed)
         self.docs_tree.about_to_refresh.connect(self.commit_edit)
@@ -553,7 +621,7 @@ class ProjectDocsView(QWidget):
         else:
             if self.docs_tree.archive:
                 message = ("Select an archived item to preview it." if self.docs_tree.tree.topLevelItemCount()
-                           else "Use Add to Archive in a file tree to save a copy here.")
+                           else "Use Add to Archive in a file tree to move items here.")
             else:
                 message = "" if self.docs_dir.is_dir() else f"No docs folder at {self.docs_dir}"
             self._clear(message)
@@ -678,6 +746,10 @@ class ProjectDocsView(QWidget):
         """Save and leave the editor, if it is open."""
         if self.editing():
             self.finish_edit()
+
+    def _save_before_archive(self):
+        self.commit_edit()
+        return not self.editing()
 
     def finish_edit(self):
         """Save, then show the file rendered again near the same place."""

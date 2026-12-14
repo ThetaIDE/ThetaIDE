@@ -203,6 +203,11 @@ class LocalBackend(QObject):
 
         self._submit(save_entries, directory, entries, callback=callback)
 
+    def restore_from_knowledge_archive(self, item, folder, callback: Callback):
+        from src.app.services.knowledge_archive import restore_entry
+
+        self._submit(partial(restore_entry, folder=folder), item, callback=callback)
+
     def delete_run(self, group: str, experiment_id: str, callback: Callback):
         self._submit(partial(catalog.delete_run, workspace=self.paths), group, experiment_id, callback=callback)
 

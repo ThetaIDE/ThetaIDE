@@ -197,34 +197,61 @@ class TestProjectDocs(unittest.TestCase):
         buttons = {b.button_id for group in tree.header_layout.groups.values() for b in group}
         self.assertEqual(buttons, {"reload", "collapse_all", "expand_all", "search", "sort", "trash", "add_to_archive"})
 
-    def test_context_menu_and_toolbar_save_copies_to_the_archive(self):
+    def test_archive_hides_both_items_and_can_restore_or_delete_them(self):
+        from unittest.mock import patch
+
+        from PyQt6.QtWidgets import QMessageBox
+
         docs = self.open_docs()
         tree = docs.docs_tree
         source = self.docs / "plans" / "PLAN.md"
+        other = self.docs / "plans" / "notes.yaml"
+        original = source.read_text(encoding="utf-8")
         tree.select(source)
         item = tree.item_for(source)
         menu = tree.build_context_menu(item)
         action = next(action for action in menu.actions() if action.text() == "Add to Archive")
         self.assertFalse(action.icon().isNull())
         action.trigger()
-        original = source.read_text(encoding="utf-8")
-        source.write_text("# Updated plan\n", encoding="utf-8")
+        self.assertIsNone(tree.item_for(source))
+        self.assertFalse(source.exists())
+        tree.select(other)
         self.assertTrue(tree.btn_add_to_archive.isEnabled())
         tree.btn_add_to_archive.click()
+        self.assertIsNone(tree.item_for(other))
 
         self.panel.open_space(ARCHIVE)
         archive = self.panel.archive_view
         archive.reload()
         self.assertEqual(self.panel.space_title.text(), "Archive")
         first = self.panel.archive_dir / "PLAN.md"
-        second = self.panel.archive_dir / "PLAN (2).md"
+        second = self.panel.archive_dir / "notes.yaml"
         self.assertEqual(first.read_text(encoding="utf-8"), original)
-        self.assertEqual(second.read_text(encoding="utf-8"), "# Updated plan\n")
-        self.assertEqual(source.read_text(encoding="utf-8"), "# Updated plan\n")
         archive.select(first)
         self.assertIn("Step one.", archive.browser.toPlainText())
-        self.assertNotIn("Add to Archive", [action.text() for action in
-                         archive.docs_tree.build_context_menu(archive.docs_tree.item_for(first)).actions()])
+        archive_tree = archive.docs_tree
+        menu = archive_tree.build_context_menu(archive_tree.item_for(first))
+        actions = {action.text(): action for action in menu.actions()}
+        self.assertIn("Delete…", actions)
+        self.assertNotIn("Add to Archive", actions)
+        actions["Restore"].trigger()
+        self.assertFalse(first.exists())
+        self.assertEqual(source.read_text(encoding="utf-8"), original)
+        self.assertIsNone(archive.current)
+        archive.select(second)
+        self.assertTrue(archive_tree.btn_delete.isEnabled())
+        # Stand in for the OS Trash without touching the user's Trash during the test.
+        def trash(path):
+            Path(path).rename(self.root / "trashed.yaml")
+            return True, ""
+
+        with patch("frontend.project_docs.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes), \
+                patch("frontend.project_docs.QFile.moveToTrash", side_effect=trash):
+            archive_tree.btn_delete.click()
+        self.assertFalse(second.exists())
+        self.assertFalse(other.exists())
+        self.assertEqual((self.root / "trashed.yaml").read_text(), "key: value\n")
+        self.assertIsNone(archive.current)
 
     def test_archiving_a_folder_keeps_its_relative_paths(self):
         tree = self.open_docs().docs_tree
@@ -232,9 +259,32 @@ class TestProjectDocs(unittest.TestCase):
         tree.btn_add_to_archive.click()
         self.assertTrue((self.panel.archive_dir / "plans" / "PLAN.md").is_file())
         self.assertTrue((self.panel.archive_dir / "plans" / "notes.yaml").is_file())
+        self.assertFalse((self.docs / "plans").exists())
+        self.panel.open_space(ARCHIVE)
+        self.panel.archive_view.reload()
+        archive = self.panel.archive_view.docs_tree
+        archive.select(self.panel.archive_dir / "plans")
+        archive.btn_restore.click()
         self.assertTrue((self.docs / "plans" / "PLAN.md").is_file())
 
+    def test_an_untracked_copy_can_be_restored_to_a_chosen_folder(self):
+        from unittest.mock import patch
+
+        archive_file = self.panel.archive_dir / "legacy.txt"
+        archive_file.parent.mkdir(parents=True)
+        archive_file.write_text("from an older version")
+        self.panel.open_space(ARCHIVE)
+        self.panel.archive_view.reload()
+        tree = self.panel.archive_view.docs_tree
+        menu = tree.build_context_menu(tree.item_for(archive_file))
+        action = next(action for action in menu.actions() if action.text() == "Restore to…")
+        with patch("frontend.project_docs.QFileDialog.getExistingDirectory", return_value=str(self.docs)):
+            action.trigger()
+        self.assertFalse(archive_file.exists())
+        self.assertEqual((self.docs / "legacy.txt").read_text(), "from an older version")
+
     def test_results_archive_uses_the_workspace_data_directory(self):
+        from unittest.mock import patch
         from zipfile import ZipFile
 
         from PyQt6.QtWidgets import QMainWindow
@@ -272,6 +322,13 @@ class TestProjectDocs(unittest.TestCase):
             self.assertEqual(archive.read("logs/team/example/output.txt"), b"Example result")
         self.assertIsNotNone(panel.archive_view.docs_tree.item_for(destination))
         self.assertTrue(source.is_file())
+        panel.archive_view.select(destination)
+        with patch("frontend.project_docs.QFileDialog.getExistingDirectory", return_value=str(self.docs)):
+            panel.archive_view.docs_tree.btn_restore.click()
+        window.backend.wait(5000)
+        app.processEvents()
+        self.assertFalse(destination.exists())
+        self.assertTrue((self.docs / "team.zip").is_file())
 
     def test_search_button_reveals_the_filter_and_hides_non_matching_files(self):
         tree = self.open_docs().docs_tree

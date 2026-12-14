@@ -71,6 +71,7 @@ class WorkflowScene(QGraphicsScene):
             item = self._make_node_item(node)
             self.addItem(item)
             self.node_items[node.id] = item
+        self.setSceneRect(self.sceneRect().united(self.itemsBoundingRect().adjusted(-100, -100, 100, 100)))
         self._add_wires()
         for node_id in selected:
             if node_id in self.node_items:
@@ -111,7 +112,7 @@ class WorkflowScene(QGraphicsScene):
         item = self._make_node_item(node)
         self.addItem(item)
         self.node_items[node.id] = item
-        self.graph_changed.emit()
+        self._on_node_position_changed(item)
         return item
 
     def remove_node_from_scene(self, node_id: str) -> None:
@@ -175,9 +176,11 @@ class WorkflowScene(QGraphicsScene):
     # ── Interaction ──────────────────────────────────────────────────────────
 
     def _on_node_position_changed(self, node_item: NodeBoxItem) -> None:
+        bounds = node_item.sceneBoundingRect().adjusted(-100, -100, 100, 100)
+        if not self.sceneRect().contains(bounds):
+            self.setSceneRect(self.sceneRect().united(bounds))
         for wire in self.string_items:
-            if node_item.node.id in (wire.source.node, wire.connection.target.node):
-                wire.update_path()
+            wire.update_path()
         self.graph_changed.emit()
 
     def _on_scene_selection_changed(self) -> None:

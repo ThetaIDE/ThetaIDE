@@ -88,23 +88,30 @@ def safe_path(root, relative):
 
 
 @contextmanager
-def transfer_lock(root, *, waiting=None):
+def transfer_lock(root, *, waiting=None, timeout=None):
     """An OS lock releases automatically after a crash; the file is intentionally retained.
 
-    A busy lock raises, unless `waiting` is given: it is called once, then the caller
-    blocks until the other transfer releases the lock.
+    A busy lock raises, unless `waiting` is given (called once, then the caller blocks until the
+    other transfer releases the lock) or `timeout` seconds (the caller retries until then).
     """
     import fcntl
+    import time
     path = Path(root) / '.thetaide/site-transfer.lock'
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('a') as stream:
-        try:
-            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            if waiting is None:
-                raise RuntimeError('Another project transfer is in progress') from exc
-            waiting()
-            fcntl.flock(stream, fcntl.LOCK_EX)
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError as exc:
+                if waiting is not None:
+                    waiting()
+                    fcntl.flock(stream, fcntl.LOCK_EX)
+                    break
+                if deadline is None or time.monotonic() >= deadline:
+                    raise RuntimeError('Another project transfer is in progress') from exc
+                time.sleep(0.5)
         try:
             yield
         finally:

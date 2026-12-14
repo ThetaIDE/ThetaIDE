@@ -6,7 +6,7 @@ Project Docs and the workspace Archive are shown inside this panel.
 """
 from pathlib import Path
 
-from PyQt6.QtCore import QSize, Qt
+from PyQt6.QtCore import QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QStackedWidget,
                              QVBoxLayout, QWidget)
@@ -25,7 +25,7 @@ KNOWLEDGE_SPACES = (
     ("discussion", "Discussion", "Figures and notes on what the experiments show."),
     ("arxiv_papers", "arXiv Papers", "Papers behind your methods, models and environments."),
     ("zotero", "Zotero", "Your library's collections, papers and citations."),
-    (ARCHIVE, "Archive", "Copies of items saved from your file trees."),
+    (ARCHIVE, "Archive", "Archived files and saved exports from your file trees."),
 )
 
 SPACE_ICON_SIZE = 34
@@ -81,6 +81,8 @@ class KnowledgePanel(QWidget):
     sidebar (SideTabs.lend) and goes back to its own tab on Back, or when that tab is opened any other
     way. Project Docs and Archive are this panel's own pages.
     """
+
+    paths_restored = pyqtSignal(object)
 
     def __init__(self, tabs, docs_dir=None, settings_manager=None, parent=None, *, archive_dir=None):
         super().__init__(parent)
@@ -204,6 +206,7 @@ class KnowledgePanel(QWidget):
                 return
             if self.archive_view is None:
                 self.archive_view = ProjectDocsView(self.archive_dir, settings_manager=self.settings_manager, archive=True)
+                self.archive_view.docs_tree.paths_restored.connect(self.paths_restored)
             widget = self.archive_view
         else:
             widget = self.tabs.lend(space_id, release=lambda sid=space_id: self._released(sid))

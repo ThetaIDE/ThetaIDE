@@ -6,6 +6,8 @@ recursive-include src/plugins/app/bundled *.py *.json *.html *.js *.svg *.md *.t
 recursive-include src/app/config_defaults *.yaml
 recursive-include frontend/icons *.svg *.png
 recursive-include frontend/discussion *.html *.js *.txt
+include frontend/terminal/terminal.html
+recursive-include frontend/terminal/vendor *.js *.ttf *.txt
 recursive-exclude src/plugins/components/installed *
 recursive-exclude src/plugins/app/installed *
 prune .thetaide
@@ -19,4 +21,6 @@ prune venv
 prune build
 
 prune src/plugins/app/bundled/text_editor/web/node_modules
+prune frontend/terminal/web/node_modules
+prune frontend/terminal/web/ghostty
 

@@ -29,7 +29,7 @@ from PyQt6.QtWidgets import (
 
 from src.app.core.provider_discovery import provider_discovery_snapshot
 from src.app.services.file_activity import NO_ACTIVITY, directory_activity, invalidate_activity, latest, path_activity
-from src.app.services.knowledge_archive import copy_entry
+from src.app.services.knowledge_archive import ArchiveMove, copy_entry, move_entry
 
 from .config_model import (
     ConfigTree,
@@ -521,6 +521,7 @@ class ConfigTreeWidget(FileTreeWidget):
         self.tree.itemExpanded.connect(self._expand_directory)
         self.tree.itemCollapsed.connect(self._collapse_directory)
         self._connect_file_tree(self.tree)
+        self.tree.itemExpanded.connect(self._sort_expanded_directory)
         if self.mode in ("components", "experiments", "experiment"):
             if self.mode == "components":
                 self.tree.move_handler = self._handle_component_tree_drop
@@ -550,8 +551,11 @@ class ConfigTreeWidget(FileTreeWidget):
             for index in range(item.childCount()):
                 visit(item.child(index))
 
-        for group in groups:
-            visit(group)
+        with self._without_folder_following():
+            for group in groups:
+                visit(group)
+        if self._unsorted_directories:
+            self._sort_file_items(self.tree)
 
     def expand_all(self):
         self._set_group_expansion(True)
@@ -594,8 +598,43 @@ class ConfigTreeWidget(FileTreeWidget):
             if path.exists():
                 paths.append(path)
         selected = set(paths)
-        return [copy_entry(path) for path in dict.fromkeys(paths)
-                if selected.isdisjoint(path.parents)]
+        entries = []
+        for path in dict.fromkeys(paths):
+            if not selected.isdisjoint(path.parents):
+                continue
+            workspace_file = path.resolve().is_relative_to(self.root_dir.resolve())
+            if workspace_file and self.mode == "components":
+                installer = self._get_installer()
+                workspace_file = not path.is_dir() and installer is not None and not installer.is_installed_file(path)
+            if workspace_file and not deletion_blocked_reason(path):
+                entries.append(move_entry(path))
+            else:
+                entries.append(copy_entry(path))
+        return entries
+
+    def _prepare_archive(self, entries):
+        from .config_viewer import ConfigViewer
+
+        sources = tuple(path.resolve() for entry in entries if isinstance(entry, ArchiveMove) for path in entry.sources)
+        for editor in self.window().findChildren(ConfigViewer):
+            if editor.current_path is not None and any(editor.current_path.resolve().is_relative_to(path) for path in sources):
+                editor.flush_pending_save()
+                if editor.is_dirty and not editor.save_to_disk(show_error=True):
+                    return []
+        return entries
+
+    def _archive_sources_removed(self, sources):
+        from .config_panel.catalogs import invalidate_config_tree
+
+        invalidate_config_tree()
+        root = self.root_dir.resolve()
+        for path in sources:
+            relative = self._config_relative_path(self.root_dir / path.relative_to(root))
+            if self.current_rel_path and Path(self.current_rel_path).is_relative_to(relative):
+                self.current_rel_path = None
+            signal = self.file_deleted if path.suffix.lower() in (".yaml", ".yml") else self.dir_deleted
+            signal.emit(relative)
+        self.populate()
 
     def get_expanded_paths(self) -> set[str]:
         """Return the set of relative directory paths that are currently expanded."""
@@ -618,7 +657,11 @@ class ConfigTreeWidget(FileTreeWidget):
 
     @provider_discovery_snapshot()
     def populate(self, ensure_expanded: str | None = None):
-        """Recursively scan root_dir and populate the tree based on mode."""
+        """Populate the configuration tree, restoring the previously opened folders."""
+        with self._without_folder_following():
+            self._populate(ensure_expanded)
+
+    def _populate(self, ensure_expanded):
         if self.mode == "components":
             from src.app.services.local_components import LocalComponents
             self._hidden_component_paths = LocalComponents(self._workspace_paths()).hidden_config_paths()
@@ -948,8 +991,10 @@ class ConfigTreeWidget(FileTreeWidget):
         if data.get("type") == "dir":
             self._expanded_dirs.add(data["rel_path"])
             self._load_directory(node, self._expanded_dirs, True)
-            if self._unsorted_directories:
-                self._sort_file_items(self.tree)
+
+    def _sort_expanded_directory(self, _node):
+        if self._unsorted_directories and not self._following_folders:
+            self._sort_file_items(self.tree)
 
     def _collapse_directory(self, node):
         data = node.data(0, Qt.ItemDataRole.UserRole) or {}

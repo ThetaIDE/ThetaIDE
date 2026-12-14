@@ -80,6 +80,7 @@ class ZoteroPanel(FileTreeWidget):
         self.context = context
         self.library = library
         self.settings_manager = context.tree_toolbar_store()
+        self.collections_by_key = {}
         self.references = {}
         self._loaded = False
         self._busy = False
@@ -193,9 +194,11 @@ class ZoteroPanel(FileTreeWidget):
             receive(result)
 
     def refresh(self):
-        self._start(self.library.selected_references, self._show_references)
+        self._start(self.library.collection_contents, self._show_references)
 
-    def _show_references(self, references):
+    def _show_references(self, contents):
+        collections, references = contents
+        self.collections_by_key = {collection.key: collection for collection in collections}
         self.references = references
         self._render(reload_paper=True)
         if not references:
@@ -263,13 +266,24 @@ class ZoteroPanel(FileTreeWidget):
             self.tree.clear()
             folder = svg_icon("folder", _ICON_COLORS, size=16)
             file = svg_icon("file", _ICON_COLORS, size=16)
+            groups = {}
+
+            def group_for(collection):
+                if collection.key not in groups:
+                    parent = self.collections_by_key.get(collection.parent_key)
+                    container = group_for(parent) if parent is not None else self.tree
+                    group = FileTreeItem(container, [collection.name], folder=True)
+                    group.setData(0, _COLLECTION, collection.key)
+                    group.setIcon(0, folder)
+                    group.setToolTip(0, collection.path)
+                    groups[collection.key] = group
+                return groups[collection.key]
+
             for collection, references in self.references.items():
                 matches = [reference for reference in references if reference.matches(query)]
                 if query and not matches:
                     continue
-                group = FileTreeItem(self.tree, [collection.path], folder=True)
-                group.setData(0, _COLLECTION, collection.key)
-                group.setIcon(0, folder)
+                group = group_for(collection)
                 for reference in sorted(matches, key=lambda item: item.title.casefold()):
                     row = FileTreeItem(group, [reference.title], activity=(
                         timestamp(reference.date_added), timestamp(reference.date_modified or reference.date_added)))
@@ -279,7 +293,7 @@ class ZoteroPanel(FileTreeWidget):
                     row.setToolTip(0, reference.title)
                     if collection.key == current_group and selected is not None and selected.key == reference.key:
                         self.tree.setCurrentItem(row)
-                group.setExpanded(True)
+            self.tree.expandAll()
             self._sort_file_items(self.tree)
         self._selection_changed(force=reload_paper)
         self._update_delete_action()

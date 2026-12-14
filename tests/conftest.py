@@ -272,3 +272,11 @@ def tmp_results(tmp_path):
     for sub in ["logs", "plots", "checkpoints", "datasets"]:
         (tmp_path / sub).mkdir()
     return tmp_path
+
+
+@pytest.fixture(autouse=True)
+def _sync_queue_checkout(monkeypatch):
+    """The sync queue groups requests by the remote checkout a site reads, from its site profile.
+    Test sites are stubs without one; name the checkout after the site instead."""
+    from src.app.sites import sync_queue
+    monkeypatch.setattr(sync_queue, 'target', lambda root, site: f'{site}:/checkout')

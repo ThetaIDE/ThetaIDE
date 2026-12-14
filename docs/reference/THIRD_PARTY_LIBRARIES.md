@@ -85,6 +85,12 @@ Worth settling before any public release.
 |---|---|---|---|
 | [tensorboard](https://github.com/tensorflow/tensorboard) | 2.21.0 | Apache 2.0 | `tensorboard>=2.12` |
 
+### `zotero` extra
+
+| Package | Version in use | Licence | Declared as |
+|---|---|---|---|
+| mcp | — | not installed locally | `mcp>=1.12,<2` |
+
 ### Vendored browser libraries
 
 Shipped as pinned files with their licence texts beside them (`LICENSE-<name>.txt`).
@@ -94,3 +100,6 @@ Shipped as pinned files with their licence texts beside them (`LICENSE-<name>.tx
 | [vega](https://github.com/vega/vega) | 6.4.0 | BSD-3-Clause | `frontend/discussion/vendor/vega.min.js` |
 | [vega-lite](https://github.com/vega/vega-lite) | 6.5.0 | BSD-3-Clause | `frontend/discussion/vendor/vega-lite.min.js` |
 | [vega-embed](https://github.com/vega/vega-embed) | 7.3.0 | BSD-3-Clause | `frontend/discussion/vendor/vega-embed.min.js` |
+| [libghostty-vt (Ghostty)](https://github.com/ghostty-org/ghostty) | c3203ea4b169 | MIT | `frontend/terminal/web/ghostty-vt.wasm` |
+| [ghostty-web (Coder, AurigaX fork 0.3.9; now Theta's own source)](https://github.com/aurigax-ai/ghostty-web) | 0.3.9 | MIT | `frontend/terminal/web/src` |
+| [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | 2.304 | OFL-1.1 | `frontend/terminal/vendor/JetBrainsMono-Variable.ttf` |

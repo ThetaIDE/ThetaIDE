@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
-from functools import partial
 
-from PyQt6.QtCore import QSignalBlocker, Qt, pyqtSignal
+from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout, QLineEdit, QMenu, QMessageBox,
                              QTreeWidget, QVBoxLayout, QWidget)
 
 from src.app.artifact_links import file_link
-from src.app.services.knowledge_archive import copy_entry
+from src.app.services.knowledge_archive import move_entry
 
 from ..sidetabs import svg_icon
 from ..tree_tools import (TOOL_ICON_COLORS, DraggableToolButton, FileTreeItem, FileTreeWidget, GroupItemDelegate,
@@ -77,7 +76,7 @@ class DiscussionTree(FileTreeWidget):
         self.btn_collapse.clicked.connect(self.collapse_all)
         self.btn_expand = self._tool_button("expand_all", "Expand all folders in the tree", "expand_all")
         self.btn_expand.clicked.connect(self.expand_all)
-        self.btn_search = self._tool_button("search", "Filter Discussion files", "search")
+        self.btn_search = self._tool_button("search", "Search Discussion", "search")
         self.btn_new_document = self._tool_button("new_file", "New LaTeX report or presentation", "new_document")
         self.btn_new_document.clicked.connect(self._new_document_menu)
 
@@ -89,7 +88,6 @@ class DiscussionTree(FileTreeWidget):
         self.watch_search()
         layout.addWidget(self.search)
         self.type_filters = QWidget()
-        self.type_filters.hide()
         filters = QVBoxLayout(self.type_filters)
         filters.setContentsMargins(0, 0, 0, 0)
         filters.addWidget(label("File types", "muted"))
@@ -107,12 +105,11 @@ class DiscussionTree(FileTreeWidget):
         switches.addStretch()
         filters.addLayout(switches)
         layout.addWidget(self.type_filters)
-        close_filters = QShortcut(QKeySequence(Qt.Key.Key_Escape), self.type_filters)
-        close_filters.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        close_filters.activated.connect(lambda: self.toggle_search(False))
 
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
+        self.tree.setExpandsOnDoubleClick(False)
+        self.tree.itemClicked.connect(self._toggle_folder)
         self.tree.setIndentation(20)
         self.tree.setItemDelegate(GroupItemDelegate(self.tree))
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -123,19 +120,9 @@ class DiscussionTree(FileTreeWidget):
         shortcut.activated.connect(self._rename_selected)
         layout.addWidget(self.tree, 1)
 
-    def toggle_search(self, checked: bool | None = None):
-        if checked is None:
-            checked = self.search.isHidden()
-        reset_types = not checked and not all(toggle.isChecked() for toggle in self.file_type_toggles.values())
-        if reset_types:
-            for toggle in self.file_type_toggles.values():
-                with QSignalBlocker(toggle):
-                    toggle.setChecked(True)
-        had_query = bool(self.search.text())
-        self.type_filters.setVisible(checked)
-        super().toggle_search(checked)
-        if reset_types and not had_query:
-            self.filter_tree("")
+    def _toggle_folder(self, item, _column):
+        if item.sort_folder:
+            item.setExpanded(not item.isExpanded())
 
     def refresh_icons(self):
         refresh_tool_icons(self)
@@ -270,8 +257,9 @@ class DiscussionTree(FileTreeWidget):
             item.setHidden(not visible)
             return visible
 
-        for index in range(self.tree.topLevelItemCount()):
-            match(self.tree.topLevelItem(index))
+        with self._without_folder_following():
+            for index in range(self.tree.topLevelItemCount()):
+                match(self.tree.topLevelItem(index))
         self._update_delete_action()
 
     # ── Selection ────────────────────────────────────────────────────────────
@@ -422,22 +410,19 @@ class DiscussionTree(FileTreeWidget):
             QMessageBox.warning(self, "Delete failed", "\n".join(f"{path.name}: {error}" for path, error in errors))
 
     def archive_entries(self, items):
-        entries = []
-        for _, paths in self.deletion_targets(items):
-            for path in paths:
-                sidecar = model.discussion_path(path)
-                if path.suffix != latex.SUFFIX and sidecar.is_file():
-                    entries.append((path.stem, partial(self._archive_figure, path, sidecar)))
-                else:
-                    entries.append(copy_entry(path))
-        return entries
+        return [move_entry(path) for _, paths in self.deletion_targets(items) for path in paths]
 
-    @staticmethod
-    def _archive_figure(path, sidecar, target):
-        target.mkdir()
-        for source in (path, sidecar):
-            _, write = copy_entry(source)
-            write(target / source.name)
+    def _prepare_archive(self, entries):
+        moves = []
+        for entry in entries:
+            path = entry.sources[0]
+            self.about_to_modify.emit(path)
+            sidecar = model.discussion_path(path)
+            moves.append(move_entry(path, sidecar) if path.suffix != latex.SUFFIX and sidecar.is_file() else entry)
+        return moves
+
+    def _archive_sources_removed(self, sources):
+        self.populate()
 
     def _rename_selected(self):
         path = self._figure_at(self.tree.currentItem())

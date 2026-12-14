@@ -78,6 +78,24 @@ def test_the_tree_lists_saved_workflows_by_group(panel):
     assert [r for r in range(panel.tree.tree.topLevelItemCount()) if not panel.tree.tree.topLevelItem(r).isHidden()] == [0]
 
 
+def test_archiving_a_workflow_removes_its_row_and_restores_to_the_same_group(panel):
+    from src.app.services.knowledge_archive import restore_entry
+
+    first = save(panel, "Group/Online vs Offline")
+    second = save(panel, "Other/Online vs Offline")
+    panel.tree.archive_directory = panel.paths.knowledge_archive
+    for path in (first, second):
+        panel.load_file(path)
+        panel.tree.btn_add_to_archive.click()
+        assert panel.source_path is None
+        assert panel.tree._find(path) is None
+        assert not path.exists()
+    assert restore_entry(panel.paths.knowledge_archive / "Online vs Offline.yaml") == (first,)
+    assert restore_entry(panel.paths.knowledge_archive / "Online vs Offline (2).yaml") == (second,)
+    panel.tree.populate()
+    assert tree_rows(panel) == ["Group", "Online vs Offline", "Other", "Online vs Offline"]
+
+
 def test_selecting_a_workflow_loads_it_with_derived_ports_and_wires(panel):
     path = save(panel, "Workflows Dev/Online vs Offline")
     panel.load_file(path)
@@ -91,6 +109,61 @@ def test_selecting_a_workflow_loads_it_with_derived_ports_and_wires(panel):
     assert sorted(f"{w.source} -> {w.connection.target}" for w in panel.scene.string_items) == [
         "offline.metrics -> compare.sources", "online.dataset -> offline.dataset_path",
         "online.metrics -> compare.sources"]
+
+
+def test_parameters_and_inspector_share_the_middle_column(panel):
+    panel.resize(1200, 750)
+    panel.show()
+    panel.load_file(save(panel, "G/W"))
+    app.processEvents()
+    middle = panel.splitter.widget(1)
+    assert panel.splitter.widget(0) is panel.tree and panel.splitter.widget(2) is panel.canvas_view
+    assert middle.widget(0) is panel.params_scroll and middle.widget(1) is panel.inspector_panel
+    assert panel.params_scroll.horizontalScrollBar().maximum() == 0
+    canvas = panel.canvas_view.geometry()
+    panel.scene.node_items["offline"].setSelected(True)
+    app.processEvents()
+    assert panel.inspector_panel.isVisible() and panel.canvas_view.geometry() == canvas
+
+
+def test_vertical_diagram_ports_wire_previews_and_saved_placement(panel):
+    path = save(panel, "G/W")
+    panel.load_file(path)
+    scene = panel.scene
+    online, offline, plot = (scene.node_items[n] for n in ("online", "offline", "compare"))
+    assert online.sceneBoundingRect().bottom() < offline.y() < plot.y()
+    outputs = list(online.output_items.values())
+    assert all(p.y() == online.boundingRect().bottom() for p in outputs)
+    assert len({p.x() for p in outputs}) == len(outputs)
+    assert all(p.y() == 0 for p in offline.input_items.values())
+
+    wire = next(w for w in scene.string_items if w.source.node == "online" and w.connection.target.node == "compare")
+    route = wire.path()
+    start, end = wire.src_port_item.scene_center(), wire.tgt_port_item.scene_center()
+    first, last = route.elementAt(1), route.elementAt(route.elementCount() - 2)
+    assert first.x == start.x() and first.y > start.y()
+    assert last.x == end.x() and last.y < end.y()
+    assert not any(offline.sceneBoundingRect().contains(route.pointAtPercent(i / 100)) for i in range(101))
+    for port, dest in ((wire.src_port_item, end), (wire.tgt_port_item, start)):
+        scene.on_port_clicked(port)
+        scene.temp_wire.set_target_pos(dest, is_valid=True)
+        assert scene.temp_wire.path() == route
+        scene._cancel_wire_drag()
+
+    offline.moveBy(350, 25)
+    assert wire.path() != route
+    moved = offline.pos()
+    panel.run_workflow()
+    panel.load_file(path)
+    loaded = panel.scene.node_items["offline"].pos()
+    # Workflow files round each document coordinate to a tenth.
+    assert (loaded.x(), loaded.y()) == pytest.approx((moved.x(), moved.y()), abs=0.1)
+
+
+def test_adding_nodes_extends_the_diagram_downward(panel):
+    first = panel.add_experiment_node("G/Online")
+    second = panel.add_plot_node("convergence")
+    assert panel.scene.node_items[second.id].y() > panel.scene.node_items[first.id].sceneBoundingRect().bottom()
 
 
 def test_an_invalid_saved_workflow_is_reported_not_loaded(panel):
@@ -266,7 +339,7 @@ def test_a_plot_nodes_parameters_use_the_figure_box_without_its_sources(panel):
     assert node.label == "Online vs Offline"
 
 
-def test_every_connection_has_a_settings_box_under_the_diagram(panel):
+def test_every_connection_has_a_settings_box_in_the_parameters_column(panel):
     panel.load_file(save(panel, "G/W", {**DOCUMENT, "connections": [
         {"id": "experience", "from": "online.dataset", "to": "offline.dataset_path", "runs": "random"},
         DOCUMENT["connections"][1]]}))

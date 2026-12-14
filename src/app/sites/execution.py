@@ -171,6 +171,7 @@ def submit(root, experiment, overrides, cfg):
     and keeps ``launch`` in the receipt.
     """
     import json
+    import os
     import uuid
     from src.app.pipeline.config import method_result_dir, parse_methods_dict, select_site_method
     from src.app.pipeline.experiment_snapshot import save_launch_snapshot
@@ -180,7 +181,8 @@ def submit(root, experiment, overrides, cfg):
 
     paths = WorkspacePaths(root)
     scheduler = get_scheduler(cfg=cfg, paths=paths)
-    launch_id = uuid.uuid4().hex
+    ticket = os.environ.pop("THETA_SUBMISSION_TICKET", None)
+    launch_id = uuid.UUID(ticket).hex if ticket else uuid.uuid4().hex
     names = methods_for_split(cfg, paths=paths, scheduler=scheduler)
     if not names:
         return scheduler.submit(root, experiment, overrides, cfg, launch={'id': launch_id})

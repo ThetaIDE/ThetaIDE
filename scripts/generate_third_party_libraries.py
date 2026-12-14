@@ -39,6 +39,12 @@ VENDORED = [
      "frontend/discussion/vendor/vega-lite.min.js"),
     ("vega-embed", "7.3.0", "BSD-3-Clause", "https://github.com/vega/vega-embed",
      "frontend/discussion/vendor/vega-embed.min.js"),
+    ("libghostty-vt (Ghostty)", "c3203ea4b169", "MIT", "https://github.com/ghostty-org/ghostty",
+     "frontend/terminal/web/ghostty-vt.wasm"),
+    ("ghostty-web (Coder, AurigaX fork 0.3.9; now Theta's own source)", "0.3.9", "MIT",
+     "https://github.com/aurigax-ai/ghostty-web", "frontend/terminal/web/src"),
+    ("JetBrains Mono", "2.304", "OFL-1.1", "https://github.com/JetBrains/JetBrainsMono",
+     "frontend/terminal/vendor/JetBrainsMono-Variable.ttf"),
 ]
 
 HEADER = """# Third-Party Libraries

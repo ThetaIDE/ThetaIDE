@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import contextmanager
 from itertools import count
 
 from PyQt6.QtCore import QByteArray, QMimeData, QPoint, QRect, QSettings, QSize, Qt, pyqtSignal
@@ -12,6 +13,7 @@ from PyQt6.QtWidgets import (QApplication, QLayout, QMenu, QMessageBox, QStyledI
                              QToolButton, QTreeWidget, QTreeWidgetItem, QWidget, QWidgetItem)
 
 from src.app.services.file_activity import NO_ACTIVITY, latest, path_activity
+from src.app.services.knowledge_archive import ArchiveMove, copy_entry, move_entry, original_paths
 
 from .sidetabs import svg_icon
 from .theme import theme_color
@@ -518,6 +520,7 @@ class FileTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         super().__init__(parent)
         self._file_views = set()
         self._active_file_view = None
+        self._following_folders = False
         self.sort_mode = "default"
         self.btn_sort = style_tool_button(DraggableToolButton("sort"), "sort", "Sort files")
         menu = QMenu(self.btn_sort)
@@ -536,7 +539,7 @@ class FileTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         self.btn_delete.setEnabled(False)
         self.btn_delete.clicked.connect(self._request_delete)
         self.btn_add_to_archive = style_tool_button(
-            DraggableToolButton("add_to_archive"), "archive", "Add selected items to Archive")
+            DraggableToolButton("add_to_archive"), "archive", "Archive selected items")
         self.btn_add_to_archive.setEnabled(False)
         self.btn_add_to_archive.clicked.connect(self._request_archive)
 
@@ -619,11 +622,43 @@ class FileTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
             self._active_file_view = tree
         tree.installEventFilter(self)
         if isinstance(tree, QTreeWidget):
+            tree.itemExpanded.connect(self._follow_folder_chain)
             tree.itemSelectionChanged.connect(lambda: self._file_selection_changed(tree))
         else:
             tree.selectionModel().selectionChanged.connect(lambda: self._file_selection_changed(tree))
         tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         tree.customContextMenuRequested.connect(lambda position: self._context_menu(position, tree))
+
+    @contextmanager
+    def _without_folder_following(self):
+        previous = self._following_folders
+        self._following_folders = True
+        try:
+            yield
+        finally:
+            self._following_folders = previous
+
+    def expand_all(self):
+        with self._without_folder_following():
+            super().expand_all()
+
+    @staticmethod
+    def _only_folder(folders):
+        first = next(folders, None)
+        return first if next(folders, None) is None else None
+
+    def _follow_folder_chain(self, folder):
+        if self._following_folders:
+            return
+        with self._without_folder_following():
+            while isinstance(folder, FileTreeItem) and folder.sort_folder:
+                children = (folder.child(i) for i in range(folder.childCount()))
+                folder = self._only_folder(child for child in children
+                                           if isinstance(child, FileTreeItem) and child.sort_folder
+                                           and not child.isHidden())
+                if folder is None or (folder.sort_path is not None and folder.sort_path.is_symlink()):
+                    break
+                folder.setExpanded(True)
 
     @staticmethod
     def _selected_items(tree):
@@ -652,7 +687,12 @@ class FileTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
     def _update_delete_action(self):
         items = self._selected_items(self._active_file_view)
         self.btn_delete.setEnabled(self.delete_toolbar_group is not None and bool(self.deletion_targets(items)))
-        self.btn_add_to_archive.setEnabled(bool(self._archive_entries(items)))
+        entries = self._archive_entries(items)
+        self.btn_add_to_archive.setEnabled(bool(entries))
+        if entries:
+            action = self._archive_label(entries)
+            self.btn_add_to_archive.setToolTip(action)
+            self.btn_add_to_archive.setAccessibleName(action)
 
     def _request_delete(self):
         self._delete_from_view(self._active_file_view)
@@ -667,8 +707,13 @@ class FileTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         return self.archive_directory or (workspace.knowledge_archive if workspace is not None else None)
 
     def archive_entries(self, items):
-        """Return (name, writer) pairs for the selection. Writers save to a staging path."""
+        """Return moves for editable items or (name, writer) pairs for exported copies."""
         return []
+
+    @staticmethod
+    def archive_file_entry(path, *, move=True):
+        """Build an archive entry from a path for filetree implementations."""
+        return move_entry(path) if move else copy_entry(path)
 
     def _archive_entries(self, items):
         if items and self.archive_toolbar_group is not None and self._archive_path() is not None:
@@ -679,7 +724,7 @@ class FileTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         self._save_archive(self._archive_entries(self._selected_items(self._active_file_view)))
 
     def _save_archive(self, entries):
-        if not entries:
+        if not entries or not (entries := self._prepare_archive(entries)):
             return
         directory = self._archive_path()
         window = self.window()
@@ -700,6 +745,9 @@ class FileTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         saved, errors = result if result is not None else ([], [error])
         window = self.window()
         if saved:
+            sources = tuple(path for item in saved for path in original_paths(item))
+            if sources:
+                self._archive_sources_removed(sources)
             panel = getattr(window, "knowledge_panel", None)
             if panel is not None:
                 panel.refresh_archive()
@@ -709,6 +757,21 @@ class FileTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
                 window.statusBar().showMessage(message, 5000)
         if errors:
             QMessageBox.warning(self, "Could not archive items", "\n".join(errors))
+
+    def _prepare_archive(self, entries):
+        return entries
+
+    def _archive_sources_removed(self, sources):
+        pass
+
+    @staticmethod
+    def _archive_label(entries):
+        moves = sum(isinstance(entry, ArchiveMove) for entry in entries)
+        if moves == len(entries):
+            return "Add to Archive"
+        if moves:
+            return "Archive items and save protected copies"
+        return "Save a copy to Archive"
 
     def _add_context_actions(self, menu, item, items):
         pass
@@ -725,7 +788,7 @@ class FileTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
             if menu.actions():
                 menu.addSeparator()
         if entries:
-            menu.addAction(self.btn_add_to_archive.icon(), "Add to Archive", lambda: self._save_archive(entries))
+            menu.addAction(self.btn_add_to_archive.icon(), self._archive_label(entries), lambda: self._save_archive(entries))
         if targets:
             menu.addAction(self.btn_delete.icon(), "Delete…", lambda: self._prompt_delete_targets(targets))
         if menu.actions():

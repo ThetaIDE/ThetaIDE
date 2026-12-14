@@ -206,6 +206,45 @@ def test_runner_evaluates_one_episode_per_environment_and_profiles_updates(own_w
     assert table.startswith("event") and "aten::" in table
 
 
+def test_sac_constructs_the_model_profiles_policy_export(own_workspace, tmp_path, monkeypatch):
+    from stable_baselines3.sac.policies import SACPolicy
+    from src.app.api import packages
+
+    seen = []
+
+    class CustomPolicy(SACPolicy):
+        def __init__(self, *args, theta_config, **kwargs):
+            super().__init__(*args, **kwargs)
+            seen.append(theta_config["model"]["width"])
+
+    workspace = WorkspacePaths.for_process()
+
+    def get_export(reference, *, paths):
+        assert reference == "export://test_model/sac"
+        assert paths is workspace
+        return CustomPolicy
+
+    monkeypatch.setattr(packages, "configured_export", get_export)
+    monkeypatch.setattr(HydraConfig, "get", staticmethod(
+        lambda: SimpleNamespace(mode=SimpleNamespace(name="RUN"))
+    ))
+    monkeypatch.chdir(tmp_path)
+    cfg = OmegaConf.create({
+        "group": "g", "experiment_id": "sac", "total_timesteps": 2, "seed": 73,
+        "eval_freq_steps": 2, "eval_episodes": 1,
+        "agent": {"name": "sac", "algorithm": "SAC", "learning_starts": 100, "buffer_size": 10},
+        "model": {"sb3_sac_policy": "export://test_model/sac", "width": 32},
+        "env": {"env_id": "Pendulum-v1"},
+        "telemetry": {"system_interval": 0},
+    })
+    context = RunContext("test", workspace, 73, tmp_path / "checkpoints")
+    try:
+        runner.execute(cfg, context)
+    finally:
+        context.close()
+    assert seen == [32]
+
+
 @pytest.mark.parametrize("value", [-1, 1.5, True])
 def test_runner_rejects_invalid_update_profile_counts(own_workspace, tmp_path, monkeypatch, value):
     monkeypatch.setattr(HydraConfig, "get", staticmethod(lambda: SimpleNamespace(mode=SimpleNamespace(name="RUN"))))

@@ -282,6 +282,7 @@ class MonitorPanel(QWidget):
         self.yaml_button.setToolTip("Show the monitored process's resolved configuration and runtime policy")
         self.yaml_button.clicked.connect(self.show_run_yaml)
         view_row.addWidget(self.yaml_button)
+        self._seen_site_tickets = set()
         self.queue_button = QPushButton("Queue")
         self.queue_button.setObjectName("monitorViewButton")
         self.queue_button.setCheckable(True)
@@ -458,9 +459,21 @@ class MonitorPanel(QWidget):
             if not (job.get("sweep_parent") or job.get("sweep_trial")):
                 job["description"] = run.get("description", "") if run else ""
             jobs.append(job)
+        unread = self.unread_site_tickets()
+        recent = {job['job_id']: job for job in data.get('finished', []) if job.get('request', {}).get('site_ticket')}
+        jobs.extend(dict(job) for job in {**recent, **unread}.values())
+        for job in jobs:
+            if job.get('request', {}).get('site_ticket'):
+                job.pop('queue_root', None)
+                job['remote'] = job['status'] != 'queued'
         from .remote_queue import queue_jobs
         remote_jobs = queue_jobs(getattr(self.host, 'runs', []))
         changed = self.queue_preview.set_data(dict(data, active=[*jobs, *remote_jobs]))
+        for ticket in unread:
+            path = self.host.jobs.jobs_dir / 'site-launch' / ticket / 'seen'
+            path.touch()
+            self._seen_site_tickets.add(ticket)
+        self.queue_button.setText("Queue")
         self.queue_preview.empty.setText("No running or queued jobs")
         if changed and self.queue_overlay.isVisible():
             self._place_queue_overlay()
@@ -491,11 +504,32 @@ class MonitorPanel(QWidget):
                  getattr(self.host, 'live_runs_for_job', lambda _: {})(job_id))
         return {name: live.stage for name, live in lives.items() if not live.is_finished()}
 
+    def unread_site_tickets(self):
+        manager = self.host.jobs
+        unread = {}
+        for ticket, job in getattr(manager, 'jobs', {}).items():
+            if (ticket in self._seen_site_tickets or not job.get('request', {}).get('site_ticket')
+                    or job['status'] not in ('completed', 'failed')):
+                continue
+            if (manager.jobs_dir / 'site-launch' / ticket / 'seen').exists():
+                self._seen_site_tickets.add(ticket)
+            else:
+                unread[ticket] = job
+        return unread
+
     def _queue_changed(self, _data):
+        count = len(self.unread_site_tickets())
+        self.queue_button.setText(f"Queue ({count} new)" if count else "Queue")
         if self.queue_overlay.isVisible():
             self._refresh_queue_overlay()
 
     def _open_queue_job(self, job_id, method):
+        job = getattr(self.host.jobs, 'job', lambda _: None)(job_id) or {}
+        if job.get('request', {}).get('site_ticket'):
+            from PyQt6.QtCore import QUrl
+            from PyQt6.QtGui import QDesktopServices
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.host.jobs.jobs_dir / (job_id + '.log'))))
+            return
         run = self._remote_queue_run(job_id)
         if run is not None:
             self.host.select_run(run)

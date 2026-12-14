@@ -412,7 +412,6 @@ def _parameter_header(title, *, add=None, remove=None, heading=True, leading=Non
     row = QHBoxLayout()
     row.setSpacing(8)
     if leading is not None:
-        leading.setProperty("parameterHeaderLeading", True)
         row.addWidget(leading)
     title_widget = _parameter_title(title) if heading else label(title, "muted")
     row.caption = title_widget
@@ -663,6 +662,32 @@ class ConfigBox(QFrame):
         self.add_layout(header)
         return header
 
+    def add_section_move_controls(self, title, move):
+        """Install the shared reorder controls in the section's existing header."""
+        def find_header(layout):
+            if layout is None:
+                return None
+            if layout.indexOf(title) >= 0:
+                return layout
+            for index in range(layout.count()):
+                child = layout.itemAt(index).layout()
+                if child is not None and (header := find_header(child)) is not None:
+                    return header
+            return None
+
+        header = find_header(QWidget.layout(title.parentWidget()))
+        if isinstance(header, QVBoxLayout):
+            index = header.indexOf(title)
+            header.removeWidget(title)
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            row.addWidget(title)
+            row.addStretch()
+            header.insertLayout(index, row)
+            header = row
+        if isinstance(header, QHBoxLayout):
+            header.insertWidget(0, _SectionMoveControls(title, self, move))
+
     def add_parameter_body(self, *, enabled=True):
         body = QWidget()
         body.setProperty("configBoxBody", True)
@@ -852,49 +877,58 @@ def _make_param_adder_button(
 
 
 class _SectionMoveControls(QWidget):
-    """Show compact reorder controls while a section title is hovered."""
+    """Allocate a header slot for stacked reorder arrows while hovered."""
 
-    def __init__(self, title, box, move):
+    def __init__(self, title: QLabel, box: ConfigBox, move):
         super().__init__(box)
         self.title = title
         self.setObjectName("sectionMoveControls")
-        layout = QHBoxLayout(self)
+        layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
+        layout.setSpacing(3)
         for arrow, direction, tooltip in ((Qt.ArrowType.UpArrow, -1, "Move section up"),
                                           (Qt.ArrowType.DownArrow, 1, "Move section down")):
             button = QToolButton(self)
+            button.setObjectName("sectionMoveButton")
             button.setArrowType(arrow)
             button.setToolTip(tooltip)
-            button.setFixedSize(22, 22)
+            button.setFixedSize(24, 24)
             button.setAccessibleName(tooltip)
-            button.setStyleSheet(
-                f"QToolButton {{ border: none; padding: 0; background: transparent; color: {theme_color('muted')}; }} "
-                f"QToolButton:hover {{ background: {theme_color('surface')}; color: {theme_color('text')}; }}"
-            )
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(lambda _, d=direction: move(d))
             layout.addWidget(button)
-            button.installEventFilter(self)
-        self.setFixedSize(44, 22)
-        policy = self.sizePolicy()
-        policy.setRetainSizeWhenHidden(True)
-        self.setSizePolicy(policy)
+        self._hover_timer = QTimer(self)
+        self._hover_timer.setSingleShot(True)
+        self._hover_timer.timeout.connect(self._hide_unless_hovered)
+        title.setMouseTracking(True)
         title.installEventFilter(self)
-        self.installEventFilter(self)
         self.hide()
 
     def eventFilter(self, watched, event):
-        if event.type() == QEvent.Type.Enter:
-            self.show()
-        elif event.type() == QEvent.Type.Leave:
-            QTimer.singleShot(0, self._hide_unless_hovered)
+        kind = event.type()
+        if watched is self.title:
+            if kind in (QEvent.Type.Enter, QEvent.Type.MouseMove) and self.isHidden() and self.title.isVisible():
+                self.show()
+            elif kind is QEvent.Type.Hide:
+                self.hide()
+        if self.isVisible() and kind in (QEvent.Type.Enter, QEvent.Type.Leave, QEvent.Type.MouseMove, QEvent.Type.Wheel):
+            # Follow the pointer across the title, the margin, and any leading controls.
+            self._hover_timer.start(0)
         return False
 
+    def showEvent(self, event):
+        QApplication.instance().installEventFilter(self)
+        super().showEvent(event)
+
+    def hideEvent(self, event):
+        self._hover_timer.stop()
+        QApplication.instance().removeEventFilter(self)
+        super().hideEvent(event)
+
     def _hide_unless_hovered(self):
-        pos = QCursor.pos()
-        if not self.title.rect().contains(self.title.mapFromGlobal(pos)) and not self.rect().contains(
-            self.mapFromGlobal(pos)
-        ):
+        host = self.parentWidget()
+        title_bounds = QRect(self.title.mapTo(host, QPoint()), self.title.size())
+        if not title_bounds.united(self.geometry()).contains(host.mapFromGlobal(QCursor.pos())):
             self.hide()
 
 

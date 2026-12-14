@@ -121,6 +121,7 @@ class WorkflowsPanel(QWidget):
 
         self.tree = WorkflowTree(self.workflow_dir, settings_manager=settings_manager)
         self.tree.file_selected.connect(self.load_file)
+        self.tree.paths_archived.connect(self._workflows_archived)
         self.tree.btn_new.clicked.connect(self.new_workflow)
         self.tree.btn_add_node.clicked.connect(self._add_node_menu)
         self.tree.btn_zoom_fit.clicked.connect(lambda: self.canvas_view.zoom_fit())
@@ -153,18 +154,19 @@ class WorkflowsPanel(QWidget):
         self.params_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.params_scroll.setWidget(params_page)
 
-        self.diagram_splitter = QSplitter(Qt.Orientation.Vertical)
-        self.diagram_splitter.setHandleWidth(14)
-        self.diagram_splitter.addWidget(self.canvas_view)
-        self.diagram_splitter.addWidget(self.params_scroll)
-        self.diagram_splitter.setChildrenCollapsible(False)
-        self.diagram_splitter.setStretchFactor(0, 1)
-        self.diagram_splitter.setSizes([440, 200])
-        self.splitter.addWidget(self.diagram_splitter)
-
         self.inspector_panel = self._create_inspector_panel()
-        self.splitter.addWidget(self.inspector_panel)
-        self.splitter.setSizes([240, 800, 300])
+        parameters = QSplitter(Qt.Orientation.Vertical)
+        parameters.addWidget(self.params_scroll)
+        parameters.addWidget(self.inspector_panel)
+        parameters.setChildrenCollapsible(False)
+        parameters.setSizes([360, 280])
+
+        self.splitter.addWidget(parameters)
+        self.splitter.addWidget(self.canvas_view)
+        self.splitter.setChildrenCollapsible(False)
+        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setStretchFactor(2, 1)
+        self.splitter.setSizes([220, 480, 540])
         root_layout.addWidget(self.splitter, 1)
 
     # ── Ports ────────────────────────────────────────────────────────────────
@@ -245,20 +247,27 @@ class WorkflowsPanel(QWidget):
 
     def _new_position(self) -> tuple[float, float]:
         center = self.canvas_view.mapToScene(self.canvas_view.viewport().rect().center())
-        count = len(self.scene.graph.nodes)
-        return (center.x() - 110 + (count % 4) * 30, center.y() - 60 + (count % 4) * 30)
+        if self.scene.node_items:
+            last = max(self.scene.node_items.values(), key=lambda item: item.sceneBoundingRect().bottom())
+            rect = last.sceneBoundingRect()
+            x, y = rect.center().x() - NodeBoxItem.MIN_WIDTH / 2, rect.bottom() + 80
+        else:
+            x, y = center.x() - NodeBoxItem.MIN_WIDTH / 2, center.y() - NodeBoxItem.TITLE_HEIGHT / 2
+        return NodeBoxItem.document_position(x, y)
 
     def add_experiment_node(self, experiment: str):
         node_id = node_id_for(experiment.rsplit("/", 1)[-1], self.scene.graph.nodes)
         node = ExperimentNode(node_id, experiment, pos=self._new_position())
-        self.scene.add_node_to_scene(node)
+        item = self.scene.add_node_to_scene(node)
+        self.canvas_view.ensureVisible(item)
         self.log_fn(f"Added experiment node '{node_id}' ({experiment}).")
         return node
 
     def add_plot_node(self, plot: str, title: str = ""):
         node_id = node_id_for(title or plot, self.scene.graph.nodes)
         node = PlotNode(node_id, plot, pos=self._new_position())
-        self.scene.add_node_to_scene(node)
+        item = self.scene.add_node_to_scene(node)
+        self.canvas_view.ensureVisible(item)
         self.log_fn(f"Added plot node '{node_id}' ({plot}).")
         return node
 
@@ -401,7 +410,7 @@ class WorkflowsPanel(QWidget):
         layout.addWidget(label(f"<b>From:</b> {source}"))
         layout.addWidget(label(f"<b>To:</b> {connection.target}"))
         self.inspector_content.addWidget(box)
-        self.inspector_content.addWidget(label("Its settings are in its box under the diagram.", "muted"))
+        self.inspector_content.addWidget(label("Edit this connection in the parameters column.", "muted"))
         if (settings := self.connection_box(connection)) is not None:
             self.params_scroll.ensureWidgetVisible(settings)
         disconnect = self._icon_button("Disconnect", "unlink")
@@ -422,6 +431,10 @@ class WorkflowsPanel(QWidget):
         self.source_path = None
         self._show_graph(WorkflowGraph(), "Untitled", "Workflows")
         self.tree.select(None)
+
+    def _workflows_archived(self, paths):
+        if self.source_path is not None and any(self.source_path.is_relative_to(path) for path in paths):
+            self.source_path = None
 
     def load_file(self, path: Path):
         path = Path(path)

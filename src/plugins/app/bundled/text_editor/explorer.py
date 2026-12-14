@@ -32,7 +32,6 @@ from src.app.api.desktop import (
     svg_icon,
 )
 from src.app.services.file_activity import NO_ACTIVITY, directory_activity, invalidate_activity, latest, path_activity
-from src.app.services.knowledge_archive import copy_entry
 
 _GENERATED_DIRECTORIES = {"__pycache__", ".git", ".venv", "venv", "node_modules", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 
@@ -147,6 +146,7 @@ class FileExplorer(FileTreeWidget):
         self.file_model.setOption(QFileSystemModel.Option.DontUseCustomDirectoryIcons, True)
         self.file_model.setFilter(QDir.Filter.AllDirs | QDir.Filter.Files | QDir.Filter.Hidden | QDir.Filter.NoDotAndDotDot)
         self.file_model.sort(0, Qt.SortOrder.AscendingOrder)
+        self._loaded_directories = set()
         self.file_model.directoryLoaded.connect(self._directory_loaded)
         self._activity_cache = {}
         self._related_activity = {}
@@ -160,7 +160,7 @@ class FileExplorer(FileTreeWidget):
         self._activity_timer.setInterval(80)
         self._activity_timer.timeout.connect(self._scan_activity)
         self.file_model.rowsInserted.connect(self._changed_rows)
-        self.file_model.rowsAboutToBeRemoved.connect(self._changed_rows)
+        self.file_model.rowsAboutToBeRemoved.connect(self._removing_rows)
         self.file_model.dataChanged.connect(self._changed_entry)
         self.source_filter = _ScopeFilter(self.file_model, self)
         self.related_filter = _ScopeFilter(self.file_model, self)
@@ -279,6 +279,7 @@ class FileExplorer(FileTreeWidget):
         tree.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         for column in (1, 2, 3):
             tree.hideColumn(column)
+        tree.expanded.connect(lambda index: self._follow_loaded_folders(tree, index))
         tree.clicked.connect(lambda index: self._click(tree, index))
         tree.activated.connect(lambda index: self._activate(tree, index))
         tree.doubleClicked.connect(lambda index: self._enter_directory(tree, index))
@@ -326,7 +327,16 @@ class FileExplorer(FileTreeWidget):
                 QMessageBox.warning(self, "Delete failed", f"Could not move {path} to the system Trash.")
 
     def archive_entries(self, items):
-        return [copy_entry(path) for path in self.deletion_targets(items)]
+        entries = []
+        for path in self.deletion_targets(items):
+            managed = self.is_managed is not None and self.is_managed(path, include_descendants=path.is_dir())
+            entries.append(self.archive_file_entry(path, move=not managed))
+        return entries
+
+    def _archive_sources_removed(self, sources):
+        for path in sources:
+            self.path_changed(path)
+            self.pathTrashed.emit(path)
 
     def _click(self, tree, index):
         source = tree.model().mapToSource(index)
@@ -414,6 +424,15 @@ class FileExplorer(FileTreeWidget):
                 if index.isValid():
                     self.path_changed(self.file_model.filePath(index))
 
+    def _removing_rows(self, parent, first, last):
+        self._changed_rows(parent, first, last)
+        indexes = (self.file_model.index(row, 0, parent) for row in range(first, last + 1))
+        removed = tuple(self.file_model.filePath(index).rstrip("/") + "/" for index in indexes
+                        if self.file_model.isDir(index))
+        if removed:
+            self._loaded_directories = {path for path in self._loaded_directories
+                                        if not (path.rstrip("/") + "/").startswith(removed)}
+
     def _changed_entry(self, first, last, _roles):
         self._changed_rows(first.parent(), first.row(), last.row())
 
@@ -457,8 +476,38 @@ class FileExplorer(FileTreeWidget):
         self._pending_path = Path(path).resolve() if path else None
         self._reveal_pending()
 
-    def _directory_loaded(self, _directory):
+    def _directory_loaded(self, directory):
+        self._loaded_directories.add(directory)
         self._reveal_pending()
+        source = self.file_model.index(directory)
+        for tree in (self.source_tree, self.related_tree):
+            self._follow_loaded_folders(tree, tree.model().mapFromSource(source))
+
+    def _follow_loaded_folders(self, tree, index):
+        if self._following_folders or not index.isValid() or not tree.isExpanded(index):
+            return
+        root = tree.rootIndex()
+        if index == root:
+            return
+        ancestor = index.parent()
+        while ancestor.isValid() and ancestor != root:
+            if not tree.isExpanded(ancestor):
+                return
+            ancestor = ancestor.parent()
+        if ancestor != root:
+            return
+
+        model = tree.model()
+        with self._without_folder_following():
+            while self.file_model.filePath(model.mapToSource(index)) in self._loaded_directories:
+                children = (model.index(row, 0, index) for row in range(model.rowCount(index)))
+                folder = self._only_folder(
+                    child for child in children if self.file_model.isDir(model.mapToSource(child))
+                )
+                if folder is None or self.file_model.fileInfo(model.mapToSource(folder)).isSymLink():
+                    break
+                tree.expand(folder)
+                index = folder
 
     def _reveal_pending(self):
         path = self._pending_path

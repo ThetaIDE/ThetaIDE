@@ -44,11 +44,11 @@ from .about import AboutDialog
 from .app_icon import (
     DESKTOP_FILE_NAME,
     ICON_PATH,
-    ICON_PNG_PATH,
-    app_icon,
     install_desktop_entry,
+    macos_icon_png,
     register_windows_app_identity,
     set_windows_app_id,
+    window_icon,
 )
 from .components_panel import ComponentsPanel
 from .config_model import config_fingerprint
@@ -122,6 +122,7 @@ def configure_macos_application():
         return  # other Qt platforms (offscreen) create no NSApplication
     try:
         from AppKit import NSApp, NSApplicationActivationPolicyRegular, NSImage
+        from Foundation import NSData
     except ImportError as exc:
         print(f"[ThetaIDE] macOS Dock integration unavailable: {exc}", file=sys.stderr)
         return
@@ -141,7 +142,8 @@ def configure_macos_application():
         return
     if not accepted and initial_policy == final_policy:
         print("[ThetaIDE] macOS app was already using regular activation policy.", file=sys.stderr, flush=True)
-    icon = NSImage.alloc().initWithContentsOfFile_(str(ICON_PNG_PATH))
+    png = macos_icon_png()
+    icon = NSImage.alloc().initWithData_(NSData.dataWithBytes_length_(png, len(png)))
     if icon is not None:
         NSApp.setApplicationIconImage_(icon)
 
@@ -545,12 +547,16 @@ class Window(QMainWindow):
         self.knowledge_panel = KnowledgePanel(self.tabs, docs_dir=self.workspace_paths.root / "docs",
                                               settings_manager=self.settings_manager,
                                               archive_dir=self.workspace_paths.knowledge_archive)
+        self.knowledge_panel.paths_restored.connect(self._refresh_restored_archive_paths)
         self.tabs.addTab(self.knowledge_panel, "Knowledge Base", "knowledge", "Knowledge", tab_id="knowledge")
         self.results_view.explorer.add_figure_requested.connect(self.open_discussion_figure_picker)
 
         # 8. Terminal Panel
         command, cwd, env = self.terminal_config()
-        self.terminal_panel = TerminalPanel(cwd=cwd, parent=self, command=command, env=env, lazy=True)
+        self.terminal_panel = TerminalPanel(
+            cwd=cwd, parent=self, command=command, env=env, lazy=True,
+            show_shell_sidebar=self.settings_manager.terminal_show_shell_sidebar,
+        )
         self.tabs.addTab(self.terminal_panel, "Terminal", "terminal", "Terminal", tab_id="terminal")
 
         # 9. Console Panel
@@ -619,6 +625,17 @@ class Window(QMainWindow):
             self.config_workspace.close_tabs_matching(
                 lambda p: Path(p).as_posix() == norm or Path(p).as_posix().startswith(norm + "/")
             )
+
+    def _refresh_restored_archive_paths(self, paths):
+        config = self.workspace_paths.config
+        if any(path.is_relative_to(config) for path in paths):
+            self.config_tree.populate()
+            self.components_panel.components_tree.populate()
+            self._check_config_revision()
+        if any(path.is_relative_to(self.workflows_panel.workflow_dir) for path in paths):
+            self.workflows_panel.tree.populate()
+        if any(path.is_relative_to(self.workspace_paths.discussion) for path in paths):
+            self.discussion_panel.tree.populate()
 
     def close_active_tab(self):
         if hasattr(self, "config_workspace") and self.config_workspace is not None:
@@ -813,22 +830,18 @@ class Window(QMainWindow):
         if hasattr(self, "tabs"):
             self.tabs.set_settings_button_logo(self.settings_manager.settings_button_logo)
 
-        # --- Terminal: shell, folder and venv apply from the next new shell ---
+        # --- Terminal: appearance applies immediately, shell settings on launch ---
         if hasattr(self, "terminal_panel"):
             command, cwd, env = self.terminal_config()
-            self.terminal_panel.configure(command=command, cwd=cwd, env=env)
+            self.terminal_panel.configure(
+                command=command, cwd=cwd, env=env,
+                show_shell_sidebar=self.settings_manager.terminal_show_shell_sidebar,
+            )
 
         # --- Theme hot-reload ---
         new_theme = self.settings_manager.theme
-        if new_theme != self.theme_manager.active.get("name"):
-            if not self.theme_manager.select_by_name(new_theme):
-                self.log(f"[settings] Unknown theme '{new_theme}' in settings.toml; keeping current theme.")
-            else:
-                # Sync the dropdown in the Settings panel if it's already built
-                if hasattr(self, "settings_theme_select"):
-                    self.settings_theme_select.blockSignals(True)
-                    self.settings_theme_select.setCurrentText(new_theme)
-                    self.settings_theme_select.blockSignals(False)
+        if new_theme != self.theme_manager.active.get("name") and not self.theme_manager.select_by_name(new_theme):
+            self.log(f"[settings] Unknown theme '{new_theme}' in settings.toml; keeping current theme.")
 
         # --- Sidebar visibility hot-reload ---
         known_set = set(self.settings_manager.sidebar_order)
@@ -981,27 +994,15 @@ class Window(QMainWindow):
                 self._clear_layout(item.layout())
 
     def _create_plugin_row(self, pid: str, manifest, is_core: bool = False):
-        row = QHBoxLayout()
-        row.setSpacing(10)
+        from .settings_controls import settings_row
 
-        info_layout = QVBoxLayout()
-        info_layout.setSpacing(1)
-        badge = "  ·  Core" if is_core else ""
-        title_lbl = label(f"{manifest.name}  ·  v{manifest.version}{badge}")
-        title_lbl.setStyleSheet("font-weight: 500;")
-        info_layout.addWidget(title_lbl)
-        if manifest.description:
-            desc_lbl = label(manifest.description, "muted")
-            info_layout.addWidget(desc_lbl)
-        row.addLayout(info_layout, 1)
-
+        actions = []
         is_enabled = self.plugin_manager.is_plugin_enabled(pid)
         slider = ToggleSlider(checked=is_enabled)
         slider.setToolTip(f"Enable or disable {manifest.name}")
         slider.setAccessibleName(f"Toggle {manifest.name} plugin")
         slider.toggled.connect(lambda chk, p=pid: self.on_plugin_slider_toggled(p, chk))
         self.plugin_sliders[pid] = slider
-        row.addWidget(slider)
 
         instance = self.plugin_manager.instances.get(pid)
         has_settings = False
@@ -1020,7 +1021,7 @@ class Window(QMainWindow):
             btn_settings.setStyleSheet("QToolButton { padding: 0; }")
             btn_settings.setCursor(Qt.CursorShape.PointingHandCursor)
             btn_settings.clicked.connect(lambda _, p=pid: self.open_plugin_settings(p))
-            row.addWidget(btn_settings)
+            actions.append(btn_settings)
 
         if not is_core:
             btn_trash = QToolButton()
@@ -1031,14 +1032,12 @@ class Window(QMainWindow):
             btn_trash.setFixedSize(28, 28)
             btn_trash.setIconSize(QSize(16, 16))
             btn_trash.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_trash.setStyleSheet(
-                "QToolButton { padding: 0; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 4px; background: rgba(255, 255, 255, 0.04); } "
-                "QToolButton:hover { background: rgba(251, 73, 52, 0.2); border-color: #fb4934; }"
-            )
+            btn_trash.setStyleSheet("QToolButton { padding: 0; }")
             btn_trash.clicked.connect(lambda _, p=pid: self.uninstall_plugin_from_settings(p))
-            row.addWidget(btn_trash)
+            actions.append(btn_trash)
 
-        return row
+        return settings_row(manifest.name, slider, actions=actions, help_text=manifest.description or "",
+                            tooltip=f"{manifest.name} · v{manifest.version}")
 
     def refresh_plugins_ui(self):
         self.plugin_sliders = {}
@@ -1447,8 +1446,7 @@ class Window(QMainWindow):
             self.addAction(action)
             self.menu_actions[aid] = action
         view_menu = self.menuBar().addMenu("View")
-        self.themes_menu = view_menu.addMenu("Themes")
-        self.themes_menu.aboutToShow.connect(self.populate_themes_menu)
+        view_menu.addAction("Themes…", lambda: self.show_settings("appearance"))
         view_menu.addAction("Theme builder…", self.show_theme_builder)
         view_menu.addSeparator()
 
@@ -1730,10 +1728,6 @@ class Window(QMainWindow):
             self.knowledge_panel.refresh_icons()
         if hasattr(self, "monitor") and self.selected:
             self.monitor.refresh_live()
-        if hasattr(self, "settings_theme_select"):
-            self.settings_theme_select.blockSignals(True)
-            self.settings_theme_select.setCurrentText(self.theme_manager.active["name"])
-            self.settings_theme_select.blockSignals(False)
         if hasattr(self, "settings_backend_status"):
             # Recolour only: re-running the check would recompose the whole pipeline config.
             self.color_backend_status()
@@ -1814,19 +1808,8 @@ class Window(QMainWindow):
             self.log(error)
         self.update_launch_state()
 
-    def populate_themes_menu(self):
-        self.themes_menu.clear()
-        for name, theme in self.theme_manager.themes().items():
-            action = self.themes_menu.addAction(name)
-            action.setCheckable(True)
-            action.setChecked(name == self.theme_manager.active["name"])
-            action.triggered.connect(lambda _, palette=theme: self.select_theme(palette))
-        self.themes_menu.addSeparator()
-        self.themes_menu.addAction("Theme builder…", self.show_theme_builder)
-
     def persist_theme_choice(self, theme_name):
-        """Record a chosen theme in settings.toml. Every way of picking a theme (View menu, Settings
-        dropdown, theme builder) ends here, so a later settings reload can't revert to a stale name."""
+        """Record a theme chosen in the gallery or saved in the builder in settings.toml."""
         if hasattr(self, "settings_manager") and self.settings_manager.theme != theme_name:
             self.settings_manager.set("appearance", "theme", theme_name)
 
@@ -2260,13 +2243,16 @@ class Window(QMainWindow):
             missing_components = Window.check_missing_components(self)
         if not isinstance(missing_components, list):
             missing_components = []
-        remote_site = ((getattr(self, "composed_config", None) or {}).get("site") or {}).get("scheduler", "local") != "local"
+        from src.app.sites.detached import batch_shell
+        profile = (getattr(self, "composed_config", None) or {}).get("site") or {}
+        remote_site = profile.get("scheduler", "local") != "local"
+        terminal_launch = remote_site and not batch_shell(profile)
         if hasattr(self, "experiment_site_sync"):
             self.experiment_site_sync.set_config(
                 getattr(self, "composed_config", None) if has_experiment else None,
                 experiment=getattr(self, "current_experiment", None))
         runner_ready = getattr(getattr(self, "jobs", None), "ready", True)
-        ready = self.compose_valid and has_experiment and not missing_components and (runner_ready or remote_site)
+        ready = self.compose_valid and has_experiment and not missing_components and (runner_ready or terminal_launch)
         for button in launch_buttons(self):
             button.setEnabled(ready)
         if not has_experiment:
@@ -2284,12 +2270,15 @@ class Window(QMainWindow):
                 self.builder_status.setObjectName("configError")
                 self.builder_status.setText(f"✗ Missing component: {missing_str}")
                 self.builder_status.setStyle(self.builder_status.style())
-        elif remote_site and self.compose_valid:
+        elif terminal_launch and self.compose_valid:
             tip = "Open a cluster terminal to follow the upload and launch."
             btn_text = "Open cluster terminal"
-        elif not runner_ready and not remote_site:
+        elif not runner_ready and not terminal_launch:
             tip = getattr(self.jobs, "readiness_error", "Training runner is connecting")
             btn_text = "Connecting runner…"
+        elif remote_site and self.compose_valid:
+            tip = "Queue the experiment for detached cluster submission."
+            btn_text = "Queue and submit"
         elif not self.compose_valid:
             err = getattr(self, "compose_error", None)
             tip = f"Cannot run: {err}" if err else "Waiting for configuration validation."
@@ -2568,6 +2557,8 @@ class Window(QMainWindow):
             self.monitor.show_hardware(hardware)
 
     def on_job_changed(self, job):
+        if job.get('request', {}).get('site_ticket'):
+            return
         run = self.run_for_job(job["job_id"])
         if run is None:
             if job.get("status") in ("pending", *LIVE_STATUSES):
@@ -2637,9 +2628,11 @@ class Window(QMainWindow):
             self.statusBar().showMessage(message, timeout)
 
         if ((getattr(self, "composed_config", None) or {}).get("site") or {}).get("scheduler", "local") != "local":
-            if strict:
-                raise LaunchError("Scheduler-site experiments are launched from the Run button, not queued.")
-            return None
+            from src.app.sites.detached import batch_shell
+            if not batch_shell(self.composed_config['site']):
+                return refuse('This site requires an interactive launch from Run.')
+            from .site_launch import launch
+            return launch(self, queue_only=not start, overrides=extra_overrides, done=done)
         missing = self.check_missing_components()
         if missing:
             return refuse(f"Cannot queue: Missing component ({', '.join(missing)})", 6000)
@@ -2739,7 +2732,8 @@ class Window(QMainWindow):
         return run
 
     def on_queue_changed(self, data):
-        self._set_monitor_active(bool(data.get("active") or data.get("queued")) or bool(self.active_runs))
+        unread = getattr(getattr(self, 'monitor', None), 'unread_site_tickets', lambda: {})()
+        self._set_monitor_active(bool(data.get("active") or data.get("queued") or unread) or bool(self.active_runs))
         if self.queue_running != data["running"]:
             self.queue_running = data["running"]
             self.render_run()
@@ -2992,7 +2986,7 @@ class Window(QMainWindow):
 
     def refresh_runs(self, *_):
         if hasattr(self, "settings_runs_count_label"):
-            self.settings_runs_count_label.setText(f"Total run records:  {len(self.runs)} runs")
+            self.settings_runs_count_label.setText(str(len(self.runs)))
         # Sync the Monitor's run selector
         if hasattr(self, "monitor"):
             self.monitor.set_runs(self.runs)
@@ -3398,7 +3392,7 @@ def main():
     app.wheel_guard = wheel_guard.install(app)
 
     if ICON_PATH.is_file():
-        app.setWindowIcon(app_icon())  # default icon inherited by top-level windows
+        app.setWindowIcon(window_icon())  # default icon inherited by top-level windows
 
     from .splash import SplashScreen, splash_theme
 
@@ -3419,7 +3413,7 @@ def main():
 
     error_log.set_reporter(report_error)
     app.aboutToQuit.connect(lambda: error_log.set_reporter(None))
-    window.setWindowIcon(app_icon())
+    window.setWindowIcon(window_icon())
     window.show()
     splash.finish(window)
     if args.startup_diagnostics:
@@ -3430,7 +3424,7 @@ def main():
         # for a Python-launched Qt app; set it on the native top-level window too.
         native_window = window.windowHandle()
         if native_window is not None:
-            native_window.setIcon(app_icon())
+            native_window.setIcon(window_icon())
         # Let the event loop start before asking macOS to expose the app in the Dock
         # and bring the window forward.
         QTimer.singleShot(0, lambda: activate_macos_window(window))

@@ -264,7 +264,7 @@ python -m frontend</code></pre>
 </ul>
 
 <h3>4. Embedded Terminal (<code>terminal</code>)</h3>
-<p>Built-in interactive terminal powered by xterm.js:</p>
+<p>Built-in interactive terminal running Ghostty's terminal engine (libghostty-vt):</p>
 <ul>
   <li>Full shell access with support for zsh, bash, and tmux. Open another shell from <b>+ New shell</b> at the end of the shell list; its arrow chooses a shell. Each shell has its own <b>×</b> close action beside its name.</li>
   <li>Terminal precedence mode: allows tmux prefix keys and terminal hotkeys to pass through uninterrupted.</li>

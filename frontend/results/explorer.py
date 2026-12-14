@@ -305,10 +305,11 @@ class RunExplorer(FileTreeWidget):
                 if manifest:
                     self._set_method_versions(method, manifest)
         self._sort_file_items(self.tree)
-        for item in self._items():
-            group = item.data(0, _KIND) == "group"
-            if (group and item.data(0, _DATA) not in self._collapsed_groups) or (item.data(0, _KIND), item.data(0, _DATA)) in expanded:
-                item.setExpanded(True)
+        with self._without_folder_following():
+            for item in self._items():
+                group = item.data(0, _KIND) == "group"
+                if (group and item.data(0, _DATA) not in self._collapsed_groups) or (item.data(0, _KIND), item.data(0, _DATA)) in expanded:
+                    item.setExpanded(True)
         self.apply_filter(self.search.text())
         target = next((item for item in self._items() if (item.data(0, _KIND), item.data(0, _DATA)) == selected), None)
         # Version rows arrive asynchronously with the manifest.

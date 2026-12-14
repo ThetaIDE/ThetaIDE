@@ -42,7 +42,9 @@ BUILTINS = {
     "Catppuccin Macchiato": preset("Catppuccin Macchiato", "#24273a #1e2030 #363a4f #494d64 #5b6078 #6e738d #cad3f5 #a5adcb #8087a2 #eed49f #8aadf4 #a6da95 #8bd5ca #c6a0f6 #f5bde6"),
     "Catppuccin Latte": preset("Catppuccin Latte", "#eff1f5 #e6e9ef #ccd0da #bcc0cc #acb0be #9ca0b0 #4c4f69 #6c6f85 #8c8fa1 #8839ef #1e66f5 #40a02b #179299 #fe640b #ea76cb"),
     "Paper": preset("Paper", "#ffffff #f5f7fa #edf0f5 #e2e7ef #c1cad8 #8794a6 #202b3b #526176 #65748a #6246b5 #176b91 #287448 #328a57 #8851c5 #a03876"),
-    # ── Greek / Theta Palettes ────────────────────────────────────────────────
+}
+
+GREEK_THEMES = {
     # Apollo — Sunlit marble + Attic pottery (Light / Warm)
     #   base     panel    surface  raised   border   disabled
     #   text     muted    comment  accent   secondary primary  primary_hover focus  number
@@ -74,6 +76,7 @@ BUILTINS = {
         "#080f14 #0d171d #122129 #18343c #1c2b31 #3d4f55 "
         "#d3dedc #66777c #526369 #3f9698 #527ba3 #527d69 #63947e #b77d4e #716b8c"),
 }
+BUILTINS.update(GREEK_THEMES)
 DEFAULT = BUILTINS["Gruvbox Dark"]
 _SWATCH_ROLES = {value: key for key, (_, value) in ROLES.items()}
 
@@ -144,6 +147,14 @@ QWidget[configBoxBody="true"] { background: transparent; }
 QWidget[parameterBoolean="true"] { background: transparent; }
 QPushButton, QToolButton { background: #3c3836; border: 1px solid #504945; border-radius: 4px; padding: 7px 12px; }
 QPushButton:hover, QToolButton:hover { background: #504945; border-color: #a89984; }
+QWidget#sectionMoveControls { background: transparent; }
+QToolButton#sectionMoveButton { background: #3c3836; border: 1px solid #504945; border-radius: 4px; padding: 0; }
+QToolButton#sectionMoveButton:hover, QToolButton#sectionMoveButton:focus { background: #504945; border-color: #fabd2f; }
+QToolButton#sectionMoveButton:pressed { background: #282828; }
+QToolButton#sectionMoveButton::up-arrow { image: url("@ARROW_UP@"); width: 18px; height: 18px; }
+QToolButton#sectionMoveButton::down-arrow { image: url("@ARROW_DOWN@"); width: 18px; height: 18px; }
+QToolButton#sectionMoveButton::up-arrow:disabled { image: url("@ARROW_UP_OFF@"); }
+QToolButton#sectionMoveButton::down-arrow:disabled { image: url("@ARROW_DOWN_OFF@"); }
 QPushButton:checked { background: #504945; color: #fabd2f; border-color: #fabd2f; font-weight: 600; }
 QPushButton#primary { background: #b8bb26; color: #1d2021; border-color: #b8bb26; font-weight: 700; }
 QPushButton#primary:hover { background: #c7c94b; }
@@ -196,6 +207,12 @@ QToolTip { background: #3c3836; color: #ebdbb2; border: 1px solid #665c54; paddi
 QStatusBar QLabel { background: transparent; }
 QToolButton#footerReload { background: transparent; border: 0; padding: 0 6px; max-height: 1em; }
 QLabel#swatch { border: 1px solid #504945; border-radius: 4px; min-width: 28px; min-height: 24px; }
+QWidget#themeGallery, QWidget#themeSection, QWidget#themeCards { background: transparent; }
+QLabel#themeSectionTitle { font-size: 13px; font-weight: 600; }
+QPushButton#themeCard { background: #282828; border-radius: 7px; padding: 0; }
+QPushButton#themeCard:hover { background: #3c3836; }
+QPushButton#themeCard:checked { background: #282828; color: #ebdbb2; border-color: #fabd2f; }
+QPushButton#themeCard:focus { border: 2px solid #d79921; }
 QLabel#themeError { color: #d79921; }
 QWidget#sideTabs { background: #282828; border-right: 1px solid #504945; min-width: 70px; max-width: 70px; }
 QWidget#sideTabsEdge { background: #282828; border-right: 1px solid #504945; }

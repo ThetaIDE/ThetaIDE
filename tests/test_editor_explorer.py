@@ -260,3 +260,22 @@ def test_date_sort_uses_unopened_descendants_and_updates_after_save(explorer, tm
     wait_for(lambda: tree.model().index(0, 0, tree.rootIndex()).data() == "alpha")
     actions["Default"].trigger()
     assert tree.model().index(0, 0, tree.rootIndex()).data() == "alpha"
+
+def test_expansion_follows_lazy_single_folders_and_stops_at_a_fork(explorer, tmp_path):
+    first = tmp_path / "top"
+    second = first / "only"
+    fork = second / "fork"
+    for name in ("left", "right"):
+        leaf = fork / name
+        leaf.mkdir(parents=True)
+        (leaf / "file.txt").touch()
+    (first / "sibling.txt").touch()
+    explorer.open_root(tmp_path)
+    tree = explorer.source_tree
+    wait_for(lambda: index_for(explorer, first).isValid())
+    QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton,
+                     pos=tree.visualRect(index_for(explorer, first)).center())
+    wait_for(lambda: tree.isExpanded(index_for(explorer, fork)) and index_for(explorer, fork / "left").isValid())
+    assert tree.isExpanded(index_for(explorer, second))
+    assert not tree.isExpanded(index_for(explorer, fork / "left"))
+    assert not tree.isExpanded(index_for(explorer, fork / "right"))

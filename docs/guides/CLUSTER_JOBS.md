@@ -254,3 +254,16 @@ accounting state, cancellation attribution when supplied, reason, elapsed time a
 limit. A SIGTERM near `SLURM_JOB_END_TIME` is reported as a likely pre-timeout warning;
 other SIGTERMs remain unattributed unless accounting supplies the cause. After producers
 stop, unfinished seed records and tuning trials are finalized before the final export.
+
+### Detached batch launches
+
+For a site with `auto_submit: true` and an `sbatch` submission shell, Run submits through the desktop queue. Queue adds a launch for the next queue start. The same runner accepts a CLI launch with the IDE closed.
+
+```bash
+venv/bin/python run_pipeline.py site launch cluster/cpu --experiment group/experiment --detach
+venv/bin/python run_pipeline.py site status cluster/cpu --ticket TICKET
+```
+
+The first command returns the ticket and its local log and status paths once the runner saves the configuration. Repeat `--experiment` to queue several experiments together in the order given. Repeat `--override key=value` to supply Hydra overrides. Consecutive waiting launches for the same site and submission settings share an upload and one submission allocation. The remote project keeps reusable file contents by SHA-256. Each ticket retains its own manifest, including when two snapshots contain different versions of the same recipe.
+
+An accepted ticket shows the outer Slurm job ID. The batch script processes its tickets in queue order and writes a receipt and log for each. Site Status or Sync retrieves the submission outcome and confirmed training job IDs. The Monitor queue shows the result on the ticket's card. Select the card to open its log. Training progress continues through the usual site sync.

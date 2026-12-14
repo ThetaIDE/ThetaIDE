@@ -30,7 +30,7 @@ connections:
 
 - An **experiment node** has `experiment` and optional `overrides` (Hydra `key=value`).
 - A **plot node** has `plot` (a plot component that builds [Discussion figures](FIGURE_CONTRACT.md)) and its `params`, checked against the component's schema.
-- Both take an optional `label` and the diagram position `pos: [x, y]`.
+- Both take an optional `label` and the diagram position `pos: [x, y]` in the original horizontal coordinates. The editor displays the first axis down the canvas and the second across it. Inputs are at the top of each node and outputs are at the bottom.
 - A connection's `from` is `node.port`, or `node.method.port` to narrow it to one method. Its `to` is `node.<configuration key>` for an experiment node, or the plot component's data-source parameter (`sources`) for a plot node, which takes a list of `metrics` ports.
 - A connection defines what transfers between its nodes. It takes an optional `id`, its name (letters, digits, `_` or `-`, unique in the workflow); without one it is named `from ⇒ to`. Its other keys are settings, declared once as a schema (`document.connection_schema`) that parsing and the Workflows panel's box for the connection both use:
 

@@ -500,6 +500,45 @@ def test_source_autosaves_and_save_compiles(panel, paths):
     assert not panel.save_and_compile()
 
 
+def test_pdf_fullscreen_moves_the_live_preview_and_restores_it(panel, paths, app):
+    from PyQt6.QtTest import QTest
+
+    panel.resize(1200, 800)
+    panel.show()
+    path = panel.tree.add_document("", "report")
+    page = panel.document_page
+    fullscreen = page.tools["fullscreen"]
+    assert not fullscreen.isEnabled()
+
+    pdf = latex.output_pdf(paths, path)
+    pdf.parent.mkdir(parents=True, exist_ok=True)
+    blank_pdf(pdf)
+    page.open(path)
+    app.processEvents()
+    sizes = page.right_splitter.sizes()
+    assert fullscreen.isEnabled()
+
+    fullscreen.click()
+    app.processEvents()
+    dialog = page.preview_box.window()
+    assert dialog.isVisible() and dialog.isFullScreen()
+    assert page.preview.has_pdf()
+    assert fullscreen.accessibleName() == "Exit fullscreen (Esc)"
+    page.tools["zoom_in"].click()
+    zoom = page.preview.view.zoomFactor()
+
+    QTest.keyClick(dialog, Qt.Key.Key_Escape)
+    app.processEvents()
+    assert page.right_splitter.widget(0) is page.preview_box
+    assert page.right_splitter.sizes() == sizes
+    assert page.preview.view.zoomFactor() == zoom
+    assert page.preview.isVisible()
+
+    fullscreen.click()
+    fullscreen.click()
+    assert page.right_splitter.widget(0) is page.preview_box
+
+
 def test_build_results_show_the_pdf_and_link_problems_to_lines(panel, paths, tmp_path):
     from frontend.discussion.document_view import BuildResult
     path = panel.tree.add_document("figs/online", "report")

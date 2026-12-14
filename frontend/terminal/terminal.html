@@ -4,13 +4,25 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Theta Terminal</title>
-  <link rel="stylesheet" href="vendor/xterm.css" />
-  <script src="vendor/xterm.js"></script>
-  <script src="vendor/xterm-addon-fit.js"></script>
-  <script src="vendor/xterm-addon-canvas.js"></script>
-  <script src="vendor/xterm-addon-unicode11.js"></script>
+  <!-- Ghostty's terminal engine (libghostty-vt, WebAssembly) through ghostty-web; see web/README.md. -->
+  <script src="vendor/ghostty-web.js"></script>
   <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
   <style>
+    /* Ghostty's own default font, bundled so the cell box never comes from whatever is installed. */
+    @font-face {
+      font-family: "JetBrains Mono";
+      src: url("vendor/JetBrainsMono-Variable.ttf") format("truetype");
+      font-weight: 100 800;
+      font-style: normal;
+      font-display: block;
+    }
+    @font-face {
+      font-family: "JetBrains Mono";
+      src: url("vendor/JetBrainsMono-Italic-Variable.ttf") format("truetype");
+      font-weight: 100 800;
+      font-style: italic;
+      font-display: block;
+    }
     @font-face {
       font-family: "Symbols Nerd Font Mono";
       src: url("vendor/SymbolsNerdFontMono-Regular.ttf") format("truetype");
@@ -28,294 +40,306 @@
       height: 100%;
       overflow: hidden;
       background-color: #24273a;
-      -webkit-font-smoothing: antialiased;
-      -moz-osx-font-smoothing: grayscale;
-      text-rendering: optimizeLegibility;
     }
     #terminal-container {
       width: 100%;
       height: 100%;
       box-sizing: border-box;
-      padding: 4px 6px;
+      overflow: hidden;
+      /* The grid holds whole rows; the fraction of a row left over goes above it, so the last row
+         (a tmux status line) rests on the panel's bottom edge. */
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
     }
-    .xterm {
-      height: 100%;
-      -webkit-font-smoothing: antialiased;
-      -moz-osx-font-smoothing: grayscale;
-      text-rendering: optimizeLegibility;
-    }
-    .xterm .xterm-screen canvas {
-      -webkit-font-smoothing: antialiased;
-      -moz-osx-font-smoothing: grayscale;
-      image-rendering: -webkit-optimize-contrast;
-    }
-    .xterm .xterm-viewport::-webkit-scrollbar {
-      width: 8px;
-    }
-    .xterm .xterm-viewport::-webkit-scrollbar-track {
-      background: transparent;
-    }
-    .xterm .xterm-viewport::-webkit-scrollbar-thumb {
-      background: rgba(110, 115, 141, 0.3);
-      border-radius: 4px;
-    }
-    .xterm .xterm-viewport::-webkit-scrollbar-thumb:hover {
-      background: rgba(110, 115, 141, 0.6);
+    #terminal-container > canvas {
+      flex: none;
     }
   </style>
 </head>
 <body>
   <div id="terminal-container"></div>
   <script>
-    const term = new Terminal({
-      cursorBlink: true,
-      cursorStyle: 'block',
-      fontFamily: "'JetBrains Mono', 'Symbols Nerd Font Mono', 'Symbols Nerd Font', 'SF Mono', 'Fira Code', 'Menlo', 'Monaco', 'Cascadia Code', monospace",
-      fontSize: 13,
-      lineHeight: 1.0,
-      letterSpacing: 0,
-      customGlyphs: true,
-      macOptionIsMeta: true,
-      macOptionClickForcesSelection: true,
-      altClickMovesCursor: false,
-      allowProposedApi: true,
-      scrollback: 10000,
-      theme: {
-        background: '#24273a',
-        foreground: '#cad3f5',
-        cursor: '#f4dbd6',
-        cursorAccent: '#24273a',
-        selectionBackground: 'rgba(110, 115, 141, 0.45)',
-        selectionForeground: '#cad3f5',
-        black: '#494d64',
-        red: '#ed8796',
-        green: '#a6da95',
-        yellow: '#eed49f',
-        blue: '#8aadf4',
-        magenta: '#f5bde6',
-        cyan: '#8bd5ca',
-        white: '#b8c0e0',
-        brightBlack: '#5b6078',
-        brightRed: '#ed8796',
-        brightGreen: '#a6da95',
-        brightYellow: '#eed49f',
-        brightBlue: '#8aadf4',
-        brightMagenta: '#c6a0f6',
-        brightCyan: '#8bd5ca',
-        brightWhite: '#cad3f5'
-      }
-    });
-
-    const fitAddon = new FitAddon.FitAddon();
-    term.loadAddon(fitAddon);
-
-    try {
-      const unicode11Addon = new Unicode11Addon.Unicode11Addon();
-      term.loadAddon(unicode11Addon);
-      term.unicode.activeVersion = '11';
-    } catch (e) {
-      console.warn("Unicode11Addon load warning:", e);
-    }
+    const FONT_FAMILY = "'JetBrains Mono', 'Symbols Nerd Font Mono', 'Symbols Nerd Font', 'SF Mono', 'Fira Code', 'Menlo', 'Monaco', 'Cascadia Code', monospace";
+    const DEFAULT_THEME = {
+      background: '#24273a',
+      foreground: '#cad3f5',
+      cursor: '#f4dbd6',
+      cursorAccent: '#24273a',
+      selectionBackground: 'rgba(110, 115, 141, 0.45)',
+      selectionForeground: '#cad3f5',
+      black: '#494d64',
+      red: '#ed8796',
+      green: '#a6da95',
+      yellow: '#eed49f',
+      blue: '#8aadf4',
+      magenta: '#f5bde6',
+      cyan: '#8bd5ca',
+      white: '#b8c0e0',
+      brightBlack: '#5b6078',
+      brightRed: '#ed8796',
+      brightGreen: '#a6da95',
+      brightYellow: '#eed49f',
+      brightBlue: '#8aadf4',
+      brightMagenta: '#c6a0f6',
+      brightCyan: '#8bd5ca',
+      brightWhite: '#cad3f5'
+    };
+    // How long a program may hold synchronized output (DEC 2026) before the screen is drawn anyway.
+    const SYNC_LIMIT_MS = 1000;
 
     const container = document.getElementById('terminal-container');
-    term.open(container);
+    let term = null;
+    let fitAddon = null;
 
-    let canvasAddon = null;
-    try {
-      canvasAddon = new CanvasAddon.CanvasAddon();
-      term.loadAddon(canvasAddon);
-    } catch (e) {
-      console.warn("CanvasAddon load warning, falling back to DOM renderer:", e);
-    }
+    // Drawing pauses while the panel is hidden and while a program holds synchronized output.
+    // A hidden terminal also gives up its WebGL context, which browsers allow only a few of.
+    const paint = { hidden: false, syncing: false, syncTimer: null, paused: false, released: false };
 
-    // Register CSI handlers for Kitty keyboard protocol queries and DECRQM
-    try {
-      term.parser.registerCsiHandler({ final: 'u', prefix: '?' }, () => {
-        if (window.bridge && typeof window.bridge.send_input === 'function') {
-          window.bridge.send_input('\x1b[?0u');
-        }
-        return true;
-      });
-      term.parser.registerCsiHandler({ intermediates: '$', final: 'p', prefix: '?' }, (params) => {
-        if (params && params[0] === 2026 && window.bridge && typeof window.bridge.send_input === 'function') {
-          window.bridge.send_input('\x1b[?2026;2$y');
-        }
-        return true;
-      });
-    } catch (e) {
-      console.warn("CSI handler registration warning:", e);
-    }
-
-    // Register OSC 52 handler for tmux clipboard sync (set -s set-clipboard on)
-    term.parser.registerOscHandler(52, function(data) {
-      try {
-        const idx = data.indexOf(';');
-        if (idx !== -1) {
-          const b64 = data.substring(idx + 1);
-          if (b64 && b64 !== '?') {
-            const raw = atob(b64);
-            const bytes = new Uint8Array(raw.length);
-            for (let i = 0; i < raw.length; i++) {
-              bytes[i] = raw.charCodeAt(i);
-            }
-            const text = new TextDecoder('utf-8').decode(bytes);
-            if (window.bridge && typeof window.bridge.set_clipboard === 'function') {
-              window.bridge.set_clipboard(text);
-            }
-          }
-        }
-      } catch (e) {
-        console.error("OSC 52 error:", e);
+    function applyPaint() {
+      const pause = paint.hidden || paint.syncing;
+      const release = pause && paint.hidden;
+      if (pause === paint.paused && release === paint.released) return;
+      if (pause) {
+        term.setPaused(true, { releaseRenderer: release });
+      } else {
+        term.setPaused(false);
       }
-      return true;
-    });
+      paint.paused = pause;
+      paint.released = release;
+    }
+
+    function followSyncMode() {
+      const holding = term.getMode(2026);
+      if (holding && !paint.syncing && paint.syncTimer === null) {
+        paint.syncing = true;
+        paint.syncTimer = setTimeout(() => {
+          paint.syncing = false;
+          applyPaint();
+        }, SYNC_LIMIT_MS);
+        applyPaint();
+      } else if (!holding && paint.syncTimer !== null) {
+        clearTimeout(paint.syncTimer);
+        paint.syncTimer = null;
+        paint.syncing = false;
+        applyPaint();
+      }
+    }
+
+    function send(data) {
+      if (window.bridge) window.bridge.send_input(data);
+    }
+
+    // Focus reporting (DEC 1004): tmux and editors learn when this terminal gains or loses focus.
+    let reportedFocus = null;
+    function reportFocus(focused) {
+      if (!term || reportedFocus === focused) return;
+      reportedFocus = focused;
+      if (term.getMode(1004)) send(focused ? '\x1b[I' : '\x1b[O');
+    }
 
     function fitTerminal() {
+      if (!term || container.clientWidth <= 0 || container.clientHeight <= 0) return;
       try {
-        if (container.clientWidth > 0 && container.clientHeight > 0) {
-          fitAddon.fit();
-          if (window.bridge) {
-            window.bridge.resize_pty(term.cols, term.rows);
-          }
-        }
+        fitAddon.fit();
+        if (window.bridge) window.bridge.resize_pty(term.cols, term.rows);
       } catch (e) {
         console.error("Fit error:", e);
       }
     }
 
-    let resizeTimer = null;
-    window.addEventListener('resize', () => {
-      clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(fitTerminal, 40);
-    });
+    // A full reset (RIS) and erased scrollback in the same engine.
+    function clearTerminal() {
+      term.write('\x1bc\x1b[3J');
+    }
 
-    // Custom key handler for clipboard, tmux meta/alt shortcuts, and IDE actions
-    term.attachCustomKeyEventHandler((event) => {
-      // Pass Alt/Option combinations directly to xterm for tmux (e.g. Option+s / M-s, Option+p / M-p)
-      if (event.altKey) {
-        return true;
+    // Called by the host when the panel hides: focus may sit on the input textarea or the container.
+    window.thetaBlur = function() {
+      if (!term) return;
+      if (container.contains(document.activeElement)) document.activeElement.blur();
+      reportFocus(false);
+    };
+
+    // Called by the host.
+    window.thetaSetVisible = function(visible) {
+      if (!term) return;
+      paint.hidden = !visible;
+      applyPaint();
+      if (visible) fitTerminal();
+    };
+
+    const IS_MAC = /Mac/.test(navigator.platform);
+    // macOS text-editing keys, bound as Ghostty binds them by default: Cmd+Left/Right go to the start
+    // or end of the line, Cmd+Backspace deletes to its start, Option+Left/Right move by word.
+    const MAC_TEXT_KEYS = {
+      'meta+ArrowLeft': '\x01',
+      'meta+ArrowRight': '\x05',
+      'meta+Backspace': '\x15',
+      'alt+ArrowLeft': '\x1bb',
+      'alt+ArrowRight': '\x1bf'
+    };
+
+    function macTextKey(event) {
+      if (!IS_MAC || event.ctrlKey || event.shiftKey || event.metaKey === event.altKey) return null;
+      return MAC_TEXT_KEYS[(event.metaKey ? 'meta+' : 'alt+') + event.key] || null;
+    }
+
+    function isZoomKey(event) {
+      return (event.metaKey || event.ctrlKey) && ['+', '=', '-', '_', '0'].includes(event.key);
+    }
+
+    // Keys the IDE or the clipboard owns. Runs before the terminal's own key handling.
+    function onKeyCapture(event) {
+      if (event.type !== 'keydown' || !term) return;
+      const key = event.key.toLowerCase();
+      const own = () => { event.preventDefault(); event.stopImmediatePropagation(); };
+      const text = macTextKey(event);
+      if (text) {
+        term.input(text, true);
+        own();
+        return;
       }
-      // Allow Cmd++ / Cmd+- / Cmd+0 (or Ctrl++/Ctrl--/Ctrl+0) for IDE Zoom
-      if ((event.metaKey || event.ctrlKey) && (event.key === '+' || event.key === '=' || event.key === '-' || event.key === '_' || event.key === '0')) {
-        return false;
+      if (isZoomKey(event)) {
+        // Unhandled by the page, so Qt passes it on to the IDE's zoom shortcut.
+        event.stopImmediatePropagation();
+        return;
       }
-      // Allow standard copy (Cmd+C on macOS if selection, Ctrl+Shift+C on Linux/Windows)
-      if ((event.metaKey && (event.key === 'c' || event.key === 'C') && term.hasSelection()) ||
-          (event.ctrlKey && event.shiftKey && (event.key === 'c' || event.key === 'C') && term.hasSelection())) {
-        return false;
+      const copyKey = (event.metaKey && key === 'c') || (event.ctrlKey && event.shiftKey && key === 'c');
+      if (copyKey && term.hasSelection()) {
+        if (window.bridge) window.bridge.set_clipboard(term.getSelection());
+        own();
+        return;
       }
-      // Allow standard paste (Cmd+V on macOS, Ctrl+Shift+V on Linux/Windows)
-      if ((event.metaKey && (event.key === 'v' || event.key === 'V')) ||
-          (event.ctrlKey && event.shiftKey && (event.key === 'v' || event.key === 'V'))) {
-        return false;
+      if (event.ctrlKey && event.shiftKey && key === 'v') {
+        // Leave it to the browser, whose paste event the terminal handles (bracketed paste included).
+        event.stopImmediatePropagation();
+        return;
       }
-      // Allow Cmd+A (Select All on macOS)
-      if (event.metaKey && (event.key === 'a' || event.key === 'A')) {
+      if (event.metaKey && key === 'a') {
         term.selectAll();
-        return false;
+        own();
+        return;
       }
-      // Allow Cmd+K (Clear terminal on macOS)
-      if (event.metaKey && (event.key === 'k' || event.key === 'K')) {
-        term.reset();
-        return false;
-      }
-      return true;
-    });
-
-    // Native clipboard paste integration
-    window.addEventListener('paste', (event) => {
-      const clip = event.clipboardData || window.clipboardData;
-      if (clip) {
-        const text = clip.getData('text');
-        if (text && window.bridge) {
-          window.bridge.send_input(text);
-        }
-      }
-      event.preventDefault();
-    });
-
-    // Prevent default Chromium browser context menu and trigger IDE context menu
-    window.addEventListener('contextmenu', (event) => {
-      event.preventDefault();
-      if (window.bridge && typeof window.bridge.show_context_menu === 'function') {
-        const selected = term.hasSelection() ? term.getSelection() : '';
-        window.bridge.show_context_menu(Math.round(event.clientX), Math.round(event.clientY), selected);
-      }
-    });
-
-    function initChannel() {
-      if (typeof QWebChannel !== "undefined" && typeof qt !== "undefined" && qt.webChannelTransport) {
-        new QWebChannel(qt.webChannelTransport, function(channel) {
-          window.bridge = channel.objects.bridge;
-
-          // Incoming terminal bytes from Python PTY
-          window.bridge.data_received.connect(function(data) {
-            term.write(data);
-          });
-
-          // Theme updates from Python
-          window.bridge.theme_received.connect(function(themeJson) {
-            try {
-              const theme = JSON.parse(themeJson);
-              term.options.theme = theme;
-              document.body.style.backgroundColor = theme.background || '#24273a';
-            } catch(e) {
-              console.error("Theme parse error:", e);
-            }
-          });
-
-          // Font size updates
-          window.bridge.font_size_received.connect(function(newSize) {
-            term.options.fontSize = newSize;
-            fitTerminal();
-          });
-
-          // Clear / reset terminal
-          window.bridge.clear_requested.connect(function() {
-            term.reset();
-          });
-
-          // Outgoing keystrokes to Python PTY
-          term.onData(function(data) {
-            window.bridge.send_input(data);
-          });
-
-          // Await font rendering and preloading before initial layout fit
-          const finishReady = () => {
-            fitTerminal();
-            if (window.bridge) {
-              window.bridge.terminal_ready();
-            }
-            term.focus();
-          };
-
-          if (document.fonts) {
-            Promise.all([
-              document.fonts.load("13px 'Symbols Nerd Font Mono'"),
-              document.fonts.load("13px 'Symbols Nerd Font'"),
-              document.fonts.ready
-            ]).then(finishReady).catch(finishReady);
-          } else {
-            setTimeout(finishReady, 60);
-          }
-        });
-      } else {
-        setTimeout(initChannel, 20);
+      if (event.metaKey && key === 'k') {
+        clearTerminal();
+        own();
       }
     }
-    initChannel();
 
-    window.addEventListener('click', () => {
-      term.focus();
+    function bootTerminal(ghostty) {
+      term = new GhosttyWeb.Terminal({
+        ghostty,
+        cursorBlink: true,
+        cursorStyle: 'block',
+        fontFamily: FONT_FAMILY,
+        fontSize: 13,
+        lineHeight: 1.0,
+        macOptionIsMeta: true,
+        scrollback: 10000,
+        smoothScrollDuration: 0,
+        theme: DEFAULT_THEME
+      });
+      fitAddon = new GhosttyWeb.FitAddon();
+      term.loadAddon(fitAddon);
+      window.addEventListener('keydown', onKeyCapture, { capture: true });
+      term.open(container);
+
+      // OSC 52 (tmux `set-clipboard on`): the host owns the system clipboard.
+      term.clipboardWriteHandler = (text) => {
+        if (window.bridge && typeof window.bridge.set_clipboard === 'function') {
+          window.bridge.set_clipboard(text);
+          return true;
+        }
+        return false;
+      };
+
+      // Keystrokes, pastes and the terminal's own replies (device attributes, cursor reports) go to the PTY.
+      term.onData(send);
+
+      container.addEventListener('focusin', () => reportFocus(true));
+      container.addEventListener('focusout', (event) => {
+        if (!(event.relatedTarget instanceof Node && container.contains(event.relatedTarget))) reportFocus(false);
+      });
+      window.addEventListener('blur', () => reportFocus(false));
+      window.addEventListener('focus', () => {
+        if (container.contains(document.activeElement)) reportFocus(true);
+      });
+
+      let resizeTimer = null;
+      window.addEventListener('resize', () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(fitTerminal, 40);
+      });
+
+      window.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        if (window.bridge && typeof window.bridge.show_context_menu === 'function') {
+          const selected = term.hasSelection() ? term.getSelection() : '';
+          window.bridge.show_context_menu(Math.round(event.clientX), Math.round(event.clientY), selected);
+        }
+      });
+    }
+
+    function connectBridge() {
+      new QWebChannel(qt.webChannelTransport, function(channel) {
+        window.bridge = channel.objects.bridge;
+
+        window.bridge.data_received.connect(function(data) {
+          term.write(data);
+          followSyncMode();
+        });
+
+        window.bridge.theme_received.connect(function(themeJson) {
+          try {
+            const theme = JSON.parse(themeJson);
+            term.options.theme = theme;
+            document.body.style.backgroundColor = theme.background || DEFAULT_THEME.background;
+          } catch (e) {
+            console.error("Theme parse error:", e);
+          }
+        });
+
+        window.bridge.font_size_received.connect(function(newSize) {
+          term.options.fontSize = newSize;
+          fitTerminal();
+        });
+
+        window.bridge.clear_requested.connect(clearTerminal);
+
+        fitTerminal();
+        window.bridge.terminal_ready();
+        term.focus();
+      });
+    }
+
+    function waitForChannel() {
+      if (typeof QWebChannel !== "undefined" && typeof qt !== "undefined" && qt.webChannelTransport) {
+        connectBridge();
+      } else {
+        setTimeout(waitForChannel, 20);
+      }
+    }
+
+    // Glyph metrics are measured when the terminal opens, so the fonts load first.
+    const fontsReady = document.fonts
+      ? Promise.all([
+          document.fonts.load("13px 'JetBrains Mono'"),
+          document.fonts.load("italic 13px 'JetBrains Mono'"),
+          document.fonts.load("13px 'Symbols Nerd Font Mono'"),
+          document.fonts.load("13px 'Symbols Nerd Font'"),
+          document.fonts.ready
+        ]).catch(() => null)
+      : Promise.resolve();
+
+    Promise.all([GhosttyWeb.load(), fontsReady]).then(([ghostty]) => {
+      bootTerminal(ghostty);
+      waitForChannel();
+    }).catch((e) => {
+      console.error("Terminal engine failed to start:", e);
+      container.textContent = "Terminal engine failed to start: " + e;
     });
 
-    window.addEventListener('focus', () => {
-      term.focus();
-    });
-
-    window.addEventListener('blur', () => {
-      term.blur();
-    });
+    window.addEventListener('click', () => { if (term) term.focus(); });
   </script>
 </body>
 </html>

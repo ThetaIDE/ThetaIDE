@@ -155,6 +155,9 @@ cwd = ""
 # use the project's environment without activating it by hand.
 activate_venv = true
 
+# Show the shell list and New shell button beside the terminal.
+show_frame = true
+
 [training]
 # Local soft targets. Workload demand is estimated and learned automatically.
 cpu_percent = 75
@@ -558,6 +561,10 @@ class SettingsManager(QObject):
     @property
     def terminal_activate_venv(self) -> bool:
         return bool(self.get("terminal", "activate_venv", default=True))
+
+    @property
+    def terminal_show_shell_sidebar(self) -> bool:
+        return bool(self.get("terminal", "show_frame", default=True))
 
     @property
     def hotkey_bindings(self) -> dict[str, str]:

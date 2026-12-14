@@ -8,7 +8,7 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QAbstractItemView, QLineEdit, QMessageBox, QTreeWidget, QTreeWidgetItem, QVBoxLayout
 
-from src.app.services.knowledge_archive import copy_entry
+from src.app.services.knowledge_archive import move_entry
 
 from ..sidetabs import svg_icon
 from ..tree_tools import (TOOL_ICON_COLORS, DraggableToolButton, FileTreeItem, FileTreeWidget, GroupItemDelegate,
@@ -28,6 +28,7 @@ class WorkflowTree(FileTreeWidget):
     """
 
     file_selected = pyqtSignal(object)
+    paths_archived = pyqtSignal(object)
 
     mode = "workflows"
     delete_toolbar_group = "row2_right"
@@ -121,7 +122,8 @@ class WorkflowTree(FileTreeWidget):
     def saved_files(self) -> list[Path]:
         if not self.directory.is_dir():
             return []
-        return sorted((p for p in self.directory.rglob("*.yaml") if not p.name.startswith(".")),
+        return sorted((p for p in self.directory.rglob("*.yaml")
+                       if not any(part.startswith(".") for part in p.relative_to(self.directory).parts)),
                       key=lambda p: workflow_id(self.directory, p).lower())
 
     def populate(self, select: Path | None = None):
@@ -211,13 +213,13 @@ class WorkflowTree(FileTreeWidget):
         return [key] if key is not None else []
 
     def archive_entries(self, items):
-        entries = []
-        for item in items:
-            data = item.data(0, Qt.ItemDataRole.UserRole)
-            path = self._key(item) or self.directory / data["rel"]
-            if path.exists():
-                entries.append(copy_entry(path))
-        return entries
+        paths = [self._key(item) or self.directory / item.data(0, Qt.ItemDataRole.UserRole)["rel"]
+                 for item in items]
+        return [move_entry(path) for path in paths if path.exists()]
+
+    def _archive_sources_removed(self, sources):
+        self.populate()
+        self.paths_archived.emit(sources)
 
     def _prompt_delete_targets(self, targets):
         path = targets[0]

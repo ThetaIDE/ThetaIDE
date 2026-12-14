@@ -10,7 +10,7 @@ The first target is the online → offline comparison: an online agent trains, i
 
 - `src/app/pipeline/workflow/`: `document.py` (the strict schema), `ports.py` (ports derived from `execution_features`), `artifacts.py` (the artifact query) and `executor.py` (preflight, bindings, lineage, plot nodes, the `workflow` command). The port enum, templates, presets, the `workflow=` host-experiment group and the `cfg.workflow` special cases are gone.
 - `frontend/workflows/`: the panel lists `config/workflow/<group>/<name>.yaml`, draws derived ports, edits the workflow box and plot-node figure parameters, and queues Run. Still hidden by default.
-- Connections carry settings declared by a schema (`runs: paired | random | best`, with `metric` and `mode` for `best`), each edited in its own box under the diagram.
+- Connections carry settings declared by a schema (`runs: paired | random | best`, with `metric` and `mode` for `best`), each edited in its own box in the parameters column.
 - Not yet: skip-unchanged, resume, middleware, scheduler (cluster) runs, and per-node status in the panel.
 
 What already exists elsewhere and fits:

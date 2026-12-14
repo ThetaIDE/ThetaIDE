@@ -46,6 +46,7 @@ Documentation is organized by purpose and shared by human contributors and codin
 - [Layer boundary handoff prompt](development/LAYER_BOUNDARY_HANDOFF.md) — historical handoff for the November 2026 refactor.
 - [Config panel implementation and extension guide](development/CONFIG_PANEL_IMPLEMENTATION_STATUS.md) — shared document, rows, regions, section adapters, verification and remaining integration gates.
 - [Measure startup and understand deferred services](development/STARTUP_PERFORMANCE.md)
+- [Terminal engine](development/TERMINAL_ENGINE.md) — Ghostty's libghostty-vt in the embedded terminal: why it replaced xterm.js, the owned terminal source and WASM build, what the page adds (keys, mouse, OSC 52, focus reports, synchronized output), and the tmux replay test.
 - [Author component plugins](development/COMPONENT_PLUGIN_GUIDE.md)
 - [Run native provider integration checks](development/PLUGIN_NATIVE_INTEGRATION.md)
 - [Release components to Theta Hub](development/THETA_HUB_RELEASE_WORKFLOW.md)

@@ -61,7 +61,7 @@ from .config_panel.bindings import ParameterBinding, component_identity
 
 
 from .config_panel.controls import (
-    CATEGORICAL_CHOICES, _fit_inline_control, _SweepTypePicker, _make_param_adder_button, TitleLabel, _make_categorical_combo, _SectionMoveControls,
+    CATEGORICAL_CHOICES, _fit_inline_control, _SweepTypePicker, _make_param_adder_button, TitleLabel, _make_categorical_combo,
 )
 
 
@@ -996,29 +996,8 @@ class ConfigViewer(QWidget):
         # removing/re-adding an optional card must not lose its position.
         orders[path] = prior + [key for key, _, _ in keyed if key not in prior]
 
-        def attach(layout, title, controls):
-            for i in range(layout.count()):
-                item = layout.itemAt(i)
-                if item.widget() is title:
-                    if isinstance(layout, QHBoxLayout):
-                        leading_index = next((n for n in range(i) if layout.itemAt(n).widget()
-                                              and layout.itemAt(n).widget().property("parameterHeaderLeading")), i)
-                        layout.insertWidget(leading_index, controls)
-                    elif isinstance(layout, QVBoxLayout):
-                        layout.removeWidget(title)
-                        row = QHBoxLayout()
-                        row.addWidget(controls)
-                        row.addWidget(title)
-                        row.addStretch()
-                        layout.insertLayout(i, row)
-                    return True
-                if item.layout() and attach(item.layout(), title, controls):
-                    return True
-            return False
-
         for key, box, title in keyed:
-            controls = _SectionMoveControls(title, box, lambda direction, k=key: self._move_experiment_box(k, direction))
-            attach(box.layout, title, controls)
+            box.add_section_move_controls(title, lambda direction, k=key: self._move_experiment_box(k, direction))
 
     def _move_experiment_box(self, key, direction):
         path = str(self.current_path.resolve()) if self.current_path else str(self.current_rel_path or "")
