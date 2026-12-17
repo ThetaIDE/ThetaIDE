@@ -8,6 +8,8 @@ Plugin lifecycle
 Shared controls and appearance
     ``label``, ``ComboBox``, ``SpinBox``, ``DoubleSpinBox``, ``svg_icon``,
     ``theme_color``, ``current_theme``, ``style_tool_button``, ``refresh_tool_icons``
+Notifications
+    ``Toast`` (an in-window notification card; add it to the host's toast stack)
 Shared tree toolbars (persist through ``PluginContext.tree_toolbar_store()``)
     ``FileTreeWidget``, ``FileTreeItem``, ``TreeHeaderWidget``, ``DraggableToolButton``, ``TreeToolbarPersistence``
 """
@@ -31,6 +33,7 @@ _EXPORTS = {
     "FileTreeWidget": "frontend.tree_tools:FileTreeWidget",
     "DraggableToolButton": "frontend.tree_tools:DraggableToolButton",
     "TreeToolbarPersistence": "frontend.tree_tools:TreeToolbarPersistence",
+    "Toast": "frontend.toast:Toast",
 }
 __all__ = sorted(_EXPORTS)
 __getattr__, __dir__ = lazy_exports(__name__, _EXPORTS)

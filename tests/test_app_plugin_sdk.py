@@ -264,7 +264,19 @@ def test_dock_and_hotkey_services_follow_settings_and_cleanup(qapp, tmp_path):
 
 def test_sdk_3_requirements_are_satisfied():
     from src.app.api import SDK_VERSION, sdk_requirement_error
-    assert SDK_VERSION == "3.6"
+    assert SDK_VERSION == "3.7"
     assert sdk_requirement_error(">=3.0,<4") is None
     assert sdk_requirement_error(">=3.1,<4") is None
     assert "requires Theta SDK" in sdk_requirement_error(">=2.4,<3")  # 3.0 removed the source snapshot exports
+
+
+def test_sdk_3_7_exports_launch_errors_toasts_and_the_ide_session():
+    from src.app.api import desktop, errors
+    from src.app.services.config_service import LaunchError
+    from frontend.toast import Toast
+    from frontend.plugins.context import PluginContext
+    assert errors.LaunchError is LaunchError and desktop.Toast is Toast
+    assert issubclass(LaunchError, Exception) and LaunchError("taken", conflict=True).conflict
+    window = object()
+    context = PluginContext("orbit", window, Path("unused.json"))
+    assert context.ide_session() is window
