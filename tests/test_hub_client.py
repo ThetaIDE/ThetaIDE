@@ -207,17 +207,93 @@ class TestHubClientAndInstaller(unittest.TestCase):
         dest = installer.resolve_target_dir(comp)
         self.assertFalse(dest.exists())
 
-    def test_hub_dialog_ui_initialization(self):
-        """HubDialog builds UI and filter pills cleanly."""
+    def test_hub_dialog_kind_choices_come_from_the_registry(self):
+        """Every listed kind is selectable (tuners included) and absent kinds are not offered."""
+        self.client.components = [
+            HubComponent(id="algo", name="Algo", kind="method", version="1.0.0"),
+            HubComponent(id="sweeper", name="Sweeper", kind="tuner", version="1.0.0"),
+            HubComponent(id="notes", name="Notes", kind="plugin", version="1.0.0"),
+        ]
         dialog = HubDialog(self.client, mode="components")
         self.assertEqual(dialog.windowTitle(), "Theta Community Hub")
-        self.assertIn("method", dialog.pills)
+        view = dialog.hub_view
+        view._populate_cards(self.client.components)
+        labels = [view.kind_combo.itemText(i) for i in range(view.kind_combo.count())]
+        self.assertEqual(labels, ["All Components", "Algorithms", "Plugins", "Tuners"])
+        view._select_kind("tuner")
+        self.assertEqual([cid for cid, card in view.cards.items() if not card.isHidden()], ["sweeper"])
+        view._select_kind("all")
+        view.search_input.setText("algo")
+        self.assertEqual([cid for cid, card in view.cards.items() if not card.isHidden()], ["algo"])
         dialog.close()
 
         plugins_dialog = HubDialog(self.client, mode="plugins")
         self.assertEqual(plugins_dialog.windowTitle(), "Theta Community Plugins")
-        self.assertIn("plugin", plugins_dialog.pills)
+        plugins_dialog.hub_view._populate_cards(self.client.components)
+        self.assertTrue(plugins_dialog.hub_view.kind_combo.isHidden())  # one kind: nothing to choose
         plugins_dialog.close()
+
+    def test_hub_view_narrows_below_the_old_pill_row(self):
+        self.client.components = [HubComponent(id=f"c{k}", name=k, kind=k, version="1.0.0")
+                                  for k in ("experiment", "suite", "method", "model", "env", "datamodule",
+                                            "evaluator", "monitor", "plotter", "tuner")]
+        dialog = HubDialog(self.client, mode="components")
+        dialog.hub_view._populate_cards(self.client.components)
+        self.assertLess(dialog.hub_view.minimumSizeHint().width(), 700)
+        dialog.close()
+
+    def test_experiment_card_accepts_versioned_dependency_entries(self):
+        """Dependencies may be an ID or {"id", "version"}; the card lists both."""
+        experiment = HubComponent.from_dict({
+            "id": "hpo", "name": "HPO", "kind": "experiment", "version": "0.1.0",
+            "dependencies": {"components": [{"id": "sb3-suite", "version": ">=2.3,<3"}, "dehb"]}})
+        sb3 = HubComponent(id="sb3-suite", name="SB3", kind="method", version="2.4.0")
+        dehb = HubComponent(id="dehb", name="DEHB", kind="tuner", version="0.1.0")
+        self.client.components = [experiment, sb3, dehb]
+        self.assertEqual(experiment.dependency_ids, ["sb3-suite", "dehb"])
+        card = HubComponentCard(experiment, self.client)
+        self.assertEqual(set(card.child_rows), {"sb3-suite", "dehb"})
+
+    def test_updates_are_upgrades_of_managed_installations_only(self):
+        comp = HubComponent(id="tuner", name="Tuner", kind="tuner", version="1.3.1",
+                            is_installed=True, installed_version="1.4.0", installed_origin="hub")
+        self.assertFalse(comp.has_update)  # a newer local install is not offered a downgrade
+        comp.installed_version = "1.3.0"
+        self.assertTrue(comp.has_update)
+        comp.installed_version = "1.10.0"
+        comp.version = "1.9.0"
+        self.assertFalse(comp.has_update)  # compared as versions, not strings
+        comp.version, comp.installed_origin = "2.0.0", "user"
+        self.assertFalse(comp.has_update)
+
+    def test_user_owned_installation_offers_no_install_actions(self):
+        """Install, update and uninstall cannot act on user source; the card says who owns it."""
+        comp = HubComponent(id="dev-algo", name="Dev", kind="method", version="0.1.0", is_installed=True,
+                            installed_version="0.13.0", installed_origin="user")
+        card = HubComponentCard(comp, self.client)
+        self.assertTrue(card.btn_action.isHidden())
+        self.assertTrue(card.btn_uninstall_update.isHidden())
+        self.assertIn("your source", card.source_label.text())
+
+    def test_lookup_never_matches_a_similarly_named_package(self):
+        self.client.components = [
+            HubComponent(id="blendrl", name="BlendRL", kind="model", version="1.0.0"),
+            HubComponent(id="sb3-suite", name="SB3", kind="method", version="1.0.0",
+                         extra={"provides": ["sb3_ppo"]}),
+        ]
+        self.assertIsNone(self.client.get_component("unpublished_package"))
+        self.assertIsNone(self.client.get_component("sb3"))
+        self.assertEqual(self.client.get_component("sb3_suite").id, "sb3-suite")
+        self.assertEqual(self.client.get_component("sb3-ppo").id, "sb3-suite")
+
+    def test_forced_refresh_keeps_the_cache_when_the_registry_is_unreachable(self):
+        self.client.cache_file.write_text(json.dumps({"components": [
+            {"id": "cached", "name": "Cached", "kind": "model", "version": "1.0.0"}]}))
+        self.client.registry_url = (self.temp_dir / "missing.json").as_uri()
+        components = self.client.fetch_index_sync(force=True)
+        self.assertEqual([c.id for c in components], ["cached"])
+        self.assertTrue(self.client.cache_file.exists())
+        self.assertIn("cached registry", self.client.registry_notice)
 
     def test_hub_component_card_button_colors_and_state(self):
         """Cards use the theme install color and destructive uninstall color."""
@@ -359,13 +435,13 @@ class TestHubClientAndInstaller(unittest.TestCase):
         self.client.components = [suite, model, data, plugin]
         self.assertEqual({c.id for c in self.client.search()}, {suite.id, model.id, data.id, plugin.id})
         plugin_dialog = HubDialog(self.client, mode="plugins")
-        self.assertTrue(plugin_dialog._matches_mode(plugin))
+        self.assertTrue(plugin_dialog.hub_view._matches_mode(plugin))
         for component in (suite, model, data):
-            self.assertFalse(plugin_dialog._matches_mode(component))
+            self.assertFalse(plugin_dialog.hub_view._matches_mode(component))
         plugin_dialog.close()
         component_dialog = HubDialog(self.client, mode="components")
         for component in self.client.components:
-            self.assertTrue(component_dialog._matches_mode(component))
+            self.assertTrue(component_dialog.hub_view._matches_mode(component))
         component_dialog.close()
 
     def test_suite_dependencies_have_independent_installations(self):

@@ -1228,6 +1228,7 @@ class Window(QMainWindow):
         if hasattr(self, "hub_client"):
             dialog = HubDialog(self.hub_client, initial_kind=initial_kind, mode=mode, parent=self)
             dialog.exec()
+            dialog.deleteLater()  # its view stays connected to the shared client until deleted
 
     def update_pane_sliders_state(self):
         visible_sliders = [s for s in self.pane_sliders.values() if s.isChecked()]

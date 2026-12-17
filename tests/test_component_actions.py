@@ -278,11 +278,9 @@ def test_hub_view_modes_include_standalone_plugin_packages(qapp, tmp_path):
     assert "method" in comp_kinds
     assert "env" in comp_kinds
 
-    pills_comp = list(view_comp.pills.keys())
-    assert "experiment" in pills_comp
-    assert "suite" in pills_comp
-    assert "plugin" in pills_comp
-    assert pills_comp == ["plugin", "experiment", "suite", "method", "model", "env", "data", "eval", "monitor", "plot", "all"]
+    combo = view_comp.kind_combo
+    kinds_comp = [combo.itemText(i) for i in range(combo.count())]
+    assert kinds_comp == ["All Components", "Algorithms", "Environments", "Models", "Plugins", "Suites"]
 
     # 2. Community Plugins Hub (mode="plugins")
     view_plug = HubView(client=client, mode="plugins")
@@ -290,12 +288,7 @@ def test_hub_view_modes_include_standalone_plugin_packages(qapp, tmp_path):
     plug_kinds = {c.component.kind for c in view_plug.cards.values()}
     assert plug_kinds == {"plugin"}
 
-    pills_plug = list(view_plug.pills.keys())
-    assert "plugin" in pills_plug
-    assert "suite" not in pills_plug
-    assert "method" not in pills_plug
-    assert "model" not in pills_plug
-    assert "env" not in pills_plug
+    assert view_plug.kind_combo.isHidden()  # plugins are the only kind
 
     view_comp.deleteLater()
     view_plug.deleteLater()

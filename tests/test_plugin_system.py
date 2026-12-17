@@ -246,26 +246,23 @@ class TestPluginSystem(unittest.TestCase):
         c1 = HubComponent(id="comp_inst", name="Alpha Installed", kind="plugin", version="1.0.0", is_installed=True)
         c2 = HubComponent(id="comp_uninst", name="Beta Uninstalled", kind="plugin", version="1.0.0", is_installed=False)
         client.components = [c1, c2]
-        client.registry = {"comp_inst": c1, "comp_uninst": c2}
         client.fetch_index_async = lambda *a, **k: None
 
         dialog = HubDialog(client, parent=self.window)
-        try:
-            dialog.client.indexLoaded.disconnect(dialog._on_index_loaded)
-        except Exception:
-            pass
-        dialog._populate_cards([c1, c2])
+        view = dialog.hub_view
+        client.indexLoaded.disconnect(view._on_index_loaded)
+        view._populate_cards([c1, c2])
 
         # Sort by uninstalled first
-        idx = dialog.sort_combo.findData("uninstalled_first")
+        idx = view.sort_combo.findData("uninstalled_first")
         self.assertGreaterEqual(idx, 0)
-        dialog.sort_combo.setCurrentIndex(idx)
+        view.sort_combo.setCurrentIndex(idx)
 
         # Search / filter run
-        dialog._apply_filters()
+        view._apply_filters()
         # Card for comp_uninst should be positioned before comp_inst in card layout
-        idx_uninst = dialog.card_layout.indexOf(dialog.cards["comp_uninst"])
-        idx_inst = dialog.card_layout.indexOf(dialog.cards["comp_inst"])
+        idx_uninst = view.card_layout.indexOf(view.cards["comp_uninst"])
+        idx_inst = view.card_layout.indexOf(view.cards["comp_inst"])
         self.assertLess(idx_uninst, idx_inst)
         dialog.close()
 
