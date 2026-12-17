@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from src.app.sites import transfer, transfer_output
-from src.app.sites.slurm import ssh_arguments
+from src.app.sites.transport import ssh_arguments
 from src.app.sites.storage import workspace_id
 
 
@@ -20,11 +20,11 @@ def fixture(tmp_path, *, roots=1, generation=None):
         origin = tmp_path / f'remote-{index % roots}'
         data = f'payload-{index}'.encode()
         sha = hashlib.sha256(data).hexdigest()
-        source = f'results/slurm/job/objects/{sha}'
+        source = f'src/usr/results/sites/job/objects/{sha}'
         path = origin / source
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-        files.append({'path': f'results/output-{index}.bin', 'size': len(data), 'sha256': sha,
+        files.append({'path': f'src/usr/results/output-{index}.bin', 'size': len(data), 'sha256': sha,
                       'remote_root': str(origin), 'chunks': [{'source': source, 'size': len(data), 'sha256': sha}]})
     return local, {'host': 'fake', 'remote_root': '/control'}, {
         'files': files, 'executions': [], 'generation': generation}
@@ -58,7 +58,7 @@ def test_one_batch_per_root_and_no_transfer_when_unchanged(tmp_path, monkeypatch
     assert sum(map(len, calls)) == 6
     assert result['transferred'] == 6
     for index in range(6):
-        assert (local / f'results/output-{index}.bin').read_bytes() == f'payload-{index}'.encode()
+        assert (local / f'src/usr/results/output-{index}.bin').read_bytes() == f'payload-{index}'.encode()
     result = transfer.sync_objects(local, 'cluster', config, listing)
     assert result['transferred'] == result['bytes'] == 0
     assert len(calls) == roots
@@ -83,7 +83,7 @@ def test_failed_batch_retains_verified_objects_and_retry_requests_only_missing(t
     monkeypatch.setattr(transfer, 'run_transfer', pull)
     with pytest.raises(RuntimeError, match='connection lost'):
         transfer.sync_objects(local, 'cluster', config, listing)
-    assert not (local / 'results/output-0.bin').exists()
+    assert not (local / 'src/usr/results/output-0.bin').exists()
     assert list((local / '.thetaide').rglob('unfinished'))
     result = transfer.sync_objects(local, 'cluster', config, listing)
     assert len(calls[1]) == 4 and not set(calls[0][:2]) & set(calls[1])
@@ -101,7 +101,7 @@ def test_corrupt_batch_is_not_materialized(tmp_path, monkeypatch):
     monkeypatch.setattr(transfer, 'run_transfer', pull)
     with pytest.raises(ValueError, match='checksum mismatch'):
         transfer.sync_objects(local, 'cluster', config, listing)
-    assert not (local / 'results/output-0.bin').exists()
+    assert not (local / 'src/usr/results/output-0.bin').exists()
 
 
 def test_lease_renewal_is_time_based_within_a_single_batch(tmp_path, monkeypatch):
@@ -128,7 +128,7 @@ def test_failed_sync_releases_lease_in_same_ssh_session(tmp_path, monkeypatch):
                'executions': [{'execution_id': 'job', 'execution_policy': {'work_root': '/work'}}]}
     commands = []
 
-    def remote(root, site, command, *args):
+    def remote(root, site, command, *args, input=None):
         commands.append((command, ssh_arguments(root, config)))
         return listing if command == '_index' else {}
 
@@ -169,3 +169,44 @@ def test_renewal_failure_stops_running_transfer(streaming):
     with transfer_output.output_to((lambda line: None) if streaming else None):
         with pytest.raises(RuntimeError, match='lease renewal failed'):
             transfer.run_transfer([sys.executable, '-c', 'import time; time.sleep(30)'], on_poll=fail)
+
+
+def test_profiles_sharing_a_remote_checkout_share_what_was_synced(tmp_path, monkeypatch):
+    # Every sync lists all executions of the remote project, whichever profile runs it.
+    local, config, listing = fixture(tmp_path)
+    monkeypatch.setattr(transfer, 'run_transfer', lambda args, **kwargs: copy_objects(args))
+    transfer.sync_objects(local, 'cluster/gpu', config, listing)
+    grown = dict(listing['files'][0])
+    data = b'payload-0 and a later log line'
+    grown['sha256'] = sha = hashlib.sha256(data).hexdigest()
+    grown['size'] = len(data)
+    grown['chunks'] = [{'source': f'src/usr/results/sites/job/objects/{sha}', 'size': len(data), 'sha256': sha}]
+    (Path(grown['remote_root']) / grown['chunks'][0]['source']).write_bytes(data)
+    result = transfer.sync_objects(local, 'cluster/cpu', config, {**listing, 'files': [grown, *listing['files'][1:]]})
+    assert result['transferred'] == 1
+    assert (local / grown['path']).read_bytes() == data
+
+
+def test_ledger_is_written_in_batches_not_once_per_file(tmp_path, monkeypatch):
+    # The ledger covers every synced file; rewriting it per file made large syncs CPU bound.
+    local, config, listing = fixture(tmp_path)
+    monkeypatch.setattr(transfer, 'run_transfer', lambda args, **kwargs: copy_objects(args))
+    ledger_writes = []
+    original = transfer.write_json
+    def counting(path, value):
+        if path.name == 'site_transfers.json': ledger_writes.append(len(value))
+        return original(path, value)
+    monkeypatch.setattr(transfer, 'write_json', counting)
+    assert transfer.sync_objects(local, 'cluster', config, listing)['transferred'] == 6
+    assert len(ledger_writes) == 2  # claims before placing files, stamps after
+
+
+def test_a_malformed_entry_is_skipped_and_the_rest_sync(tmp_path, monkeypatch):
+    local, config, listing = fixture(tmp_path)
+    listing['files'][2]['size'] += 5  # a chunk missing from its publication
+    monkeypatch.setattr(transfer, 'run_transfer', lambda args, **kwargs: copy_objects(args))
+    result = transfer.sync_objects(local, 'cluster', config, listing)
+    assert result['transferred'] == 5
+    assert result['rejected'] == [{'path': 'src/usr/results/output-2.bin', 'error': 'Invalid chunk lengths'}]
+    assert not (local / 'src/usr/results/output-2.bin').exists()
+    assert (local / 'src/usr/results/output-3.bin').read_bytes() == b'payload-3'

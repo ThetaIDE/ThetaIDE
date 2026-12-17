@@ -1,7 +1,9 @@
 """A tiny deterministic tuner demonstrating the external component contract."""
 
-from pathlib import Path
 import json
+from pathlib import Path
+
+from src.app.api.workspace import WorkspacePaths
 
 
 class ExampleTuner:
@@ -23,7 +25,7 @@ class ExampleTuner:
         cfg, method_cfg = context["cfg"], context["method_cfg"]
         method = next(arg.split("=", 1)[1] for arg in overrides if arg.startswith("++agent.name="))
         options = cfg.tuning.get("options", {}).get("example", {})
-        dimensions = method_cfg.get("tune") or method_cfg.get("search_space")
+        dimensions = method_cfg.get("tune")
         payload = {"group": str(cfg.group), "experiment": str(cfg.experiment_id), "method": method,
                    "count": int(options.get("count", 2)), "dimensions": dimensions,
                    "metric": cfg.tuning.metric, "direction": cfg.tuning.direction,
@@ -43,6 +45,6 @@ class ExampleTuner:
         pass
 
     def finalize(self, group, experiment, method, storage, study_name):
-        root = Path("results/checkpoints") / group / experiment / method
+        root = WorkspacePaths.for_process().results / "checkpoints" / group / experiment / method
         if not (root / "tuning_summary.json").is_file():
             raise RuntimeError("Example tuning job did not produce its summary")

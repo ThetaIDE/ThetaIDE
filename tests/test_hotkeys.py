@@ -17,7 +17,6 @@ try:
     from frontend.hotkeys import (
         HotkeyManager,
         parse_action_key,
-        PANE_ALIASES,
         get_ctrl_key,
         get_ctrl_modifier,
         get_meta_key,
@@ -47,14 +46,13 @@ class TestHotkeySettings(unittest.TestCase):
         self.assertEqual(self.mgr.action_key, "ctrl+b")
         self.assertAlmostEqual(self.mgr.hotkeys_leader_timeout, 1.5)
         
-        # Verify requested hierarchy [0, 1, ...] -> [settings, components, experiments, ...]
-        panes = self.mgr.hotkey_panes
-        self.assertEqual(panes[0], "settings")
-        self.assertEqual(panes[1], "components")
-        self.assertIn(panes[2], ("config", "experiments"))
-        self.assertIn("monitor", panes)
-        self.assertIn("terminal", panes)
-        self.assertIn("console", panes)
+        bindings = self.mgr.hotkey_bindings
+        self.assertEqual(bindings["settings"], "Action + 0")
+        self.assertEqual(bindings["components"], "Action + 1")
+        self.assertEqual(bindings["config"], "Action + 2")
+        self.assertIn("monitor", bindings)
+        self.assertIn("terminal", bindings)
+        self.assertIn("console", bindings)
 
     def test_mutate_hotkey_settings(self):
         self.mgr.set("hotkeys", "action_key", "alt")
@@ -121,15 +119,13 @@ class TestHotkeyManagerNavigation(unittest.TestCase):
         # 4 -> results
         self.assertEqual(self.hm.get_pane_id_by_index(4), "results")
         # 5 -> plots
-        self.assertEqual(self.hm.get_pane_id_by_index(5), "plots")
+        self.assertIsNone(self.hm.get_pane_id_by_index(5))
         # 6 -> tensorboard
         self.assertEqual(self.hm.get_pane_id_by_index(6), "tensorboard")
-        # 7 -> queue
-        self.assertEqual(self.hm.get_pane_id_by_index(7), "queue")
-        # 8 -> terminal
-        self.assertEqual(self.hm.get_pane_id_by_index(8), "terminal")
-        # 9 -> console
-        self.assertEqual(self.hm.get_pane_id_by_index(9), "console")
+        # The Job queue pane moved into the Monitor; 7 -> terminal
+        self.assertEqual(self.hm.get_pane_id_by_index(7), "terminal")
+        # 8 -> console
+        self.assertEqual(self.hm.get_pane_id_by_index(8), "console")
 
     def test_switch_to_pane_by_index_direct(self):
         # Switch to 0 (Settings)
@@ -147,14 +143,14 @@ class TestHotkeyManagerNavigation(unittest.TestCase):
         self.assertTrue(res2)
         self.assertIs(self.window.tabs.currentWidget(), self.window.config_panel)
 
-        # Switch to 8 (Terminal)
-        res8 = self.hm.switch_to_pane_by_index(8)
-        self.assertTrue(res8)
+        # Switch to 7 (Terminal)
+        res7 = self.hm.switch_to_pane_by_index(7)
+        self.assertTrue(res7)
         self.assertIs(self.window.tabs.currentWidget(), self.window.terminal_panel)
 
-        # Switch to 9 (Console)
-        res9 = self.hm.switch_to_pane_by_index(9)
-        self.assertTrue(res9)
+        # Switch to 8 (Console)
+        res8 = self.hm.switch_to_pane_by_index(8)
+        self.assertTrue(res8)
         self.assertIs(self.window.tabs.currentWidget(), self.window.console_panel)
 
     def test_chorded_action_plus_number(self):
@@ -230,14 +226,14 @@ class TestHotkeyManagerNavigation(unittest.TestCase):
 
     def test_unhide_hidden_pane_on_hotkey(self):
         """If a pane is hidden, switching to it via hotkey unhides and focuses it."""
-        self.window.tabs.set_tab_visible("plots", False)
-        self.assertFalse(self.window.tabs.is_tab_visible("plots"))
+        self.window.tabs.set_tab_visible("results", False)
+        self.assertFalse(self.window.tabs.is_tab_visible("results"))
 
-        # Action + 5 -> plots
-        res = self.hm.switch_to_pane_by_index(5)
+        # Action + 4 -> results
+        res = self.hm.switch_to_pane_by_index(4)
         self.assertTrue(res)
-        self.assertTrue(self.window.tabs.is_tab_visible("plots"))
-        self.assertIs(self.window.tabs.currentWidget(), self.window.plot_viewer)
+        self.assertTrue(self.window.tabs.is_tab_visible("results"))
+        self.assertIs(self.window.tabs.currentWidget(), self.window.results_view)
 
     def test_window_switch_to_pane_method(self):
         self.window.switch_to_pane(1)
@@ -300,8 +296,9 @@ class TestHotkeyManagerNavigation(unittest.TestCase):
         self.assertIs(self.window.tabs.currentWidget(), self.window.components_panel)
 
     def test_custom_pane_order_in_settings(self):
-        """Custom hotkeys.panes list in settings changes index-to-pane mapping."""
-        self.window.settings_manager.set("hotkeys", "panes", ["settings", "terminal", "config"])
+        """Custom hotkeys.bindings change the index-to-pane mapping."""
+        self.window.settings_manager.set("hotkeys", "bindings", {
+            "settings": "Action + 0", "terminal": "Action + 1", "config": "Action + 2"})
         self.assertEqual(self.hm.get_pane_id_by_index(0), "settings")
         self.assertEqual(self.hm.get_pane_id_by_index(1), "terminal")
         self.assertEqual(self.hm.get_pane_id_by_index(2), "config")

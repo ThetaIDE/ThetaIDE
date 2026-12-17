@@ -3,7 +3,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from plot.base import BasePlotter
+from src.app.core.plotting.base import BasePlotter
 
 
 class DummyPlotter(BasePlotter):
@@ -16,14 +16,15 @@ class DummyPlotter(BasePlotter):
 
 def test_load_metrics_filters_by_structured_methods(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    plotter = DummyPlotter("dummy")
+    from src.app.workspace import WorkspacePaths
+    plotter = DummyPlotter("dummy", paths=WorkspacePaths(tmp_path))
 
     group = "test_grp"
     exp_id = "test_exp"
 
     # Create dummy log dirs for two methods: method_a and method_b
-    log_dir_a = tmp_path / "results" / "logs" / group / exp_id / "method_a" / "version_0"
-    log_dir_b = tmp_path / "results" / "logs" / group / exp_id / "method_b" / "version_0"
+    log_dir_a = tmp_path / "src/usr/results" / "logs" / group / exp_id / "method_a" / "version_0"
+    log_dir_b = tmp_path / "src/usr/results" / "logs" / group / exp_id / "method_b" / "version_0"
     log_dir_a.mkdir(parents=True)
     log_dir_b.mkdir(parents=True)
 
@@ -60,20 +61,14 @@ def test_get_active_aliases_and_is_method_active():
     assert BasePlotter.is_method_active("ppo_12", aliases, has_filter)
     assert not BasePlotter.is_method_active("iql", aliases, has_filter)
 
-    # 2. Legacy online_methods
-    aliases_legacy, has_filter_legacy = BasePlotter.get_active_aliases({"online_methods": "ppo, blendrl"})
-    assert has_filter_legacy is True
-    assert "ppo" in aliases_legacy
-    assert "blendrl" in aliases_legacy
-
-    # 3. No filter
+    # 2. No filter
     aliases_none, has_filter_none = BasePlotter.get_active_aliases({})
     assert has_filter_none is False
     assert BasePlotter.is_method_active("any_method", aliases_none, has_filter_none)
 
 
 def test_styling_helpers():
-    from plot.base import clean_label, get_style, get_style_info
+    from src.app.core.plotting.base import clean_label, get_style, get_style_info
 
     # Default without overrides returns method name
     assert clean_label("my_algo") == "my_algo"
@@ -96,14 +91,15 @@ def test_styling_helpers():
 
 def test_distinct_colors_and_plot_overrides(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    plotter = DummyPlotter("convergence")
+    from src.app.workspace import WorkspacePaths
+    plotter = DummyPlotter("convergence", paths=WorkspacePaths(tmp_path))
 
     group = "test_grp"
     exp_id = "test_exp"
 
     # Create dummy log dirs for two methods: method_one and method_two
-    log_dir_1 = tmp_path / "results" / "logs" / group / exp_id / "method_one" / "version_0"
-    log_dir_2 = tmp_path / "results" / "logs" / group / exp_id / "method_two" / "version_0"
+    log_dir_1 = tmp_path / "src/usr/results" / "logs" / group / exp_id / "method_one" / "version_0"
+    log_dir_2 = tmp_path / "src/usr/results" / "logs" / group / exp_id / "method_two" / "version_0"
     log_dir_1.mkdir(parents=True)
     log_dir_2.mkdir(parents=True)
 
@@ -112,7 +108,7 @@ def test_distinct_colors_and_plot_overrides(tmp_path, monkeypatch):
     df_1.to_csv(log_dir_1 / "metrics.csv", index=False)
     df_2.to_csv(log_dir_2 / "metrics.csv", index=False)
 
-    out_dir = tmp_path / "results" / "plots" / group / exp_id
+    out_dir = tmp_path / "src/usr/results" / "plots" / group / exp_id
     cfg = {
         "title": "Custom Benchmark Title",
         "xlabel": "Custom Env Steps",
@@ -135,8 +131,9 @@ def test_distinct_colors_and_plot_overrides(tmp_path, monkeypatch):
     assert saved_plot.stat().st_size > 0
 
 
-def test_get_effective_config_general_and_plotter_overrides():
-    plotter = DummyPlotter("convergence")
+def test_get_effective_config_general_and_plotter_overrides(tmp_path):
+    from src.app.workspace import WorkspacePaths
+    plotter = DummyPlotter("convergence", paths=WorkspacePaths(tmp_path))
     plotter.default_cfg = {"smoothing_window": 10, "xlabel": "Default Steps", "dpi": 300}
 
     # Mock experiment config with general plot options and plotter-specific options

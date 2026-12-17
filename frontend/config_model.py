@@ -77,20 +77,40 @@ def _read_yaml(path: Path) -> dict[str, Any]:
     return copy.deepcopy(parsed)  # callers may mutate what they get; the cache must not change
 
 
-def config_fingerprint(config_root: Path) -> int:
+def config_fingerprint(config_root: Path, *, workspace=None, memo=None, include_recipes=True) -> int:
     """Fingerprint configs, component schemas and workspace visibility preferences."""
     root = Path(config_root)
-    workspace = root.parent.parent
     candidates = set(root.rglob("*.yaml")) | set(root.rglob("*.yml"))
     from src.app.workspace import WorkspacePaths
-    candidates.update(WorkspacePaths(workspace).manifests())
-    candidates.add(workspace / ".thetaide/components/collection.json")
+    paths = workspace or WorkspacePaths.from_config_root(root)
+    candidates.update(paths.manifests())
+    candidates.add(paths.data_dir / "provider_overrides.json")
+    candidates.add(paths.data_dir / "extensions.json")
+    for source in paths.config_roots():
+        candidates.update(source.rglob("*.yaml"))
+        candidates.update(source.rglob("*.yml"))
+    if not include_recipes:
+        experiments = root / "experiment"
+        candidates = {path for path in candidates if not path.is_relative_to(experiments) or path.stem == "_base"}
+    candidates.add(paths.data_dir / "components/collection.json")
     entries = []
+    updated = {}
     for path in sorted(candidates):
         try:
-            entries.append((str(path), path.read_bytes()))
+            if memo is None:
+                contents = path.read_bytes()
+            else:
+                stat = path.stat()
+                stamp = stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size
+                old = memo.get(path)
+                contents = old[1] if old is not None and old[0] == stamp else path.read_bytes()
+                updated[path] = stamp, contents
+            entries.append((str(path), contents))
         except OSError:
             continue
+    if memo is not None:
+        memo.clear()
+        memo.update(updated)
     return hash(tuple(entries))
 
 
@@ -103,10 +123,12 @@ def _yaml_files(directory: Path) -> list[Path]:
     )
 
 
+from src.app.core.requirements import SELECTION_KINDS as _SELECTION_KINDS
+
+
 @dataclass(frozen=True)
 class Environment:
     name: str
-    compatible_paradigms: tuple[str, ...] = ()
     raw: Mapping[str, Any] = field(default_factory=dict, repr=False)
 
     @property
@@ -115,7 +137,7 @@ class Environment:
         declared = self.raw.get("environment_source")
         if declared in ("static_dataset", "live_environment"):
             return declared
-        if any(key in self.raw for key in ("dataset_name", "dataset_path", "data_path")):
+        if "dataset_path" in self.raw:
             return "static_dataset"
         if self.raw.get("env_id"):
             return "live_environment"
@@ -142,29 +164,13 @@ class Environment:
         else:
             chosen_name = env_name or rel_name
 
-        paradigms = raw.get("compatible_paradigms") or raw.get("paradigms")
-        if not paradigms and isinstance(raw.get("env"), dict):
-            paradigms = raw["env"].get("paradigms") or raw["env"].get("compatible_paradigms")
-
-        if isinstance(paradigms, list):
-            cp = tuple(str(p) for p in paradigms)
-        elif isinstance(paradigms, str):
-            cp = (paradigms,)
-        else:
-            cp = ()
-
-        return cls(
-            name=chosen_name,
-            compatible_paradigms=cp,
-            raw=raw,
-        )
+        return cls(name=chosen_name, raw=raw)
 
 
 @dataclass(frozen=True)
 class Agent:
     name: str
     algorithm: str
-    compatible_paradigms: tuple[str, ...] = ()
     hyperparameters: Mapping[str, Any] = field(default_factory=dict, repr=False)
     parameter_schema: Mapping[str, Any] = field(default_factory=dict, repr=False)
     raw: Mapping[str, Any] = field(default_factory=dict, repr=False)
@@ -179,22 +185,10 @@ class Agent:
             except ValueError:
                 name = path.stem
 
-        paradigms = raw.get("compatible_paradigms") or raw.get("paradigms")
-        if isinstance(paradigms, list):
-            cp = tuple(str(p) for p in paradigms)
-        elif isinstance(paradigms, str):
-            cp = (paradigms,)
-        else:
-            # Compatibility is component metadata, not an inference from an
-            # implementation package name.  An omitted declaration means the
-            # component is unconstrained for legacy third-party packages.
-            cp = ()
-
         return cls(
             name=name,
             algorithm=raw.get("algorithm") or path.stem,
-            compatible_paradigms=cp,
-            hyperparameters={k: v for k, v in raw.items() if k not in ("algorithm", "paradigms", "compatible_paradigms", "parameter_schema")},
+            hyperparameters={k: v for k, v in raw.items() if k not in ("algorithm", "parameter_schema")},
             raw=raw,
         )
 
@@ -203,7 +197,6 @@ class Agent:
 class Model:
     name: str
     architecture: str
-    compatible_paradigms: tuple[str, ...] = ()
     parameters: Mapping[str, Any] = field(default_factory=dict, repr=False)
     parameter_schema: Mapping[str, Any] = field(default_factory=dict, repr=False)
     raw: Mapping[str, Any] = field(default_factory=dict, repr=False)
@@ -218,19 +211,10 @@ class Model:
             except ValueError:
                 name = path.stem
 
-        paradigms = raw.get("compatible_paradigms") or raw.get("paradigms")
-        if isinstance(paradigms, list):
-            cp = tuple(str(p) for p in paradigms)
-        elif isinstance(paradigms, str):
-            cp = (paradigms,)
-        else:
-            cp = ()
-
         return cls(
             name=name,
             architecture=raw.get("architecture") or path.stem,
-            compatible_paradigms=cp,
-            parameters={k: v for k, v in raw.items() if k not in ("architecture", "paradigms", "compatible_paradigms", "parameter_schema")},
+            parameters={k: v for k, v in raw.items() if k not in ("architecture", "parameter_schema")},
             parameter_schema=dict(raw.get("parameter_schema") or {}),
             raw=raw,
         )
@@ -266,95 +250,30 @@ class Experiment:
 
 @dataclass(frozen=True)
 class Paradigm:
+    """A paradigm describes only itself; components declare their own compatibility."""
     name: str
     description: str
-    allowed_agents: tuple[str, ...]
-    forbidden_agents: tuple[str, ...]
-    requires: Mapping[str, Any] = field(default_factory=dict, repr=False)
-    forbids: Mapping[str, Any] = field(default_factory=dict, repr=False)
     raw: Mapping[str, Any] = field(default_factory=dict, repr=False)
 
     @classmethod
     def from_file(cls, path: Path) -> Paradigm:
         raw = _read_yaml(path)
-        constraints = raw.get("constraints") or {}
-        return cls(
-            name=path.stem,
-            description=raw.get("description", ""),
-            allowed_agents=tuple(raw.get("allowed_agents") or ()),
-            forbidden_agents=tuple(raw.get("forbidden_agents") or ()),
-            requires=constraints.get("requires") or {},
-            forbids=constraints.get("forbids") or {},
-            raw=raw,
-        )
-
-    def permits_agent(self, agent: Agent | str) -> bool:
-        algo = (agent.algorithm if isinstance(agent, Agent) else str(agent)).lower()
-        name = (agent.name if isinstance(agent, Agent) else str(agent)).lower()
-        clean = (algo, name, name.split("/")[-1], algo.split("/")[-1])
-        if any(
-            f.lower() in clean
-            or name.startswith(f.lower() + "/")
-            or name.endswith("/" + f.lower())
-            for f in self.forbidden_agents
-        ):
-            return False
-
-        if isinstance(agent, Agent) and agent.compatible_paradigms:
-            return self.name in agent.compatible_paradigms
-
-        # Fallback for agents without explicit compatible_paradigms
-        if "allowed_agents" in self.raw and not self.allowed_agents:
-            # Explicitly declared empty allow list (e.g. supervised)
-            return False
-
-        if self.allowed_agents:
-            for allowed in self.allowed_agents:
-                al = allowed.lower()
-                if al in (algo, name) or name.startswith(al + "/") or algo.startswith(al + "_") or name.endswith("/" + al):
-                    return True
-            return False
-
-        return True
-
-    def permits_model(self, model: Model | str) -> bool:
-        if isinstance(model, Model) and model.compatible_paradigms:
-            return self.name in model.compatible_paradigms
-        return True
+        return cls(name=path.stem, description=raw.get("description", ""), raw=raw)
 
     def permits_environment(self, environment: Environment) -> bool:
-        # A paradigm and environment must agree on whether data comes from a
-        # live simulator or a static dataset, even when older component
-        # metadata omits or misstates compatible_paradigms.
-        paradigm_source = self.environment_source
+        """A paradigm and environment must agree on whether data comes from a live simulator or a static dataset."""
         environment_source = environment.environment_source
-        if (
-            paradigm_source in {"live_environment", "static_dataset"}
-            and environment_source in {"live_environment", "static_dataset"}
-            and paradigm_source != environment_source
-        ):
-            return False
-        if not environment.compatible_paradigms:
-            return True
-        return self.name in environment.compatible_paradigms
+        return environment_source is None or environment_source == self.environment_source
 
     @property
     def environment_source(self) -> str:
-        """The kind of research environment an experiment supplies.
+        """The kind of research environment an experiment supplies (validated as required).
 
-        A static dataset is the offline form of an environment or task.  It is
+        A static dataset is the offline form of an environment or task. It is
         deliberately distinct from ``data_module``: the latter only adapts
         the environment's observations into batches a model can consume.
-
-        Older component packages did not declare this capability, so retain a
-        conservative compatibility inference while all paradigm manifests are
-        migrated.
         """
-        declared = self.raw.get("environment_source")
-        if isinstance(declared, str) and declared:
-            return declared
-        data_module = self.raw.get("data_module") or self.raw.get("default_data_module")
-        return "live_environment" if data_module == "SimulatorDataModule" else "static_dataset"
+        return self.raw.get("environment_source")
 
     @property
     def uses_static_dataset(self) -> bool:
@@ -364,13 +283,7 @@ class Paradigm:
     @property
     def budget_unit(self) -> str:
         """The primary training budget displayed when authoring this paradigm."""
-        training = self.raw.get("training")
-        declared = training.get("budget") if isinstance(training, Mapping) else None
-        if declared in {"timesteps", "epochs"}:
-            return declared
-        # Migration behavior for third-party paradigms authored before this
-        # capability was made explicit.
-        return "epochs" if self.uses_static_dataset else "timesteps"
+        return (self.raw.get("training") or {}).get("budget")
 
     @property
     def algorithm_requirement(self) -> str:
@@ -381,15 +294,7 @@ class Paradigm:
         compatible algorithm is installed, so the UI can explain the missing
         dependency instead of quietly authoring an invalid model-only method.
         """
-        method = self.raw.get("method")
-        declared = method.get("algorithm") if isinstance(method, Mapping) else None
-        if declared in ("required", "optional", "forbidden"):
-            return declared
-        if "allowed_agents" in self.raw and not self.allowed_agents:
-            return "forbidden"
-        if self.requires.get("agent") == "required" or self.allowed_agents:
-            return "required"
-        return "optional"
+        return (self.raw.get("method") or {}).get("algorithm")
 
     @property
     def allows_algorithm(self) -> bool:
@@ -400,8 +305,6 @@ class Paradigm:
         return self.algorithm_requirement == "required"
 
     def field_enabled(self, name: str) -> bool:
-        if name in self.forbids:
-            return False
         flag = _ALLOW_FLAGS.get(name)
         if flag is not None:
             # These are opt-in: validation.py reads paradigm_def.get(flag, False),
@@ -412,76 +315,76 @@ class Paradigm:
     def disabled_reason(self, name: str) -> str | None:
         if self.field_enabled(name):
             return None
-        if name in self.forbids:
-            return f"{self.name} forbids {name} ({self.forbids[name]})"
         return f"{self.name} does not enable {name}"
 
 
 class ConfigTree:
-    """The `in/config/` directory, parsed into queryable objects."""
+    """The workspace config root (``src/usr/config``) with package profiles, parsed into queryable objects."""
 
-    def __init__(self, config_root: Path):
+    def __init__(self, config_root: Path, *, workspace=None):
         self.config_root = Path(config_root)
         self._experiment_groups: dict[str, ExperimentGroup] | None = None
         from src.app.workspace import WorkspacePaths
-        framework = WorkspacePaths.from_config_root(self.config_root).framework_config
-        self.paradigms = {p.stem: Paradigm.from_file(p) for p in _yaml_files(framework / "paradigms")}
-        self.paradigms.update({p.stem: Paradigm.from_file(p) for p in _yaml_files(self.config_root / "paradigms")})
+        self.workspace = workspace or WorkspacePaths.from_config_root(self.config_root)
+        self.resolver = self.workspace.config_resolver()
+        self.resolver.validate()
+        def profile_files(group):
+            for selector in self.resolver.selectors(group):
+                resolved = self.resolver.resolve(selector, required=True)
+                relative = Path(selector).relative_to(group)
+                if relative.name.startswith("_") or any(part.startswith(".") for part in relative.parts):
+                    continue
+                yield relative.with_suffix("").as_posix(), resolved.file
+        self.paradigms = {name: Paradigm.from_file(p) for name, p in profile_files("paradigms")}
         agent_dir = self.config_root / "agent"
         self.agents = {}
-        for a in _yaml_files(agent_dir):
-            rel_name = a.relative_to(agent_dir).with_suffix("").as_posix()
-            agent_obj = Agent.from_file(a, agent_dir)
+        from dataclasses import replace
+        for rel_name, a in profile_files("agent"):
+            agent_obj = replace(Agent.from_file(a), name=rel_name)
             self.agents[rel_name] = agent_obj
-            if a.stem not in self.agents:
-                self.agents[a.stem] = agent_obj
 
-        model_dir = self.config_root / "model"
         self.models = {}
-        for m in _yaml_files(model_dir):
-            rel_name = m.relative_to(model_dir).with_suffix("").as_posix()
-            model_obj = Model.from_file(m, model_dir)
+        for rel_name, m in profile_files("model"):
+            model_obj = replace(Model.from_file(m), name=rel_name)
             self.models[rel_name] = model_obj
-            if m.stem not in self.models:
-                self.models[m.stem] = model_obj
-        # ``models`` keeps short-name aliases for backwards-compatible lookups
-        # (e.g. ``profile`` for ``package/profile``). UI pickers should show each config
-        # file once, under its canonical path.
         from src.app.services.local_components import LocalComponents
-        hidden_paths = LocalComponents(self.config_root.parent.parent).hidden_config_paths()
-        hidden_model_names = {path.relative_to(model_dir.resolve()).with_suffix("").as_posix() for path in hidden_paths if path.is_relative_to(model_dir.resolve())}
+        hidden_selectors = LocalComponents(self.workspace).hidden_selectors()
         self._hidden_names = {
-            kind: {path.relative_to((self.config_root / kind).resolve()).with_suffix("").as_posix()
-                   for path in hidden_paths if path.is_relative_to((self.config_root / kind).resolve())}
+            kind: {Path(selector).relative_to(kind).with_suffix("").as_posix()
+                   for selector in hidden_selectors if selector.startswith(kind + "/")}
             for kind in ("model", "agent", "env", "data", "eval", "plot")
         }
-        self.model_names = sorted({model.name for model in self.models.values()} - hidden_model_names)
-        # ``agents`` also includes short-name aliases for older configs. Keep a
-        # canonical list for UI pickers so each installed profile appears once.
+        self.model_names = sorted({model.name for model in self.models.values()} - self._hidden_names["model"])
         self.agent_names = sorted({agent.name for agent in self.agents.values()} - self._hidden_names["agent"])
 
         env_dir = self.config_root / "env"
         self.environments = {}
-        for e in _yaml_files(env_dir):
-            rel_name = e.relative_to(env_dir).with_suffix("").as_posix()
+        for rel_name, e in profile_files("env"):
             env_obj = Environment.from_file(e, env_dir)
             self.environments[rel_name] = env_obj
-            if e.stem not in self.environments:
-                self.environments[e.stem] = env_obj
 
         from src.app.sites import profiles
-        self.sites = tuple(profiles(WorkspacePaths.from_config_root(self.config_root)))
+        self.sites = tuple(profiles(self.workspace))
         self.component_parameter_schemas: dict[str, dict[str, Any]] = {}
 
         self._discover_plugin_manifests()
+        # Manifest scan order must never select a different owner's schema.
+        for selector in self.resolver.selectors():
+            resolved = self.resolver.resolve(selector, required=True)
+            if resolved.schema:
+                self.component_parameter_schemas[selector] = resolved.schema
+                group, _, name = selector.partition("/")
+                name = str(Path(name).with_suffix(""))
+                collection = self.agents if group == "agent" else self.models if group == "model" else {}
+                if name in collection:
+                    collection[name] = replace(collection[name], parameter_schema=resolved.schema)
 
         experiment_root = self.config_root / "experiment"
         self.experiments: dict[str, Experiment] = {}
-        if experiment_root.is_dir():
-            for path in sorted(experiment_root.glob("**/*.yaml")):
+        for name, path in profile_files("experiment"):
                 if path.name.startswith("_") or path.parent.name == "methods" or "/methods/" in path.as_posix():
                     continue
-                experiment = Experiment.from_file(path, experiment_root)
+                experiment = Experiment(name=name, group=name.split("/", 1)[0] if "/" in name else "ungrouped", path=path, raw=_read_yaml(path))
                 self.experiments[experiment.name] = experiment
 
     def _discover_plugin_manifests(self) -> None:
@@ -490,15 +393,9 @@ class ConfigTree:
         """
         import json
 
-        # Infer workspace root
-        if self.config_root.name == "config" and self.config_root.parent.name == "in":
-            ws_root = self.config_root.parent.parent
-        else:
-            ws_root = self.config_root.parent
-
         from src.app.core.provider_catalog import get_catalog
         from src.app.workspace import WorkspacePaths
-        for package in get_catalog(WorkspacePaths(ws_root)).packages:
+        for package in get_catalog(self.workspace).packages:
                 try:
                     meta = package.manifest
                     default_kind = meta.get("kind", "component")
@@ -517,23 +414,12 @@ class ConfigTree:
                             normalized = Path(config_path).as_posix()
                             profile_schema = profile_schemas.get(normalized, parameter_schema) if isinstance(profile_schemas, dict) else parameter_schema
                             self.component_parameter_schemas[normalized] = profile_schema
-                            if normalized.startswith("in/config/"):
-                                self.component_parameter_schemas[normalized[len("in/config/"):]] = profile_schema
-                    paradigms = meta.get("paradigms") or meta.get("compatible_paradigms") or ()
-                    if isinstance(paradigms, list):
-                        paradigms_tuple = tuple(str(p) for p in paradigms)
-                    elif isinstance(paradigms, str):
-                        paradigms_tuple = (paradigms,)
-                    else:
-                        paradigms_tuple = ()
-
                     if kind in ("agent", "algorithm"):
                         existing = self.agents.get(comp_id)
                         if existing is not None:
                             self.agents[comp_id] = Agent(
                                 name=existing.name,
                                 algorithm=existing.algorithm,
-                                compatible_paradigms=existing.compatible_paradigms or paradigms_tuple,
                                 hyperparameters=existing.hyperparameters,
                                 parameter_schema=existing.parameter_schema or dict(parameter_schema or {}),
                                 raw=existing.raw,
@@ -542,7 +428,6 @@ class ConfigTree:
                             self.agents[comp_id] = Agent(
                                 name=comp_id,
                                 algorithm=str(meta.get("algorithm") or comp_id),
-                                compatible_paradigms=paradigms_tuple,
                                 hyperparameters=dict(meta.get("hyperparameters", {})),
                                 parameter_schema=dict(parameter_schema or {}),
                                 raw=meta,
@@ -553,7 +438,6 @@ class ConfigTree:
                             self.models[comp_id] = Model(
                                 name=existing.name,
                                 architecture=existing.architecture,
-                                compatible_paradigms=existing.compatible_paradigms or paradigms_tuple,
                                 parameters=existing.parameters,
                                 parameter_schema=existing.parameter_schema or dict(parameter_schema or {}),
                                 raw=existing.raw,
@@ -562,14 +446,13 @@ class ConfigTree:
                             self.models[comp_id] = Model(
                                 name=comp_id,
                                 architecture=str(meta.get("architecture") or comp_id),
-                                compatible_paradigms=paradigms_tuple,
                                 parameters=dict(meta.get("parameters", {})),
                                 parameter_schema=dict(parameter_schema or {}),
                                 raw=meta,
                             )
                     # Environment manifests describe installable packages, not
                     # selectable environments. The actual choices come from
-                    # each package's YAML configs under in/config/env/.
+                    # each package's env/ config profiles.
                 except Exception:
                     continue
 
@@ -577,33 +460,28 @@ class ConfigTree:
         # The component ID for an algorithm/model can be its config path (e.g.
         # ``package/profile``), while a package manifest may describe several profiles.
         for config_path, schema in self.component_parameter_schemas.items():
-            rel_path = config_path[len("in/config/"):] if config_path.startswith("in/config/") else config_path
-            parts = Path(rel_path).parts
+            parts = Path(config_path).parts
             if len(parts) < 2 or not parts[-1].endswith(".yaml"):
                 continue
-            component_name = Path(*parts[1:]).with_suffix("").as_posix()
-            aliases = {component_name, Path(parts[-1]).stem}
-            for name in aliases:
-                if parts[0] == "agent" and name in self.agents:
-                    existing = self.agents[name]
-                    self.agents[name] = Agent(
-                        name=existing.name,
-                        algorithm=existing.algorithm,
-                        compatible_paradigms=existing.compatible_paradigms,
-                        hyperparameters=existing.hyperparameters,
-                        parameter_schema=schema,
-                        raw=existing.raw,
-                    )
-                elif parts[0] == "model" and name in self.models:
-                    existing = self.models[name]
-                    self.models[name] = Model(
-                        name=existing.name,
-                        architecture=existing.architecture,
-                        compatible_paradigms=existing.compatible_paradigms,
-                        parameters=existing.parameters,
-                        parameter_schema=schema,
-                        raw=existing.raw,
-                    )
+            name = Path(*parts[1:]).with_suffix("").as_posix()
+            if parts[0] == "agent" and name in self.agents:
+                existing = self.agents[name]
+                self.agents[name] = Agent(
+                    name=existing.name,
+                    algorithm=existing.algorithm,
+                    hyperparameters=existing.hyperparameters,
+                    parameter_schema=schema,
+                    raw=existing.raw,
+                )
+            elif parts[0] == "model" and name in self.models:
+                existing = self.models[name]
+                self.models[name] = Model(
+                    name=existing.name,
+                    architecture=existing.architecture,
+                    parameters=existing.parameters,
+                    parameter_schema=schema,
+                    raw=existing.raw,
+                )
 
     def create_folder(self, group: str, subpath: str) -> Path:
         """Create a new organizational folder under an experiment group."""
@@ -633,65 +511,71 @@ class ConfigTree:
         return False
 
     @classmethod
-    def discover(cls, start: Path | None = None) -> ConfigTree:
-        """Walk upward from `start` looking for an `in/config` directory."""
-        current = Path(start or Path(__file__).resolve().parent)
-        for candidate in (current, *current.parents):
-            config_root = candidate / "in" / "config"
-            if config_root.is_dir():
-                return cls(config_root)
-        raise FileNotFoundError(f"No in/config directory found above {current}")
+    def discover(cls) -> ConfigTree:
+        """The config tree of the process workspace (``WorkspacePaths.for_process()``)."""
+        from src.app.workspace import WorkspacePaths
+        paths = WorkspacePaths.for_process()
+        return cls(paths.config, workspace=paths)
 
     def visible_environments(self):
         return {env.name: env for env in self.environments.values()
                 if env.name not in self._hidden_names["env"]}.values()
 
-    def agents_for(self, paradigm: str) -> list[Agent]:
-        if paradigm not in self.paradigms:
-            return []
-        rules = self.paradigms[paradigm]
+    def candidate_findings(self, key: str, candidate: str, draft: Mapping[str, Any] | None = None,
+                           method: Mapping[str, Any] | None = None) -> list:
+        """Declared compatibility findings if ``candidate`` became the ``key`` selection of ``method``.
+
+        Left out are a candidate's rules about its own settings (its form shows them once
+        it is selected) and its rules about a component kind the method has not selected
+        yet: picking that component next satisfies them, and that picker offers only
+        compatible candidates. Validation still reports both.
+        """
+        from src.app.core.requirements import candidate_findings
+        from src.app.core.provider_catalog import kind_name
+        findings = candidate_findings(dict(draft or {}), dict(method or {}), key, candidate, paths=self.workspace)
+        selected = {**dict(draft or {}), **dict(method or {})}
+        keys = {kind: name for name, kind in _SELECTION_KINDS.items()}
+
+        def pending(rule):
+            other = keys.get(kind_name(rule["kind"])) if rule.get("kind") else None
+            return other is not None and not selected.get(other)
+
+        own = key + "."
+        return [f for f in findings
+                if not (f.rule and f.capability.startswith(_SELECTION_KINDS[key] + ":")
+                        and (str(f.rule.get("config", "")).startswith(own) or pending(f.rule)))]
+
+    def _compatible(self, key, items, hidden, draft, method):
         seen: set[str] = set()
-        result: list[Agent] = []
-        for a in self.agents.values():
-            if a.name in self._hidden_names["agent"]:
+        result = []
+        for item in items:
+            if item.name in hidden or item.name in seen:
                 continue
-            # Manifest schema association can replace canonical and alias
-            # entries independently, so object identity is not stable here.
-            if a.name not in seen:
-                seen.add(a.name)
-                if rules.permits_agent(a):
-                    result.append(a)
+            seen.add(item.name)
+            if not any(f.level == "block" for f in self.candidate_findings(key, item.name, draft, method)):
+                result.append(item)
         return result
 
-    def environments_for(self, paradigm: str) -> list[Environment]:
+    def agents_for(self, paradigm: str, draft: Mapping[str, Any] | None = None,
+                   method: Mapping[str, Any] | None = None) -> list[Agent]:
+        """Algorithms whose declared requirements do not block them in this draft."""
+        if paradigm not in self.paradigms:
+            return []
+        draft = {**(draft or {}), "paradigm": paradigm}
+        return self._compatible("agent", self.agents.values(), self._hidden_names["agent"], draft, method)
+
+    def environments_for(self, paradigm: str, draft: Mapping[str, Any] | None = None) -> list[Environment]:
         if paradigm not in self.paradigms:
             return []
         rules = self.paradigms[paradigm]
-        seen: set[int] = set()
-        result: list[Environment] = []
-        for e in self.environments.values():
-            if e.name in self._hidden_names["env"]:
-                continue
-            if id(e) not in seen:
-                seen.add(id(e))
-                if rules.permits_environment(e):
-                    result.append(e)
-        return result
+        draft = {**(draft or {}), "paradigm": paradigm}
+        candidates = [e for e in self.environments.values() if rules.permits_environment(e)]
+        return self._compatible("env", candidates, self._hidden_names["env"], draft, None)
 
-    def models_for(self, paradigm: str) -> list[Model]:
-        if paradigm not in self.paradigms:
-            return [m for m in self.models.values() if m.name not in self._hidden_names["model"]]
-        rules = self.paradigms[paradigm]
-        seen: set[int] = set()
-        result: list[Model] = []
-        for m in self.models.values():
-            if m.name in self._hidden_names["model"]:
-                continue
-            if id(m) not in seen:
-                seen.add(id(m))
-                if rules.permits_model(m):
-                    result.append(m)
-        return result
+    def models_for(self, paradigm: str, draft: Mapping[str, Any] | None = None,
+                   method: Mapping[str, Any] | None = None) -> list[Model]:
+        draft = {**(draft or {}), "paradigm": paradigm} if paradigm else dict(draft or {})
+        return self._compatible("model", self.models.values(), self._hidden_names["model"], draft, method)
 
     def field_enabled(self, paradigm: str, name: str) -> bool:
         if paradigm not in self.paradigms:
@@ -708,18 +592,22 @@ class ConfigTree:
     @property
     def experiment_groups(self) -> dict[str, ExperimentGroup]:
         # Built once per tree: group() alone reads it up to three times. Folder edits through this
-        # tree reset it; anything else that changes in/config invalidates the whole tree.
+        # tree reset it; anything else that changes the config root invalidates the whole tree.
         if self._experiment_groups is None:
-            root = self.config_root / "experiment"
-            self._experiment_groups = (
-                {d.name: ExperimentGroup.from_dir(d) for d in sorted(root.iterdir()) if d.is_dir()}
-                if root.is_dir() else {}
-            )
+            names = {Path(key).parts[1] for key in self.resolver.selectors("experiment") if len(Path(key).parts) > 2}
+            # A workspace group folder is a group before it holds any profile.
+            own = self.workspace.config / "experiment"
+            names |= {d.name for d in own.iterdir() if d.is_dir() and not d.name.startswith((".", "_"))} if own.is_dir() else set()
+            self._experiment_groups = {
+                name: ExperimentGroup.from_profile(name, self.workspace.resolve_config(f"experiment/{name}/_base.yaml"))
+                for name in sorted(names)
+            }
         return self._experiment_groups
 
     def refresh_groups(self) -> None:
         """Re-read the experiment groups on next use (after writing a group's folder or _base.yaml)."""
         self._experiment_groups = None
+        self.resolver.invalidate_selectors()
 
     def group(self, name: str) -> ExperimentGroup:
         if not name:
@@ -741,14 +629,10 @@ class ConfigTree:
             return {}
         return dict(self.models[model_name].parameters)
 
-    def ruleset_names(self, environment=None) -> list[str]:
-        """Use the runtime catalog; unscoped profiles get qualified selectors."""
-        from src.app.services.rulesets import available_rulesets, symbolic_environment
-
-        workspace = self.config_root.parent.parent
-        scoped = symbolic_environment(environment, workspace)
-        return [r.name if scoped else f"{r.environment}/{r.name}"
-                for r in available_rulesets(workspace, environment)]
+    def resource_entries(self, name: str) -> list[str]:
+        """Entry IDs of a workspace resource packages declare (``x-theta-resource``)."""
+        from src.app.core.workspace_resources import entries
+        return list(entries(name, self.workspace))
 
     def model_parameter_schema(self, model_name: str | None, path: tuple[str, ...] = ()) -> dict[str, Any]:
         """Return the JSON Schema node describing a model parameter or nested object."""
@@ -761,17 +645,8 @@ class ConfigTree:
 
     def parameter_schema_for_config(self, config_path: str | Path) -> dict[str, Any]:
         """Find a component-manifest schema for a config profile path."""
-        normalized = Path(config_path).as_posix()
-        candidates = [normalized]
-        if normalized.startswith("in/config/"):
-            candidates.append(normalized[len("in/config/"):])
-        else:
-            candidates.append(f"in/config/{normalized}")
-        for candidate in candidates:
-            schema = self.component_parameter_schemas.get(candidate)
-            if schema:
-                return dict(schema)
-        return {}
+        schema = self.component_parameter_schemas.get(Path(config_path).as_posix().removeprefix("src/usr/config/"))
+        return dict(schema) if schema else {}
 
     def agent_parameter_schema(self, agent_name: str | None, path: tuple[str, ...] = ()) -> dict[str, Any]:
         """Return the JSON Schema node describing an agent parameter."""
@@ -798,7 +673,7 @@ class ConfigTree:
 
 @dataclass(frozen=True)
 class ExperimentGroup:
-    """A directory under in/config/experiment/, described by its _base.yaml.
+    """An experiment config group (``experiment/<group>/``), described by its _base.yaml.
 
     The base is what binds an environment and a paradigm, so every experiment in
     the group inherits them; individual experiments only choose methods and a
@@ -813,9 +688,12 @@ class ExperimentGroup:
 
     @classmethod
     def from_dir(cls, directory: Path) -> ExperimentGroup:
-        base = directory / "_base.yaml"
+        return cls.from_profile(directory.name, directory / "_base.yaml")
+
+    @classmethod
+    def from_profile(cls, name: str, base: Path) -> ExperimentGroup:
         if not base.is_file():
-            return cls(name=directory.name)
+            return cls(name=name)
         raw = _read_yaml(base)
         env = raw.get("env")
         for entry in raw.get("defaults") or []:
@@ -823,7 +701,7 @@ class ExperimentGroup:
                 env = entry.get("override /env", env)
         methods = raw.get("methods")
         return cls(
-            name=directory.name,
+            name=name,
             paradigm=raw.get("paradigm"),
             env=env,
             has_base=True,
@@ -929,7 +807,7 @@ class Selection:
     environment: str | None = None
     agent: str | None = None
     model: str | None = None
-    site: str = "local"
+    site: str = "local/default"
     experiment_id: str | None = None
     seed: int | None = None
     total_timesteps: int | None = None

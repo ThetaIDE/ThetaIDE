@@ -66,7 +66,7 @@ class TestSettingsViewStructureAndNavigation(unittest.TestCase):
             self.assertIn(tid, self.settings.page_widgets)
 
         # Window attributes bound
-        self.assertIsNotNone(self.window.settings_theme_select)
+        self.assertIsNotNone(self.settings.theme_gallery)
         self.assertIsNotNone(self.window.settings_action_key_combo)
         self.assertIsNotNone(self.window.settings_backend_status)  # Training pipeline page
         self.assertIsNotNone(self.window.settings_backend_status)
@@ -220,8 +220,6 @@ class TestLogoAndF1OpenTheDocs(unittest.TestCase):
         self.assertTrue(hotkeys.switch_to_pane("settings"))
         self.assertIs(self.tabs.currentWidget(), self.window.settings_panel)
         self.assertFalse(hotkeys.switch_to_pane("about"))
-        self.assertTrue(hotkeys.switch_to_pane("settings_about"))  # the combined pane's old name
-        self.assertIs(self.tabs.currentWidget(), self.window.settings_panel)
 
 
 @unittest.skipIf(not HAS_PYQT6, "PyQt6 not installed in current environment")
@@ -245,11 +243,24 @@ class TestSettingsViewPages(unittest.TestCase):
             self.settings.settings_window.scroll_area.horizontalScrollBarPolicy(),
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff,
         )
-        for tab_id in ["appearance", "core_plugins", "community_plugins", "backend", "storage"]:
-            self.settings.tab_buttons[tab_id].click()
-            QApplication.processEvents()
-            h_bar = self.settings.settings_window.scroll_area.horizontalScrollBar()
-            self.assertEqual(h_bar.maximum(), 0)
+        from PyQt6.QtCore import QPoint
+        from PyQt6.QtWidgets import QAbstractButton, QComboBox, QLineEdit
+
+        area = self.settings.settings_window.scroll_area
+        for width, zoom in ((840, 1.0), (840, 1.5), (1400, 1.0)):
+            self.window.resize(width, 800)
+            self.window.set_zoom(zoom, persist=False)
+            for tab_id, button in self.settings.tab_buttons.items():
+                button.click()
+                QApplication.processEvents()
+                self.assertEqual(area.horizontalScrollBar().maximum(), 0)
+                page = self.settings.page_widgets[tab_id]
+                for control in page.findChildren((QAbstractButton, QComboBox, QLineEdit)):
+                    if control.isVisible():
+                        x = control.mapTo(area.viewport(), QPoint()).x()
+                        with self.subTest(tab=tab_id, zoom=zoom, control=control.accessibleName()):
+                            self.assertGreaterEqual(x, 0)
+                            self.assertLessEqual(x + control.width(), area.viewport().width())
 
 
 @unittest.skipIf(not HAS_PYQT6, "PyQt6 not installed in current environment")
@@ -287,7 +298,7 @@ class TestHotkeysSettingsPage(unittest.TestCase):
         self.assertFalse(self.settings.conflict_banner.isVisible())
 
         # All canonical panes tracked in Hotkey Menu
-        expected_panes = ["components", "config", "monitor", "results", "plots", "tensorboard", "terminal", "console", "settings"]
+        expected_panes = ["components", "config", "monitor", "results", "tensorboard", "terminal", "console", "settings"]
         for pid in expected_panes:
             self.assertIn(pid, self.settings.pane_hotkey_edits)
             self.assertIn(pid, self.settings.pane_conflict_labels)
@@ -581,7 +592,7 @@ class TestHotkeysSettingsPage(unittest.TestCase):
         self.assertTrue(self.window.settings_manager.show_resolved_defaults)
 
         # Verify viewer view_mode updates
-        viewer = self.window.config_tab_manager.current_viewer()
+        viewer = self.window.config_workspace.current_viewer()
         self.assertEqual(viewer.view_mode, "resolved")
 
         # Toggle off

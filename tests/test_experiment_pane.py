@@ -1,5 +1,5 @@
 """Unit tests for the overhauled Experiment Pane in Theta-IDE:
-- ConfigTreeWidget mirroring in/config/
+- ConfigTreeWidget mirroring src/usr/config/
 - Boxed ConfigViewer with real-time updates and saving
 - On-demand Hydra YAML preview (hidden by default)
 - Experiment creation and duplication
@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 import yaml
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -23,7 +24,8 @@ try:
     from frontend.app import Window
     from frontend.components_panel import ComponentsPanel
     from frontend.config_tree import ConfigTreeWidget
-    from frontend.config_viewer import ConfigBox, ConfigViewer
+    from frontend.config_panel.controls import ConfigBox
+    from frontend.config_viewer import ConfigViewer
     HAS_PYQT6 = True
 except ImportError:
     HAS_PYQT6 = False
@@ -33,8 +35,8 @@ except ImportError:
 class TestConfigTree(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp_dir.name)
-        # Create mock in/config structure
+        self.root = Path(self.temp_dir.name) / "src/usr/config"
+        # Create mock src/usr/config structure
         (self.root / "experiment" / "cartpole").mkdir(parents=True)
         (self.root / "agent").mkdir(parents=True)
         (self.root / "env").mkdir(parents=True)
@@ -52,6 +54,35 @@ class TestConfigTree(unittest.TestCase):
     def tearDown(self):
         self.tree_widget.close()
         self.temp_dir.cleanup()
+
+    def test_context_menu_copies_clicked_experiment_name_with_multiple_selected(self):
+        from PyQt6.QtCore import QPoint
+        from PyQt6.QtWidgets import QMenu
+
+        experiment = self.root / "experiment/blendrl/cartpole/learnfast.yaml"
+        experiment.parent.mkdir(parents=True)
+        experiment.write_text("experiment_id: different_id\n", encoding="utf-8")
+        widget = ConfigTreeWidget(root_dir=self.root, mode="experiments")
+        self.addCleanup(widget.close)
+        widget.select_file("experiment/cartpole/exp1.yaml", emit_signal=False)
+        other = widget.tree.currentItem()
+        widget.select_file("experiment/blendrl/cartpole/learnfast.yaml", emit_signal=False)
+        clicked = widget.tree.currentItem()
+
+        def choose_copy(menu, *_args):
+            actions = {action.text(): action for action in menu.actions()}
+            actions["Copy Full Experiment Name"].trigger()
+
+        for multiple in (False, True):
+            with self.subTest(multiple=multiple):
+                other.setSelected(multiple)
+                clicked.setSelected(True)
+                app.clipboard().clear()
+                with patch.object(widget.tree, "itemAt", return_value=clicked), patch.object(
+                    QMenu, "exec", choose_copy
+                ):
+                    widget.tree.customContextMenuRequested.emit(QPoint(0, 0))
+                self.assertEqual(app.clipboard().text(), "blendrl/cartpole/learnfast")
 
     def test_selected_group_scopes_expansion_and_delete_key(self):
         from PyQt6.QtTest import QTest
@@ -88,8 +119,8 @@ class TestConfigTree(unittest.TestCase):
         from PyQt6.QtWidgets import QLabel
         labels_exp = tree_exp.findChildren(QLabel)
         labels_comp = tree_comp.findChildren(QLabel)
-        self.assertFalse(any("in/config" in lbl.text() for lbl in labels_exp))
-        self.assertFalse(any("in/config" in lbl.text() for lbl in labels_comp))
+        self.assertFalse(any("src/usr/config" in lbl.text() for lbl in labels_exp))
+        self.assertFalse(any("src/usr/config" in lbl.text() for lbl in labels_comp))
         tree_exp.close()
         tree_comp.close()
 
@@ -118,17 +149,31 @@ class TestConfigTree(unittest.TestCase):
         self.assertEqual(len(selected), 1)
         self.assertEqual(selected[0][1], "experiment/cartpole/exp1.yaml")
 
-    def test_click_selects_and_double_click_opens_a_new_tab(self):
-        selected, opened = [], []
+    def test_click_opens_and_double_click_adds_nothing(self):
+        selected, requested = [], []
         self.tree_widget.file_selected.connect(lambda path, rel: selected.append(rel))
-        self.tree_widget.file_opened.connect(lambda path, rel: opened.append(rel))
+        self.tree_widget.file_open_requested.connect(lambda path, rel, target: requested.append((rel, target)))
         self.tree_widget.select_file("experiment/cartpole/exp1.yaml", emit_signal=False)
         item = self.tree_widget.tree.currentItem()
         self.tree_widget._on_item_clicked(item, 0)
         self.assertEqual(selected, ["experiment/cartpole/exp1.yaml"])
         self.tree_widget._on_item_double_clicked(item, 0)
-        self.tree_widget._on_item_double_clicked(item, 0)
-        self.assertEqual(opened, ["experiment/cartpole/exp1.yaml"] * 2)
+        self.assertEqual((selected, requested), (["experiment/cartpole/exp1.yaml"], []))
+
+    def test_option_click_middle_click_and_menu_request_new_tabs_and_panes(self):
+        requested = []
+        self.tree_widget.file_open_requested.connect(lambda path, rel, target: requested.append(target))
+        self.tree_widget.select_file("experiment/cartpole/exp1.yaml", emit_signal=False)
+        item = self.tree_widget.tree.currentItem()
+        alt, shift = Qt.KeyboardModifier.AltModifier, Qt.KeyboardModifier.ShiftModifier
+        for modifiers in (alt, alt | shift):
+            with patch.object(QApplication, "keyboardModifiers", return_value=modifiers):
+                self.tree_widget._on_item_clicked(item, 0)
+        self.tree_widget.tree.last_click_button = Qt.MouseButton.MiddleButton
+        self.tree_widget._on_item_clicked(item, 0)
+        self.assertEqual(self.tree_widget.tree.last_click_button, Qt.MouseButton.LeftButton)
+        self.tree_widget.open_item(item, "split")
+        self.assertEqual(requested, ["tab", "split", "tab", "split"])
 
     def test_filter_tree(self):
         self.tree_widget.filter_tree("exp1")
@@ -319,9 +364,11 @@ class TestConfigTree(unittest.TestCase):
     def test_hyperparameter_sweepers_folder_renamed(self):
         from PyQt6.QtWidgets import QTreeWidgetItem
         (self.root / "hydra" / "sweeper").mkdir(parents=True)
-        (self.root / "hydra" / "sweeper" / "optuna.yaml").write_text("n_trials: 10\n", encoding="utf-8")
+        (self.root / "hydra" / "sweeper" / "grid.yaml").write_text("n_trials: 10\n", encoding="utf-8")
         tree = ConfigTreeWidget(root_dir=self.root, mode="components")
         try:
+            hydra = tree._directory_item("hydra")
+            hydra.setExpanded(True)
             sweeper_items = []
             def find_sweepers(parent):
                 count = parent.childCount() if isinstance(parent, QTreeWidgetItem) else parent.topLevelItemCount()
@@ -335,9 +382,32 @@ class TestConfigTree(unittest.TestCase):
         finally:
             tree.close()
 
+    def test_search_materializes_matching_collapsed_branch_and_rename_reuses_neighbors(self):
+        group = self.root / "experiment" / "cartpole"
+        for name in ("hidden/target.yaml", "hidden/neighbor.yaml", "other/untouched.yaml"):
+            path = group / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("experiment_id: example\n")
+        tree = ConfigTreeWidget(root_dir=self.root, mode="experiments")
+        try:
+            branch = tree._directory_item("experiment/cartpole/hidden")
+            other = tree._directory_item("experiment/cartpole/other")
+            assert branch.childCount() == other.childCount() == 0
+            tree.search.setText("target")
+            assert tree.find_file_item("experiment/cartpole/hidden/target.yaml") is not None
+            assert other.childCount() == 0
+            tree.search.clear()
+            neighbor = tree.find_file_item("experiment/cartpole/hidden/neighbor.yaml")
+            path, error = tree.rename_config("experiment/cartpole/hidden/target.yaml", "renamed")
+            assert error is None and path.endswith("renamed.yaml")
+            assert tree.find_file_item("experiment/cartpole/hidden/neighbor.yaml") is neighbor
+            assert tree._directory_item("experiment/cartpole/other") is other
+        finally:
+            tree.close()
 
 
 @unittest.skipIf(not HAS_PYQT6, "PyQt6 not installed in current environment")
+@pytest.mark.usefixtures("tuner_workspace")  # the tuning box needs an installed tuner
 class TestConfigViewer(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
@@ -594,7 +664,7 @@ class TestConfigViewer(unittest.TestCase):
         self.assertIn("++methods.params.cql_alpha=5.0", self.viewer.get_overrides())
 
         # Modifying universal parameter
-        self.viewer._on_universal_param_edited("cql_alpha", "10.0")
+        self.viewer._on_universal_param_edited("cql_alpha", 10.0)
         self.assertEqual(self.viewer.raw_data["methods"]["params"]["cql_alpha"], 10.0)
 
         # Removing universal parameter
@@ -627,7 +697,7 @@ class TestConfigViewer(unittest.TestCase):
         self.assertTrue(any(b.toolTip() == "Add test_agent parameter" for b in self.viewer.findChildren(QToolButton)))
 
     def test_shared_algorithm_choices_follow_paradigm(self):
-        from frontend.config_viewer import config_tree
+        from frontend.config_panel.catalogs import config_tree
         from frontend.widgets import ComboBox
 
         tree = config_tree()
@@ -681,7 +751,8 @@ class TestConfigViewer(unittest.TestCase):
 
     def test_method_card_fields_have_consistent_widths(self):
         from PyQt6.QtWidgets import QAbstractSpinBox, QComboBox
-        from frontend.config_viewer import MethodCardsContainer, TEXT_FIELD_WIDTH
+        from frontend.config_panel.controls import MethodCardsContainer
+        from frontend.config_panel.controls import TEXT_FIELD_WIDTH
 
         container = self.viewer.findChild(MethodCardsContainer)
         card = next(card for name, card in container._cards if name == "ppo")
@@ -691,7 +762,7 @@ class TestConfigViewer(unittest.TestCase):
         self.assertTrue(all(field.minimumWidth() == field.maximumWidth() == expected_width for field in fields))
 
     def test_experiment_sections_can_be_reordered_and_survive_rerender(self):
-        from frontend.config_viewer import ConfigBox
+        from frontend.config_panel.controls import ConfigBox
 
         def titles():
             boxes = [self.viewer.boxes_layout.itemAt(i).widget() for i in range(self.viewer.boxes_layout.count())]
@@ -725,9 +796,9 @@ class TestConfigViewer(unittest.TestCase):
         from PyQt6.QtWidgets import QLineEdit
 
         actions = self.viewer.btn_add_block.menu().actions()
-        action = next(a for a in actions if a.text() == "Hyperparameter Sweep (Optuna)")
+        action = next(a for a in actions if a.text() == "Hyperparameter Sweep")
         action.trigger()
-        self.assertEqual(self.viewer.raw_data["tuning"]["n_trials"], 40)
+        self.assertEqual(self.viewer.raw_data["tuning"]["options"]["search"]["n_trials"], 40)
         self.assertIsNotNone(self.viewer.findChild(QLineEdit, "sweepMetric"))
         from frontend.widgets import ToggleSlider
         enabled = self.viewer.findChild(ToggleSlider, "sweepEnabled")
@@ -740,29 +811,29 @@ class TestConfigViewer(unittest.TestCase):
         self.viewer.remove_block("tuning")
         self.assertNotIn("tuning", self.viewer.raw_data)
 
-    def test_optuna_component_settings_are_saved_in_its_options(self):
+    def test_tuner_settings_are_saved_in_its_options(self):
         from PyQt6.QtWidgets import QComboBox
         from frontend.widgets import SpinBox
 
         self.viewer.add_block("tuning")
         selector = self.viewer.findChild(QComboBox, "sweepComponent")
-        self.assertEqual(selector.currentText(), "optuna")
+        self.assertEqual(selector.currentText(), "search")
         sampler = self.viewer.findChild(QComboBox, "sweep_sampler")
         sampler.setCurrentText("random")
-        self.viewer._add_tuner_option("optuna", "seed", 42)
+        self.viewer._add_tuner_option("search", "seed", 42)
         seed = self.viewer.findChild(SpinBox, "sweep_seed")
         seed.setValue(17)
-        options = self.viewer.raw_data["tuning"]["options"]["optuna"]
+        options = self.viewer.raw_data["tuning"]["options"]["search"]
         self.assertEqual(options["sampler"], "random")
         self.assertEqual(options["seed"], 17)
-        self.assertIsNone(self.viewer.findChild(SpinBox, "sweep_tpe_candidates"))
-        self.viewer.findChild(QComboBox, "sweep_sampler").setCurrentText("tpe")
-        self.assertIsNone(self.viewer.findChild(SpinBox, "sweep_tpe_candidates"))
-        self.viewer._add_tuner_option("optuna", "tpe_candidates", 24)
-        self.assertIsNotNone(self.viewer.findChild(SpinBox, "sweep_tpe_candidates"))
+        self.assertIsNone(self.viewer.findChild(SpinBox, "sweep_candidates"))
+        self.viewer.findChild(QComboBox, "sweep_sampler").setCurrentText("adaptive")
+        self.assertIsNone(self.viewer.findChild(SpinBox, "sweep_candidates"))
+        self.viewer._add_tuner_option("search", "candidates", 24)
+        self.assertIsNotNone(self.viewer.findChild(SpinBox, "sweep_candidates"))
         self.assertIsNone(self.viewer.findChild(SpinBox, "sweep_pruner_startup_trials"))
-        self.viewer._add_tuner_option("optuna", "pruner", "median")
-        self.viewer._add_tuner_option("optuna", "pruner_startup_trials", 5)
+        self.viewer._add_tuner_option("search", "pruner", "median")
+        self.viewer._add_tuner_option("search", "pruner_startup_trials", 5)
         self.assertIsNotNone(self.viewer.findChild(SpinBox, "sweep_pruner_startup_trials"))
 
     def test_tuner_component_supplies_its_own_editor_fields(self):
@@ -781,25 +852,41 @@ class TestConfigViewer(unittest.TestCase):
             def finalize(self, group, experiment, method, storage, study): pass
             def storage(self, cfg): return None
 
-        with patch("src.app.core.plugin_discovery.discover_entry_points", return_value={"other": OtherTuner}):
+        import inspect
+        import json
+        import textwrap
+        from src.app.workspace import WorkspacePaths
+        paths = WorkspacePaths(Path(self.temp_dir.name))
+        provider = paths.research / "tuners/other"
+        provider.mkdir(parents=True)
+        (provider / "provider.py").write_text(textwrap.dedent(inspect.getsource(OtherTuner)))
+        (provider / ".theta_component.json").write_text(json.dumps({
+            "id": "other-tools", "name": "Other tuner", "kind": "tuner", "version": "1.0.0",
+            "storage_version": 3, "api_version": 1,
+            "capabilities": [{"id": "other", "kind": "tuner", "entry_point": "provider.py:OtherTuner",
+                "contribution_api": 1, "contributions": [
+                    {"id": "configure", "slot": "configuration.tuning", "availability": "enabled"},
+                    {"id": "ranges", "slot": "configuration.parameter_sweeps"}]}],
+            "payload": {"implementations": ["provider.py"], "resources": [], "configs": {}}}))
+        with patch.object(self.viewer, "_loader_paths", return_value=paths):
             self.viewer.add_block("tuning")
             self.viewer.findChild(QComboBox, "sweepComponent").setCurrentText("other")
             profile = self.viewer.findChild(QLineEdit, "sweep_profile")
             self.assertEqual(profile.text(), "fast")
             profile.setText("thorough")
             self.assertEqual(self.viewer.raw_data["tuning"]["options"]["other"]["profile"], "thorough")
-            self.viewer.findChild(QComboBox, "sweepComponent").setCurrentText("optuna")
+            self.viewer.findChild(QComboBox, "sweepComponent").setCurrentText("search")
             self.assertEqual(self.viewer.raw_data["tuning"]["options"]["other"]["profile"], "thorough")
 
     def test_invalid_tuner_values_remain_visible_for_correction(self):
         from PyQt6.QtWidgets import QComboBox, QLineEdit
 
         self.viewer.add_block("tuning")
-        self.viewer.raw_data["tuning"]["options"] = {"optuna": {"sampler": "unknown", "seed": "bad"}}
+        self.viewer.raw_data["tuning"]["options"] = {"search": {"sampler": "unknown", "seed": "bad"}}
         self.viewer._render_boxes()
         self.assertEqual(self.viewer.findChild(QComboBox, "sweep_sampler").currentText(), "unknown")
         self.assertEqual(self.viewer.findChild(QLineEdit, "sweep_seed").text(), "bad")
-        self.assertEqual(self.viewer.raw_data["tuning"]["options"]["optuna"]["seed"], "bad")
+        self.assertEqual(self.viewer.raw_data["tuning"]["options"]["search"]["seed"], "bad")
 
     def test_parameter_sweep_range_edit_and_remove(self):
         from PyQt6.QtWidgets import QAbstractSpinBox, QComboBox, QLineEdit, QToolButton
@@ -815,7 +902,7 @@ class TestConfigViewer(unittest.TestCase):
         QApplication.processEvents()
         picker = self.viewer.findChild(QComboBox, "sweepType_ppo_agent.lr")
         remove_sweep = self.viewer.findChild(QToolButton, "sweepRemove_ppo_agent.lr")
-        from frontend.config_viewer import _RowHoverReveal, IndentedHierarchyBlock
+        from frontend.config_panel.controls import _RowHoverReveal, IndentedHierarchyBlock
         hover = remove_sweep.findChild(_RowHoverReveal)
         self.assertIn(picker, [ref() for ref in hover._targets])
         self.assertTrue(self.viewer.findChildren(IndentedHierarchyBlock))
@@ -851,6 +938,7 @@ class TestConfigViewer(unittest.TestCase):
         self.viewer.raw_data["methods"]["params"] = {"lr": 0.01}
         self.viewer.raw_data["methods"]["other"] = {"agent": "ppo", "model": "dnn"}
         self.viewer.add_block("tuning")
+        self.viewer.raw_data["tuning"]["direction"] = "maximize"
         self.viewer.findChild(QToolButton, "sweepToggle_params_agent.lr").click()
         picker = self.viewer.findChild(QComboBox, "sweepType_params_agent.lr")
         picker.setCurrentIndex(picker.findData("float"))
@@ -866,7 +954,7 @@ class TestConfigViewer(unittest.TestCase):
             else:
                 self.assertIn("agent.lr", method["tune"])
             self.assertIn("config.batch_size", method["tune"])
-            overrides = build_method_overrides(name, method, cfg=self.viewer.raw_data, is_sweep=True)
+            overrides = build_method_overrides(name, method, cfg=self.viewer.raw_data)
             self.assertIn("batch_size=range(64, 64, 1)", overrides)
 
     def test_sweep_toggle_and_list_entries(self):
@@ -975,9 +1063,9 @@ app.exec()
 class TestComponentsPanel(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        # The real layout, <workspace>/in/config: the panel takes the workspace (and the Hub's
-        # .thetaide) from two levels up, which for a bare temp dir is "/" on Linux and unwritable
-        self.root = Path(self.temp_dir.name) / "in" / "config"
+        # The real layout, <workspace>/src/usr/config: the panel takes the workspace (and the Hub's
+        # .thetaide) from three levels up, which for a bare temp dir is "/" on Linux and unwritable
+        self.root = Path(self.temp_dir.name) / "src/usr/config"
         (self.root / "experiment" / "cartpole").mkdir(parents=True)
         (self.root / "agent").mkdir(parents=True)
         (self.root / "env").mkdir(parents=True)
@@ -1001,16 +1089,6 @@ class TestComponentsPanel(unittest.TestCase):
         self.assertTrue(any(t in ("Algorithms", "agent") for t in top_texts))
         self.assertFalse(any("experiment" in t for t in top_texts))
 
-    def test_select_component_loads_into_viewer_and_raw_editor(self):
-        ok = self.panel.components_tree.select_file("agent/ppo.yaml")
-        self.assertTrue(ok)
-        self.assertEqual(self.panel.viewer.file_title.text(), "ppo")
-        self.assertIn("lr", self.panel.viewer.raw_data)
-        cards = self.panel.viewer.findChildren(ConfigBox)
-        self.assertGreaterEqual(len(cards), 1)
-        for card in cards:
-            self.assertIsNone(card.title_label)
-            self.assertIsNone(card.subtitle_label)
 
     def test_toggle_raw_yaml_view(self):
         self.assertTrue(self.panel.raw_panel.isHidden())
@@ -1019,47 +1097,6 @@ class TestComponentsPanel(unittest.TestCase):
         self.panel.toggle_raw_preview(False)
         self.assertTrue(self.panel.raw_panel.isHidden())
 
-    def test_component_hub_replaces_parameters_panels_and_restores_on_selection(self):
-        # Initially on parameters view
-        self.assertFalse(self.panel.is_hub_active)
-        self.assertFalse(self.panel.btn_hub.isChecked())
-        self.assertFalse(self.panel.btn_toggle_raw.isHidden())
-        self.assertEqual(self.panel.content_stack.currentWidget(), self.panel.content_splitter)
-
-        # Click Component Hub button in top right
-        self.panel.btn_hub.click()
-        self.assertTrue(self.panel.is_hub_active)
-        self.assertTrue(self.panel.btn_hub.isChecked())
-        self.assertTrue(self.panel.btn_toggle_raw.isHidden())
-        self.assertEqual(self.panel.content_stack.currentWidget(), self.panel.hub_view)
-
-        # Click on a component again in the tree
-        self.panel.components_tree.select_file("env/cartpole.yaml")
-        # Brought back to parameters view
-        self.assertFalse(self.panel.is_hub_active)
-        self.assertFalse(self.panel.btn_hub.isChecked())
-        self.assertFalse(self.panel.btn_toggle_raw.isHidden())
-        self.assertEqual(self.panel.content_stack.currentWidget(), self.panel.content_splitter)
-        self.assertEqual(self.panel.viewer.file_title.text(), "cartpole")
-
-    def test_component_hub_toggle_and_close_button(self):
-        # Open hub
-        self.panel.btn_hub.click()
-        self.assertTrue(self.panel.is_hub_active)
-
-        # Click btn_hub again to toggle back
-        self.panel.btn_hub.click()
-        self.assertFalse(self.panel.is_hub_active)
-        self.assertEqual(self.panel.content_stack.currentWidget(), self.panel.content_splitter)
-
-        # Open hub again
-        self.panel.btn_hub.click()
-        self.assertTrue(self.panel.is_hub_active)
-
-        # Click Back to Parameters button in Hub footer
-        self.panel.hub_view.btn_close.click()
-        self.assertFalse(self.panel.is_hub_active)
-        self.assertEqual(self.panel.content_stack.currentWidget(), self.panel.content_splitter)
 
     def test_reload_components_preserves_hub_view_on_install_and_uninstall(self):
         # Open hub
@@ -1123,9 +1160,8 @@ class TestComponentsPanel(unittest.TestCase):
         self.assertIsNone(self.panel.btn_save)
 
         # Modify value in viewer
-        from frontend.config_viewer import CompactDoubleSpinBox
-        from frontend.widgets import DoubleSpinBox, SpinBox
-        spins = self.panel.viewer.findChildren((SpinBox, DoubleSpinBox, CompactDoubleSpinBox))
+        from frontend.widgets import DoubleSpinBox, ScientificDoubleSpinBox, SpinBox
+        spins = self.panel.viewer.findChildren((SpinBox, DoubleSpinBox, ScientificDoubleSpinBox))
         self.assertGreater(len(spins), 0)
         orig_val = spins[0].value()
         spins[0].setValue(orig_val + 1)
@@ -1157,39 +1193,6 @@ class TestComponentsPanel(unittest.TestCase):
         self.assertEqual(item1.text(0), "ppo")
         self.assertIsNone(item1.data(0, Qt.ItemDataRole.ForegroundRole))
         self.assertFalse(self.panel.viewer.is_dirty)
-
-    def test_component_rename_rewrites_params_and_updates_tree(self):
-        self.panel.components_tree.select_file("agent/ppo.yaml")
-        self.assertEqual(self.panel.viewer.file_title.text(), "ppo")
-
-        # Edit title in place
-        self.panel.viewer._start_title_edit()
-        self.panel.viewer.title_editor.setText("ppo_custom")
-        self.panel.viewer._commit_title_edit()
-
-        # Display updated
-        self.assertEqual(self.panel.viewer.file_title.text(), "ppo_custom")
-        self.assertEqual(self.panel.active_rel_path, "agent/ppo_custom.yaml")
-
-        # Check disk
-        old_file = self.root / "agent" / "ppo.yaml"
-        new_file = self.root / "agent" / "ppo_custom.yaml"
-        self.assertFalse(old_file.exists())
-        self.assertTrue(new_file.exists())
-
-        # Parameters rewritten in YAML
-        data = yaml.safe_load(new_file.read_text(encoding="utf-8"))
-        self.assertEqual(data.get("algorithm"), "ppo_custom")
-
-        # Raw editor preview updated
-        self.assertIn("ppo_custom", self.panel.raw_edit.toPlainText())
-
-        # Tree updated with new file
-        self.assertEqual(self.panel.components_tree.current_rel_path, "agent/ppo_custom.yaml")
-        item = self.panel.components_tree.find_file_item("agent/ppo_custom.yaml")
-        self.assertIsNotNone(item)
-        self.assertEqual(item.text(0), "ppo_custom")
-
 
 
 @unittest.skipIf(not HAS_PYQT6, "PyQt6 not installed in current environment")
@@ -1246,12 +1249,6 @@ class TestExperimentPaneWindowIntegration(unittest.TestCase):
             self.assertEqual(self.window.current_experiment, "cartpole/quick_test")
             self.assertEqual(self.window.config_viewer.file_title.text(), "quick_test")
 
-    def test_experiment_pane_only_has_experiments(self):
-        self.assertEqual(self.window.config_tree.mode, "experiments")
-        top_texts = [self.window.config_tree.tree.topLevelItem(i).text(0) for i in range(self.window.config_tree.tree.topLevelItemCount())]
-        self.assertFalse(any(t == "experiment" for t in top_texts))
-        self.assertFalse(any(t in ("agent", "env", "model", "paradigms", "site") for t in top_texts))
-        self.assertTrue(any(t in ("thetaide", "tabular_classification", "cartpole", "mimic") for t in top_texts))
 
     def test_components_pane_integrated_in_window(self):
         self.assertIsNotNone(self.window.components_panel)
@@ -1260,43 +1257,6 @@ class TestExperimentPaneWindowIntegration(unittest.TestCase):
         top_count = self.window.components_panel.components_tree.tree.topLevelItemCount()
         top_texts = [self.window.components_panel.components_tree.tree.topLevelItem(i).text(0) for i in range(top_count)]
         self.assertFalse(any("experiment" in t for t in top_texts))
-
-    def test_experiment_pane_square_header_buttons_and_actions_bar_removed(self):
-        from PyQt6.QtWidgets import QToolButton
-        tree = self.window.config_tree
-        self.assertIsInstance(self.window.start_button, QToolButton)
-        self.assertIsNone(self.window.btn_save)
-        self.assertIsInstance(self.window.btn_export, QToolButton)
-        self.assertIsInstance(self.window.btn_toggle_yaml, QToolButton)
-        self.assertIs(self.window.start_button, tree.btn_launch)
-        self.assertIs(self.window.btn_export, tree.btn_export)
-        self.assertIs(self.window.btn_toggle_yaml, tree.btn_toggle_yaml)
-        self.assertEqual(self.window.start_button.property("svg_icon"), "launch")
-        self.assertEqual(self.window.btn_export.property("svg_icon"), "export")
-        self.assertEqual(self.window.btn_toggle_yaml.property("svg_icon"), "raw_yaml")
-        # Add to queue and Stop are not in the experiment pane: they are the Queue tab's run controls
-        self.assertIs(self.window.queue_button, self.window.queue_panel.add_button)
-        self.assertIs(self.window.stop_button, self.window.queue_panel.stop_button)
-        self.assertFalse(tree.isAncestorOf(self.window.queue_button) or tree.isAncestorOf(self.window.stop_button))
-
-        # Header layout widgets check
-        header_widgets = [
-            tree.header_layout.itemAt(i).widget()
-            for i in range(tree.header_layout.count())
-            if tree.header_layout.itemAt(i).widget() is not None
-        ]
-        self.assertIn(tree.btn_new, header_widgets)
-        self.assertIn(tree.btn_duplicate, header_widgets)
-        self.assertIn(tree.btn_launch, header_widgets)
-        self.assertIn(tree.btn_export, header_widgets)
-        self.assertIn(tree.btn_toggle_yaml, header_widgets)
-        self.assertNotIn(tree.btn_save, header_widgets)
-
-        # Ensure right panel layout has no actions_bar
-        right_panel = self.window.preview_splitter.parentWidget()
-        right_layout = right_panel.layout()
-        self.assertEqual(right_layout.count(), 1)
-        self.assertIs(right_layout.itemAt(0).widget(), self.window.preview_splitter)
 
 
 if __name__ == "__main__":

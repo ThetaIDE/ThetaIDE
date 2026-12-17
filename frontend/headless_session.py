@@ -24,10 +24,12 @@ from .launching import (
     config_from_experiment,
     config_with_facts,
     data_dirs,
+    launch_group,
     next_experiment_id,
     plan_queue,
     queued_run,
     record_variant,
+    stamp_format,
 )
 from .model import Store
 
@@ -82,7 +84,7 @@ class HeadlessSession(QObject):
         self.jobs = jobs
         if backend is None:
             from .local_backend import LocalBackend
-            backend = LocalBackend(self, isolate_validation=True)
+            backend = LocalBackend(self, isolate_validation=True, workspace=self.workspace_paths)
         self.backend = backend
         if hub_client is None:
             try:
@@ -249,14 +251,23 @@ class HeadlessSession(QObject):
     # ── Queueing ─────────────────────────────────────────────────────────────
 
     def unique_experiment_id(self, name: str, is_recover: bool = False) -> str:
-        group = self.current_experiment.split("/")[0] if self.current_experiment else None
-        return next_experiment_id(name, group=group, issued=self.issued_ids, logs_dir=Path(self.jobs.logs_dir),
-                                  is_recover=is_recover)
+        return next_experiment_id(name, group=launch_group(self.composed_config, self.current_experiment),
+                                  issued=self.issued_ids, logs_dir=Path(self.jobs.logs_dir),
+                                  is_recover=is_recover, stamp_format=stamp_format(self.composed_config))
 
-    def queue_current(self, *, start: bool = False, extra_overrides=(), label: str = "", strict: bool = False):
+    def queue_current(self, *, start: bool = False, extra_overrides=(), label: str = "", strict: bool = False,
+                      done=None):
         """Queue the selected experiment like the window's Queue button, and return its run record.
 
-        A refusal raises LaunchError when `strict`, and returns None otherwise (after logging it)."""
+        A refusal raises LaunchError when `strict`, and returns None otherwise (after logging it). The launch is
+        checked here rather than in a validation process, so the outcome is known on return; `done(run, error)`,
+        the window's callback, is also called with it."""
+        run = self._queue_current(start=start, extra_overrides=extra_overrides, label=label, strict=strict)
+        if done is not None and run is not None:
+            done(run, None)
+        return run
+
+    def _queue_current(self, *, start: bool, extra_overrides, label: str, strict: bool):
         from src.app.services.config_service import LaunchError
 
         def refuse(message: str):
@@ -279,7 +290,7 @@ class HeadlessSession(QObject):
         config = config_from_experiment(data, Path(self.current_experiment).name)
         plan = plan_queue(self.current_experiment, config.name, extra_overrides=extra_overrides, label=label,
                           timestamp=bool(data.get("timestamp_experiment")), is_recover=bool(data.get("recover")),
-                          unique_id=self.unique_experiment_id)
+                          composed=self.composed_config, unique_id=self.unique_experiment_id)
         self.log(f"Queuing {plan.experiment_id}:\n  {plan.command}")
         try:
             job = self.jobs.launch(plan.experiment, plan.overrides, queue=True, overwrite=plan.overwrite)
@@ -290,7 +301,7 @@ class HeadlessSession(QObject):
         run = queued_run(config_with_facts(config, self.composed_facts), job,
                          description=str(data.get("description") or "").strip(),
                          paradigm=self.composed_facts.get("paradigm"))
-        record_variant(run, plan)
+        record_variant(run, plan.extra, plan.label)
         if not self.persist(run):
             return refuse("The run was queued but its record could not be saved.")
         self.runs.insert(0, run)

@@ -92,6 +92,28 @@ def test_charts_view_plots_every_metric_per_agent_and_hides_on_request():
     assert set(view.grid.cards) == {"eval/reward", "losses/total_loss"}
 
 
+def test_an_offline_run_is_charted_against_training_updates(monkeypatch):
+    """An offline learner logs `transitions` as its dataset size, the same on every row it trains: on that
+    axis all its points stacked into one vertical line at the dataset size."""
+    from types import SimpleNamespace
+
+    import frontend.config_panel.catalogs as catalogs
+
+    paradigms = {"offline_rl": SimpleNamespace(uses_static_dataset=True)}
+    monkeypatch.setattr(catalogs, "config_tree", lambda: SimpleNamespace(paradigms=paradigms))
+    live = LiveRun()
+    records = [record("start", run={"version": "seed_1"}, config={"paradigm": "offline_rl"})]
+    records += [record("metrics", step=1000 * i, data={"train/critic_loss": 1.0 / i, "transitions": 5000.0})
+                for i in range(1, 4)]
+    records.append(record("metrics", step=3000, data={"eval/reward": -160.0, "transitions": 5000.0}))
+    live.add(records)
+    view = ChartsView()
+    view.show_lives({"cql": live})
+    assert [p["step"] for p in view.grid.cards["train/critic_loss"].chart.series[0][1]] == [1000.0, 2000.0, 3000.0]
+    assert [p["step"] for p in view.grid.cards["eval/reward"].chart.series[0][1]] == [3000.0]
+    assert "x-axis: training updates" in view.caption.text()
+
+
 def test_system_view_plots_samples_over_time_without_hide_buttons():
     view = SystemView()
     view.show_lives({"ppo": sample_live()})
@@ -177,31 +199,33 @@ def test_a_followed_job_fills_the_live_views_as_records_arrive(window):
     assert [(s.agent, s.state) for s in window.monitor.pipeline_strip.segments] == [("ppo", "running")]
     assert not window.monitor.problem_bar.isHidden()
     assert "losses/x is nan" in window.monitor.problem_text.text()
-    open_view(window, "Feed")
-    assert window.monitor.feed_view.tree.topLevelItemCount() >= 3
+    assert window.monitor.system_section.isVisibleTo(window.monitor.overview_page.widget())
+    assert not window.monitor.view_buttons
 
 
-def test_a_finished_run_is_read_from_disk_when_a_live_view_opens(window):
-    version_dir = window.jobs.logs_dir / "g" / "old" / "ppo" / "version_0"
-    run_log = telemetry.Run(version_dir, ["csv", "stream"], system_interval=0)
-    for i in range(3):
-        run_log.log({"eval/reward": 10.0 * i}, step=i, transitions=100 * i)
-    run_log.system({"cpu_percent": 50.0, "rss_mb": 200.0})
-    run_log.finish()
-    run = disk_run({"group": "g", "experiment_id": "old", "agents": [{"name": "ppo"}], "config": {}, "metadata": {}})
+def test_external_monitor_history_arrives_from_the_background_worker(window):
+    from src.app.telemetry.records import encode
+
+    run = disk_run({"group": "g", "experiment_id": "external", "agents": [{"name": "ppo"}],
+                    "config": {}, "metadata": {}})
+    run["status"] = "running"
+    run["transient"] = False  # The startup catalog scans a different results root in this fixture.
+    version = window.jobs.logs_dir / "g" / "external" / "ppo" / "version_0"
+    version.mkdir(parents=True)
+    (version / "events.jsonl").write_text(encode(record("metrics", step=1, data={"eval/reward": 42})) + "\n")
     window.runs.insert(0, run)
     window.select_run(run)
-    open_view(window, "System")
-    assert list(window.monitor.system_view.grid.cards) == ["system/cpu_percent", "system/rss_mb"]
-    open_view(window, "Overview")
-    assert list(window.monitor.charts_view.points["ppo"]) == ["eval/reward"]
-    assert [(s.agent, s.state) for s in window.monitor.pipeline_strip.segments] == [("ppo", "done")]
-    assert window.monitor.open_log.isHidden()  # no warnings: the bar only says it has no recorded end
-    assert window.monitor.status_strip.badge.text() == run["status"].upper()
-    open_view(window, "Logs")
-    assert "started outside ThetaIDE" in window.monitor.log_view.empty.text()
-    open_view(window, "Files")
-    assert window.monitor.files_view.open_folder.isEnabled()
+    monitor = window.monitor
+    monitor.refresh_live()
+    assert monitor._history_pending
+    assert not monitor.charts_view.points
+    deadline = time.monotonic() + 3
+    while monitor._history_pending and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(.01)
+    assert "ppo" in monitor._history[1]
+    monitor.refresh_live()
+    assert monitor.charts_view.points["ppo"]["eval/reward"] == [(1, 42)]
 
 
 def test_the_disk_cache_rereads_only_changed_runs(tmp_path):
@@ -216,22 +240,6 @@ def test_the_disk_cache_rereads_only_changed_runs(tmp_path):
     again = cache.load(tmp_path, "g", "e", ["ppo"])["ppo"]
     assert again is first and again.latest("eval/reward") == 2.0 and again.is_finished()
     assert cache.cached(tmp_path, "g", "e", ["ppo", "missing"]) == {"ppo": again}
-
-
-def test_output_missed_while_another_run_was_shown_is_read_again(window):
-    first = disk_run({"group": "g", "experiment_id": "a", "agents": [{"name": "ppo"}], "config": {}, "metadata": {}})
-    second = disk_run({"group": "g", "experiment_id": "b", "agents": [{"name": "ppo"}], "config": {}, "metadata": {}})
-    first["backend"]["job_id"] = "job_a"
-    window.runs[:0] = [first, second]
-    window.jobs._logs["job_a"] = ["line 1"]
-    window.select_run(first)
-    open_view(window, "Logs")
-    assert window.monitor.log_view.text.toPlainText() == "line 1"
-    window.select_run(second)
-    window.jobs._logs["job_a"].append("line 2")  # arrives while the other run is shown
-    window.select_run(first)
-    window.monitor.refresh_live()
-    assert window.monitor.log_view.text.toPlainText().splitlines() == ["line 1", "line 2"]
 
 
 # ── Runs sidebar ─────────────────────────────────────────────────────────────
@@ -290,34 +298,6 @@ def test_ticking_runs_compares_them_and_survives_a_refresh():
     assert sidebar.compared == [] and signals[-1] == []
 
 
-def test_ticking_a_run_plots_it_without_touching_the_monitor(window):
-    shown = make_run("shown", "running", [1.0], job_id="job_s")
-    other = make_run("other", "completed", [2.0], job_id="job_o")
-    window.runs[:0] = [shown, other]
-    window.refresh_runs()
-    window.select_run(shown)
-    window.live_runs[("job_s", "ppo")] = sample_live()
-    window.live_runs[("job_o", "ppo")] = sample_live()
-    open_view(window, "Overview")
-    sidebar = window.monitor.sidebar
-    sidebar.items[other["id"]].setCheckState(0, Qt.CheckState.Checked)
-    window.monitor.refresh_live()
-    assert "eval/reward" not in window.monitor.charts_view.grid.cards  # the monitor still shows one run
-    loss = window.monitor.charts_view.grid.cards["losses/total_loss"].chart
-    assert [name for name, _, _ in loss.series] == ["ppo"]
-    open_view(window, "System")
-    assert [name for name, _, _ in window.monitor.system_view.grid.cards["system/cpu_percent"].chart.series] == ["ppo"]
-    plotted = window.plot_viewer.canvas.series  # the ticked run is drawn in the Plot viewer, in its row's color
-    assert any(other["id"] in name and color == sidebar.colors()[other["id"]] for name, _, color in plotted)
-    sidebar.clear_comparison()
-    assert window.plot_viewer.canvas.series == []  # the plot draws exactly the ticked runs
-    item = sidebar.items[other["id"]]
-    sidebar.tree.itemPressed.emit(item, 0)  # a click on the row's text ticks it, as its checkbox would
-    sidebar.tree.itemClicked.emit(item, 0)
-    assert sidebar.compared == [other["id"]]
-    assert window.selected is shown  # the monitor keeps showing the current run
-
-
 # ── Point inspector ──────────────────────────────────────────────────────────
 
 
@@ -340,8 +320,8 @@ def test_chart_view_has_no_point_inspector_table():
 
 def test_the_overview_scrolls_rather_than_squashing_its_charts(window):
     monitor = window.monitor
-    assert monitor.views.widget(0) is monitor.charts_view
-    assert monitor.overview_scroll is monitor.charts_view.grid  # the cards and every chart scroll together
+    assert monitor.views.widget(0) is monitor.overview_page
+    assert monitor.overview_scroll is monitor.overview_page  # metrics, diagnostics and system charts scroll together
     assert monitor.overview_scroll.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
     run = make_run("busy", "running", [1.0], job_id="job_b")
     window.runs.insert(0, run)
@@ -396,29 +376,6 @@ def test_the_pipeline_strip_shows_each_method_in_order_with_its_marks():
     assert b.fraction == 0.25 and b.weight == 160  # 40 s for a quarter of the budget
     assert b.marks == [(10 / 160, "warning")]
     assert c.weight == (60 + 160) / 2  # nothing known yet: as long as the others on average
-
-
-def test_clicking_a_method_shows_only_its_curves_until_another_run_is_shown(window):
-    shown = make_run("shown", "running", job_id="job_s")
-    shown["backend"]["agents"] = ["a", "b"]
-    other = make_run("other", "completed", job_id="job_o")
-    window.runs[:0] = [shown, other]
-    window.refresh_runs()
-    window.select_run(shown)
-    window.live_runs[("job_s", "a")] = sample_live()
-    window.live_runs[("job_s", "b")] = sample_live()
-    window.live_runs[("job_o", "ppo")] = sample_live()
-    monitor = window.monitor
-    open_view(window, "Overview")
-    assert list(monitor.charts_view.points) == ["a", "b"]
-    monitor.pipeline_strip.segment_clicked.emit("b")
-    assert list(monitor.charts_view.points) == ["b"]
-    monitor.pipeline_strip.segment_clicked.emit("")
-    assert list(monitor.charts_view.points) == ["a", "b"]
-    monitor.focus_agent("a")
-    window.select_run(other)
-    monitor.refresh_live()
-    assert monitor.focused_agent is None and list(monitor.charts_view.points) == ["ppo"]
 
 
 def test_a_live_run_is_charted_across_its_whole_budget():
@@ -515,19 +472,15 @@ def test_simulated_run_has_grouped_metrics(window):
     assert "eval/reward" in window.monitor.charts_view.grid.cards
 
 
-def test_the_status_row_opens_the_other_views_in_place_of_the_charts(window):
+def test_monitor_overview_contains_system_and_diagnostics_without_extra_views(window):
     monitor = window.monitor
-    assert monitor.views.currentWidget() is monitor.charts_view
-    monitor.view_buttons["Logs"].click()
-    assert monitor.views.currentWidget() is monitor.log_view and monitor.view_buttons["Logs"].isChecked()
-    monitor.view_buttons["Feed"].click()
-    assert monitor.views.currentWidget() is monitor.feed_view and not monitor.view_buttons["Logs"].isChecked()
-    monitor.view_buttons["Feed"].click()  # again: back to the charts
-    assert monitor.views.currentWidget() is monitor.charts_view
-    assert not any(button.isChecked() for button in monitor.view_buttons.values())
-    monitor.show_view("System")
-    monitor.open_log.click()
-    assert monitor.views.currentWidget() is monitor.log_view
+    assert monitor.views.currentWidget() is monitor.overview_page
+    assert not monitor.view_buttons
+    assert monitor.overview_page.isAncestorOf(monitor.system_view)
+    assert monitor.overview_page.isAncestorOf(monitor.visuals_view)
+    assert not hasattr(monitor, "log_view")
+    assert not hasattr(monitor, "feed_view")
+    assert not hasattr(monitor, "files_view")
 
 
 def test_the_bottom_bar_says_what_a_run_waits_for_and_then_shows_warnings(window):

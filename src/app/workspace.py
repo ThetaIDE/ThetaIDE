@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-STORAGE_VERSION = 2
+STORAGE_VERSION = 3
 # Authoring destinations only. Never use these as installer destinations.
 COMPONENT_DIRECTORIES = {
     "model": "src/usr/models", "algorithm": "src/usr/algorithms",
@@ -15,11 +15,15 @@ COMPONENT_DIRECTORIES = {
     "evaluator": "src/usr/eval", "eval": "src/usr/eval",
     "env": "src/usr/environments", "environment": "src/usr/environments",
     "plotter": "src/usr/plotters", "plot": "src/usr/plotters",
-    "objective": "src/usr/objectives", "rules": "src/usr/rules",
+    "objective": "src/usr/objectives",
     "site": "src/usr/sites",
     "monitor": "src/usr/monitors", "tuner": "src/usr/tuners", "plugin": "src/usr/app_plugins",
     "experiment": "src/usr/experiments", "suite": "src/usr/packages", "package": "src/usr/packages",
 }
+# src/usr directories with a fixed purpose; a package's workspace resource cannot claim one.
+CONFIG_SNAPSHOT_ENV = "THETA_CONFIG_SNAPSHOT"
+"""Set for a launch's processes: they compose from the config tree as it was at launch."""
+RESERVED_RESEARCH_DIRECTORIES = frozenset({"config", "datasets", "results", "discussion", *(Path(d).name for d in COMPONENT_DIRECTORIES.values())})
 
 
 @dataclass(frozen=True)
@@ -37,7 +41,49 @@ class WorkspacePaths:
         object.__setattr__(self, "data_dir", Path(state).expanduser().resolve() if state is not None else self.root / ".thetaide")
 
     @property
-    def config(self): return self.root / "in/config"
+    def config(self):
+        """The workspace config tree; inside a launch, the snapshot taken when it started."""
+        frozen = self.launch_config_snapshot()
+        return frozen if frozen is not None else self.research / "config"
+
+    def launch_config_snapshot(self):
+        """The config snapshot of the launch this process belongs to, if any (src/app/pipeline/launch_config.py)."""
+        frozen, selected = os.environ.get(CONFIG_SNAPSHOT_ENV), os.environ.get("THETA_WORKSPACE")
+        if frozen and selected and Path(selected).expanduser().resolve() == self.root:
+            return Path(frozen)
+        return None
+
+    def launch_inputs_snapshot(self):
+        """Provider/resource inventory captured by this process's enclosing launch."""
+        from src.app.pipeline.launch_inputs import INPUTS_SNAPSHOT_ENV, read_inputs
+        frozen, selected = os.environ.get(INPUTS_SNAPSHOT_ENV), os.environ.get("THETA_WORKSPACE")
+        if frozen and selected and Path(selected).expanduser().resolve() == self.root:
+            inputs = read_inputs(frozen)
+            if Path(inputs["workspace"]).resolve() != self.root:
+                raise ValueError("Launch inputs belong to another workspace")
+            return inputs
+        return None
+    @property
+    def framework_defaults(self): return self.framework_config
+
+    def provider_config(self, package): return package.root / "configs"
+
+    def config_resolver(self):
+        from src.app.config_resolution import ConfigResolver
+        from src.app.core.provider_discovery import current_snapshot
+        snapshot = current_snapshot()
+        if snapshot is None:
+            return ConfigResolver(self)
+        # One read operation shares one resolver; building it maps every package profile.
+        key = ("config_resolver", self)
+        if key not in snapshot.values:
+            snapshot.values[key] = ConfigResolver(self)
+        return snapshot.values[key]
+
+    def config_searchpath(self):
+        resolver = self.config_resolver()
+        resolver.validate()
+        return [resolver.search_uri()]
     @property
     def identity(self):
         import hashlib, json
@@ -49,7 +95,9 @@ class WorkspacePaths:
         return self.config if (self.config / 'config.yaml').is_file() else self.framework_config
 
     @property
-    def framework_config(self): return self.application / "src/app/config_defaults"
+    def framework_config(self):
+        inputs = self.launch_inputs_snapshot()
+        return Path(inputs["framework_config"]) if inputs is not None and "framework_config" in inputs else self.application / "src/app/config_defaults"
 
     def config_roots(self):
         from src.app.core.provider_catalog import get_catalog
@@ -63,21 +111,41 @@ class WorkspacePaths:
     def resolve_config(self, relative):
         relative = Path(relative)
         if relative.is_absolute() or ".." in relative.parts: raise ValueError("Config selector must be relative")
-        for root in self.config_roots():
-            candidate = root / relative
-            if candidate.is_file(): return candidate
+        resolved = self.config_resolver().resolve(relative)
+        if resolved is not None: return resolved.file
         return self.config / relative
 
     @property
-    def datasets(self): return self.root / "in/datasets"
+    def datasets(self): return self.research / "datasets"
     @property
     def research(self): return self.root / "src/usr"
+    def resource(self, name):
+        """The workspace directory of a resource packages declare in ``workspace_resources``."""
+        import re
+        if not re.fullmatch(r"[a-z][a-z0-9_]*", str(name)) or name in RESERVED_RESEARCH_DIRECTORIES:
+            raise ValueError(f"Invalid workspace resource name: {name!r}")
+        inputs = self.launch_inputs_snapshot()
+        if inputs is not None:
+            # An undeclared/new resource is absent from this launch, even if it
+            # has since appeared in the editable workspace.
+            return Path(inputs["resources"].get(name, str(self.config.parent / "resources" / name)))
+        return self.research / name
     @property
-    def rules(self): return self.research / "rules"
+    def results(self): return self.research / "results"
     @property
-    def results(self): return self.root / "results"
+    def discussion(self): return self.research / "discussion"
+    @property
+    def knowledge_archive(self): return self.data_dir / "archive"
+    @property
+    def results_relative(self):
+        """The results root as a workspace-relative POSIX path, the prefix of portable result paths."""
+        return self.results.relative_to(self.root).as_posix()
     @property
     def collection(self): return self.data_dir / "components"
+    @property
+    def jobs(self):
+        """The training runner's job store, logs and terminal-run announcements."""
+        return self.data_dir / "runs" / "jobs"
     @property
     def bundled_components(self): return self.application / "src/plugins/components/bundled"
     @property
@@ -125,6 +193,9 @@ class WorkspacePaths:
 
     def manifests(self):
         import json
+        inputs = self.launch_inputs_snapshot()
+        if inputs is not None:
+            return [Path(record["manifest"]) for record in inputs["packages"]]
         from src.app.core.provider_discovery import current_snapshot
         snapshot = current_snapshot()
         if snapshot is not None and self in snapshot.manifests:
@@ -148,18 +219,32 @@ class WorkspacePaths:
     def config_file(self, value: str | Path) -> Path:
         path = Path(value).expanduser()
         if not path.is_absolute():
-            path = self.root / path if path.parts[:2] == ("in", "config") else self.config / path
+            path = self.config / (Path(*path.parts[3:]) if path.parts[:3] == ("src", "usr", "config") else path)
         if not path.suffix: path = path.with_suffix(".yaml")
         path = path.resolve()
         if not path.is_relative_to(self.config.resolve()) or path.suffix not in (".yaml", ".yml"):
-            raise ValueError("Configuration paths must be YAML files inside in/config/.")
+            raise ValueError("Configuration paths must be YAML files inside src/usr/config/.")
         return path
 
     def process_environment(self):
         return {"THETA_WORKSPACE": str(self.root), "THETA_DATA_DIR": str(self.data_dir)}
 
     @classmethod
-    def from_config_root(cls, config_root): return cls(Path(config_root).resolve().parent.parent)
+    def from_config_root(cls, config_root):
+        root = Path(config_root).resolve()
+        frozen, selected = os.environ.get(CONFIG_SNAPSHOT_ENV), os.environ.get("THETA_WORKSPACE")
+        if frozen and selected and root == Path(frozen).resolve():
+            return cls(Path(selected))
+        if selected:
+            paths = cls(Path(selected))
+            inputs = paths.launch_inputs_snapshot()
+            if inputs is not None and "framework_config" in inputs and root == Path(inputs["framework_config"]).resolve():
+                return paths
+        if root.parts[-3:] == ("src", "usr", "config"):
+            return cls(root.parents[2])
+        if root.parts[-3:] == ("src", "app", "config_defaults"):
+            return cls(root.parents[2], application=root.parents[2])
+        raise ValueError(f"Not a workspace config root: {root}")
 
     @classmethod
     def for_process(cls):
@@ -175,4 +260,7 @@ class WorkspacePaths:
                     return cls(Path(hydra.HydraConfig.get().runtime.cwd))
             except (AttributeError, ValueError, TypeError): pass
         current = Path.cwd()
-        return cls(current) if (current / "in/config").is_dir() or (current / "src/usr").is_dir() else cls()
+        # A source checkout is also its own workspace; an installed application never is, so
+        # its working directory is the workspace.
+        def workspace(path): return (path / "src/usr").is_dir() or (path / ".thetaide/workspace.json").is_file()
+        return cls(current) if workspace(current) or not workspace(PROJECT_ROOT) else cls()

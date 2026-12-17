@@ -32,11 +32,11 @@ ARTICLES: List[DocArticle] = [
 
 <h3>Framework Architecture</h3>
 <ul>
-  <li><b>Hydra Configuration Layer (<code>in/config/</code>):</b> Declarative, three-tier hierarchical configuration defining environments, agents, models, cluster resources, and experiment recipes.</li>
+  <li><b>Hydra Configuration Layer (<code>src/usr/config/</code> and package profiles):</b> Declarative, three-tier hierarchical configuration defining environments, agents, models, cluster resources, and experiment recipes.</li>
   <li><b>In-process pipeline services (<code>src/app/services/</code>) &amp; job manager (<code>frontend/job_manager.py</code>):</b> The app composes and validates configs in-process. A detached runner owns training child processes and queue scheduling; the desktop reconnects to durable status, logs and metrics. There is no HTTP server to start.</li>
   <li><b>Training runtimes:</b> The built-in PyTorch Lightning driver (<code>src/app/train.py</code>) provides automated checkpointing, device acceleration (CUDA/MPS/CPU), and structured logging. Method plugins can declare their own runner entrypoint in each agent profile.</li>
   <li><b>Components from the Theta Hub:</b> A fresh clone provides the framework and generic IDE features without research algorithms, experiment recipes, trained results, or domain environments. Install the components required by an experiment from the <b>Theta Hub</b> (<a href="ide://components">Components</a> tab, globe button), or create your own with the <a href="authoring_plugins">Authoring Guide</a>. Each component supplies its own dependencies and integration points.</li>
-  <li><b>Plugin System:</b> Core plugins (Documentation, TensorBoard, arXiv Papers, Visual Model Builder) ship with the IDE and have no effect when switched off; community plugins install from the Theta Hub.</li>
+  <li><b>Plugin System:</b> Core plugins (Documentation, TensorBoard, arXiv Papers) ship with the IDE and have no effect when switched off; community plugins install from the Theta Hub.</li>
 </ul>
 
 <p>Diagrams of how these pieces talk to each other are in <a href="architecture">System Architecture</a>.</p>
@@ -64,7 +64,7 @@ ARTICLES: List[DocArticle] = [
 
 <h3>Processes and the files between them</h3>
 <p><a href="diagram:architecture_overview"><img src="diagram:architecture_overview" width="860"></a></p>
-<p><i>Training never talks to the IDE except through its stdout. Everything else crosses through files. The highlighted path is the live one: the engine appends telemetry to <code>results/logs</code>, the IDE's file watcher picks it up, and the Monitor redraws. Runs started from the command line land in the same folders, so Results lists them too. The Theta Hub is the only network dependency.</i></p>
+<p><i>Training never talks to the IDE except through its stdout. Everything else crosses through files. The highlighted path is the live one: the engine appends telemetry to <code>src/usr/results/logs</code>, the IDE's file watcher picks it up, and the Monitor redraws. Runs started from the command line land in the same folders, so Results lists them too. The Theta Hub is the only network dependency.</i></p>
 
 <h3>What happens when you launch training</h3>
 <p><a href="diagram:launch_sequence"><img src="diagram:launch_sequence" width="860"></a></p>
@@ -81,15 +81,15 @@ ARTICLES: List[DocArticle] = [
   <tr><td><code>src/app/telemetry/</code></td><td>One logging API for every engine: <code>run.log()</code> writes <code>metrics.csv</code> and the <code>events.jsonl</code> live feed.</td></tr>
   <tr><td><code>src/app/core/</code></td><td>Model, plotter, data-module and evaluator registries, the paradigm loader, Lightning builder, callbacks and checkpoints. The canonical agent registry lives in <code>src/app/core/agent_registry.py</code>; old imports remain compatible.</td></tr>
   <tr><td><code>src/app/train.py</code>, component runner entry points</td><td>The built-in Lightning driver and runner entry points provided by installed components.</td></tr>
-  <tr><td><code>src/usr/</code>, <code>in/config/</code></td><td>Authored components and active Hydra configs. Managed packages live in <code>src/plugins/components/installed</code>; bundled providers ship in <code>src/plugins/components/bundled</code>.</td></tr>
+  <tr><td><code>src/usr/</code>, <code>src/usr/config/</code></td><td>Authored components, your configs and recipes, and overrides of package profiles. Managed packages live in <code>src/plugins/components/installed</code>; bundled providers ship in <code>src/plugins/components/bundled</code>.</td></tr>
   <tr><td><code>plot/</code></td><td><code>manager.py</code> runs the selected research plotters, supplied by installed components such as a figures suite.</td></tr>
-  <tr><td><code>results/</code>, <code>.thetaide/</code></td><td>Research outputs live under <code>results/</code>. IDE settings, run records, the queue (by default <code>.thetaide/runs/jobs/jobs.db</code>), installed GUI plugins, retained component snapshots and cache live under <code>.thetaide/</code>. These do not contain all active research source/configuration files.</td></tr>
+  <tr><td><code>src/usr/results/</code>, <code>.thetaide/</code></td><td>Research outputs live under <code>src/usr/results/</code>. IDE settings, run records, the queue (by default <code>.thetaide/runs/jobs/jobs.db</code>), installed GUI plugins, retained component snapshots and cache live under <code>.thetaide/</code>. These do not contain all active research source/configuration files.</td></tr>
 </table>
 
 <h3>Things that are easy to miss</h3>
 <ul>
   <li><b>One worker thread.</b> Composition and the run catalog run on <code>LocalBackend</code>'s single background thread, because Hydra's global state is not thread-safe. Results come back to the window as callbacks.</li>
-  <li><b>Files are the interface.</b> Apart from stdout, the IDE learns about a run only from <code>results/logs</code>.</li>
+  <li><b>Files are the interface.</b> Apart from stdout, the IDE learns about a run only from <code>src/usr/results/logs</code>.</li>
   <li><b>Two interpreters can be involved.</b> The IDE starts <code>run_pipeline.py</code> with its own Python, but <code>run_pipeline.py</code> starts each engine with <code>venv/bin/python3</code> when that exists (a site profile can name another venv with <code>venv_dir</code>). A project venv on an unsupported Python breaks training even when the IDE itself runs on a good one. On Windows a venv has no <code>bin/python3</code>, so the engine runs on the IDE's Python.</li>
   <li><b>Settings have two layers:</b> the workspace's <code>.thetaide/settings.toml</code> over <code>~/.config/thetaide/settings.toml</code>.</li>
 </ul>
@@ -150,7 +150,7 @@ python -m frontend</code></pre>
 
 <h3>Stopping</h3>
 <p>Closing or quitting the desktop disconnects it from the independent training runner. Active training and a started queue continue; reopen ThetaIDE to reconnect to durable status, logs and metrics. Use the run/queue cancellation controls to stop work explicitly. Queued jobs and runner state are stored under the app data directory (by default <code>.thetaide/runs/jobs/</code>, including <code>jobs.db</code>). TensorBoard and other desktop-owned plugins stop with the app.</p>
-<p><b>Run notifications:</b> when a run completes, fails or is stopped, a toast appears in the window's bottom-right corner (&#10003; completed, &#10007; failed, &#9632; stopped, with how long it took) and a short chime plays, brighter for completed and lower for failed. <i>View results</i> on the toast plots the run in the Plot Viewer. If ThetaIDE isn't in front (minimised, in the tray, or another app has focus) the toast becomes a system notification instead. Switch the toast and the sound on or off in <i>Settings &rarr; Training pipeline &rarr; Run notifications</i>; <i>Try it</i> there shows a sample.</p>
+<p><b>Run notifications:</b> when a run completes, fails or is stopped, a toast appears in the window's bottom-right corner (&#10003; completed, &#10007; failed, &#9632; stopped, with how long it took) and a short chime plays, brighter for completed and lower for failed. <i>View results</i> on the toast opens the run in Results. If ThetaIDE isn't in front (minimised, in the tray, or another app has focus) the toast becomes a system notification instead. Switch the toast and the sound on or off in <i>Settings &rarr; Training pipeline &rarr; Run notifications</i>; <i>Try it</i> there shows a sample.</p>
 """,
     ),
     DocArticle(
@@ -161,7 +161,7 @@ python -m frontend</code></pre>
         keywords=["new", "create", "rename", "delete", "duplicate", "experiment", "group", "save", "export", "config tree"],
         html_content=r"""
 <h2>Creating, Renaming & Deleting Experiments</h2>
-<p>Experiments live in <code>in/config/experiment/&lt;group&gt;/&lt;name&gt;.yaml</code>. Each group has a <code>_base.yaml</code> that sets the environment and paradigm its experiments inherit. Manage them from the config tree in the <a href="ide://config">Experiment Config</a> pane.</p>
+<p>Experiments live in <code>src/usr/config/experiment/&lt;group&gt;/&lt;name&gt;.yaml</code>. Each group has a <code>_base.yaml</code> that sets the environment and paradigm its experiments inherit. Manage them from the config tree in the <a href="ide://config">Experiment Config</a> pane.</p>
 
 <h3>Creating an Experiment</h3>
 <ol>
@@ -181,14 +181,21 @@ python -m frontend</code></pre>
     <td>On</td>
     <td>Actions</td>
   </tr>
-  <tr><td>An experiment</td><td><b>Load in Config Viewer</b>, <b>Open in New Tab</b>, <b>Duplicate Experiment&hellip;</b>, <b>Rename&hellip;</b> (the <code>experiment_id</code> inside is updated to match), <b>Delete&hellip;</b></td></tr>
-  <tr><td>A group</td><td><b>New Experiment in this group&hellip;</b>, <b>New Subfolder&hellip;</b>, <b>Export Experiment Plugin&hellip;</b> (the whole group as a Hub package), <b>Refresh Group</b>, <b>Delete Group&hellip;</b></td></tr>
+  <tr><td>An experiment</td><td><b>Open</b>, <b>Open in New Tab</b>, <b>Open to the Right</b>, <b>Duplicate Experiment&hellip;</b>, <b>Rename&hellip;</b> (the <code>experiment_id</code> inside is updated to match), <b>Delete&hellip;</b></td></tr>
+  <tr><td>A group</td><td><b>New Experiment in this group&hellip;</b>, <b>New Subfolder&hellip;</b>, <b>Refresh Group</b>, <b>Delete Group&hellip;</b></td></tr>
   <tr><td>A subfolder</td><td><b>New Experiment&hellip;</b>, <b>New Subfolder&hellip;</b>, <b>Rename Folder&hellip;</b>, <b>Delete Folder&hellip;</b></td></tr>
   <tr><td>Anywhere</td><td><b>Collapse All</b> / <b>Expand All</b></td></tr>
 </table>
 
 <h3>Tabs</h3>
-<p>Click an experiment to switch to it or preview it. Double-click it, or choose <b>Open in New Tab</b>, to open a new tab. <i>File &rarr; Close tab</i> (<code>Ctrl+W</code>) closes the current tab.</p>
+<p>Clicking an experiment shows it in the current tab, replacing what that tab showed. If the experiment is already open, its tab comes to the front instead. If the current tab is pinned, the experiment opens in a new tab beside it. Double-clicking does the same as one click.</p>
+<ul>
+  <li><b>New tab:</b> <code>Option</code>-click or middle-click an experiment, or choose <b>Open in New Tab</b>.</li>
+  <li><b>Side by side:</b> <code>Option</code>-<code>Shift</code>-click an experiment, or choose <b>Open to the Right</b>. Right-click a tab for <b>Split Right</b> or <b>Split Down</b>, which show that tab's file in a new pane, or press <code>Cmd+\</code>. Drag a tab onto another pane's tabs to move it there.</li>
+  <li><b>Pin:</b> double-click a tab, or right-click it and choose <b>Pin</b>. A pinned tab shows a pin and is never replaced; <b>Close Others</b> keeps it.</li>
+  <li><b>Close:</b> the tab's &times;, a middle-click on the tab, or <i>File &rarr; Close tab</i> (<code>Ctrl+W</code>). A pane closes with its last tab.</li>
+</ul>
+<p>Clicks open files in the active pane, the one you last clicked in; its current tab is highlighted. The panes, their tabs and pins are restored on the next launch.</p>
 
 <div style="background-color: rgba(251, 73, 52, 0.12); border-left: 4px solid #fb4934; padding: 10px 14px; margin: 12px 0; border-radius: 4px;">
   <b>Protected base files:</b> A group's <code>_base.yaml</code> can't be deleted while experiments in that group still inherit from it, because Hydra could no longer load them. Delete or move those experiments first.
@@ -200,7 +207,7 @@ python -m frontend</code></pre>
   <li><b>Save configuration</b> (<code>Ctrl+S</code>): write your edits back to the experiment's YAML file.</li>
   <li><b>Export draft YAML&hellip;</b> (<code>Ctrl+Shift+S</code>, or <b>Export</b> in the tree's toolbar) opens the export dialog, with three formats:
     <ul>
-      <li><b>Standalone Recipe YAML (.yaml)</b>: one recipe file. Save it under <code>in/config/experiment/&lt;group&gt;/</code> and run it with <code>python run_pipeline.py &lt;group&gt;/&lt;name&gt;</code>.</li>
+      <li><b>Standalone Recipe YAML (.yaml)</b>: one recipe file. Save it under <code>src/usr/config/experiment/&lt;group&gt;/</code> and run it with <code>python run_pipeline.py &lt;group&gt;/&lt;name&gt;</code>.</li>
       <li><b>Theta Hub Component Archive (.zip)</b>: the recipe with everything it depends on, ready to publish on the Theta Hub (see <a href="authoring_plugins">Authoring Guide</a>).</li>
       <li><b>Standalone Git Repository / Directory</b>: the same files as a folder.</li>
     </ul>
@@ -222,11 +229,11 @@ python -m frontend</code></pre>
 <h3>1. Experiment Config (<code>config</code>)</h3>
 <p>The primary workspace for configuring and launching experiments:</p>
 <ul>
-  <li><b>Config Tree:</b> Hierarchical browser mirroring <code>in/config/experiment/</code>: groups, their subfolders and experiments. Its toolbar launches, exports and creates experiments (see <a href="managing_experiments">Creating Experiments</a>).</li>
+  <li><b>Config Tree:</b> Hierarchical browser over the <code>experiment/</code> config group: groups, their subfolders and experiments. Its toolbar launches, exports and creates experiments (see <a href="managing_experiments">Creating Experiments</a>).</li>
   <li><b>Experiment editor:</b> a form over the YAML, in tabs.
     <ul>
       <li><b>Experiment</b>: description, paradigm, environment and the run budget (timesteps or epochs, seed, evaluation, checkpoints). The <b>+</b> beside the heading adds any other setting.</li>
-      <li><b>Methods</b>: one card per method, each with its algorithm, model and their parameters, plus optional <b>Shared Parameters</b> for every method. <b>Design...</b> beside the model opens the <b>Visual Model Builder</b>: drag layer blocks onto a canvas and wire them together, and it saves the network as a model config (a <code>sequential_spec</code> architecture) that you can pick like any other model.</li>
+      <li><b>Methods</b>: one card per method, each with its algorithm, model and their parameters, plus optional <b>Shared Parameters</b> for every method.</li>
       <li><b>Add Overrides</b> adds a <b>Data Loaders</b>, <b>Evaluators</b> or <b>Figures and Tables</b> box to choose those components and their parameters, or <b>Checkpoint Settings</b> (the metric the best checkpoint is chosen by, <code>save_top_k</code> and how often to check).</li>
       <li>Opening a group's <code>_base.yaml</code> edits the <b>Group Defaults</b> its experiments inherit; inherited values are marked <i>(inherited)</i>. <i>Settings &rarr; Appearance &rarr; Experiment Panel Configuration</i> can show every resolved default too.</li>
     </ul>
@@ -235,20 +242,17 @@ python -m frontend</code></pre>
 </ul>
 
 <h3>2. Training Monitor (<code>monitor</code>)</h3>
-<p>Real-time telemetry and telemetry replay for live and finished training runs:</p>
+<p>Live training metrics, diagnostics and system monitoring:</p>
 <ul>
-  <li>The monitor is for the run training now: it shows that run, or the most recent one when nothing is training. Past runs are viewed in the <b>Plot Viewer</b> (see below).</li>
+  <li>The monitor shows active training. Completed runs and generated artifacts are available in <b>Results</b>.</li>
   <li><b>Several runs training at once:</b> a <b>TRAINING NOW</b> row of chips appears above the status row, one per running experiment with how far along it is. Click a chip to show that run; Stop stops the run shown.</li>
   <li><b>Status row:</b> the run's status, name, paradigm and seed, with timing and training speed shown on each method's Queue card. A running job that goes quiet for two minutes shows <b>STALLED</b> and when it last reported; a finished run shows when it last wrote. Hover the name for the environment, methods and where the run's files are.</li>
-  <li><b>System &middot; Logs &middot; Feed &middot; Files:</b> buttons at the end of the status row. Each opens that view in place of the charts; click it again to go back. The System button shows the training process's CPU use while it runs.</li>
+  <li><b>Main overview:</b> metric charts, saved-snapshot diagnostics and system monitors share one scrolling page. Optional sections appear when that run produces their data. Sweeps remain available through the method/trial selector.</li>
   <li><b>Pipeline strip:</b> the run's methods in training order, one segment each (done, training with its progress, or waiting), with checkpoints &#9670;, the latest new best &#9733; and warnings &#9888; marked under it. Click a segment to show only that method's curves; click it again to show them all.</li>
   <li><b>Cards:</b> the metric the run is judged by, a second metric of your choice (pick it on the card), and the timestep budget.</li>
   <li><b>Charts:</b> a chart for every metric the run logs, in folding sections, one curve per agent: the evaluation section first, led by the headline chart (with its &plusmn;1 std band and the environment's maximum), losses four to a row. The evaluation section starts folded, since the headline card already shows its latest value: click its heading to show it, and it stays shown. While a run trains, its charts span its whole step budget (the part not reached yet is shaded), their y-axis only grows (a dashed line marks the highest value so far), and each curve still training has its newest point marked. <b>Hide</b> a chart or <b>Show all plots</b>. Hover over any chart: the inspector below lists every metric of every curve at that step. Values marked &asymp; come from the nearest other logged step (hover the cell to see which).</li>
   <li><b>Bottom bar:</b> the newest warning or error any method reported, with <b>Open log</b>; or, before there are metrics, what the run is waiting for (its place in the queue, the pipeline starting).</li>
   <li><b>System:</b> CPU, memory and GPU memory of the training process (and its child processes) over time, measured inside the training process itself.</li>
-  <li><b>Logs:</b> the pipeline's output with search, an <i>Errors and warnings only</i> filter, and <i>Follow</i> to keep the newest lines in view.</li>
-  <li><b>Feed:</b> what happened, newest first: run start and finish, checkpoints, new bests for <code>eval/</code> and <code>val/</code> metrics, NaN warnings and errors.</li>
-  <li><b>Files:</b> checkpoints and other files the run reported; double-click to open one, or <b>Open run folder</b>.</li>
 </ul>
 
 <h3>3. Job Queue (<code>queue</code>)</h3>
@@ -259,44 +263,35 @@ python -m frontend</code></pre>
   <li>Queued jobs are saved under the app data directory, by default <code>.thetaide/runs/jobs/jobs.db</code>. The detached runner owns training and resource-based queue admission; closing the desktop does not cancel jobs. Reopen to reconnect, or cancel work explicitly.</li>
 </ul>
 
-<h3>4. Plots & Visualizations (<code>plots</code>)</h3>
-<p>Inspect output plots auto-generated at the end of training pipelines:</p>
+<h3>4. Embedded Terminal (<code>terminal</code>)</h3>
+<p>Built-in interactive terminal running Ghostty's terminal engine (libghostty-vt):</p>
 <ul>
-  <li><b>Runs</b> (left): every run, for viewing past runs. Live and queued runs first, then recent ones; each row has a status mark, the run's name, how far along it is (<i>training &middot; 62%</i>, <i>done</i>, <i>queued</i>), a small reward curve and its latest reward. Click a run (or tick its box) to plot it; click again to take it off. The plot draws exactly the ticked runs, each in the color of its row, and <b>X</b> / <b>Y</b> offer every metric they log. <b>Clear plot</b> unticks them all.</li>
-  <li><b>Open CSV / image&hellip;</b> shows a file from disk instead, such as a figure a run generated; ticking or unticking a run goes back to the runs.</li>
-  <li><b>Zoom in</b>, <b>Zoom out</b> and <b>Fit</b> resize the view; <b>Export PNG&hellip;</b> saves what is shown.</li>
-</ul>
-<p>The figures and reports selected in the experiment configuration are generated at the end of a run under <code>results/plots/</code>; browse them in <a href="ide://results">Results &rarr; Figures</a>.</p>
-
-<h3>5. Embedded Terminal (<code>terminal</code>)</h3>
-<p>Built-in interactive terminal powered by xterm.js:</p>
-<ul>
-  <li>Full shell access with support for zsh, bash, and tmux.</li>
+  <li>Full shell access with support for zsh, bash, and tmux. Open another shell from <b>+ New shell</b> at the end of the shell list; its arrow chooses a shell. Each shell has its own <b>×</b> close action beside its name.</li>
   <li>Terminal precedence mode: allows tmux prefix keys and terminal hotkeys to pass through uninterrupted.</li>
   <li><b>Every platform:</b> a pseudo-terminal on macOS and Linux, ConPTY on Windows (via <code>pywinpty</code>, which the <code>gui</code> extra installs there).</li>
   <li><b>Choosing the shell:</b> <i>Settings &rarr; Terminal</i>, or <code>shell</code> under <code>[terminal]</code> in <code>settings.toml</code> (e.g. <code>"pwsh -NoLogo"</code> or <code>"/bin/zsh -l"</code>). Empty picks one: PowerShell 7, then Windows PowerShell, then cmd on Windows; your login shell elsewhere. <code>cwd</code> sets the folder new shells start in. With <code>activate_venv = true</code> the project's <code>venv/</code> comes first on PATH.</li>
 </ul>
 
-<h3>6. Components &amp; the Theta Hub (<code>components</code>)</h3>
+<h3>5. Components &amp; the Theta Hub (<code>components</code>)</h3>
 <p>Manage the building blocks experiments are made of:</p>
 <ul>
   <li><b>Components Tree &amp; Viewer:</b> Browse component configurations, including agent profiles, environment definitions, model architectures, data loaders, plotters, paradigms and site profiles. Hub-installed components are read-only in the IDE; make a component copy to edit its code and configurations. Components are grouped by package.</li>
   <li><b>Terminal development:</b> <code>python run_pipeline.py component --help</code> exposes shared headless inspection, model copying, configuration editing/validation, and export. Deep Copy and Copy YAML use the same services as terminal commands. Copying a model creates an independent implementation; copying YAML keeps its implementation shared. Active files remain in the existing research/configuration directories.</li>
   <li><b>Theta Hub:</b> the globe button opens the Hub in this tab. Category tabs filter the component catalog; <b>Sort</b> orders the list and <b>Refresh</b> reloads the registry. Each card has <b>Install</b> or <b>Uninstall</b>. A suite can install a curated set of components together. <b>Back to Parameters</b> returns to the tree.</li>
-  <li>When a component is uninstalled, its configuration files are hidden from the active tree and kept in the ignored <code>.thetaide/retained_configs/</code> store. Reinstalling that component restores its packaged profiles and user-created copies.</li>
+  <li>A component's profiles stay inside its package. Uninstalling it removes them from the tree; your own copies and overrides under <code>src/usr/config/</code> are kept.</li>
 </ul>
 
-<h3>7. Results Browser (<code>results</code>)</h3>
+<h3>6. Results Browser (<code>results</code>)</h3>
 <p>Every metric, value and file your runs produced: tick runs to chart every metric they logged, compare them, and open their tables, figures, reports and configs. See <a href="results_browser">Results Browser</a>.</p>
 
-<h3>8. TensorBoard (<code>tensorboard</code>)</h3>
+<h3>7. TensorBoard (<code>tensorboard</code>)</h3>
 <p>An embedded TensorBoard dashboard for runs logged with <i>Log to TensorBoard</i>. See <a href="tensorboard_tab">TensorBoard Tab</a>.</p>
 
-<h3>9. Console (<code>console</code>)</h3>
+<h3>8. Console (<code>console</code>)</h3>
 <p>Streams the pipeline's output and accepts a few quick commands. See <a href="console_pane">Console</a>.</p>
 
 <h3>Plugin Tabs</h3>
-<p>Core plugins add their own tabs: <b>arXiv Papers</b> (on by default; see <a href="arxiv_papers">arXiv Papers</a>), <b>TensorBoard</b> (above) and <b>Documentation</b> (this tab, opened with <code>F1</code>). The <b>Visual Model Builder</b> core plugin adds no tab: it adds the <b>Design...</b> button to each method's model in the Experiment tab. Switch any of them on or off in <i>Settings &rarr; Core Plugins</i>.</p>
+<p>Core plugins add their own tabs: <b>arXiv Papers</b> (on by default; see <a href="arxiv_papers">arXiv Papers</a>), <b>TensorBoard</b> (above) and <b>Documentation</b> (this tab, opened with <code>F1</code>). Switch any of them on or off in <i>Settings &rarr; Core Plugins</i>.</p>
 """,
     ),
     DocArticle(
@@ -342,39 +337,19 @@ python -m frontend</code></pre>
     <td>Algorithms forbidden; unlabeled static data; budget in epochs</td>
   </tr>
 </table>
-<p>The rules live in <code>in/config/paradigms/&lt;name&gt;.yaml</code>: what each method needs, the training budget, the default data module and callbacks, and the constraints the pre-flight check enforces before a run starts.</p>
+<p>The rules live in the <code>paradigms/&lt;name&gt;.yaml</code> profiles (override one by saving a copy in <code>src/usr/config/paradigms/</code>): what each method needs, the training budget, the default data module and callbacks, and the constraints the pre-flight check enforces before a run starts.</p>
 
-<h3>Transition Dataset Schema</h3>
-<p>When online agents collect experience or offline datasets are loaded into replay buffers, transitions adhere to standard Gym / Gymnasium conventions:</p>
-
-<h4>1. Core Standard RL Fields (Required &amp; Native)</h4>
-<p>All standard Gym / Gymnasium environments and baseline offline datasets produce and consume the clean standard RL 5-tuple:</p>
-<pre><code>{
-  "obs": np.ndarray,            # Primary observation vector or image tensor
-  "action": int | np.ndarray,   # Selected discrete action index or continuous action vector
-  "reward": float,              # Scalar transition reward
-  "next_obs": np.ndarray,       # Subsequent observation state
-  "done": bool                  # Episode termination flag
-}</code></pre>
-
-<h4>2. Optional Domain-Specific Extensions</h4>
-<p>Theta-IDE's open architecture allows community plugins and custom models (such as neurosymbolic hybrids, goal-conditioned agents, or multi-modal policies) to store or consume optional auxiliary fields via dataset adapters:</p>
-<pre><code>{
-  "logic_obs": np.ndarray,      # Optional: symbolic facts for logic reasoner plugins (e.g. BlendRL)
-  "next_logic_obs": np.ndarray, # Optional: subsequent symbolic facts
-  "info": dict                  # Optional: environment metadata or diagnostic flags
-}</code></pre>
-
-<div style="background-color: rgba(69, 133, 136, 0.12); border-left: 4px solid #458588; padding: 10px 14px; margin: 12px 0; border-radius: 4px;">
-  <b>Standard Environments vs. Plugin Extensions:</b>
-  <ul style="margin: 6px 0 0 0; padding-left: 18px;">
-    <li><b>Standard environments do NOT emit domain-specific logic natively:</b> Gym, Gymnasium, and standard benchmark environments produce clean observation vectors or images.</li>
-    <li><b>Pure neural algorithms:</b> Baseline algorithms like PPO, IQL, and CQL train strictly on the core 5 fields and completely ignore auxiliary fields.</li>
-    <li><b>Extensible adapters:</b> Specialized plugins (such as hybrid reasoners) compute relational groundings or custom representations on the fly via their own internal wrappers, leaving the core dataset schema clean and universal.</li>
-  </ul>
-</div>
-
-<p>Online dataset generation via <code>DatasetWriter</code> automatically writes chunked <code>.pkl</code> archives (typically 100,000 transitions per chunk) accompanied by a <code>dataset_manifest.json</code> capturing git provenance, random seed, transition count, and environment metadata.</p>
+<h3>Transition Datasets</h3>
+<p>Online and offline RL exchange experience as <code>theta.transitions/v1</code> datasets. An online run writes its training experience when the experiment sets <code>save_dataset: true</code> and its algorithm declares the format; the dataset lives in the run's own <code>dataset/</code> folder beside its checkpoints, so the run implies its address. An offline method reads one through <code>dataset_path</code>.</p>
+<p>A dataset is a folder of <code>.npz</code> chunks with a <code>manifest.json</code> written last. A folder without its manifest is incomplete and is never read. Each transition holds:</p>
+<pre><code>obs          # observation before the action
+action       # the action the environment received
+reward       # scalar reward
+next_obs     # observation after the action, before any automatic reset
+terminated   # the environment reached a terminal state
+truncated    # a time limit, or the producer stopped recording mid-episode
+timestep     # the producer's transition index when the step happened</code></pre>
+<p>Episodes are stored contiguously. The manifest records the environment (<code>env_id</code>), observation and action shapes, the producing run and the transition count. Selecting <code>timestep &lt; n</code> gives exactly what the producer had experienced after <code>n</code> transitions; an episode cut there ends in a truncation.</p>
 """,
     ),
     DocArticle(
@@ -396,7 +371,7 @@ python -m frontend</code></pre>
 <pre><code>import torch
 import torch.nn as nn
 
-from src.app.core.model_registry import build_model, register_model
+from src.app.api.models import build_model, register_model
 
 
 @register_model("blendrl")
@@ -432,8 +407,8 @@ class BlendRLModel(nn.Module):
 <p>This example treats the child outputs as compatible scores for illustration. A real logic branch must implement the domain's grounding and reasoning, and the selected training algorithm must accept the parent's output. If it needs extra inputs, define and wire those through the relevant agent, data module, or environment component; arbitrary dataset fields are not passed to a model automatically.</p>
 
 <h3>2. Configure the component</h3>
-<p>The scaffold creates the model package, a default file under <code>in/config/model/</code>, a <code>.theta_component.json</code> manifest, and a <code>pyproject.toml</code> entry point. Add nested child settings to the model's configuration and parameter schema:</p>
-<pre><code># in/config/model/blendrl.yaml
+<p>The scaffold creates the model package, a default profile under the package's <code>configs/model/</code>, a <code>.theta_component.json</code> manifest, and a <code>pyproject.toml</code> entry point. Add nested child settings to the model's configuration and parameter schema:</p>
+<pre><code># profile model/blendrl.yaml
 architecture: blendrl
 blend_alpha: 0.25
 blend_function: softmax
@@ -626,7 +601,7 @@ symbolic:
 <p>Configurations in Theta-IDE use a strict 3-tier hierarchy that eliminates parameter duplication while allowing granular per-method overrides.</p>
 
 <h3>Tier 1: Defaults & Base Profiles</h3>
-<p>Installed with each component, under <code>in/config/agent/&lt;package&gt;/&lt;algo&gt;.yaml</code> and <code>in/config/model/&lt;package&gt;/&lt;arch&gt;.yaml</code> (for example <code>agent/sb3/ppo.yaml</code> and <code>model/basics/dnn.yaml</code>). These define the baseline algorithm and model parameters (e.g. default batch size, discount factor \(\gamma\), network layer dimensions). Experiments refer to them by that path: <code>agent: sb3/ppo</code>, <code>model: basics/dnn</code>.</p>
+<p>Provided by each installed package as the profiles <code>agent/&lt;package&gt;/&lt;algo&gt;.yaml</code> and <code>model/&lt;package&gt;/&lt;arch&gt;.yaml</code> (for example <code>agent/sb3/ppo.yaml</code> and <code>model/basics/dnn.yaml</code>). They are read from the package; to change one, create an override in <code>src/usr/config/</code> at the same path. These define the baseline algorithm and model parameters (e.g. default batch size, discount factor \(\gamma\), network layer dimensions). Experiments refer to them by that path: <code>agent: sb3/ppo</code>, <code>model: basics/dnn</code>.</p>
 <p>Each experiment group's <code>_base.yaml</code> sits between Tier 1 and the experiment: it sets the paradigm and environment, and anything its experiments share.</p>
 
 <h3>Tier 2: Universal Experiment Parameters (<code>methods.params</code>)</h3>
@@ -660,14 +635,14 @@ symbolic:
         rules: default</code></pre>
 
 <h3>Environment Keys</h3>
-<p>Environment YAMLs (<code>in/config/env/&lt;package&gt;/&lt;name&gt;.yaml</code>, e.g. <code>env/gym_classic_control/cartpole.yaml</code>) define operational metadata declaratively. A group's <code>_base.yaml</code> picks one with <code>- override /env: gym_classic_control/cartpole</code>.</p>
+<p>Environment profiles (<code>env/&lt;package&gt;/&lt;name&gt;.yaml</code>, e.g. <code>env/gym_classic_control/cartpole.yaml</code>) define operational metadata declaratively. A group's <code>_base.yaml</code> picks one with <code>- override /env: gym_classic_control/cartpole</code>.</p>
 <ul>
-  <li><code>compatible_paradigms: [online_rl, offline_rl]</code> &mdash; the paradigms that may use it</li>
-  <li><code>monitor_metric: "eval/reward" | "val/loss"</code> &mdash; target metric for checkpointing and tuning</li>
+  <li><code>monitor_metric: "eval/reward" | "val/loss"</code> &mdash; metric that ranks checkpoints (tuning uses <code>tuning.metric</code>)</li>
   <li><code>preprocess_on_load: true | false</code> &mdash; whether dataset requires offline conversion</li>
   <li>Figures and tables are selected in the experiment configuration.</li>
   <li>Simulator settings such as <code>env_id</code>, <code>num_envs</code> and <code>num_steps</code></li>
 </ul>
+<p>Profiles do not say which paradigms may use them. Each component declares its compatibility once, as <code>requires</code> rules in its package manifest (for example <code>{"level": "block", "config": "paradigm", "in": ["online_rl"]}</code>); forms hide blocked choices and validation reports them.</p>
 """,
     ),
     DocArticle(
@@ -675,22 +650,19 @@ symbolic:
         title="Cluster Execution & Slurm Runner",
         category="Workflow & Tools",
         summary="How to submit jobs to HPC clusters using Slurm site profiles, resource limits, and email notifications.",
-        keywords=["slurm", "cluster", "hpc", "ncshare", "arc", "sbatch", "gpu"],
+        keywords=["slurm", "cluster", "hpc", "site", "sbatch", "gpu"],
         html_content="""
 <h2>Cluster & Slurm Execution</h2>
 <p>Theta-IDE supports seamless transitions between local testing and cluster-scale execution via Slurm.</p>
 
 <h3>Site Profiles (<code>site</code>)</h3>
 <ul>
-  <li><code>site=local</code> (default): Interactive local execution inside subprocesses.</li>
-  <li><code>site=ncshare</code> / <code>site=arc</code>: Automatically generates and dispatches Slurm batch scripts (<code>sbatch</code>).</li>
-  <li><code>site=ncshare_gpu</code> / <code>site=ncshare_common</code>: NCShare's GPU partition (all methods in one job), or its CPU common partition (one job per method).</li>
+  <li><code>site=local/default</code> (default): Interactive local execution inside subprocesses.</li>
+  <li><code>site=SITE/VARIANT</code>: a cluster site you author under <code>src/usr/sites/SITE</code>, for example <code>site=cluster/cpu</code> or <code>site=cluster/gpu</code>. Create one with <code>run_pipeline.py site configure SITE --scheduler slurm --host ALIAS --remote-root PATH</code>, then edit its profiles in Components.</li>
 </ul>
-<p>Profiles live in <code>in/config/site/</code>. Add <code>consolidate=true</code> to put every method into one GPU job.</p>
+<p>Every non-local site profile names its scheduler with <code>site.scheduler</code>. Slurm submission needs the Slurm scheduler component from Components → Hub; it ships no site profiles. Add <code>consolidate=true</code> to ask the scheduler to put every method into one allocation.</p>
 
-<div style="background-color: rgba(251, 73, 52, 0.12); border-left: 4px solid #fb4934; padding: 10px 14px; margin: 12px 0; border-radius: 4px;">
-  <b>Cluster Push Mandate:</b> Always commit and push all code changes to GitHub before submitting cluster jobs, as remote compute nodes sync directly from the repository.
-</div>
+<p>Run uploads the experiment's bundle before opening the cluster terminal: the application, the packages and configuration that experiment selects, and nothing else. Results, datasets and other experiments stay on your machine. From a terminal, <code>run_pipeline.py site push SITE EXPERIMENT</code> does the same.</p>
 
 <h3>Configuring Cluster Resources</h3>
 <p>Specify compute requirements directly in your experiment YAML:</p>
@@ -706,7 +678,7 @@ symbolic:
   <li><b>Dependency Chaining:</b> Online data generation jobs automatically establish Slurm dependency holds (<code>--dependency=afterok:&lt;job_id&gt;</code>) on downstream offline comparison jobs.</li>
   <li><b>Status Notifications:</b> Configured with <code>--mail-type=END,FAIL</code> for immediate progress updates (a site profile can change it with <code>mail_type</code>).</li>
 </ul>
-<p>Runs that finish on the cluster land in the same <code>results/</code> folders, so once they are synced back the <a href="ide://results">Results</a> browser lists them alongside local runs.</p>
+<p>Runs that finish on the cluster land in the same <code>src/usr/results/</code> folders, so once they are synced back the <a href="ide://results">Results</a> browser lists them alongside local runs.</p>
 """,
     ),
     DocArticle(
@@ -754,6 +726,7 @@ symbolic:
   <li><code>plugin.json</code>: Metadata manifest (<code>id</code>, <code>name</code>, <code>description</code>, <code>version</code>, <code>author</code>, <code>icon</code>, <code>entry_point</code>, <code>default_enabled</code>, and <code>core</code> for built-ins). <code>dependencies</code> lists the pip packages it needs; Theta-IDE reports any that are missing instead of failing to load.</li>
   <li><code>__init__.py</code>: Exports a class subclassing <code>Plugin</code>.</li>
 </ol>
+<p>Import host functionality only from the Theta SDK, <code>src.app.api</code>: <code>src.app.api.desktop</code> provides <code>Plugin</code>, <code>PluginManifest</code>, <code>PluginContext</code> and the shared widgets, and the headless modules (<code>workspace</code>, <code>config</code>, <code>execution</code>, <code>tuning</code>, <code>sites</code>, <code>errors</code>) cover everything else. Other <code>src.app</code> and <code>frontend</code> modules are private and may change. Declare the SDK range you wrote against in <code>plugin.json</code>, for example <code>"sdk": "&gt;=1.0,&lt;2"</code>; Theta refuses to activate a plugin whose range it cannot satisfy.</p>
 
 <h3>The Plugin Context</h3>
 <p><code>activate()</code> receives a <code>PluginContext</code>, the plugin's whole interface to the IDE:</p>
@@ -769,20 +742,24 @@ symbolic:
   <tr><td><code>spawn_process</code> / <code>track_process</code></td><td>Run a child process that is stopped when the plugin is switched off or the IDE closes</td></tr>
   <tr><td><code>get_current_experiment</code>, <code>get_active_config_path</code>, <code>add_experiment_change_listener</code></td><td>Follow the experiment open in the Experiment tab</td></tr>
   <tr><td><code>open_settings</code>, <code>open_component_hub</code>, <code>log</code>, <code>show_status_message</code></td><td>Open IDE pages and report to the user</td></tr>
-  <tr><td><code>get_workspace_dir</code>, <code>get_data_dir</code></td><td>The repository, and the IDE's run-record folder (<code>.thetaide/runs/</code> unless <code>--data-dir</code> moved it)</td></tr>
+  <tr><td><code>workspace_paths</code>, <code>get_workspace_dir</code>, <code>get_data_dir</code></td><td>The selected workspace and the IDE's state folder (<code>.thetaide/</code> unless <code>--data-dir</code> moved it)</td></tr>
+  <tr><td><code>register_editor</code> / <code>unregister_editor</code>, <code>activated_explicitly</code></td><td>Offer a text editor for host file actions; select it as default only when the user just enabled the plugin</td></tr>
+  <tr><td><code>editor_preference</code> / <code>set_editor_preference</code>, <code>ui_zoom</code>, <code>add_appearance_listener</code></td><td>Follow the user's editor, zoom and theme settings</td></tr>
+  <tr><td><code>config_catalog</code>, <code>notify_config_files_changed</code>, <code>is_managed_file</code></td><td>Read the parsed configuration catalog, report edited config files, and avoid editing installed package files</td></tr>
+  <tr><td><code>hub_components</code>, <code>add_hub_index_listener</code></td><td>Read the Component Hub index and follow its updates</td></tr>
+  <tr><td><code>parent_widget</code>, <code>tree_toolbar_store</code>, <code>mark_startup</code></td><td>Parent dialogs, persist shared tree toolbars and record startup-trace events</td></tr>
 </table>
 <p>Whatever a plugin registers through the context is cleaned up when it is switched off.</p>
 
 <h3>Training Logger Integrations</h3>
-<p>Training logger providers run inside the Python process that executes <code>run_pipeline.py</code>, so they use a backend extension point. A provider package registers a callable in the <code>thetaide.run_loggers</code> Python entry-point group. The entry-point name is its config ID; the callable receives its backend settings and a <code>RunLoggerContext</code>, then returns a Lightning logger (or a list of them). Core integrations can also be gated by their plugin setting; disabling the TensorBoard core plugin prevents its provider from starting even when an older experiment still contains <code>tensorboard: true</code>.</p>
+<p>Training logger providers run inside the Python process that executes <code>run_pipeline.py</code>, so they use a backend extension point. A provider package registers a callable in the <code>thetaide.run_loggers</code> Python entry-point group. The entry-point name is its config ID; the callable receives its backend settings and a <code>RunLoggerContext</code>, then returns a Lightning logger (or a list of them). A run-logger capability may declare an <code>activation_plugin</code>: while that plugin is disabled the logger does not start, and the experiment form hides its toggle. It may also declare a <code>label</code> for that toggle; without one the form shows the backend ID.</p>
 <pre><code># pyproject.toml in a logger integration package
 [project.entry-points."thetaide.run_loggers"]
 wandb = "thetaide_wandb:create_logger"</code></pre>
-<p>Configure a provider in an experiment with <code>logging.backends.&lt;id&gt;.enabled</code> and provider-specific keys. For example, a W&amp;B integration can use <code>logging.backends.wandb.project</code> and <code>logging.backends.wandb.entity</code>. Provider code and dependencies must be installed in the environment used to run training. Provider logging settings are separate from optional viewer panes; hiding a pane does not change a run's logger configuration. TensorBoard's existing top-level <code>tensorboard: true</code> setting remains supported for older experiments while the TensorBoard plugin is enabled.</p>
+<p>Configure a provider in an experiment with <code>logging.backends.&lt;id&gt;.enabled</code> and provider-specific keys. For example, a W&amp;B integration can use <code>logging.backends.wandb.project</code> and <code>logging.backends.wandb.entity</code>. Provider code and dependencies must be installed in the environment used to run training. Provider logging settings are separate from optional viewer panes; hiding a pane does not change a run's logger configuration. The experiment form shows one toggle per available backend (for example <i>Log to TensorBoard</i>), and it edits <code>logging.backends.&lt;id&gt;.enabled</code>.</p>
 
 <h3>Plugin Lifecycle Hooks</h3>
-<pre><code>from frontend.plugins.base import Plugin, PluginManifest
-from frontend.plugins.context import PluginContext
+<pre><code>from src.app.api.desktop import Plugin, PluginContext, PluginManifest
 
 class MyPlugin(Plugin):
     def activate(self, context: PluginContext) -> None:
@@ -827,7 +804,7 @@ python run_pipeline.py component copy blendrl my_blendrl
 python run_pipeline.py component inspect my_blendrl
 python run_pipeline.py component config --help</code></pre>
 <p>Use profile paths returned by inspection with <code>component config show</code>, <code>set</code>, <code>copy</code> and <code>validate</code>. To check a configured experiment, use <code>component validate-experiment &lt;group&gt;/&lt;experiment&gt;</code>; it performs preflight and reports effective method model sources without starting training. Static validation is not a forward-pass or shape guarantee.</p>
-<p>GUI and terminal share headless component services in <code>src/app/components/</code>. Authored code lives in <code>src/usr/</code>; managed code lives in <code>src/plugins/components/installed</code>; active configs stay in <code>in/config</code>. Retained packages under <code>.thetaide/components/packages/</code> are snapshots; generated context is refreshed under <code>.thetaide/components/context/&lt;id&gt;.md</code>. Managed uninstall retains edits and never removes authored source. Explicit migration provides a dry-run, recovery journal and rollback.</p>
+<p>GUI and terminal share headless component services in <code>src/app/components/</code>. Authored code lives in <code>src/usr/</code>; managed code lives in <code>src/plugins/components/installed</code>; your configs and overrides live in <code>src/usr/config</code>, while package profiles are read from their package. Retained packages under <code>.thetaide/components/packages/</code> are snapshots; generated context is refreshed under <code>.thetaide/components/context/&lt;id&gt;.md</code>. Managed uninstall leaves <code>src/usr/config</code> untouched and never removes authored source. Explicit migration provides a dry-run, recovery journal and rollback.</p>
 
 <div style="background-color: rgba(69, 133, 136, 0.12); border-left: 4px solid #83a598; padding: 10px 14px; margin: 12px 0; border-radius: 4px;">
   <b>Component Kinds:</b> Every Theta Hub component declares a <code>kind</code>, which decides where the Hub installs its code and its default config. A component's configs go in a folder named after its package, so experiments refer to them as <code>&lt;package&gt;/&lt;name&gt;</code> (e.g. <code>sb3/ppo</code>).
@@ -837,7 +814,7 @@ python run_pipeline.py component config --help</code></pre>
   <tr style="background-color: rgba(255,255,255,0.05); font-weight: bold;">
     <td>Kind</td>
     <td>Code installs to</td>
-    <td>Config</td>
+    <td>Config profiles</td>
     <td>Registration</td>
   </tr>
   <tr>
@@ -849,37 +826,37 @@ python run_pipeline.py component config --help</code></pre>
   <tr>
     <td><b><code>method</code></b> (or <code>algorithm</code>)</td>
     <td><code>src/usr/algorithms/&lt;id&gt;/</code></td>
-    <td><code>in/config/agent/&lt;package&gt;/</code></td>
-    <td><code>@register_algorithm("&lt;prefix&gt;")</code> (alias of <code>register_agent</code>) from <code>src/usr/algorithms/agent_registry.py</code></td>
+    <td><code>agent/&lt;package&gt;/</code></td>
+    <td><code>@register_agent("&lt;prefix&gt;")</code> from <code>src.app.api.agents</code></td>
   </tr>
   <tr>
     <td><b><code>model</code></b></td>
     <td><code>src/usr/models/&lt;id&gt;/</code></td>
-    <td><code>in/config/model/&lt;package&gt;/</code></td>
+    <td><code>model/&lt;package&gt;/</code></td>
     <td><code>@register_model("&lt;name&gt;")</code> in <code>src/app/core/model_registry.py</code></td>
   </tr>
   <tr>
     <td><b><code>env</code></b></td>
     <td><code>src/usr/environments/&lt;id&gt;/</code></td>
-    <td><code>in/config/env/&lt;package&gt;/</code></td>
+    <td><code>env/&lt;package&gt;/</code></td>
     <td><code>VectorizedBaseEnv.from_name()</code> factory</td>
   </tr>
   <tr>
     <td><b><code>data</code></b>, <b><code>eval</code></b></td>
     <td><code>src/usr/data/&lt;id&gt;/</code>, <code>src/usr/eval/&lt;id&gt;/</code></td>
-    <td><code>in/config/data/&lt;package&gt;/</code>, <code>in/config/eval/</code></td>
+    <td><code>data/&lt;package&gt;/</code>, <code>eval/</code></td>
     <td>Chosen in an experiment's <b>Data Loaders</b> and <b>Evaluators</b> boxes (<code>data_module:</code>, <code>evaluator:</code>)</td>
   </tr>
   <tr>
     <td><b><code>plot</code></b></td>
     <td><code>src/usr/plotters/&lt;id&gt;/</code></td>
-    <td><code>in/config/plot/&lt;package&gt;/</code></td>
+    <td><code>plot/&lt;package&gt;/</code></td>
     <td>A <code>BasePlotter</code> subclass, discovered automatically; requested under <code>plots:</code></td>
   </tr>
   <tr>
     <td><b><code>experiment</code></b></td>
     <td><code>.thetaide/experiments/&lt;id&gt;/</code></td>
-    <td>Its recipes under <code>in/config/experiment/</code></td>
+    <td>Its recipes under <code>experiment/</code></td>
     <td>Dispatched via <code>run_pipeline.py</code></td>
   </tr>
   <tr>
@@ -916,8 +893,7 @@ python run_pipeline.py component config --help</code></pre>
 
 <h4>Python Implementation (<code>__init__.py</code>)</h4>
 <pre><code>from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel, QPushButton
-from frontend.plugins.base import Plugin, PluginManifest
-from frontend.plugins.context import PluginContext
+from src.app.api.desktop import Plugin, PluginContext, PluginManifest
 
 class MyToolPlugin(Plugin):
     def activate(self, context: PluginContext) -> None:
@@ -958,19 +934,18 @@ class MyToolPlugin(Plugin):
 <pre><code>my_method/
 ├── __init__.py       # REQUIRED: Exposes the agent and triggers @register_agent
 ├── agent.py          # PyTorch Lightning module implementation
-├── my_method.yaml    # Default Tier 1 hyperparameters (deployed to in/config/agent/)
+├── my_method.yaml    # Default Tier 1 hyperparameters (declared as profile agent/my_method.yaml)
 └── plugin.json       # Optional component metadata</code></pre>
 
 <div style="background-color: rgba(254, 128, 25, 0.12); border-left: 4px solid #fe8019; padding: 10px 14px; margin: 12px 0; border-radius: 4px;">
-  <b>Crucial Rule:</b> The directory <i>must</i> contain an <code>__init__.py</code> file. Declare package-relative entry points in the manifest. Legacy decorators are inspected statically and loaded through the shared provider catalog.
+  <b>Crucial Rule:</b> The directory <i>must</i> contain an <code>__init__.py</code> file. Declare package-relative entry points in the manifest. Discovery reads only the manifest; registration decorators run when an entry point loads.
 </div>
 
 <h4>Python Implementation (<code>agent.py</code>)</h4>
 <pre><code>import torch
-from src.usr.algorithms.base_agent import OfflineAgentBase  # or OnlineAgentBase
-from src.usr.algorithms.agent_registry import register_algorithm, register_agent
+from src.app.api.agents import OfflineAgentBase, register_agent  # or OnlineAgentBase
 
-@register_algorithm("my_algo", "my_algo_variant")
+@register_agent("my_algo", "my_algo_variant")
 class MyCustomAlgorithm(OfflineAgentBase):
     def __init__(self, obs_dim, n_actions, cfg=None, **kwargs):
         super().__init__()
@@ -994,7 +969,7 @@ class MyCustomAlgorithm(OfflineAgentBase):
 __all__ = ["MyCustomAlgorithm"]</code></pre>
 
 <h4>Default Configuration (<code>my_algo.yaml</code>)</h4>
-<p>Deployed automatically to <code>in/config/agent/my_algo.yaml</code>:</p>
+<p>Declared in the manifest's <code>payload.configs</code> as the profile <code>agent/my_algo.yaml</code>:</p>
 <pre><code># @package _global_
 agent:
   name: my_algo
@@ -1013,15 +988,15 @@ agent:
 ├── __init__.py
 ├── my_model_model.py       # Defines and registers the nn.Module
 ├── .theta_component.json  # Hub metadata and parameter schema
-└── pyproject.toml          # theta.models entry point
-in/config/model/my_model.yaml</code></pre>
+├── configs/model/my_model.yaml  # profile model/my_model.yaml
+└── pyproject.toml          # theta.models entry point</code></pre>
 <p><b>File &rarr; Scaffold New Component Plugin&hellip;</b> (<code>Ctrl+Shift+P</code>) generates this starting structure for a model. Its package import must load the module containing the registration decorator.</p>
 
 <h4>Implementing a Model</h4>
 <p>Register a class with <code>@register_model</code>. The model factory supplies inferred <code>obs_dim</code>, <code>n_actions</code>, <code>device</code>, and <code>env</code> when available, then forwards configured model parameters:</p>
 <pre><code>import torch
 import torch.nn as nn
-from src.app.core.model_registry import register_model
+from src.app.api.models import register_model
 
 @register_model("my_model")
 class MyModel(nn.Module):
@@ -1038,7 +1013,7 @@ class MyModel(nn.Module):
 
     def forward(self, obs, **kwargs):
         return self.layers(obs.float().reshape(obs.shape[0], -1))</code></pre>
-<p>Keep the constructor tolerant of framework-provided keyword arguments, and return the output shape expected by the selected training algorithm. Put defaults in <code>in/config/model/&lt;name&gt;.yaml</code>; expose editable nested parameters through <code>parameter_schema</code> in the component manifest.</p>
+<p>Keep the constructor tolerant of framework-provided keyword arguments, and return the output shape expected by the selected training algorithm. Put defaults in the package profile <code>model/&lt;name&gt;.yaml</code>; expose editable nested parameters through <code>parameter_schema</code> in the component manifest.</p>
 
 <h4>Optional Runtime Hooks</h4>
 <p>Implement an interface from <code>src.app.core.protocols</code> only when the corresponding algorithm or runner consumes it. Available interfaces include:</p>
@@ -1060,14 +1035,14 @@ class MyModel(nn.Module):
 ├── __init__.py       # Registration or simulator hooks
 ├── env.py            # Environment wrapper or vectorization
 ├── reward.py         # Potential-based reward shaping functions
-└── my_custom_env.yaml# Deployed to in/config/env/my_custom_env.yaml</code></pre>
+└── my_custom_env.yaml# Declared as profile env/my_custom_env.yaml</code></pre>
 
 <h4>Declarative Environment Configuration</h4>
 <p>Every environment declares its operational properties declaratively in its YAML:</p>
 <pre><code># @package _global_
 env:
   name: my_custom_env
-  monitor_metric: "eval/reward" # Target metric for early stopping and tuning
+  monitor_metric: "eval/reward" # Metric that ranks checkpoints
   preprocess_on_load: false
   obs_dim: 8
   n_actions: 4</code></pre>
@@ -1076,13 +1051,13 @@ env:
 
 <h3>5. Authoring Experiment Recipe Plugins (<code>kind: "experiment"</code>)</h3>
 <p>Experiment recipes tie environments, agents, paradigms, and cluster resources into reproducible benchmarks.</p>
-<pre><code># in/config/experiment/benchmark/_base.yaml
+<pre><code># src/usr/config/experiment/benchmark/_base.yaml
 # @package _global_
 defaults:
   - override /env: gym_classic_control/cartpole
 paradigm: online_rl
 
-# in/config/experiment/benchmark/my_experiment.yaml
+# src/usr/config/experiment/benchmark/my_experiment.yaml
 # @package _global_
 methods:
   ppo_dnn:
@@ -1110,18 +1085,6 @@ num_checkpoints: 10              # or checkpoint_every_steps: 10000 (one or the 
 <hr style="border: 0; border-top: 1px solid rgba(255,255,255,0.1); margin: 20px 0;" />
 
 <h3>6. Packaging & Publishing to the Theta Hub</h3>
-
-<h4>1-Click Experiment-to-Plugin Export</h4>
-<p>Theta-IDE provides export of an experiment and its recognized configuration/source/asset dependencies:</p>
-<ul>
-  <li><b>One experiment:</b> Click <b>Export</b> in the experiment tree's toolbar (or <code>Ctrl+Shift+S</code>) &rarr; choose <i>Theta Hub Component Archive (.zip)</i>. The IDE automatically traces the recipe YAML, base configs, environment wrappers, domain rules, custom model architectures, and optional checkpoint weights (<i>Include trained checkpoint weights</i>).</li>
-  <li><b>A whole group:</b> right-click the group in the tree &rarr; <b>Export Experiment Plugin&hellip;</b>.</li>
-  <li><b>CLI Command:</b>
-    <pre><code>python run_pipeline.py export &lt;group&gt;/&lt;experiment&gt;
-# With trained checkpoints:
-python run_pipeline.py export &lt;group&gt;/&lt;experiment&gt; --include-weights --out results/exports/my_exp.zip</code></pre>
-  </li>
-</ul>
 
 <h4>Universal Python Packaging (<code>pyproject.toml</code>)</h4>
 <p>Some components can also be packaged as a standard Python package and installed via <code>pip</code>, declaring entry points:</p>
@@ -1156,7 +1119,7 @@ shasum -a 256 my_cql-1.0.0.zip</code></pre>
 <p>The experiment pipeline and component-development operations below are available from the terminal. Run them from the repository root in Theta's Python environment, after installing the required components. Some desktop actions, including Hub browsing and system Trash, have no terminal subcommand.</p>
 
 <h3>Running Experiments</h3>
-<p>Experiments are named <code>&lt;group&gt;/&lt;experiment&gt;</code>, matching their path under <code>in/config/experiment/</code> (an experiment in a subfolder is <code>&lt;group&gt;/&lt;subfolder&gt;/&lt;experiment&gt;</code>):</p>
+<p>Experiments are named <code>&lt;group&gt;/&lt;experiment&gt;</code>, matching their path under <code>src/usr/config/experiment/</code> (an experiment in a subfolder is <code>&lt;group&gt;/&lt;subfolder&gt;/&lt;experiment&gt;</code>):</p>
 <pre><code># Train an experiment
 python run_pipeline.py &lt;group&gt;/&lt;experiment&gt;
 
@@ -1181,7 +1144,7 @@ python run_pipeline.py <group>/<experiment></code></pre>
   <tr><td><code>no_plot=false</code></td><td>Enable plotting of configured figures and tables (disabled by default)</td></tr>
   <tr><td><code>no_online=true</code> / <code>no_offline=true</code></td><td>Skip the online or offline training phase</td></tr>
   <tr><td><code>experiment_id=&lt;name&gt;</code></td><td>Override the results directory name</td></tr>
-  <tr><td><code>site=ncshare</code> / <code>site=arc</code> (and <code>ncshare_gpu</code>, <code>ncshare_common</code>)</td><td>Submit to a Slurm cluster instead of running locally (see <a href="cluster_slurm">Cluster Execution</a>)</td></tr>
+  <tr><td><code>site=SITE/VARIANT</code> (a site you author, such as <code>cluster/cpu</code>)</td><td>Submit to a Slurm cluster instead of running locally (see <a href="cluster_slurm">Cluster Execution</a>)</td></tr>
   <tr><td><code>consolidate=true</code></td><td>Put every method into one Slurm GPU job</td></tr>
   <tr><td><code>remake=true</code></td><td>Recalculate summaries</td></tr>
 </table>
@@ -1191,29 +1154,25 @@ python run_pipeline.py <group>/<experiment></code></pre>
 <pre><code># Re-run the plotting phase for an experiment
 python run_pipeline.py &lt;group&gt;/&lt;experiment&gt; plot_only=true
 
-# Or call the plot manager directly, with the run's ID (its folder under results/logs/&lt;group&gt;/)
-python plot/manager.py &lt;group&gt;/&lt;experiment_id&gt;
+# Or call the plot manager directly, with the run's ID (its folder under src/usr/results/logs/&lt;group&gt;/)
+python -m src.app.core.plotting.manager &lt;group&gt;/&lt;experiment_id&gt;
 
 # Start from an empty plot directory
-python plot/manager.py &lt;group&gt;/&lt;experiment_id&gt; --wipe</code></pre>
-
-<h3>Exporting</h3>
-<pre><code># An experiment and everything it depends on, as a Theta Hub archive
-python run_pipeline.py export &lt;group&gt;/&lt;experiment&gt; --include-weights --out results/exports/my_exp.zip</code></pre>
+python -m src.app.core.plotting.manager &lt;group&gt;/&lt;experiment_id&gt; --wipe</code></pre>
 
 <h3>Optuna Hyperparameter Sweeps</h3>
-<p>Install the optional tuner from the project directory with <code>pip install -e ".[optuna]"</code>.</p>
-<p>Add a Hyperparameter Sweep block in the experiment editor, choose an objective metric and direction, and mark the method parameters to search. The Enabled switch preserves tuning settings when off; methods with search spaces cannot run until tuning is enabled or their search spaces are removed. Each tuning trial writes its own checkpoint, and the winning checkpoint and parameters are saved in the method's checkpoint folder.</p>
+<p>Sweeps use the Optuna tuner component. Install <b>Optuna</b> from Components → Hub and install its declared Python dependencies. Without an installed tuner the editor shows no sweep controls.</p>
+<p>Add a Hyperparameter Sweep block in the experiment editor, choose an objective metric and direction, and mark the method parameters to search. The <code>tuning</code> block holds only <code>component</code>, <code>metric</code>, <code>direction</code> and <code>options</code>; tuner settings go under <code>tuning.options.&lt;component&gt;</code>, and each method's search space under its <code>tune</code>. Methods with search spaces cannot run without a tuning block. Each tuning trial writes its own checkpoint, and the winning checkpoint and parameters are saved in the method's checkpoint folder.</p>
 <p>The Optuna tuner offers TPE, random, or scrambled Sobol QMC sampling, a sampler seed, trial count, batch size and storage. QMC samples categorical parameters independently. A batch runs concurrently only with a parallel Hydra launcher. Select <b>new</b> to create a study or <b>resume</b> and enter its exact name to add more trials. For multiple methods, include <code>{method}</code> in a custom study name so each method has its own study.</p>
-<p>Median early stopping reports the selected objective after each Lightning validation epoch and can prune underperforming trials. Configure how many trials finish first and how many validation epochs to wait. The objective must be logged during validation; SB3 pruning and multi-process Lightning are not yet supported. A time budget prevents new batches after it expires, while allowing an active batch to finish.</p>
+<p>Median early stopping prunes trials whose progress falls below the median of earlier trials at the same evaluation checkpoint. A single-run metric trial reports after each Lightning validation epoch or SB3 evaluation; a trial with an objective component or several training seeds reports the objective's intermediate score once every seed reaches a checkpoint, and pruning stops all of its seeds. Configure how many trials finish first and how many checkpoints to wait. Multi-process Lightning is not supported. A time budget prevents new batches after it expires, while allowing an active batch to finish.</p>
 <p>Search dimensions support scalar choices, integer and numeric ranges, optional numeric steps, and positive log-scaled numeric ranges.</p>
 <p>The failed-trial allowance controls how many trial failures a sweep can continue past in the current run. Pruned trials do not count as failures.</p>
 <p>Add the <code>tuning</code> figure in Figures and Tables to generate a trial table and objective-history plot from the saved tuning summary.</p>
 <p>Optuna studies created before trial identities were recorded can still be inspected in the dashboard. Their winning checkpoints cannot be promoted automatically without an explicit trial-to-checkpoint mapping.</p>
-<pre><code>python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; sweep=true
+<pre><code>python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt;
 
 # Watch the sweep in the Optuna dashboard
-python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; sweep=true dash=true
+python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash=true
 
 # Only open the dashboard for an earlier sweep
 python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</code></pre>
@@ -1228,42 +1187,17 @@ python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</c
                   "inspector", "tables", "figures", "reports", "config", "files", "live"],
         html_content=r"""
 <h2>Results Browser</h2>
-<p>The <a href="ide://results">Results</a> pane (<code>Action + 4</code>) shows everything your runs produced, from every logged value to every file, whichever engine trained them and however they were launched (Theta-IDE, the command line, or Slurm). It reads <code>results/</code> directly; the refresh button re-reads it.</p>
+<p>The <a href="ide://results">Results</a> pane (<code>Action + 4</code>) shows everything your runs produced, from every logged value to every file, whichever engine trained them and however they were launched (Theta-IDE, the command line, or Slurm). It reads <code>src/usr/results/</code> directly; the refresh button re-reads it.</p>
 
 <h3>Choosing Runs</h3>
-<p>The tree on the left lists every run in <code>results/logs</code>: group &rarr; experiment &rarr; agent. Tick a group, an experiment or an agent; ticking a parent ticks everything under it. When an agent has several <b>versions</b> (repeated runs, e.g. seeds, stored as <code>version_N</code> folders) they appear as children, with the newest ticked. Use the filter box to find runs by name.</p>
+<p>The tree groups saved runs by experiment. A stamped launch appears under its experiment, with methods and any recorded seeds or trial versions beneath the run. Check the rows you want to compare. Use the filter box to find runs by name.</p>
 
-<h3>Curves</h3>
-<ul>
-  <li><b>One chart per metric</b> the ticked runs logged, grouped by prefix (<code>eval/</code>, <code>losses/</code>, <code>val/</code>, <code>time/</code>, …). Nothing is whitelisted: every numeric column of every <code>metrics.csv</code> gets a chart, including metrics from Stable-Baselines3 or custom engines.</li>
-  <li><b>Hide</b> a chart with its button, or use <b>Plots ▾</b> to show or hide any metric. Hidden plots are remembered under <code>[results] hidden_plots</code> in <code>settings.toml</code>.</li>
-  <li><b>X-axis:</b> environment steps, logged step, epoch, wall time or training time, whichever the runs logged. <b>Smoothing</b> applies an exponential moving average to the plotted curves.</li>
-  <li><b>Versions:</b> <i>Separate</i> draws each version; <i>Mean ± std</i> or <i>Mean ± SEM</i> combine an agent's ticked versions into one curve with a shaded band.</li>
-  <li><b>Primary:</b> the series whose logged steps hovering snaps to. It is drawn on top and thicker, and listed first in the inspector. <i>Nearest</i> snaps to whichever series is closest to the mouse.</li>
-  <li><b>Point inspector:</b> hover over any chart to see every metric of every ticked run at that step. Runs that did not log exactly that step show their nearest logged point.</li>
-  <li><b>Live:</b> while the pane is open, ticked runs that are still training update every few seconds with their new values.</li>
-</ul>
+<h3>Monitors</h3>
+<p>Monitors shows saved metric curves. Use <b>Plots ▾</b> to choose visible metrics and the chart controls to adjust axes, smoothing, and aggregation or export data. Open Diagnostics for saved diagnostic snapshots.</p>
+<p>Running experiments appear in the tree and their generated artifacts are refreshed while Results is visible. Their Monitors page says <b>In progress — see Monitor</b>; it does not stream live curves. The Sweeps tab appears only for runs with sweep artifacts.</p>
+<h3>Files and Config</h3>
+<p>Files lists the selected run's artifacts and previews supported files, including tables, images and text. Config shows the saved experiment and resolved configuration.</p>
 
-<h3>Summary</h3>
-<p>One sortable row per series and metric: final, best (the highest for rewards, the lowest for losses; blank when a metric has no better direction), where the best was, minimum, maximum, mean, area under the curve, and the number of points. Pick one metric and enter a <b>threshold</b> to see when each run first reached it.</p>
-
-<h3>Tables, Figures, Reports, Config and Files</h3>
-<table border="1" cellpadding="8" cellspacing="0" style="border-collapse: collapse; width: 100%; border-color: rgba(255,255,255,0.15);">
-  <tr style="background-color: rgba(255,255,255,0.05); font-weight: bold;">
-    <td>Tab</td>
-    <td>Shows</td>
-  </tr>
-  <tr><td><b>Tables</b></td><td>Every CSV a run wrote, including each raw <code>metrics.csv</code>: every row and column, sortable, with a plot of any column against another</td></tr>
-  <tr><td><b>Figures</b></td><td>Every plot image; scroll to zoom, drag to pan</td></tr>
-  <tr><td><b>Reports</b></td><td>Markdown and text reports, rendered</td></tr>
-  <tr><td><b>Config</b></td><td>Every config and metadata file, plus a table of the settings that differ between the ticked runs. <b>Load in experiment builder</b> puts a run's builder settings into the Experiment tab (for runs Theta-IDE launched, or single-method CartPole/PPO runs).</td></tr>
-  <tr><td><b>Files</b></td><td>Every file of the ticked runs, checkpoints and TensorBoard logs included. Files too large or of a kind that cannot be previewed can still be saved with <b>Save a copy…</b></td></tr>
-</table>
-
-<h3>Export</h3>
-<p><b>Export ▾</b> writes the visible curves as CSV (one row per point, as drawn), the Summary as CSV, or the charts as a PNG image.</p>
-
-<p>The tabs along the top are <b>Curves</b>, <b>Summary</b>, <b>Tables</b>, <b>Figures</b>, <b>Reports</b>, <b>Config</b> and <b>Files</b>. To follow the run training now, use the <a href="ide://monitor">Training Monitor</a>; to plot a few runs together quickly, the Plot Viewer's run list.</p>
 """,
     ),
     DocArticle(
@@ -1274,7 +1208,7 @@ python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</c
         keywords=["tensorboard", "logs", "dashboard", "scalars", "webengine", "browser"],
         html_content=r"""
 <h2>TensorBoard Tab</h2>
-<p>Runs with <b>Log to TensorBoard</b> turned on write event logs to <code>results/tensorboard/</code>. Add the option from the <b>+</b> beside the Experiment heading or set <code>tensorboard: true</code> in YAML. The <a href="ide://tensorboard">TensorBoard</a> tab runs a server over that folder. It is hidden by default; open it with <code>Action + 6</code> or <i>View &rarr; TensorBoard</i>. It comes from the TensorBoard core plugin in <i>Settings &rarr; Core Plugins</i>. Turning that plugin off removes its pane and Experiment control, and disables TensorBoard logging for runs launched by Theta-IDE.</p>
+<p>Enable the TensorBoard core plugin in <i>Settings &rarr; Core Plugins</i>, then turn on <b>Log to TensorBoard</b> in the experiment or set <code>logging.backends.tensorboard.enabled: true</code> using the nested <code>logging</code> mapping in YAML. Event logs go under <code>src/usr/results/tensorboard/</code>. Open the <a href="ide://tensorboard">TensorBoard</a> tab from the View menu to serve those logs.</p>
 
 <h3>How It Works</h3>
 <ul>
@@ -1362,7 +1296,7 @@ python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</c
     <td>What you can change</td>
   </tr>
   <tr><td><b>Appearance</b></td><td>Color theme, display zoom, which sidebar panels are shown, auto-hide sidebar, <b>Experiment Panel Configuration</b> (show resolved defaults, algorithm and model defaults in methods, the visual layer editor), and the Results panel layout</td></tr>
-  <tr><td><b>Core Plugins</b></td><td>Turn built-in plugins (Text Editor, Documentation, TensorBoard, arXiv Papers, Visual Model Builder) on or off</td></tr>
+  <tr><td><b>Core Plugins</b></td><td>Turn built-in plugins (Text Editor, Documentation, TensorBoard, arXiv Papers) on or off</td></tr>
   <tr><td><b>Community Plugins</b></td><td>Install, configure, or remove plugins from the Theta Hub</td></tr>
   <tr><td><b>Hotkeys</b></td><td>Action key, terminal precedence, the <code>Action + digit</code> pane mapping, and menu shortcuts</td></tr>
   <tr><td><b>Training Pipeline</b></td><td>The Python environment that composes configs and runs training, with a <b>Check pipeline</b> button</td></tr>
@@ -1504,10 +1438,10 @@ python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</c
 <h3>4. Where are my training results and logs stored?</h3>
 <p>Results adhere to a standardized hierarchical structure:</p>
 <ul>
-  <li><b>Metrics & Logs:</b> <code>results/logs/[GROUP]/[EXP_ID]/[AGENT]/version_X/metrics.csv</code></li>
-  <li><b>Checkpoints:</b> <code>results/checkpoints/[GROUP]/[EXP_ID]/[AGENT]/</code></li>
-  <li><b>Replay Buffers:</b> <code>results/datasets/[GROUP]/[EXP_ID]/[AGENT]/</code></li>
-  <li><b>Plots & Reports:</b> <code>results/plots/[GROUP]/[EXP_ID]/</code></li>
+  <li><b>Metrics & Logs:</b> <code>src/usr/results/logs/[GROUP]/[EXP_ID]/[AGENT]/version_X/metrics.csv</code></li>
+  <li><b>Checkpoints:</b> <code>src/usr/results/checkpoints/[GROUP]/[EXP_ID]/[AGENT]/</code></li>
+  <li><b>Replay Buffers:</b> <code>src/usr/results/datasets/[GROUP]/[EXP_ID]/[AGENT]/</code></li>
+  <li><b>Plots & Reports:</b> <code>src/usr/results/plots/[GROUP]/[EXP_ID]/</code></li>
 </ul>
 
 <h3>5. How do I reset the IDE's layout or cached settings?</h3>

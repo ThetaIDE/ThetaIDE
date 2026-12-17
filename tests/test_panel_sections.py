@@ -16,7 +16,9 @@ try:
 
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
     app = QApplication.instance() or QApplication(sys.argv[:1])
-    from frontend.config_viewer import FIXED_BOX_KEYS, ConfigViewer, parse_list_field
+    from frontend.config_panel.catalogs import FIXED_BOX_KEYS
+    from frontend.config_viewer import ConfigViewer
+    from frontend.config_panel.document import parse_list_field
     from frontend.widgets import ToggleSlider
 
     HAS_PYQT6 = True
@@ -91,10 +93,9 @@ class TestKeyPartition(unittest.TestCase):
             self.assertNotIn(key, FIXED_BOX_KEYS)
 
     def test_keys_the_panel_overhaul_owns_are_claimed(self):
-        """The sweep box edits hydra.sweeper, the dataset row edits dataset_path
-        and the Checkpoint Settings box edits checkpoint, so this pass must leave
-        them alone or the same setting appears twice."""
-        for key in ("hydra", "dataset_path", "offline_datasets", "experiment_id", "checkpoint"):
+        """The dataset row edits dataset_path and the Checkpoint Settings box edits
+        checkpoint, so this pass must leave them alone or the same setting appears twice."""
+        for key in ("hydra", "dataset_path", "experiment_id", "checkpoint"):
             self.assertIn(key, FIXED_BOX_KEYS)
 
 
@@ -117,18 +118,6 @@ class TestSupervisedConfigurationIsVisible(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.sample = _write_sample(self.root)
 
-    def test_custom_component_configuration_gets_a_heading(self):
-        viewer = _open(self.sample, self.root)
-        self.addCleanup(viewer.close)
-        self.assertIn("custom_component", _headings(viewer))
-
-    def test_every_complex_section_outside_the_fixed_boxes_gets_a_heading(self):
-        path = self.sample
-        raw = yaml.safe_load(path.read_text())
-        expected = {k for k, v in raw.items() if k not in FIXED_BOX_KEYS and isinstance(v, (dict, list))}
-        viewer = _open(path, self.root)
-        self.addCleanup(viewer.close)
-        self.assertTrue(expected <= set(_headings(viewer)))
 
     def test_a_scalar_outside_the_fixed_boxes_appears_once(self):
         viewer = _open(self.sample, self.root)
@@ -230,6 +219,7 @@ class TestRoundTrip(unittest.TestCase):
         fields = [w for w in self.viewer.findChildren(QLineEdit) if w.text() == "fixture_plot"]
         self.assertTrue(fields, "expected the custom list editor")
         fields[0].setText("fixture_plot, fixture_report")
+        fields[0].editingFinished.emit()
         self.assertEqual(self._save_and_reload()["custom_list"], ["fixture_plot", "fixture_report"])
 
     def test_deeply_nested_experiment_setting_is_rendered_and_round_trips(self):
@@ -290,11 +280,12 @@ class TestParadigmChangeKeepsTheConfigValid(unittest.TestCase):
         self.assertNotIn("intervals_count", data)
         self.assertEqual(data["eval_episodes"], 0)
 
-    def test_offline_rl_pins_them_too(self):
-        """offline_rl forbids both as well; mimic/_base.yaml is the reference."""
+    def test_offline_rl_leaves_the_evaluation_to_the_experiment(self):
+        """offline_rl evaluates its learners in the environment, like online_rl."""
+        self._pick("supervised")
         data = self._pick("offline_rl")
         self.assertNotIn("intervals_count", data)
-        self.assertEqual(data["eval_episodes"], 0)
+        self.assertNotIn("eval_episodes", data)
 
     def test_online_rl_leaves_them_to_the_defaults(self):
         self._pick("supervised")

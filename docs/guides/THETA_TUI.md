@@ -115,7 +115,7 @@ The commands below also run as typed, with their arguments, as vi's `:` line did
 | Monitor | `h` `j` `k` `l` move between charts, `[` `]` switch runs, `a` overlays all runs, `e` shows a run's seeds as their mean or one chart each, Enter opens the chart as a plot in Runs, `b` turns the bell on or off |
 | Tools | Enter opens the form, Tab or ↑↓ move between fields, Enter calls, Esc goes back; on a result, `e` edits, `r` runs again, `o` opens a returned image, `h` goes back to the list |
 | Activity | Enter shows a call's whole arguments and result (the server keeps the last 100 calls), `a` shows or hides the TUI's own calls, `f` follows new calls |
-| Configs | the workspace's config files (`in/config`), experiments first; `/` filters, Enter reads the file, `v` validates an experiment as the pipeline would, `L` opens the launch form for it, `e` edits the file in `$VISUAL` or `$EDITOR` (the TUI redraws when the editor exits) |
+| Configs | the workspace's config files (`src/usr/config`), experiments first; `/` filters, Enter reads the file, `v` validates an experiment as the pipeline would, `L` opens the launch form for it, `e` edits the file in `$VISUAL` or `$EDITOR` (the TUI redraws when the editor exits) |
 
 ## Plots and monitoring
 

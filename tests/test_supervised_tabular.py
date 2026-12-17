@@ -30,8 +30,6 @@ MLP_INSTALLED = any(
 )
 needs_mlp = pytest.mark.skipif(not MLP_INSTALLED, reason="the MLP model component is not installed")
 
-CONFIG = Path("in/config")
-
 
 class _Cfg(dict):
     def get(self, key, default=None):
@@ -140,7 +138,7 @@ def test_a_dataset_without_labels_is_refused_with_a_usable_message():
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "d.npz"
         np.savez_compressed(path, features=np.zeros((10, 4), dtype=np.float32))
-        with pytest.raises(ValueError, match="prepare_tabular.py"):
+        with pytest.raises(ValueError, match="prepare_tabular"):
             _supervised_dm(path)
 
 
@@ -213,52 +211,6 @@ def test_the_supervised_runner_trains_a_classifier():
         assert after > 0.9, f"a separable dataset should be learnable (auc={after:.3f})"
 
 
-def test_a_supervised_group_is_configured_for_this_path():
-    """Whatever supervised groups are present must be runnable by this path.
-
-    No experiment group ships in the repo any more: they are Hub components,
-    and CI sees only the fixture workspace. So this checks every supervised
-    group it can find rather than naming one, and says so when there are none
-    instead of asserting against a group that is not there.
-
-    It no longer requires `data_module`. The supervised paradigm declares
-    `default_data_module: SupervisedDataModule`, which carries
-    `npz_delegate = "SupervisedNpzDataModule"`, so a group naming the loader
-    itself is redundant: the bug that assertion guarded is fixed structurally.
-    """
-    import yaml
-
-    bases = sorted((CONFIG / "experiment").glob("*/_base.yaml"))
-    supervised = []
-    for path in bases:
-        raw = yaml.safe_load(path.read_text()) or {}
-        if raw.get("paradigm") == "supervised":
-            supervised.append((path, raw))
-
-    if not supervised:
-        pytest.skip("no supervised group present: they are Hub components now")
-
-    for path, base in supervised:
-        where = path.parent.name
-        assert "intervals_count" not in base, f"{where} uses the key that was renamed to epochs"
-        if "eval_episodes" in base:
-            assert base["eval_episodes"] == 0, f"{where}: supervised has no simulator to roll out in"
-        for name, spec in (base.get("methods") or {}).items():
-            assert "agent" not in spec, f"{where}.{name}: supervised methods name a model, not an agent"
-
-
-def test_the_model_config_names_a_resolvable_lightning_module():
-    """Without this key supervised silently falls back to the MIMIC module."""
-    import yaml
-
-    cfg_candidates = list((CONFIG / "model").rglob("mlp_classifier.yaml"))
-    if not cfg_candidates or not MLP_INSTALLED:
-        pytest.skip("mlp_classifier.yaml not in config tree")
-    model_cfg = yaml.safe_load(cfg_candidates[0].read_text())
-    assert get_component(model_cfg.get("lightning_module")) is not None
-    assert model_cfg.get("architecture") == "mlp_classifier" or model_cfg.get("type") == "mlp_classifier"
-
-
 @needs_mlp
 def test_scoring_does_not_leave_the_model_in_eval_mode():
     """The classifier has dropout, so evaluating a checkpoint and then resuming
@@ -293,13 +245,13 @@ def test_scoring_leaves_eval_mode_alone_when_it_started_there():
 def _env_cfg(tmp_path, name="breast_cancer"):
     """A config carrying an env but no `data_module`, over a dataset written here.
 
-    in/datasets/ is gitignored - its contents are produced by
-    in/datasets/prepare_tabular.py - so a test that reads from it passes only on
+    src/usr/datasets/ is gitignored - its contents are produced by
+    prepare_tabular - so a test that reads from it passes only on
     a machine where someone has run that script, and fails in CI.
     """
     return _Cfg(
         dataset_path=str(_write_npz(tmp_path / "d.npz")),
-        env=_Cfg(name=name, dataset_name=f"{name}.npz"),
+        env=_Cfg(name=name),
         batch_size=32,
     )
 
@@ -323,19 +275,6 @@ def test_the_two_paradigms_declare_different_delegates():
     supervised = get_component("SupervisedDataModule")
     unsupervised = get_component("UnsupervisedDataModule")
     assert supervised.npz_delegate != unsupervised.npz_delegate
-
-
-def test_the_environment_does_not_choose_the_loader():
-    """An env is shared across paradigms, and train.py prefers the env's choice
-    over the paradigm's, so naming a loader there picked the wrong one."""
-    import yaml
-
-    for name in ("breast_cancer", "digits"):
-        env_file = CONFIG / "env" / f"{name}.yaml"
-        if not env_file.is_file():
-            continue
-        env = yaml.safe_load(env_file.read_text())
-        assert "data_module" not in env, f"{name}.yaml should leave the loader to the paradigm"
 
 
 def test_paradigms_do_not_choose_an_installed_model_for_the_user():
@@ -376,19 +315,19 @@ def test_rl_paradigms_do_not_choose_a_model_plugin_by_default():
         assert default_method_model(None, tree.models, paradigm=tree.paradigms[paradigm]) is None
 
 
-def test_a_named_dataset_that_is_missing_is_reported(tmp_path, monkeypatch, caplog):
+def test_a_dataset_path_that_is_missing_is_reported(tmp_path, monkeypatch, caplog):
     """Missing data used to be logged at debug level, so a run only failed later with
     "train_loader has not been set" and no word about the dataset."""
     import logging
 
-    monkeypatch.chdir(tmp_path)  # no in/datasets here
+    monkeypatch.chdir(tmp_path)  # no src/usr/datasets here
+    monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
     with caplog.at_level(logging.WARNING, logger="src.app.core.paradigm_impls.base.supervised"):
-        # Named but never written: no dataset_path, so it is looked up under in/datasets/.
-        name = "breast_cancer"
-        named = _Cfg(env=_Cfg(name=name, dataset_name=f"{name}.npz"), batch_size=32)
+        # Named but never written.
+        named = _Cfg(dataset_path="src/usr/datasets/breast_cancer.npz", env=_Cfg(name="breast_cancer"), batch_size=32)
         dm = get_component("SupervisedDataModule")(named)
     assert dm._delegate is None
-    assert "No dataset for 'breast_cancer' under in/datasets/" in caplog.text
+    assert f"Dataset file or directory does not exist: {tmp_path / 'src/usr/datasets/breast_cancer.npz'}" in caplog.text
 
 
 def test_a_config_naming_no_dataset_stays_quiet(caplog):

@@ -1,9 +1,6 @@
 import os
 import sys
 
-from src.app.workspace import WorkspacePaths
-PROJECT_ROOT = str(WorkspacePaths.for_process().root)
-_DEFAULT_PROJECT_ROOT = PROJECT_ROOT
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +13,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import yaml
+
+from src.app.pipeline.result_paths import iter_result_versions
 
 # Qualitative palette guaranteeing distinct colors for methods on the same plot
 QUALITATIVE_PALETTE = [
@@ -94,7 +93,7 @@ class PanelSpec:
     `draw` takes an Axes the caller owns and returns whether anything was
     drawn. Plotters that cannot draw into a supplied Axes report no panels,
     and the Plots pane falls back to capturing the figures they make
-    themselves (see plot/capture.py).
+    themselves (see src/app/core/plotting/capture.py).
     """
 
     key: str
@@ -109,20 +108,20 @@ class BasePlotter:
     # draw_metric(), which is what makes them composable into a shared figure.
     draws_metric_series: bool = False
 
-    def __init__(self, name: str):
+    def __init__(self, name: str, *, paths):
         self.name = name
         from src.app.core.provider_catalog import get_catalog
-        paths = WorkspacePaths.for_process() if PROJECT_ROOT == _DEFAULT_PROJECT_ROOT else WorkspacePaths(PROJECT_ROOT)
+        self.workspace = paths
         selected = get_catalog(paths).resolve("plotter", name)
         self.plot_dir = selected[0].root if selected else paths.user("plotter")
         project_root = paths.root
-        plot_cfg_dir = project_root / "in" / "config" / "plot"
+        plot_cfg_dir = paths.config / "plot"
         stem = Path(name).stem
         matching_plot_configs = []
         if plot_cfg_dir.exists():
             matching_plot_configs = list(plot_cfg_dir.glob(f"**/{stem}.yaml"))
         candidate_configs = (
-            [plot_cfg_dir / f"{name}.yaml"]
+            [paths.resolve_config(f"plot/{name}.yaml")]
             + matching_plot_configs
             + [
                 self.plot_dir / name / f"_{stem}_config.yaml",
@@ -160,20 +159,20 @@ class BasePlotter:
                 # Handle override patterns
                 if item_str.startswith("override /env:"):
                     env_name = item_str.split(":", 1)[1].strip()
-                    env_path = Path(f"in/config/env/{env_name}.yaml")
+                    env_path = self.workspace.resolve_config(f"env/{env_name}.yaml")
                     if env_path.exists():
                         base_acc["env"] = self._load_yaml(env_path)
                     continue
                 if item_str.startswith("override /agent:"):
                     agent_name = item_str.split(":", 1)[1].strip()
-                    agent_path = Path(f"in/config/agent/{agent_name}.yaml")
+                    agent_path = self.workspace.resolve_config(f"agent/{agent_name}.yaml")
                     if agent_path.exists():
                         base_acc["agent"] = self._load_yaml(agent_path)
                     continue
                 # Experiment base config (e.g. mimic/_base or cartpole/_base)
                 base_cands = [
-                    Path(f"in/config/experiment/{item_str}.yaml"),
-                    Path(f"in/config/experiment/{Path(item_str).stem}.yaml"),
+                    self.workspace.resolve_config(f"experiment/{item_str}.yaml"),
+                    self.workspace.resolve_config(f"experiment/{Path(item_str).stem}.yaml"),
                 ]
                 for bcand in base_cands:
                     if bcand.exists() and str(bcand) not in visited:
@@ -185,15 +184,15 @@ class BasePlotter:
             elif isinstance(item, dict):
                 for k, v in item.items():
                     if k.startswith("override /env"):
-                        env_path = Path(f"in/config/env/{v}.yaml")
+                        env_path = self.workspace.resolve_config(f"env/{v}.yaml")
                         if env_path.exists():
                             base_acc["env"] = self._load_yaml(env_path)
                     elif k.startswith("override /agent"):
-                        agent_path = Path(f"in/config/agent/{v}.yaml")
+                        agent_path = self.workspace.resolve_config(f"agent/{v}.yaml")
                         if agent_path.exists():
                             base_acc["agent"] = self._load_yaml(agent_path)
                     elif isinstance(v, str):
-                        base_cand = Path(f"in/config/experiment/{v}.yaml")
+                        base_cand = self.workspace.resolve_config(f"experiment/{v}.yaml")
                         if base_cand.exists() and str(base_cand) not in visited:
                             visited.add(str(base_cand))
                             parent_raw = self._load_yaml(base_cand)
@@ -215,31 +214,23 @@ class BasePlotter:
         # 1. Check saved config.yaml from the experiment's log or checkpoint directory first
         # to ensure we capture the true group and execution hyperparameters
         saved_cfg = {}
-        for base_dir in [Path("results/logs"), Path("results/checkpoints")]:
+        for base_dir in [(self.workspace.results / "logs"), (self.workspace.results / "checkpoints")]:
             if base_dir.exists():
                 if group_hint:
                     target_direct = base_dir / group_hint / exp_id.removeprefix(f"{group_hint}/") / "config.yaml"
                     if target_direct.exists():
                         saved_cfg = self._load_yaml(target_direct)
                         break
-                    target_nested = list(base_dir.glob(f"{group_hint}/{clean_exp}/*/config.yaml"))
-                    if target_nested:
-                        saved_cfg = self._load_yaml(target_nested[0])
-                        break
                 matches = list(base_dir.glob(f"*/{clean_exp}/config.yaml"))
                 if matches:
                     saved_cfg = self._load_yaml(matches[0])
-                    break
-                matches_nested = list(base_dir.glob(f"*/{clean_exp}/*/config.yaml"))
-                if matches_nested:
-                    saved_cfg = self._load_yaml(matches_nested[0])
                     break
 
         if not group_hint:
             if saved_cfg and saved_cfg.get("group"):
                 group_hint = str(saved_cfg.get("group"))
             else:
-                for base_dir in [Path("results/logs"), Path("results/checkpoints"), Path("results/plots")]:
+                for base_dir in [(self.workspace.results / "logs"), (self.workspace.results / "checkpoints"), (self.workspace.results / "plots")]:
                     if base_dir.exists():
                         for g_dir in base_dir.iterdir():
                             if g_dir.is_dir() and (g_dir / clean_exp).exists():
@@ -254,25 +245,25 @@ class BasePlotter:
             clean_base = Path(exp_config_name).stem
             candidates.extend(
                 [
-                    Path(f"in/config/experiment/{exp_config_name}.yaml"),
-                    Path(f"in/config/experiment/{clean_base}.yaml"),
+                    self.workspace.resolve_config(f"experiment/{exp_config_name}.yaml"),
+                    self.workspace.resolve_config(f"experiment/{clean_base}.yaml"),
                 ]
             )
             if group_hint:
-                candidates.append(Path(f"in/config/experiment/{group_hint}/{clean_base}.yaml"))
-            candidates.extend(list(Path("in/config/experiment").glob(f"**/{clean_base}.yaml")))
+                candidates.append(self.workspace.resolve_config(f"experiment/{group_hint}/{clean_base}.yaml"))
+            candidates.extend([self.workspace.resolve_config(selector) for selector in self.workspace.config_resolver().selectors("experiment") if Path(selector).name == f"{clean_base}.yaml"])
 
-        candidates.append(Path("in/config/experiment") / f"{exp_id}.yaml")
+        candidates.append(self.workspace.resolve_config(f"experiment") / f"{exp_id}.yaml")
         if group_hint:
-            candidates.append(Path(f"in/config/experiment/{group_hint}/{clean_exp}.yaml"))
+            candidates.append(self.workspace.resolve_config(f"experiment/{group_hint}/{clean_exp}.yaml"))
         candidates.extend(
             [
-                Path(f"in/config/experiment/{exp_id}.yaml"),
-                Path(f"in/config/experiment/{clean_exp}.yaml"),
+                self.workspace.resolve_config(f"experiment/{exp_id}.yaml"),
+                self.workspace.resolve_config(f"experiment/{clean_exp}.yaml"),
             ]
         )
         if not group_hint:
-            candidates.extend(list(Path("in/config/experiment").glob(f"**/{clean_exp}.yaml")))
+            candidates.extend([self.workspace.resolve_config(selector) for selector in self.workspace.config_resolver().selectors("experiment") if Path(selector).name == f"{clean_exp}.yaml"])
 
         live_cfg = {}
         for cand in candidates:
@@ -310,7 +301,7 @@ class BasePlotter:
 
         clean_exp = Path(exp_id).stem
         # Scan results/logs/*/clean_exp and results/checkpoints/*/clean_exp
-        for base_dir in [Path("results/logs"), Path("results/checkpoints"), Path("results/plots")]:
+        for base_dir in [(self.workspace.results / "logs"), (self.workspace.results / "checkpoints"), (self.workspace.results / "plots")]:
             if base_dir.exists():
                 for g_dir in base_dir.iterdir():
                     if g_dir.is_dir() and (g_dir / clean_exp).exists():
@@ -370,7 +361,7 @@ class BasePlotter:
             output_dir = Path(custom_dir)
         else:
             result_id = exp_id.removeprefix(f"{group}/")
-            output_dir = Path("results/plots") / group / result_id
+            output_dir = (self.workspace.results / "plots") / group / result_id
         output_dir.mkdir(parents=True, exist_ok=True)
         return merged, group, output_dir
 
@@ -378,8 +369,7 @@ class BasePlotter:
     def get_active_aliases(exp_cfg: dict) -> tuple[set[str], bool]:
         """Extracts active method aliases from experiment config.
 
-        Checks structured `methods` dictionary, as well as legacy `online_methods`
-        and `offline_methods`. Returns (active_aliases, has_active_filter).
+        Reads the structured `methods` dictionary. Returns (active_aliases, has_active_filter).
         """
         active_aliases = set()
         has_active_filter = False
@@ -388,16 +378,6 @@ class BasePlotter:
             has_active_filter = True
             for m in methods_dict.keys():
                 active_aliases.update(get_method_aliases(m))
-        for key in ["online_methods", "offline_methods"]:
-            val = exp_cfg.get(key, [])
-            if val:
-                has_active_filter = True
-                if isinstance(val, (list, tuple)):
-                    methods = list(val)
-                else:
-                    methods = [item.strip() for item in str(val).split(",") if item.strip()]
-                for m in methods:
-                    active_aliases.update(get_method_aliases(m))
         return active_aliases, has_active_filter
 
     @staticmethod
@@ -417,7 +397,7 @@ class BasePlotter:
         Returns dict: { method_name: { version_str: df } }
         """
         result_id = exp_id.removeprefix(f"{group}/")
-        exp_dir = Path("results/logs") / group / result_id
+        exp_dir = (self.workspace.results / "logs") / group / result_id
         if not exp_dir.exists():
             print(f"Warning: Log directory {exp_dir} not found.")
             return {}
@@ -437,8 +417,7 @@ class BasePlotter:
             if canon_name not in results:
                 results[canon_name] = {}
 
-            # Check version_X subdirectories
-            version_dirs = sorted([d for d in method_dir.glob("version_*") if d.is_dir()])
+            version_dirs = sorted(iter_result_versions(method_dir))
             if not version_dirs:
                 version_dirs = [method_dir]
 
@@ -448,11 +427,8 @@ class BasePlotter:
                     try:
                         df = pd.read_csv(csv_path)
                         if not df.empty:
-                            v_key = (
-                                f"{raw_method_name}_{v_dir.name}"
-                                if canon_name in results and v_dir.name in results[canon_name]
-                                else v_dir.name
-                            )
+                            version = v_dir.relative_to(method_dir).as_posix() if v_dir != method_dir else v_dir.name
+                            v_key = f"{raw_method_name}_{version}" if version in results[canon_name] else version
                             results[canon_name][v_key] = df
                     except Exception as e:
                         print(f"Error reading {csv_path}: {e}")

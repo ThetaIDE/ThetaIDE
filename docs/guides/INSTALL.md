@@ -7,10 +7,11 @@ both work. For a tour of the IDE once it is running, press **F1** inside it.
 
 ## 1. Requirements
 
-- **Python 3.10, 3.11, 3.12 or 3.13.** Python 3.14 is not supported yet: Hydra 1.3 fails on it with
-  `ValueError: badly formed help string` as soon as training starts. If your system Python is 3.14 (current
-  Arch and Fedora), install an older one with your package manager, `pyenv` or `uv` (see below).
+- **Python 3.11–3.13.** CI uses 3.11. The runtime imports `tomllib` from the standard library, which was introduced in 3.11.
+  Hydra 1.3 fails on Python 3.14 with `ValueError: badly formed help string` when training starts.
 - **Git.**
+- **Optional: a TeX distribution** (MacTeX, TeX Live or MiKTeX) to compile LaTeX reports and presentations in
+  the Discussion tab. See [Reports and presentations](DISCUSSION.md#reports-and-presentations).
 - **Disk space for the environment:** about 7 GB with the default CUDA build of PyTorch on Linux, or about 2 GB
   with the [CPU-only build](#cpu-only-pytorch).
 - **On a minimal or headless Linux system**, the Qt libraries PyQt6 needs at import time. On Ubuntu 24.04:
@@ -31,7 +32,7 @@ both work. For a tour of the IDE once it is running, press **F1** inside it.
 ```bash
 git clone https://github.com/ThetaIDE/ThetaIDE.git Theta-IDE
 cd Theta-IDE
-python3 -m venv venv
+python3.11 -m venv venv
 source venv/bin/activate
 pip install --upgrade pip
 pip install -e ".[dev,gui]"
@@ -99,6 +100,26 @@ venv/bin/python -m frontend
 python -m frontend
 ```
 
+Installing the package also adds two commands: `theta-ide` opens the desktop, and `theta` is
+`run_pipeline.py` (experiments, `theta component …` and `theta site …`). Neither needs the repository as its
+working directory.
+
+### Installed, with a separate workspace
+
+A workspace is the directory that holds your research (`src/usr`: configuration, authored packages, datasets
+and results) and its `.thetaide/` state. In a source checkout the checkout is its own workspace. An installed
+application (`pip install "theta-ide[gui]"` from a built wheel) is never a workspace; the commands use the
+working directory, or the directory `THETA_WORKSPACE` names:
+
+```bash
+mkdir ~/research && cd ~/research
+theta component install sb3-suite-2.0.0.zip   # Hub archives, dependencies first
+theta mygroup/myexperiment
+theta-ide --workspace ~/research
+```
+
+`scripts/verify_installed_distribution.py` builds this case end to end; see its docstring.
+
 There is no server to start first. The status bar shows **Pipeline ready** once the training pipeline has
 loaded. On macOS, the command automatically launches the local app bundle so the Dock and Mission Control
 associate the window with ThetaIDE instead of the Python interpreter.
@@ -139,7 +160,7 @@ environments from the Theta Hub:
 2. Install **ThetaIDE Basics**. It brings Stable-Baselines3, d3rlpy, Gymnasium classic control, Atari and the
    basic network models.
 
-Managed components install into `src/plugins/components/installed`, app extensions into `src/plugins/app/installed`, and active profiles into `in/config`. `src/usr` is reserved for authored implementations. See [provider storage](../reference/PLUGIN_STORAGE.md). The
+Managed components install into `src/plugins/components/installed` and app extensions into `src/plugins/app/installed`; their profiles stay in the package. `src/usr` holds authored implementations, your configurations and profile overrides (`src/usr/config`) and datasets (`src/usr/datasets`). See [provider storage](../reference/PLUGIN_STORAGE.md). The
 README's [Run your first experiment](../../README.md#run-your-first-experiment) section continues from here.
 
 Hub-installed files are read-only; make an independent model copy to change its implementation, or copy
@@ -169,7 +190,7 @@ test. Use the reported skip/failure reason when diagnosing a result rather than 
 is installed in. Activate it, reinstall with `pip install -e ".[dev,gui]"`, and start the IDE again.
 
 **Training fails with `ValueError: badly formed help string`.** You are on Python 3.14. Recreate the
-environment with Python 3.10–3.13.
+environment with Python 3.11–3.13.
 
 **A run fails because an agent, model or environment is missing.** Install it from the Hub (step 4). The
 experiment's recipe names what it needs under `methods:`.
@@ -179,3 +200,8 @@ and some laptops' media keys do). Rebind it in **Settings → Hotkeys**, or use 
 
 **`pip` warns that gymnasium has no extra `accept-rom-license`.** This is harmless: Gymnasium 1.x ships the
 Atari ROMs without it.
+
+**The status bar shows "Unexpected error".** A desktop action failed, and the IDE kept running. Training
+runs in a separate runner, so jobs are unaffected. The full traceback is in `.thetaide/logs/desktop-errors.log`
+in your workspace; include it when you report the problem. If the IDE itself stops without a message, look
+in `.thetaide/logs/desktop-faults.log`.

@@ -4,7 +4,7 @@
   "description": "Original source mirrored verbatim; original training gated; historical demo requires explicit selection.",
   "kind": "suite",
   "version": "0.1.0",
-  "storage_version": 2,
+  "storage_version": 3,
   "api_version": 1,
   "origin": "user",
   "capabilities": [
@@ -18,17 +18,8 @@
       "id": "themes-dev/em_edm",
       "kind": "algorithm",
       "entry_point": "theta_adapter.py:execute",
-      "paradigms": [
-        "apprenticeship"
-      ],
       "backend": "numerical",
       "execution_contract": 1,
-      "input_requirements": [
-        {
-          "slot": "data_module",
-          "contract": "themes.trajectories/v1"
-        }
-      ],
       "monitoring": {
         "supports": [
           "scalars.v1",
@@ -36,49 +27,82 @@
           "numerical_round.v1"
         ],
         "catalog": "monitor_catalog.py:outputs"
-      }
+      },
+      "execution_features": {
+        "evaluation": "both",
+        "resume_modes": [
+          "inference"
+        ],
+        "checkpoint_formats": [
+          "themes.inference/v1"
+        ],
+        "tuning": false,
+        "winner_promotion": false,
+        "episode_outcomes": false
+      },
+      "requires": [
+        {
+          "level": "block",
+          "config": "paradigm",
+          "in": [
+            "apprenticeship"
+          ]
+        },
+        {
+          "level": "block",
+          "kind": "datamodule",
+          "contract": "themes.trajectories/v1"
+        },
+        {
+          "level": "block",
+          "kind": "model",
+          "contract": "themes.models/v1",
+          "message": "Select a composite model with explicit stage and policy providers; stage-only models cannot supply policies"
+        }
+      ]
     },
     {
       "id": "themes-dev/ticc",
       "kind": "model",
       "entry_point": "themes_al/core.py:MultiSeriesTICC",
-      "paradigms": [
-        "apprenticeship"
-      ],
       "backend": "numerical",
-      "execution_contract": 1
+      "execution_contract": 1,
+      "requires": [
+        {
+          "level": "block",
+          "config": "paradigm",
+          "in": [
+            "apprenticeship"
+          ]
+        }
+      ]
     },
     {
       "id": "themes-dev/trajectories",
       "kind": "datamodule",
       "entry_point": "theta_adapter.py:TrajectorySource",
-      "role": "training",
-      "output_contracts": [
+      "provides": [
         "themes.trajectories/v1"
       ],
-      "paradigms": [
-        "apprenticeship"
+      "requires": [
+        {
+          "level": "block",
+          "config": "paradigm",
+          "in": [
+            "apprenticeship"
+          ]
+        }
       ]
     },
     {
       "id": "themes-dev/recorded_actions",
       "kind": "evaluator",
-      "entry_point": "themes_al/demo.py:export_results",
-      "paradigms": [
-        "apprenticeship"
-      ]
+      "entry_point": "themes_al/demo.py:export_results"
     },
     {
       "id": "themes-dev/csv_trajectories",
       "kind": "datamodule",
       "entry_point": "csv_loader.py:ThemesCsvLoader",
-      "role": "training",
-      "output_contracts": [
-        "themes.trajectories/v1"
-      ],
-      "paradigms": [
-        "apprenticeship"
-      ],
       "parameter_schema": {
         "type": "object",
         "properties": {
@@ -112,54 +136,66 @@
           }
         },
         "additionalProperties": false
-      }
+      },
+      "provides": [
+        "themes.trajectories/v1"
+      ],
+      "requires": [
+        {
+          "level": "block",
+          "config": "paradigm",
+          "in": [
+            "apprenticeship"
+          ]
+        }
+      ]
     },
     {
       "id": "themes-dev/themes",
       "kind": "plotter",
-      "entry_point": "themes_plotter.py:ThemesPlotter",
-      "paradigms": [
-        "apprenticeship"
-      ]
+      "entry_point": "themes_plotter.py:ThemesPlotter"
     },
     {
       "id": "themes-dev/bundle",
       "kind": "model",
       "entry_point": "numerical_models.py:ThemesModels",
-      "paradigms": [
-        "apprenticeship"
-      ],
       "backend": "numerical",
       "execution_contract": 1,
-      "output_contracts": [
+      "provides": [
         "themes.models/v1"
+      ],
+      "requires": [
+        {
+          "level": "block",
+          "config": "paradigm",
+          "in": [
+            "apprenticeship"
+          ]
+        }
       ]
     },
     {
       "id": "themes-dev/dense_policy",
       "kind": "model",
       "entry_point": "themes_al/models.py:DensePolicy",
-      "paradigms": [
-        "apprenticeship"
-      ],
       "backend": "numerical",
-      "execution_contract": 1
+      "execution_contract": 1,
+      "requires": [
+        {
+          "level": "block",
+          "config": "paradigm",
+          "in": [
+            "apprenticeship"
+          ]
+        }
+      ]
     },
     {
       "id": "themes-dev/themes",
       "kind": "algorithm",
       "entry_point": "theta_adapter.py:execute",
-      "paradigms": [
-        "apprenticeship"
-      ],
       "backend": "numerical",
       "execution_contract": 1,
-      "input_requirements": [
-        {
-          "slot": "data_module",
-          "contract": "themes.trajectories/v1"
-        }
-      ],
       "monitoring": {
         "supports": [
           "scalars.v1",
@@ -167,40 +203,87 @@
           "numerical_round.v1"
         ],
         "catalog": "monitor_catalog.py:outputs"
-      }
+      },
+      "execution_features": {
+        "evaluation": "both",
+        "resume_modes": [
+          "inference"
+        ],
+        "checkpoint_formats": [
+          "themes.inference/v1"
+        ],
+        "tuning": false,
+        "winner_promotion": false,
+        "episode_outcomes": false
+      },
+      "requires": [
+        {
+          "level": "block",
+          "config": "paradigm",
+          "in": [
+            "apprenticeship"
+          ]
+        },
+        {
+          "level": "block",
+          "kind": "datamodule",
+          "contract": "themes.trajectories/v1"
+        },
+        {
+          "level": "block",
+          "kind": "model",
+          "contract": "themes.models/v1",
+          "message": "Select a composite model with explicit stage and policy providers; stage-only models cannot supply policies"
+        },
+        {
+          "level": "block",
+          "kind": "datamodule",
+          "contract": "themes.temporal/v1",
+          "when": {
+            "agent.implementation": [
+              "paper_source_port"
+            ]
+          },
+          "message": "Full THEMES requires a temporal data loader"
+        }
+      ]
     },
     {
       "id": "themes-dev/rmt_ticc",
       "kind": "model",
       "entry_point": "themes_al/rmt_ticc.py:RewardTICC",
-      "paradigms": [
-        "apprenticeship"
-      ],
       "backend": "numerical",
-      "execution_contract": 1
+      "execution_contract": 1,
+      "requires": [
+        {
+          "level": "block",
+          "config": "paradigm",
+          "in": [
+            "apprenticeship"
+          ]
+        }
+      ]
     },
     {
       "id": "themes-dev/tabular_reward",
       "kind": "model",
       "entry_point": "themes_al/rmt_ticc.py:TabularReward",
-      "paradigms": [
-        "apprenticeship"
-      ],
       "backend": "numerical",
-      "execution_contract": 1
+      "execution_contract": 1,
+      "requires": [
+        {
+          "level": "block",
+          "config": "paradigm",
+          "in": [
+            "apprenticeship"
+          ]
+        }
+      ]
     },
     {
       "id": "themes-dev/time_csv_trajectories",
       "kind": "datamodule",
       "entry_point": "time_loader.py:ThemesTimeCsvLoader",
-      "role": "training",
-      "output_contracts": [
-        "themes.trajectories/v1",
-        "themes.temporal/v1"
-      ],
-      "paradigms": [
-        "apprenticeship"
-      ],
       "parameter_schema": {
         "type": "object",
         "properties": {
@@ -251,28 +334,44 @@
           }
         },
         "additionalProperties": false
-      }
+      },
+      "provides": [
+        "themes.trajectories/v1",
+        "themes.temporal/v1"
+      ],
+      "requires": [
+        {
+          "level": "block",
+          "config": "paradigm",
+          "in": [
+            "apprenticeship"
+          ]
+        }
+      ]
     },
     {
       "id": "themes-dev/full_bundle",
       "kind": "model",
       "entry_point": "numerical_models.py:ThemesModels",
-      "paradigms": [
-        "apprenticeship"
-      ],
       "backend": "numerical",
       "execution_contract": 1,
-      "output_contracts": [
+      "provides": [
         "themes.models/v1"
+      ],
+      "requires": [
+        {
+          "level": "block",
+          "config": "paradigm",
+          "in": [
+            "apprenticeship"
+          ]
+        }
       ]
     },
     {
       "id": "themes-dev/themes_full",
       "kind": "plotter",
-      "entry_point": "themes_plotter.py:ThemesFullPlotter",
-      "paradigms": [
-        "apprenticeship"
-      ]
+      "entry_point": "themes_plotter.py:ThemesFullPlotter"
     }
   ],
   "payload": {
@@ -295,55 +394,55 @@
       "resources/synthetic_time.csv"
     ],
     "configs": {
-      "in/config/paradigms/apprenticeship.yaml": "configs/paradigms/apprenticeship.yaml",
-      "in/config/agent/themes-dev/em_edm.yaml": "configs/agent/themes-dev/em_edm.yaml",
-      "in/config/model/themes-dev/ticc.yaml": "configs/model/themes-dev/ticc.yaml",
-      "in/config/data/themes-dev/trajectories.yaml": "configs/data/themes-dev/trajectories.yaml",
-      "in/config/experiment/AL/_base.yaml": "configs/experiment/AL/_base.yaml",
-      "in/config/experiment/AL/codex/themes_synthetic_smoke.yaml": "configs/experiment/AL/codex/themes_synthetic_smoke.yaml",
-      "in/config/experiment/AL/codex/themes_synthetic.yaml": "configs/experiment/AL/codex/themes_synthetic.yaml",
-      "in/config/data/themes-dev/csv_trajectories.yaml": "configs/data/themes-dev/csv_trajectories.yaml",
-      "in/config/experiment/AL/codex/themes_mimic_q10_120.yaml": "configs/experiment/AL/codex/themes_mimic_q10_120.yaml",
-      "in/config/experiment/AL/codex/themes_mimic_cleantrain_q10_116.yaml": "configs/experiment/AL/codex/themes_mimic_cleantrain_q10_116.yaml",
-      "in/config/plot/themes-dev/themes.yaml": "configs/plot/themes-dev/themes.yaml",
-      "in/config/model/themes-dev/bundle.yaml": "configs/model/themes-dev/bundle.yaml",
-      "in/config/agent/themes-dev/themes.yaml": "configs/agent/themes-dev/themes.yaml",
-      "in/config/model/themes-dev/full_bundle.yaml": "configs/model/themes-dev/full_bundle.yaml",
-      "in/config/data/themes-dev/time_csv_trajectories.yaml": "configs/data/themes-dev/time_csv_trajectories.yaml",
-      "in/config/experiment/AL/codex/themes_paper_synthetic.yaml": "configs/experiment/AL/codex/themes_paper_synthetic.yaml",
-      "in/config/experiment/AL/codex/themes_mimic_q10_120_port.yaml": "configs/experiment/AL/codex/themes_mimic_q10_120_port.yaml",
-      "in/config/plot/themes-dev/themes_full.yaml": "configs/plot/themes-dev/themes_full.yaml",
-      "in/config/experiment/AL/themes_mimic_q10_120.yaml": "configs/experiment/AL/themes_mimic_q10_120.yaml",
-      "in/config/experiment/AL/codex/_base.yaml": "configs/experiment/AL/codex/_base.yaml"
+      "paradigms/apprenticeship.yaml": "configs/paradigms/apprenticeship.yaml",
+      "agent/themes-dev/em_edm.yaml": "configs/agent/themes-dev/em_edm.yaml",
+      "model/themes-dev/ticc.yaml": "configs/model/themes-dev/ticc.yaml",
+      "data/themes-dev/trajectories.yaml": "configs/data/themes-dev/trajectories.yaml",
+      "experiment/AL/_base.yaml": "configs/experiment/AL/_base.yaml",
+      "experiment/AL/codex/themes_synthetic_smoke.yaml": "configs/experiment/AL/codex/themes_synthetic_smoke.yaml",
+      "experiment/AL/codex/themes_synthetic.yaml": "configs/experiment/AL/codex/themes_synthetic.yaml",
+      "data/themes-dev/csv_trajectories.yaml": "configs/data/themes-dev/csv_trajectories.yaml",
+      "experiment/AL/codex/themes_mimic_q10_120.yaml": "configs/experiment/AL/codex/themes_mimic_q10_120.yaml",
+      "experiment/AL/codex/themes_mimic_cleantrain_q10_116.yaml": "configs/experiment/AL/codex/themes_mimic_cleantrain_q10_116.yaml",
+      "plot/themes-dev/themes.yaml": "configs/plot/themes-dev/themes.yaml",
+      "model/themes-dev/bundle.yaml": "configs/model/themes-dev/bundle.yaml",
+      "agent/themes-dev/themes.yaml": "configs/agent/themes-dev/themes.yaml",
+      "model/themes-dev/full_bundle.yaml": "configs/model/themes-dev/full_bundle.yaml",
+      "data/themes-dev/time_csv_trajectories.yaml": "configs/data/themes-dev/time_csv_trajectories.yaml",
+      "experiment/AL/codex/themes_paper_synthetic.yaml": "configs/experiment/AL/codex/themes_paper_synthetic.yaml",
+      "experiment/AL/codex/themes_mimic_q10_120_port.yaml": "configs/experiment/AL/codex/themes_mimic_q10_120_port.yaml",
+      "plot/themes-dev/themes_full.yaml": "configs/plot/themes-dev/themes_full.yaml",
+      "experiment/AL/themes_mimic_q10_120.yaml": "configs/experiment/AL/themes_mimic_q10_120.yaml",
+      "experiment/AL/codex/_base.yaml": "configs/experiment/AL/codex/_base.yaml"
     }
   },
   "config_paths": [
-    "in/config/paradigms/apprenticeship.yaml",
-    "in/config/agent/themes-dev/em_edm.yaml",
-    "in/config/model/themes-dev/ticc.yaml",
-    "in/config/data/themes-dev/trajectories.yaml",
-    "in/config/experiment/AL/_base.yaml",
-    "in/config/experiment/AL/codex/themes_synthetic_smoke.yaml",
-    "in/config/experiment/AL/codex/themes_synthetic.yaml",
-    "in/config/data/themes-dev/csv_trajectories.yaml",
-    "in/config/experiment/AL/codex/themes_mimic_q10_120.yaml",
-    "in/config/experiment/AL/codex/themes_mimic_cleantrain_q10_116.yaml",
-    "in/config/plot/themes-dev/themes.yaml",
-    "in/config/model/themes-dev/bundle.yaml",
-    "in/config/agent/themes-dev/themes.yaml",
-    "in/config/model/themes-dev/full_bundle.yaml",
-    "in/config/data/themes-dev/time_csv_trajectories.yaml",
-    "in/config/experiment/AL/codex/themes_paper_synthetic.yaml",
-    "in/config/experiment/AL/codex/themes_mimic_q10_120_port.yaml",
-    "in/config/plot/themes-dev/themes_full.yaml",
-    "in/config/experiment/AL/themes_mimic_q10_120.yaml",
-    "in/config/experiment/AL/codex/_base.yaml"
+    "paradigms/apprenticeship.yaml",
+    "agent/themes-dev/em_edm.yaml",
+    "model/themes-dev/ticc.yaml",
+    "data/themes-dev/trajectories.yaml",
+    "experiment/AL/_base.yaml",
+    "experiment/AL/codex/themes_synthetic_smoke.yaml",
+    "experiment/AL/codex/themes_synthetic.yaml",
+    "data/themes-dev/csv_trajectories.yaml",
+    "experiment/AL/codex/themes_mimic_q10_120.yaml",
+    "experiment/AL/codex/themes_mimic_cleantrain_q10_116.yaml",
+    "plot/themes-dev/themes.yaml",
+    "model/themes-dev/bundle.yaml",
+    "agent/themes-dev/themes.yaml",
+    "model/themes-dev/full_bundle.yaml",
+    "data/themes-dev/time_csv_trajectories.yaml",
+    "experiment/AL/codex/themes_paper_synthetic.yaml",
+    "experiment/AL/codex/themes_mimic_q10_120_port.yaml",
+    "plot/themes-dev/themes_full.yaml",
+    "experiment/AL/themes_mimic_q10_120.yaml",
+    "experiment/AL/codex/_base.yaml"
   ],
   "parameter_schema": {
     "type": "object",
     "properties": {},
     "x-theta-config-schemas": {
-      "in/config/agent/themes-dev/em_edm.yaml": {
+      "agent/themes-dev/em_edm.yaml": {
         "type": "object",
         "properties": {
           "algorithm": {
@@ -407,7 +506,7 @@
         },
         "additionalProperties": false
       },
-      "in/config/model/themes-dev/ticc.yaml": {
+      "model/themes-dev/ticc.yaml": {
         "type": "object",
         "properties": {
           "architecture": {
@@ -431,7 +530,7 @@
           }
         }
       },
-      "in/config/data/themes-dev/csv_trajectories.yaml": {
+      "data/themes-dev/csv_trajectories.yaml": {
         "type": "object",
         "properties": {
           "data_module": {
@@ -472,7 +571,7 @@
           }
         }
       },
-      "in/config/plot/themes-dev/themes.yaml": {
+      "plot/themes-dev/themes.yaml": {
         "type": "object",
         "properties": {
           "name": {
@@ -527,7 +626,7 @@
           }
         }
       },
-      "in/config/agent/themes-dev/themes.yaml": {
+      "agent/themes-dev/themes.yaml": {
         "type": "object",
         "properties": {
           "algorithm": {
@@ -669,7 +768,7 @@
         },
         "additionalProperties": false
       },
-      "in/config/model/themes-dev/full_bundle.yaml": {
+      "model/themes-dev/full_bundle.yaml": {
         "type": "object",
         "properties": {
           "architecture": {
@@ -810,7 +909,7 @@
         },
         "additionalProperties": false
       },
-      "in/config/data/themes-dev/time_csv_trajectories.yaml": {
+      "data/themes-dev/time_csv_trajectories.yaml": {
         "type": "object",
         "properties": {
           "data_module": {
@@ -868,7 +967,7 @@
           }
         }
       },
-      "in/config/plot/themes-dev/themes_full.yaml": {
+      "plot/themes-dev/themes_full.yaml": {
         "type": "object",
         "properties": {
           "name": {

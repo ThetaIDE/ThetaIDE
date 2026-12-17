@@ -23,30 +23,420 @@ from PyQt6.QtWidgets import (
 )
 
 from frontend.config_model import ConfigTree, component_selection
-from frontend.config_viewer import (
-    NUMBER_FIELD_WIDTH,
-    PARAM_FIELD_WIDTH,
-    PARAM_LABEL_WIDTH,
-    ConfigBox,
-    ConfigViewer,
-    IndentedHierarchyBlock,
-    _RowHoverReveal,
-    invalidate_config_tree,
-    set_config_tree,
-)
+from frontend.config_panel.controls import NUMBER_FIELD_WIDTH, ConfigBox, IndentedHierarchyBlock, _RowHoverReveal
+from frontend.config_viewer import ConfigViewer
+from frontend.config_panel.catalogs import invalidate_config_tree
+from frontend.config_panel.controls import PARAM_FIELD_WIDTH, PARAM_LABEL_WIDTH
+from frontend.config_panel.catalogs import set_config_tree
 from frontend.theme import current_theme, stylesheet
 from frontend.widgets import DoubleSpinBox, ExpandingTextEdit, FlowLayout, HierarchicalComboBox, SpinBox, ToggleSlider
 
 app = QApplication.instance() or QApplication([])
 
 
+def test_replaced_cards_never_become_windows_while_show_events_are_pending(viewer):
+    from PyQt6.QtCore import QEvent, QObject
+    from PyQt6.QtGui import QWindow
+
+    widget, _, root = viewer
+    path = root / "component.yaml"
+    path.write_text(yaml.safe_dump({"seed": 1, "resources": {"cores": 2}, "logging": {"level": "info"}}))
+    widget.show()
+    app.processEvents()
+    shown = []
+
+    class WindowObserver(QObject):
+        def eventFilter(self, watched, event):
+            if event.type() == QEvent.Type.Show:
+                if isinstance(watched, ConfigBox) and watched.isWindow():
+                    shown.append("card")
+                elif isinstance(watched, QWindow) and watched.parent() is None:
+                    shown.append(watched.objectName())
+            return False
+
+    observer = WindowObserver()
+    app.installEventFilter(observer)
+    try:
+        # The real tab callback loads the default, then refreshes the viewer
+        # before Qt processes the cards' queued show requests.
+        widget.load_file(path, "model/component.yaml")
+        retired = boxes(widget)
+        widget.reload_data(force_tree_refresh=False)
+        # A pending native show must never be able to expose a retired card.
+        assert all(not card.isWindow() and not card.isVisible() for card in retired)
+        assert set(widget.findChildren(ConfigBox)) == set(boxes(widget))
+        app.processEvents()
+        assert not shown
+        assert widget.raw_data["resources"]["cores"] == 2
+        assert len(boxes(widget)) == 3
+    finally:
+        app.removeEventFilter(observer)
+
+
+def test_long_parameter_label_reveals_only_over_its_original_hover_area(viewer):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from frontend.config_panel.controls import ParameterLabel
+
+    key = "a_very_long_parameter_name_that_extends_across_the_editor"
+    widget = load(viewer, {key: 123}, "model/test.yaml")
+    caption = next(w for w in widget.findChildren(ParameterLabel) if w.text() == key)
+    field = next(w for w in widget.findChildren(QAbstractSpinBox) if w.property("parameterPath") == key)
+    geometry = field.geometry()
+    assert not caption.wordWrap() and not caption.hasHeightForWidth()
+    assert caption.sizeHint().height() <= caption.fontMetrics().height() + 2
+    QTest.mouseMove(field, field.rect().center())
+    app.processEvents()
+    assert getattr(caption, "_hover_overlay", None) is None or caption._hover_overlay.isHidden()
+    QTest.mouseMove(caption, caption.rect().center())
+    app.processEvents()
+    overlay = caption._hover_overlay
+    assert overlay.isVisible() and overlay.text() == key
+    assert overlay.width() > caption.width()
+    assert overlay.height() > caption.contentsRect().height()
+    assert "padding: 3px 5px" in overlay.styleSheet()
+    assert overlay.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    assert field.geometry() == geometry
+    QTest.mouseMove(field, field.rect().center())
+    app.processEvents()
+    assert overlay.isHidden() and field.value() == 123 and not widget.is_dirty
+
+
+def test_hidden_configure_sweep_button_collapses_its_spacing(viewer):
+    widget = load(viewer, {"tuning": {"component": "search"}, "methods": {"params": {"batch_size": 32}}})
+    button = widget.findChild(QToolButton, "sweepToggle_params_agent.batch_size")
+    assert button is not None and not button.sizePolicy().retainSizeWhenHidden()
+    hover = button.findChild(_RowHoverReveal)
+    row = hover._row()
+    hover._set_visible(False)
+    collapsed = row.sizeHint().width()
+    hover._set_visible(True)
+    expanded = row.sizeHint().width()
+    assert expanded == collapsed
+    assert row.indexOf(button) == -1
+
+
+def test_floating_action_hides_with_its_owner(viewer):
+    widget = load(viewer, {"tuning": {"component": "search"}, "methods": {"params": {"batch_size": 32}}})
+    button = widget.findChild(QToolButton, "sweepToggle_params_agent.batch_size")
+    hover = button.findChild(_RowHoverReveal)
+    hover._set_visible(True)
+    assert button.isVisible()
+    owner = hover._parent()
+    owner.hide()
+    assert button.isHidden()
+    with patch("frontend.config_viewer.QCursor.pos", return_value=button.mapToGlobal(button.rect().center())):
+        hover._update_visibility()
+    assert button.isHidden() and not widget.is_dirty
+
+
+def test_pointer_can_cross_the_gap_and_click_a_floating_action(viewer):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    widget = load(viewer, {"tuning": {"component": "search"}, "methods": {"m": {"agent": "ppo", "model": "dnn",
+        "tune": {"agent.custom": {"type": "choice", "values": [11111]}}}}})
+    edit = widget.findChild(QLineEdit, "sweep_choice_m_agent.custom_0")
+    entry = edit.parentWidget()
+    button = next(w for w in widget.findChildren(QToolButton) if w.toolTip() == "Remove value"
+                  and w.findChild(_RowHoverReveal)._parent() is entry)
+    edit.clearFocus()
+    before = entry.geometry()
+    QTest.mouseMove(edit, edit.rect().center())
+    app.processEvents()
+    assert button.isVisible()
+    start = widget.mapFromGlobal(edit.mapToGlobal(edit.rect().center()))
+    end = widget.mapFromGlobal(button.mapToGlobal(button.rect().center()))
+    for x in range(start.x(), end.x() + 1):
+        QTest.mouseMove(widget, QPoint(x, end.y()))
+        app.processEvents()
+        assert button.isVisible()
+        assert entry.geometry() == before
+    QTest.mouseMove(widget, end + QPoint(0, 60))
+    app.processEvents()
+    assert button.isHidden()
+    QTest.mouseMove(edit, edit.rect().center())
+    app.processEvents()
+    QTest.mouseMove(button, button.rect().center())
+    app.processEvents()
+    assert button.isVisible()
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    assert widget.raw_data["methods"]["m"]["tune"]["agent.custom"]["values"] == []
+
+
+@pytest.mark.parametrize("width", [450, 620, 850])
+def test_floating_sweep_actions_never_reflow_during_repeated_hover(viewer, width):
+    widget = load(viewer, {"tuning": {"component": "search"}, "methods": {"m": {"agent": "ppo", "model": "dnn",
+        "tune": {"agent.custom": {"type": "choice", "values": [11111, 22222, 33333]}}}}})
+    widget.resize(width, 1000)
+    app.processEvents()
+    edit = widget.findChild(QLineEdit, "sweep_choice_m_agent.custom_0")
+    entry = edit.parentWidget()
+    content = widget.findChild(QWidget, "sweepInline_m_agent.custom")
+    remove = next(w for w in widget.findChildren(QToolButton) if w.toolTip() == "Remove value"
+                  and w.findChild(_RowHoverReveal)._parent() is entry)
+    hover = remove.findChild(_RowHoverReveal)
+    before = (entry.sizeHint(), entry.geometry(), content.geometry(), content.minimumHeight())
+    for _ in range(50):
+        with patch("frontend.config_viewer.QCursor.pos", return_value=edit.mapToGlobal(edit.rect().center())):
+            hover._update_visibility()
+            app.processEvents()
+        assert remove.isVisible()
+        assert (entry.sizeHint(), entry.geometry(), content.geometry(), content.minimumHeight()) == before
+        hover._set_visible(False)
+        app.processEvents()
+        assert (entry.sizeHint(), entry.geometry(), content.geometry(), content.minimumHeight()) == before
+    remove.click()
+    assert widget.raw_data["methods"]["m"]["tune"]["agent.custom"]["values"] == [22222, 33333]
+
+
+@pytest.mark.parametrize("dimension", [
+    {"type": "int", "low": 1, "high": 5},
+    {"type": "choice", "values": [1, 2]},
+])
+def test_active_method_sweep_remove_stays_beside_its_contents(viewer, dimension):
+    widget = load(viewer, {"tuning": {"component": "search"}, "methods": {"m": {"agent": "ppo", "model": "dnn", "custom": 1,
+        "tune": {"agent.custom": dimension}}}})
+    content = widget.findChild(QWidget, "sweepInline_m_agent.custom")
+    remove = widget.findChild(QToolButton, "sweepRemove_m_agent.custom")
+    assert content is not None and remove is not None
+    hover = remove.findChild(_RowHoverReveal)
+    for width in (1050, 1400):
+        widget.resize(width, 1000)
+        app.processEvents()
+        hover._set_visible(True)
+        app.processEvents()
+        last = content.layout().itemAt(content.layout().count() - 1)
+        right = content.mapTo(widget, QPoint()).x() + last.geometry().right() + 1
+        assert remove.mapTo(widget, QPoint()).x() - right == hover._row().spacing()
+
+
+def test_parameter_reveal_hover_is_limited_to_its_column():
+    from frontend.config_panel.controls import ParameterForm, ParameterRow, _make_subtle_tool_button
+    from frontend.config_panel.layout import two_column_form
+    host = QWidget()
+    form = ParameterForm()
+    fields, buttons = [], []
+    for key in ("left", "right"):
+        field = QLineEdit(key)
+        button = _make_subtle_tool_button("close", "Remove " + key)
+        form.add_parameter((key,), key, ParameterRow(field, remove=button))
+        fields.append(field)
+        buttons.append(button)
+    host.setLayout(two_column_form(form, identity="fixture.hover"))
+    host.resize(1000, 200)
+    host.show()
+    app.processEvents()
+    for field in fields:
+        field.clearFocus()
+    for index in (0, 1):
+        with patch("frontend.config_viewer.QCursor.pos", return_value=fields[index].mapToGlobal(fields[index].rect().center())):
+            for button in buttons:
+                button.findChild(_RowHoverReveal)._update_visibility()
+        assert buttons[index].isVisible()
+        assert buttons[1 - index].isHidden()
+    host.close()
+
+
+@pytest.mark.parametrize("text", ["123", "false", "null", ""])
+def test_typed_string_edits_save_and_reload_without_reinterpretation(viewer, text):
+    widget, tree, _ = viewer
+    tree.component_parameter_schemas["model/test.yaml"] = {"type": "object", "properties": {
+        "value": {"type": "string"}}}
+    widget = load(viewer, {"value": "before", "unknown": {"keep": False}}, "model/test.yaml")
+    field = next(w for w in widget.findChildren(QLineEdit) if w.property("parameterPath") == "value")
+    field.setText(text)
+    assert widget.raw_data["value"] == text and type(widget.raw_data["value"]) is str
+    assert widget.save_to_disk()
+    saved = yaml.safe_load(widget.current_path.read_text())
+    assert saved["value"] == text and saved["unknown"] == {"keep": False}
+    widget.load_file(widget.current_path, "model/test.yaml")
+    assert widget.raw_data["value"] == text and not widget.is_dirty
+
+
+def test_array_and_number_drafts_do_not_write_invalid_values(viewer):
+    widget, tree, _ = viewer
+    tree.component_parameter_schemas["model/test.yaml"] = {"type": "object", "properties": {
+        "values": {"type": "array", "items": {"type": "integer"}},
+        "small": {"type": "number", "minimum": 0}}}
+    widget = load(viewer, {"values": [1, 2], "small": 1e-9}, "model/test.yaml")
+    fields = {w.property("parameterPath"): w for w in widget.findChildren(QLineEdit)
+              if w.property("parameterPath") in ("values", "small")}
+    assert float(fields["small"].text()) == 1e-9 and not widget.is_dirty
+    for path, invalid in (("values", "[1,"), ("values", "[1, false]"), ("small", "1e"),
+                          ("small", "nan"), ("small", "-1")):
+        fields[path].setText(invalid)
+        fields[path].editingFinished.emit()
+        assert widget.raw_data == {"values": [1, 2], "small": 1e-9}
+        assert fields[path].property("parameterInvalid") and not widget.is_dirty
+    fields["small"].setText("1e100")
+    fields["small"].editingFinished.emit()
+    assert widget.raw_data["small"] == 1e100
+
+
+def test_loaded_invalid_schema_values_are_visible_and_correctable(viewer):
+    widget, tree, _ = viewer
+    tree.component_parameter_schemas["model/test.yaml"] = {"type": "object", "properties": {
+        "count": {"type": "integer", "minimum": 1}}}
+    widget = load(viewer, {"count": 0}, "model/test.yaml")
+    from frontend.widgets import IntegerField
+    field = next(w for w in widget.findChildren(IntegerField) if w.property("parameterPath") == "count")
+    assert field.text() == "0" and field.property("parameterInvalid") and not widget.is_dirty
+    field.setText("3")
+    field.editingFinished.emit()
+    assert widget.raw_data["count"] == 3 and not field.property("parameterInvalid")
+
+
+def test_runtime_integers_do_not_clamp_or_round_loaded_values(viewer):
+    exact = 2**60 + 1
+    widget = load(viewer, {"paradigm": "online_rl", "total_timesteps": exact, "seed": exact})
+    assert widget.field_widgets["total_timesteps"].value() == exact
+    assert widget.field_widgets["seed"].value() == exact
+    assert not widget.is_dirty
+    assert widget.save_to_disk()
+    assert yaml.safe_load(widget.current_path.read_text())["total_timesteps"] == exact
+
+
+def test_region_counts_child_slots_and_resizes_without_recreating_editors():
+    from frontend.config_panel.controls import ParameterForm, ParameterRow
+    from frontend.config_panel.layout import two_column_form, row_slots
+    host = QWidget()
+    form = ParameterForm()
+    left, right, site = QLineEdit("paradigm"), QLineEdit("environment"), QLineEdit("site")
+    child = IndentedHierarchyBlock()
+    for index in range(4):
+        child.form_layout.add_parameter(("env", str(index)), str(index), ParameterRow(QLineEdit(str(index))))
+    form.add_parameter(("paradigm",), "Paradigm", ParameterRow(left))
+    form.add_parameter(("env",), "Environment", ParameterRow(right), children=child)
+    form.add_parameter(("site",), "Site", ParameterRow(site))
+    region = two_column_form(form, identity="fixture.context", align_rows=True)
+    host.setLayout(region)
+    host.resize(1000, 500)
+    host.show()
+    app.processEvents()
+    assert row_slots(child) == 4
+    slot = region._parameter_rows.slots[id(child)]
+    assert (slot.column, slot.row, slot.span) == (1, 1, 4)
+    wide_order = list(region._parameter_rows.groups)
+    host.resize(450, 800)
+    app.processEvents()
+    assert region._narrow
+    host.resize(1200, 500)
+    app.processEvents()
+    assert not region._narrow and region._parameter_rows.groups == wide_order
+    assert left.text() == "paradigm" and right.text() == "environment" and site.text() == "site"
+    host.close()
+
+
+def test_autosave_failure_keeps_dirty_document_and_prevents_switching_files(viewer, monkeypatch):
+    widget = load(viewer, {"description": "before"}, "model/test.yaml")
+    old_path = widget.current_path
+    widget._on_field_edited("description", "edited")
+    widget.auto_save = True
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+    monkeypatch.setattr("src.app.components.configuration.ConfigurationFiles.write", fail)
+    assert not widget.save_to_disk()
+    assert widget.is_dirty and widget.raw_data["description"] == "edited"
+    other = old_path.with_name("other.yaml")
+    other.write_text("description: other\n")
+    widget.load_file(other, "model/other.yaml")
+    assert widget.current_path == old_path and widget.is_dirty
+    assert widget.raw_data["description"] == "edited"
+    widget.auto_save = False
+
+
+def test_read_only_document_rejects_typed_edits_and_save(viewer, monkeypatch):
+    widget = load(viewer, {"value": "false"}, "model/test.yaml")
+    before = widget.current_path.read_text()
+    monkeypatch.setattr(widget, "_hub_read_only", lambda: True)
+    widget._on_generic_path_edited(("value",), "123")
+    widget._on_field_edited("description", "new")
+    widget._remove_generic_path(("value",))
+    assert widget.raw_data == {"value": "false"} and not widget.is_dirty
+    assert not widget.save_to_disk() and widget.current_path.read_text() == before
+
+
+def test_model_schema_fixture_uses_shared_groups_and_preserves_child_identity(viewer):
+    from frontend.config_model import Model
+    widget, tree, _ = viewer
+    schema = {"type": "object", "properties": {"options": {"type": "object", "required": ["kind"],
+        "properties": {"kind": {"type": "string", "enum": ["a", "b"]},
+                       "child": {"type": "string", "x-theta-domain": "model"}}}}}
+    tree.models["root"] = Model("root", "root", parameter_schema=schema)
+    tree.models["leaf"] = Model("leaf", "leaf", parameters={"depth": 2}, parameter_schema={
+        "type": "object", "properties": {"depth": {"type": "integer", "minimum": 1}}})
+    data = {"paradigm": "online_rl", "methods": {"m": {"model": {"root": {
+        "options": {"kind": "a", "child": "leaf"}}}}}}
+    widget = load(viewer, data)
+    rows = parameter_controller(widget, "kind", "child").rows
+    assert len([g for g in rows.groups if g.caption is not None]) == 2
+    assert not any(b.property("parameterRemove") and b.property("parameterPath") == "methods.m.model.options.kind"
+                   for b in widget.findChildren(QToolButton))
+    widget._on_method_model_parameter_edited("m", "root", ("options", "child", "depth"), 4, "leaf", ("depth",))
+    assert widget.raw_data["methods"]["m"]["model"]["root"]["options"]["child"] == {"name": "leaf", "depth": 4}
+    before = yaml.safe_dump(widget.raw_data)
+    widget._on_method_model_parameter_edited("m", "root", ("options", "child", "other"), "invalid", "leaf", ("depth",))
+    assert yaml.safe_dump(widget.raw_data) == before
+
+
+@pytest.mark.parametrize("mode", ["neural", "symbolic"])
+def test_required_model_selector_is_visible_without_an_explicit_override(viewer, mode):
+    import copy
+    from frontend.config_model import Model
+
+    widget, tree, _ = viewer
+    tree.models["router"] = Model("router", "router", parameters={"blender_model": {}}, parameter_schema={
+        "type": "object", "required": ["blender_model"], "properties": {
+            "blender": {"type": "string", "enum": ["neural", "symbolic"]},
+            "blender_model": {"type": "object", "x-theta-domain": "model", "required": ["name"],
+                              "properties": {"name": {"type": "string", "minLength": 1}}}}})
+    tree.models["leaf"] = Model("leaf", "leaf", parameters={"depth": 2}, parameter_schema={
+        "type": "object", "properties": {"depth": {"type": "integer", "minimum": 1}}})
+    tree.model_names = sorted(tree.models)
+    data = {"methods": {"m": {"model": {"name": "router", "blender": mode}}}}
+    before = copy.deepcopy(data)
+    widget = load(viewer, data)
+    assert widget.raw_data == before and not widget.is_dirty
+
+    def model_picker():
+        return next(field for field in widget.findChildren(QComboBox)
+                    if field.objectName() != "methodModel_m" and field.findData("leaf") >= 0)
+
+    picker = model_picker()
+    assert picker.isVisible() and picker.findData("leaf") >= 0
+    assert not any(button.property("parameterPath") == "methods.m.model.blender_model"
+                   for button in widget.findChildren(QToolButton))
+    picker.setCurrentIndex(picker.findData("leaf"))
+    app.processEvents()
+    assert widget.raw_data["methods"]["m"]["model"]["blender_model"] == {"name": "leaf"}
+    widget._remove_method_model_parameter("m", "router", ("blender_model",))
+    assert widget.raw_data["methods"]["m"]["model"]["blender_model"] == {"name": "leaf"}
+    add = next(button for button in widget.findChildren(QToolButton)
+               if button.toolTip() == "Add leaf parameter")
+    next(action for action in add.menu().actions() if action.text() == "depth").trigger()
+    app.processEvents()
+    depth = next(field for field in widget.findChildren(QAbstractSpinBox)
+                 if field.property("parameterPath") == "methods.m.model.blender_model.depth")
+    depth.setValue(4)
+    model_picker().setCurrentIndex(0)  # An invalid empty selection cannot clear the model.
+    assert widget.raw_data["methods"]["m"]["model"]["blender_model"] == {"name": "leaf", "depth": 4}
+    assert widget.save_to_disk()
+    saved = yaml.safe_load(widget.current_path.read_text())["methods"]["m"]["model"]
+    assert saved == {"name": "router", "blender": mode, "blender_model": {"name": "leaf", "depth": 4}}
+
+
 @pytest.fixture
 def viewer(tmp_path):
-    root = tmp_path / "config"
+    root = tmp_path / "src/usr/config"
+    from component_fixtures import install_fixture
+    install_fixture(tmp_path, "search-tuner", tmp_path / "archives")
+    install_fixture(tmp_path, "batch-scheduler", tmp_path / "archives")
+    from component_fixtures import cluster_site
+    cluster_site(tmp_path)
     (root / "paradigms").mkdir(parents=True)
-    (root / "paradigms" / "online_rl.yaml").write_text("budget_unit: timesteps\nallowed_agents: [ppo]\n")
+    (root / "paradigms" / "online_rl.yaml").write_text("budget_unit: timesteps\n")
     (root / "env").mkdir()
-    (root / "env" / "demo.yaml").write_text("env_id: Demo-v0\ncompatible_paradigms: [online_rl]\n")
+    (root / "env" / "demo.yaml").write_text("env_id: Demo-v0\n")
     tree = ConfigTree(root)
     set_config_tree(tree)
     previous_style = app.styleSheet()
@@ -73,6 +463,32 @@ def load(viewer, data, rel="experiment/demo/test.yaml"):
 def boxes(widget):
     return [widget.boxes_layout.itemAt(i).widget() for i in range(widget.boxes_layout.count())
             if isinstance(widget.boxes_layout.itemAt(i).widget(), ConfigBox)]
+
+
+def test_methods_box_shows_runnable_inherited_methods_without_writing_overrides(viewer):
+    widget = load(viewer, {"paradigm": "online_rl", "methods": {"Authored": {"enabled": True}}})
+    summary = widget.findChild(QLabel, "inheritedMethods")
+    assert summary.isHidden()
+    widget.set_composed_methods(("Authored", "Inherited"))
+    assert summary.text() == "Inherited methods: Inherited"
+    assert not summary.isHidden()
+    assert set(widget.raw_data["methods"]) == {"Authored"}
+    assert not widget.is_dirty
+    widget.set_composed_methods(("Authored",))
+    assert summary.isHidden()
+
+
+def test_experiment_launch_and_evaluation_toggles(viewer):
+    widget = load(viewer, {"paradigm": "online_rl"})
+    for key in ("parallel_eval", "one_job_per_method"):
+        group = next(item for item in widget.findChildren(QWidget) if item.property("parameterPath") == key)
+        toggle = group.findChild(ToggleSlider)
+        assert not toggle.isChecked()
+        assert key not in widget.raw_data
+        toggle.setChecked(True)
+        assert widget.raw_data[key] is True
+        toggle.setChecked(False)
+        assert widget.raw_data[key] is False
 
 
 def test_form_load_and_rebuild_share_discovery_only_within_operation(viewer, monkeypatch):
@@ -102,20 +518,6 @@ def test_form_load_and_rebuild_share_discovery_only_within_operation(viewer, mon
     assert walks and max(Counter(walks).values()) == 1
     assert current_snapshot() is None
     assert widget.is_dirty and widget.raw_data["seed"] == 42
-
-
-def test_declared_loader_roles_skip_metadata_fallback(viewer, monkeypatch):
-    widget, _, _ = viewer
-    # The common fixture stubs choices; exercise the real filtering here.
-    del widget._component_choices
-    widget.raw_data = {"paradigm": "online_rl"}
-    monkeypatch.setattr("frontend.config_viewer._component_profiles", lambda *args: {
-        "train": {"role": "training"}, "state": {"role": "symbolic_state"},
-    })
-    monkeypatch.setattr("src.app.core.provider_metadata.selector_metadata", lambda *args: {})
-    with patch("src.app.core.data_loaders.loader_metadata") as metadata:
-        assert widget._component_choices("data_module") == {"train": {"role": "training"}}
-    metadata.assert_not_called()
 
 
 @pytest.mark.parametrize("rel,title", [
@@ -245,11 +647,10 @@ def test_parameter_mouse_drop_commits_and_outside_release_cancels(viewer):
 def test_two_column_and_budget_reordering_preserves_fields(viewer):
     viewer[1].paradigms["online_rl"].raw["training"] = {"budget": "timesteps"}
     widget = load(viewer, {"methods": {}, "paradigm": "online_rl", "seed": 7, "total_timesteps": 1000, "eval_episodes": 10,
-                           "variability": {"training_runs": 2, "starting_seed": 4, "evaluation_seed": 7}})
-    controller = parameter_controller(widget, "Training runs per method", "Starting training seed", "Evaluation seed")
+                           "variability": {"training_runs": 2, "parallel_runs": 2, "evaluation_seed": 7}})
+    controller = parameter_controller(widget, "Training runs per method", "Evaluation seed", "Maximum parallel runs")
     move_parameter(widget, controller, "Training runs per method", "Evaluation seed")
-    assert [g.caption.text() for g in controller.rows.groups][:3] == [
-        "Starting training seed", "Evaluation seed", "Training runs per method"]
+    assert [g.caption.text() for g in controller.rows.groups][:2] == ["Evaluation seed", "Training runs per method"]
     budget = parameter_controller(widget, "Random Seed", "Total Timesteps")
     field = widget.spin_seed
     move_parameter(widget, budget, "Random Seed", "Total Timesteps")
@@ -266,7 +667,7 @@ def test_dependent_sweep_controls_refresh_locally_for_boolean_dependencies(viewe
         {"key": "depth", "label": "Depth", "type": "int", "default": 3, "when": {"advanced": True}},
     ])
     monkeypatch.setattr("src.app.pipeline.tuners.get_tuner", lambda **kwargs: provider)
-    widget = load(viewer, {"methods": {}, "seed": 8, "tuning": {"component": "optuna"}})
+    widget = load(viewer, {"methods": {}, "seed": 8, "tuning": {"component": "search"}})
     field = widget.spin_seed
     assert widget.findChild(QAbstractSpinBox, "sweep_depth") is None
     widget.findChild(ToggleSlider, "sweep_advanced").setChecked(True)
@@ -286,9 +687,9 @@ def test_sweep_is_inherited_and_can_be_masked_without_a_separate_switch(viewer):
     group = tree.config_root / "experiment/demo"
     group.mkdir(parents=True)
     base = group / "_base.yaml"
-    inherited = {"tuning": {"component": "optuna", "metric": "eval/reward", "direction": "maximize"}}
+    inherited = {"tuning": {"component": "search", "metric": "eval/reward", "direction": "maximize"}}
     base.write_text(yaml.safe_dump(inherited))
-    widget = load(viewer, {"sweep": False, "methods": {"m": {"agent": "ppo", "model": "dnn", "tune": {
+    widget = load(viewer, {"methods": {"m": {"agent": "ppo", "model": "dnn", "tune": {
         "agent.lr": {"type": "float", "low": .001, "high": .01}}}}})
     assert "tuning" not in widget.raw_data
     assert not any(w.text().lower() == "sweep" for w in boxes(widget)[0].findChildren(QLabel))
@@ -306,29 +707,18 @@ def test_sweep_is_inherited_and_can_be_masked_without_a_separate_switch(viewer):
     assert yaml.safe_load(widget.current_path.read_text())["tuning"] is None
 
 
-@pytest.mark.parametrize("flag", [True, False])
-def test_legacy_sweep_flag_does_not_show_a_slider_or_add_tuning(viewer, flag):
-    from src.app.pipeline.tuning_config import tuning_enabled
-
-    widget = load(viewer, {"methods": {}, "sweep": flag})
-    assert not any(w.text().lower() == "sweep" for w in widget.findChildren(QLabel))
-    assert not tuning_enabled(widget._parameter_context_config())
-    assert not any(b.property("configSection") == "sweep" for b in boxes(widget))
-
-
 def test_shared_method_parameter_drag_preserves_group_and_edit_callbacks(viewer):
     widget = load(viewer, {"methods": {"params": {"lr": 0.1, "nested": {"first": 1, "second": 2},
                                                     "batch_size": 32}}})
-    controller = parameter_controller(widget, "lr", "[nested]", "batch_size")
-    move_parameter(widget, controller, "[nested]", "lr")
+    controller = parameter_controller(widget, "lr", "nested", "batch_size")
+    move_parameter(widget, controller, "nested", "lr")
     assert [g.caption.text() for g in controller.rows.groups if isinstance(g.caption, QLabel)] == [
-        "[nested]", "lr", "batch_size"]
+        "nested", "lr", "batch_size"]
     nested = parameter_controller(widget, "first", "second")
     move_parameter(widget, nested, "first", "second")
     assert [g.caption.text() for g in nested.rows.groups if isinstance(g.caption, QLabel)] == [
         "second", "first"]
-    # The child header remains first; all edits still address the original keys.
-    assert nested.rows.groups[0].caption is None
+    # The parent header sits outside the child block; paths stay unchanged.
     widget._on_universal_param_edited("nested.first", 7)
     assert widget.raw_data["methods"]["params"]["nested"] == {"first": 7, "second": 2}
 
@@ -358,7 +748,7 @@ def test_structural_refresh_retains_scroll_and_cancels_active_drag(viewer):
 def test_component_open_action_uses_latest_value_and_preserves_form(viewer):
     from types import SimpleNamespace
 
-    from frontend.config_viewer import _RowHoverReveal
+    from frontend.config_panel.controls import _RowHoverReveal
     widget, tree, root = viewer
     target = root / "chosen.txt"
     target.write_text("rules")
@@ -369,7 +759,7 @@ def test_component_open_action_uses_latest_value_and_preserves_form(viewer):
     widget.editor_service = SimpleNamespace(open_file=lambda path: opened.append(path) or True)
     button = next(b for b in widget.findChildren(QToolButton) if b.property("parameterOpen"))
     assert button.findChild(_RowHoverReveal)
-    assert button.sizePolicy().retainSizeWhenHidden()
+    assert not button.sizePolicy().retainSizeWhenHidden()
     field = button.parentWidget().findChild(QLineEdit)
     assert field is not None
     field.setText("new")
@@ -378,13 +768,101 @@ def test_component_open_action_uses_latest_value_and_preserves_form(viewer):
     assert widget.raw_data["rules"] == "new"
 
 
+def test_variability_label_columns_fit_their_text_and_collapse_when_narrow(viewer):
+    from frontend.config_panel.controls import ParameterLabel
+    widget = load(viewer, {"variability": {"training_runs": 3,
+                                         "parallel_runs": 2, "evaluation_seed": 5}, "eval_episodes": 8})
+    box = next(box for box in boxes(widget) if "Variability" in title(box))
+    captions = box.findChildren(ParameterLabel)
+    assert captions
+    for caption in captions:
+        assert caption.width() >= min(240, caption.fontMetrics().horizontalAdvance(caption.text()) + 4)
+    widget.resize(450, 900)
+    app.processEvents()
+    regions = [layout for layout in box.findChildren(QGridLayout) if layout.property("parameterRegion")]
+    assert regions and all(region._narrow for region in regions)
+
+
+def test_sweep_header_adder_reveals_but_child_adders_remain_visible(viewer):
+    widget = load(viewer, {"tuning": {"component": "search"}})
+    button = widget.findChild(QToolButton, "sweepAddOption")
+    hover = button.findChild(_RowHoverReveal)
+    assert hover is not None
+    hover._set_visible(False)
+    assert button.isHidden()
+    hover._set_visible(True)
+    assert button.isVisible()
+
+
+def test_section_move_buttons_expand_the_header_only_while_hovered(viewer):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+
+    widget = load(viewer, {"methods": {}, "description": "Reorder these boxes"})
+    order = widget._visible_experiment_boxes()
+    assert order[0] == "Experiment" and len(order) > 1
+    box = boxes(widget)[0]
+    caption = box.findChild(QLabel, "heading")
+    controls = box.findChild(QWidget, "sectionMoveControls")
+    body = widget.txt_description.viewport()
+    QTest.mouseMove(body, body.rect().center())
+    app.processEvents()
+    assert controls.isHidden()
+    caption_geometry = caption.geometry()
+    assert caption.x() == box.contentsRect().left() + box.layout.contentsMargins().left()
+
+    # Enter from the left, where the title moves away from the original cursor position.
+    QTest.mouseMove(caption, QPoint(1, caption.rect().center().y()))
+    app.processEvents()
+    assert controls.isVisible()
+    up, down = controls.findChildren(QToolButton)
+    assert up.arrowType() == Qt.ArrowType.UpArrow and down.arrowType() == Qt.ArrowType.DownArrow
+    assert up.width() == up.height() == down.width() == down.height()
+    assert up.width() >= 24
+    assert up.x() == down.x() and up.geometry().bottom() < down.y()
+    assert controls.geometry().right() < caption.x()
+    assert caption.x() >= caption_geometry.x() + controls.width()
+    expanded_caption = caption.geometry()
+
+    # The gap between the shifted title and the buttons stays traversable.
+    QTest.mouseMove(caption, caption.rect().center())
+    QTest.mouseMove(box, QPoint(controls.geometry().right() + 1, expanded_caption.center().y()))
+    app.processEvents()
+    assert controls.isVisible()
+    QTest.mouseMove(down, down.rect().center())
+    app.processEvents()
+    assert controls.isVisible()
+    assert caption.geometry() == expanded_caption
+    QTest.mouseMove(body, body.rect().center())
+    app.processEvents()  # The hover timer hides the controls.
+    app.processEvents()  # Qt then processes the header layout request.
+    assert controls.isHidden()
+    assert caption.geometry() == caption_geometry
+
+    QTest.mouseMove(caption, caption.rect().center())
+    app.processEvents()
+    QTest.mouseClick(down, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    assert widget._visible_experiment_boxes() == [order[1], order[0], *order[2:]]
+    box = boxes(widget)[1]
+    caption = box.findChild(QLabel, "heading")
+    QTest.mouseMove(caption, caption.rect().center())
+    app.processEvents()
+    controls = box.findChild(QWidget, "sectionMoveControls")
+    assert controls.isVisible()
+    QTest.mouseClick(controls.findChildren(QToolButton)[0], Qt.MouseButton.LeftButton)
+    assert widget._visible_experiment_boxes() == order
+    assert widget.raw_data == {"methods": {}, "description": "Reorder these boxes"}
+    assert not widget.is_dirty
+
+
 def test_objective_uses_shared_nested_forms_and_opens_source(viewer):
     from types import SimpleNamespace
 
     from src.app.objectives.api import load_objective
     widget = load(viewer, {"methods": {}, "objective": {"component": "learning_curve", "params": {}},
                            "variability": {"training_runs": 20}, "eval_episodes": 10,
-                           "tuning": {"direction": "maximize", "metric": "eval/reward"}})
+                           "tuning": {"component": "search", "direction": "maximize", "metric": "eval/reward"}})
     opened = []
     widget.editor_service = SimpleNamespace(open_file=lambda path: opened.append(path) or True)
     action = next(b for b in widget.findChildren(QToolButton)
@@ -413,7 +891,7 @@ def test_objective_uses_shared_nested_forms_and_opens_source(viewer):
 
 
 def test_sweep_selects_objectives_and_replaces_their_children(viewer):
-    widget = load(viewer, {"methods": {}, "tuning": {"metric": "val/accuracy", "direction": "maximize"}})
+    widget = load(viewer, {"methods": {}, "tuning": {"component": "search", "metric": "val/accuracy", "direction": "maximize"}})
     assert "objective" not in widget.raw_data
     assert widget.findChild(QLineEdit, "sweepMetric").text() == "val/accuracy"
     assert all(action.text() != "Objective" for action in widget.btn_add_block.menu().actions())
@@ -436,7 +914,7 @@ def test_workspace_objective_opens_source_and_preserves_params(viewer):
 
     from src.app.objectives.api import create_objective
     widget, tree, root = viewer
-    component = create_objective("editable_ui", workspace=tree.config_root.parent.parent)
+    component = create_objective("editable_ui", workspace=tree.workspace.root)
     widget = load(viewer, {"methods": {}, "objective": {"component": "editable_ui", "params": {"curve": {"half_life": 50}}}})
     opened = []
     widget.editor_service = SimpleNamespace(open_file=lambda path: opened.append(path) or True)
@@ -452,7 +930,7 @@ def test_objective_optional_children_add_remove_and_inherited_identity(viewer):
 
     from src.app.objectives.api import create_objective
     widget, tree, _ = viewer
-    component = create_objective("optional_ui", workspace=tree.config_root.parent.parent)
+    component = create_objective("optional_ui", workspace=tree.workspace.root)
     manifest_path = component.source.with_suffix(".json")
     metadata = json.loads(manifest_path.read_text())
     metadata["defaults"] = {"nested": {"keep": 1}}
@@ -495,7 +973,7 @@ def test_method_model_open_action_retains_component_owned_parameter_context(view
     assert buttons[0].property("parameterPath") == "methods.demo.model.rules"
 
 
-def ruleset_menu_action(combo, *parts):
+def resource_menu_action(combo, *parts):
     combo._populate_menu()
     menu = combo.popup_menu
     for part in parts[:-1]:
@@ -503,137 +981,84 @@ def ruleset_menu_action(combo, *parts):
     return next(a for a in menu.actions() if a.text() == parts[-1])
 
 
-def test_rules_control_browses_all_environments_and_opens_selected_folder(viewer, tmp_path):
-    from types import SimpleNamespace
-    widget, _, _ = viewer
-    config = tmp_path / "workspace/in/config"
-    profile = config / "env/gym/cartpole.yaml"
-    profile.parent.mkdir(parents=True)
-    profile.write_text("env_id: CartPole-v1\n")
-    root = config.parent.parent
-    for env in ["cartpole", "mountaincar"]:
-        for name in ["default", "anticipatory_v1"]:
-            folder = root / f"src/usr/rules/{env}/{name}"
-            folder.mkdir(parents=True)
-            (folder / "clauses.txt").write_text("rules\n")
-    tree = ConfigTree(config)
-    tree.component_parameter_schemas["model/test.yaml"] = {"properties": {
-        "rules": {"type": "string", "x-theta-domain": "ruleset", "x-theta-actions": [
-            {"type": "open-in-editor", "handler": {"path": "obsolete_handler.py", "function": "unused"}}
-        ]}}}
-    set_config_tree(tree)
-    widget = load(viewer, {"rules": "default", "defaults": [{"override /env": "gym/cartpole"}],
-                           "env": {"num_envs": 1}}, "model/test.yaml")
-    opened = []
-    widget.editor_service = SimpleNamespace(open_folder=lambda path: opened.append(path) or True,
-                                            open_file=lambda path: pytest.fail("Rules must open as a folder"))
-    assert widget._ruleset_domain_choices() == ["cartpole/anticipatory_v1", "cartpole/default",
-                                                "mountaincar/anticipatory_v1", "mountaincar/default"]
-    button = next(b for b in widget.findChildren(QToolButton) if b.property("parameterOpen"))
-    combo = widget.findChild(HierarchicalComboBox)
-    assert not combo.isEditable()
-    assert widget.raw_data["rules"] == "default"  # Rendering preserves legacy values.
-    with patch("frontend.config_viewer.QMenu.exec") as menu:
-        button.click()
-        ruleset_menu_action(combo, "cartpole", "anticipatory_v1").trigger()
-        button.click()
-        assert not menu.called
-    assert widget.raw_data["rules"] == "cartpole/anticipatory_v1"
-    assert opened == [root / "src/usr/rules/cartpole/default", root / "src/usr/rules/cartpole/anticipatory_v1"]
-    # Qualified resources stay selected when the simulator's symbolic name changes.
-    widget.raw_data["env"]["symbolic_name"] = "mountaincar"
-    button.click()
-    assert opened[-1] == root / "src/usr/rules/cartpole/anticipatory_v1"
-    assert len(widget._ruleset_domain_choices()) == 4
-    ruleset_menu_action(combo, "mountaincar", "anticipatory_v1").trigger()
-    button.click()
-    assert opened[-1] == root / "src/usr/rules/mountaincar/anticipatory_v1"
-    widget.save_to_disk()
-    assert yaml.safe_load(widget.current_path.read_text())["rules"] == "mountaincar/anticipatory_v1"
-    set_config_tree(tree)  # Saving invalidates the global catalog cache.
-    # A component profile without any environment opens the catalog once.
-    combo.setCurrentText("default")
-    widget.raw_data = {"rules": "default"}
-    widget._get_resolved_defaults = lambda: {}
-    with patch("frontend.config_viewer.QMenu.exec") as menu:
-        button.click()
-        assert not menu.called
-    assert opened[-1] == root / "src/usr/rules"
+def offer_entries(tree, *entries):
+    tree.resource_entries = lambda name: list(entries) if name == "lemmas" else pytest.fail(f"unexpected resource {name}")
 
 
-def test_ruleset_menu_handles_directory_levels_cancellation_and_duplicate_names(viewer):
-    widget, _, _ = viewer
-    widget._ruleset_domain_choices = lambda: ["classic/cartpole/default", "classic/mountaincar/default"]
+def test_resource_menu_handles_directory_levels_cancellation_and_duplicate_names(viewer):
+    widget, tree, _ = viewer
+    offer_entries(tree, "classic/cartpole/default", "classic/mountaincar/default")
     written = []
-    combo = widget._schema_value_widget("classic/cartpole/default", {"x-theta-domain": "ruleset"}, written.append)
-    action = ruleset_menu_action(combo, "classic", "cartpole", "default")
+    combo = widget._schema_value_widget("classic/cartpole/default", {"x-theta-resource": "lemmas"}, written.append)
+    action = resource_menu_action(combo, "classic", "cartpole", "default")
     assert action.isChecked()
     assert action.data() == "classic/cartpole/default"
     with patch.object(type(combo.popup_menu), "exec", return_value=None) as menu:
         combo.showPopup()
         assert menu.called
     assert written == []
-    ruleset_menu_action(combo, "classic", "mountaincar", "default").trigger()
+    resource_menu_action(combo, "classic", "mountaincar", "default").trigger()
     assert written == ["classic/mountaincar/default"]
     assert combo.currentText() == "classic/mountaincar/default"
     assert combo.toolTip() == combo.currentText()
 
 
-def test_empty_ruleset_catalog_preserves_existing_value_without_free_text_entry(viewer):
-    widget, _, _ = viewer
-    widget._ruleset_domain_choices = lambda: []
+def test_empty_resource_catalog_preserves_existing_value_without_free_text_entry(viewer):
+    widget, tree, _ = viewer
+    offer_entries(tree)
     written = []
-    combo = widget._schema_value_widget("unavailable", {"type": "string", "x-theta-domain": "ruleset"}, written.append)
+    combo = widget._schema_value_widget("unavailable", {"type": "string", "x-theta-resource": "lemmas"}, written.append)
     assert isinstance(combo, HierarchicalComboBox)
     assert not combo.isEditable()
     assert combo.currentData() == "unavailable"
     assert written == []
 
 
-def test_blendrl_child_ruleset_menu_edits_the_method_and_preserves_environment(viewer):
+def test_child_model_resource_menu_edits_the_method_and_preserves_environment(viewer):
     widget, tree, root = viewer
     models = tree.config_root / "model"
     models.mkdir()
     for name, config in {
-        "blendrl": {"symbolic": "nsfr", "parameter_schema": {"properties": {
+        "router": {"symbolic": "prover", "parameter_schema": {"properties": {
             "symbolic": {"type": "string", "x-theta-domain": "model"}}}},
-        "nsfr": {"rules": "default", "parameter_schema": {"properties": {
-            "rules": {"type": "string", "x-theta-domain": "ruleset"}}}},
+        "prover": {"facts": "default", "parameter_schema": {"properties": {
+            "facts": {"type": "string", "x-theta-resource": "lemmas"}}}},
     }.items():
         (models / f"{name}.yaml").write_text(yaml.safe_dump(config))
-    set_config_tree(ConfigTree(tree.config_root))
-    widget._ruleset_domain_choices = lambda: ["cartpole/default", "mountaincar/default"]
-    widget = load(viewer, {"env": {"name": "demo"}, "methods": {"BlendRL": {
-        "model": {"name": "blendrl", "symbolic": {"name": "nsfr", "rules": "default"}}}}})
+    tree = ConfigTree(tree.config_root)
+    offer_entries(tree, "cartpole/default", "mountaincar/default")
+    set_config_tree(tree)
+    widget = load(viewer, {"env": {"name": "demo"}, "methods": {"Routed": {
+        "model": {"name": "router", "symbolic": {"name": "prover", "facts": "default"}}}}})
     combo = widget.findChild(HierarchicalComboBox)
-    ruleset_menu_action(combo, "mountaincar", "default").trigger()
+    resource_menu_action(combo, "mountaincar", "default").trigger()
     assert widget.raw_data["env"] == {"name": "demo"}
-    assert widget.raw_data["methods"]["BlendRL"]["model"]["symbolic"] == {
-        "name": "nsfr", "rules": "mountaincar/default"}
-    next(b for b in widget.findChildren(QToolButton) if b.toolTip() == "Remove 'rules'").click()
-    assert widget.raw_data["methods"]["BlendRL"]["model"]["symbolic"] == {"name": "nsfr"}
-    add = next(b for b in widget.findChildren(QToolButton) if b.toolTip() == "Add nsfr parameter")
-    next(a for a in add.menu().actions() if a.text() == "rules").trigger()
+    assert widget.raw_data["methods"]["Routed"]["model"]["symbolic"] == {
+        "name": "prover", "facts": "mountaincar/default"}
+    next(b for b in widget.findChildren(QToolButton) if b.toolTip() == "Remove 'facts'").click()
+    assert widget.raw_data["methods"]["Routed"]["model"]["symbolic"] == {"name": "prover"}
+    add = next(b for b in widget.findChildren(QToolButton) if b.toolTip() == "Add prover parameter")
+    next(a for a in add.menu().actions() if a.text() == "facts").trigger()
     combo = widget.findChild(HierarchicalComboBox)
-    ruleset_menu_action(combo, "cartpole", "default").trigger()
+    resource_menu_action(combo, "cartpole", "default").trigger()
     assert widget.save_to_disk()
     saved = yaml.safe_load((root / "test.yaml").read_text())
-    assert saved["methods"]["BlendRL"]["model"]["symbolic"] == {"name": "nsfr", "rules": "cartpole/default"}
+    assert saved["methods"]["Routed"]["model"]["symbolic"] == {"name": "prover", "facts": "cartpole/default"}
     assert saved["env"] == {"name": "demo"}
 
 
-def test_ruleset_add_dialog_uses_the_shared_nested_menu(viewer):
+def test_resource_add_dialog_uses_the_shared_nested_menu(viewer):
     from PyQt6.QtWidgets import QDialog
-    widget, _, _ = viewer
-    widget._ruleset_domain_choices = lambda: ["cartpole/default", "mountaincar/default"]
+    widget, tree, _ = viewer
+    offer_entries(tree, "cartpole/default", "mountaincar/default")
 
     def choose(dialog):
         combo = dialog.findChild(HierarchicalComboBox)
-        ruleset_menu_action(combo, "mountaincar", "default").trigger()
+        resource_menu_action(combo, "mountaincar", "default").trigger()
         return QDialog.DialogCode.Accepted
 
     with patch("frontend.config_viewer.QDialog.exec", new=choose):
-        selected = widget._prompt_component_parameter_value("rules", {"x-theta-domain": "ruleset"})
+        selected = widget._prompt_component_parameter_value("facts", {"x-theta-resource": "lemmas"})
     assert selected == "mountaincar/default"
 
 
@@ -699,11 +1124,49 @@ def test_method_component_identity_and_nested_edits_round_trip(viewer, shape):
         assert not {"learning_rate", "max_grad_norm", "width", "backbone"} & saved.keys()
 
 
+def assert_shared_box(box):
+    """Title with its adder beside it, shared field and label widths, hover-bound removal."""
+    heading = next(w for w in box.findChildren(QLabel) if w.objectName() in ("heading", "cardTitle"))
+    header = next(row for row in box.findChildren(QHBoxLayout)
+                  if any(row.itemAt(i).widget() is heading for i in range(row.count())))
+    index = next(i for i in range(header.count()) if header.itemAt(i).widget() is heading)
+    add = header.itemAt(index + 1).widget()
+    assert isinstance(add, QToolButton) and add.property("parameterAdd"), title(box)
+    compact = box.property("parameterColumns") == 2
+    field_width = NUMBER_FIELD_WIDTH if compact else PARAM_FIELD_WIDTH
+    label_width = 120 if compact else PARAM_LABEL_WIDTH
+    for field in box.findChildren((QLineEdit, QComboBox, QAbstractSpinBox)):
+        if isinstance(field.parentWidget(), (QComboBox, QAbstractSpinBox)):
+            continue
+        if field.property("parameterExpands"):
+            assert field.maximumWidth() > field_width
+            continue
+        ancestor = field.parentWidget()
+        in_column = bool(field.property("parameterColumn"))
+        while ancestor is not None and ancestor is not box:
+            if ancestor.property("parameterColumn"):
+                in_column = True
+                break
+            ancestor = ancestor.parentWidget()
+        row_width = NUMBER_FIELD_WIDTH if in_column else field_width
+        assert field.maximumWidth() == row_width, (title(box), field.objectName())
+        assert field.minimumWidth() == row_width
+    for button in box.findChildren(QToolButton):
+        if button.property("parameterRemove"):
+            assert button.property("parameterHoverBound"), (title(box), button.toolTip())
+    for form in box.findChildren(QFormLayout):
+        for row in range(form.rowCount()):
+            item = form.itemAt(row, QFormLayout.ItemRole.LabelRole)
+            if item and isinstance(item.widget(), QLabel):
+                expected = form.preferred_label_width() if hasattr(form, "preferred_label_width") else label_width
+                assert item.widget().width() == expected
+
+
 def test_every_ordinary_box_has_title_adder_and_shared_field_widths(viewer):
     widget = load(viewer, {
         "paradigm": "online_rl", "env": {"name": "demo", "num_envs": 2}, "seed": 4,
         "trainer": {"accelerator": "cpu"}, "methods": {},
-        "checkpoint": {"monitor": "val/loss"}, "tuning": {"metric": "val/loss", "seed": 4},
+        "checkpoint": {"monitor": "val/loss"}, "tuning": {"component": "search", "metric": "val/loss", "seed": 4},
         "variability": {"training_runs": 2},
         "objective": {"component": "learning_curve", "params": {}},
         "data_module": {"name": "demo", "params": {"scale": 2}},
@@ -720,38 +1183,7 @@ def test_every_ordinary_box_has_title_adder_and_shared_field_widths(viewer):
         if title(box) == "Methods":
             assert box.property("specialParameterLayout")
             continue
-        heading = next(w for w in box.findChildren(QLabel) if w.objectName() in ("heading", "cardTitle"))
-        header = next(row for row in box.findChildren(QHBoxLayout)
-                      if any(row.itemAt(i).widget() is heading for i in range(row.count())))
-        index = next(i for i in range(header.count()) if header.itemAt(i).widget() is heading)
-        add = header.itemAt(index + 1).widget()
-        assert isinstance(add, QToolButton) and add.property("parameterAdd"), title(box)
-        compact = box.property("parameterColumns") == 2
-        field_width = NUMBER_FIELD_WIDTH if compact else PARAM_FIELD_WIDTH
-        label_width = 120 if compact else PARAM_LABEL_WIDTH
-        for field in box.findChildren((QLineEdit, QComboBox, QAbstractSpinBox)):
-            if isinstance(field.parentWidget(), (QComboBox, QAbstractSpinBox)):
-                continue
-            if field.property("parameterExpands"):
-                assert field.maximumWidth() > field_width
-                continue
-            ancestor = field.parentWidget()
-            in_column = bool(field.property("parameterColumn"))
-            while ancestor is not None and ancestor is not box:
-                if ancestor.property("parameterColumn"):
-                    in_column = True
-                    break
-                ancestor = ancestor.parentWidget()
-            assert field.maximumWidth() == field_width, (title(box), field.objectName())
-            assert field.minimumWidth() == (min(NUMBER_FIELD_WIDTH, field_width) if in_column else field_width)
-        for button in box.findChildren(QToolButton):
-            if button.property("parameterRemove"):
-                assert button.property("parameterHoverBound"), (title(box), button.toolTip())
-        for form in box.findChildren(QFormLayout):
-            for row in range(form.rowCount()):
-                item = form.itemAt(row, QFormLayout.ItemRole.LabelRole)
-                if item and isinstance(item.widget(), QLabel):
-                    assert item.widget().width() == label_width
+        assert_shared_box(box)
     roots = [widget.findChild(QAbstractSpinBox, "sweep_n_trials")]
     roots += [field for field in widget.findChildren(QLineEdit) + widget.findChildren(QAbstractSpinBox)
               if field.property("parameterPath") in ("checkpoint.monitor", "custom.value")]
@@ -813,6 +1245,180 @@ def test_hover_removal_does_not_move_editors(viewer):
         assert not remove.isVisible()
     app.processEvents()
     assert field.geometry() == before
+
+
+def test_figure_parameters_box_follows_the_shared_conventions(tmp_path, monkeypatch):
+    """The Discussion tab's figure parameters box (frontend/discussion/params.py) is an ordinary box."""
+    from discussion_fixtures import build_discussion_workspace
+    from frontend.discussion.model import FigureDoc
+    from frontend.discussion.params import ParametersBox
+    from src.app.workspace import WorkspacePaths
+
+    root = build_discussion_workspace(tmp_path / "workspace")
+    monkeypatch.setenv("THETA_WORKSPACE", str(root))
+    paths = WorkspacePaths(root)
+    doc = FigureDoc.load(paths.discussion / "figs/online/fixture_curve.yaml", paths=paths)
+    box = ParametersBox(doc)
+    box.resize(700, 240)
+    box.show()
+    app.processEvents()
+    assert title(box) == "fixture_curve" and box.property("configBox")  # the figure's name
+    assert_shared_box(box)
+
+    remove = next(b for b in box.findChildren(QToolButton) if b.property("parameterRemove"))
+    assert remove.property("parameterPath") == "color"  # explicit and optional; metric is a default
+    field = box.editors["color"]
+    hover = remove.findChild(_RowHoverReveal)
+    before = field.geometry()
+    if QApplication.focusWidget() is not None:  # a focused row keeps its action visible
+        QApplication.focusWidget().clearFocus()
+    with patch("frontend.config_panel.controls.QCursor.pos", return_value=field.mapToGlobal(field.rect().center())):
+        hover._update_visibility()
+        assert remove.isVisible()
+    with patch("frontend.config_panel.controls.QCursor.pos", return_value=QPoint(-1000, -1000)):
+        hover._update_visibility()
+        assert not remove.isVisible()
+    app.processEvents()
+    assert field.geometry() == before
+
+    box.editors["metric"].setText("eval/reward")
+    app.processEvents()
+    assert yaml.safe_load(doc.path.read_text())["params"] == {"color": "#d62728", "metric": "eval/reward"}
+    next(b for b in box.findChildren(QToolButton) if b.property("parameterPath") == "metric"
+         and b.property("parameterRemove")).click()
+    app.processEvents()
+    assert yaml.safe_load(doc.path.read_text())["params"] == {"color": "#d62728"}
+
+    schema = doc.schema()
+    monkeypatch.setattr(doc, "schema", lambda: {**schema, "required": ["color"]})
+    box.render()
+    assert not [b for b in box.findChildren(QToolButton) if b.property("parameterRemove")]
+
+
+def test_workflow_parameters_box_follows_the_shared_conventions():
+    """The Workflows tab's box in the middle column (frontend/workflows/params.py) is an ordinary box."""
+    from frontend.widgets import ToggleSlider
+    from frontend.workflows.params import WorkflowParametersBox
+    from src.app.pipeline.workflow.document import WorkflowGraph
+
+    graph = WorkflowGraph()
+    box = WorkflowParametersBox(graph, settings=lambda: {"eval_episodes": 0, "env.num_envs": 1, "group": "g"})
+    box.resize(700, 200)
+    box.show()
+    app.processEvents()
+    assert title(box) == "Workflow" and box.property("configBox")
+    assert_shared_box(box)
+    # Name, Group and Timestamp are required: no removal. An empty Description is offered by the title's adder.
+    assert not [b for b in box.findChildren(QToolButton) if b.property("parameterRemove") and b.isVisibleTo(box)]
+    assert isinstance(box.editors["timestamp"], ToggleSlider) and box.editors["timestamp"].isChecked()
+    # Params: a parent whose + offers the experiment nodes' shared settings, never the workflow's identity keys.
+    params_add = next(b for b in box.findChildren(QToolButton) if b.property("parameterAdd")
+                      and b.property("parameterPath") == "params")
+    assert [a.text() for a in params_add.menu().actions()] == ["eval_episodes", "env.num_envs"]
+    next(a for a in params_add.menu().actions() if a.text() == "eval_episodes").trigger()
+    app.processEvents()
+    assert graph.params == {"eval_episodes": 0}
+    assert box.editors["params.eval_episodes"].property("parameterPath") == "params.eval_episodes"
+    assert_shared_box(box)
+    next(b for b in box.findChildren(QToolButton) if b.property("parameterRemove")
+         and b.property("parameterPath") == "params.eval_episodes").click()
+    app.processEvents()
+    assert graph.params == {}
+    add = next(b for b in box.findChildren(QToolButton) if b.property("parameterAdd")
+               and b.property("parameterPath") == "")
+    next(a for a in add.menu().actions() if a.text() == "Description").trigger()
+    app.processEvents()
+    description = box.editors["description"]
+    assert isinstance(description, ExpandingTextEdit) and description.property("parameterExpands")
+    assert_shared_box(box)
+    description.setPlainText("Line one\nLine two")
+    assert graph.description == "Line one\nLine two"
+
+    remove = next(b for b in box.findChildren(QToolButton) if b.property("parameterRemove")
+                  and b.property("parameterPath") == "description")
+    hover = remove.findChild(_RowHoverReveal)
+    before = description.geometry()
+    if QApplication.focusWidget() is not None:  # a focused row keeps its action visible
+        QApplication.focusWidget().clearFocus()
+    with patch("frontend.config_panel.controls.QCursor.pos",
+               return_value=description.mapToGlobal(description.rect().center())):
+        hover._update_visibility()
+        assert remove.isVisible()
+    with patch("frontend.config_panel.controls.QCursor.pos", return_value=QPoint(-1000, -1000)):
+        hover._update_visibility()
+        assert not remove.isVisible()
+    app.processEvents()
+    assert description.geometry() == before
+    remove.click()
+    app.processEvents()
+    assert graph.description == "" and "description" not in box.editors
+
+
+def test_workflow_connection_box_follows_the_shared_conventions(tmp_path):
+    """Each connection's box in the Workflows parameters column (frontend/workflows/connection_params.py)."""
+    from frontend.workflows.connection_params import ConnectionParametersBox
+    from src.app.pipeline.workflow.document import WorkflowGraph
+    from src.app.workspace import WorkspacePaths
+
+    graph = WorkflowGraph.from_dict({
+        "nodes": {"a": {"experiment": "G/A"}, "b": {"experiment": "G/B"}},
+        "connections": [{"id": "experience", "from": "a.dataset", "to": "b.dataset_path"}]})
+    box = ConnectionParametersBox(graph, graph.connections[0], paths=WorkspacePaths(tmp_path))
+    box.resize(700, 200)
+    box.show()
+    app.processEvents()
+    assert title(box) == "experience" and box.property("configBox")
+    assert_shared_box(box)
+    add = next(b for b in box.findChildren(QToolButton) if b.property("parameterAdd")
+               and b.property("parameterPath") == "")
+    assert [a.text() for a in add.menu().actions()] == ["metric", "mode"]  # runs has a default, so it shows
+    box.deleteLater()
+
+
+def test_grouped_figure_parameters_follow_the_shared_conventions(tmp_path, monkeypatch):
+    """Schema groups (``x-theta-group``) render as collapsible hierarchy blocks, like monitor sets."""
+    from discussion_fixtures import build_discussion_workspace
+    from frontend.config_panel.editors import ChoiceListEditor
+    from frontend.discussion import model
+    from frontend.discussion.model import FigureDoc
+    from frontend.discussion.params import ParametersBox
+    from src.app.workspace import WorkspacePaths
+
+    root = build_discussion_workspace(tmp_path / "workspace")
+    monkeypatch.setenv("THETA_WORKSPACE", str(root))
+    paths = WorkspacePaths(root)
+    doc = FigureDoc.load(model.create_figure(paths, "figs/online", "convergence"), paths=paths)
+    box = ParametersBox(doc, metric_choices=["eval/reward"], method_choices=["a2c", "ppo"])
+    box.resize(700, 900)
+    box.show()
+    app.processEvents()
+    assert title(box) == "convergence"
+    assert_shared_box(box)
+    blocks = [b for b in box.findChildren(IndentedHierarchyBlock) if b.property("parameterGroup")]
+    assert [b.property("parameterGroup") for b in blocks] == ["Data", "Axes", "Style"]
+    disclosures = [b for b in box.findChildren(QToolButton) if b.property("parameterDisclosure")]
+    assert [b.accessibleName() for b in disclosures] == [f"Expand or collapse {g}" for g in ("Data", "Axes", "Style")]
+    # Editors in every group line up in one column.
+    lefts = {box.editors[k].mapTo(box, QPoint(0, 0)).x() for k in ("sources", "metric", "x_label", "line_width")}
+    assert len(lefts) == 1
+    assert box.editors["metric"].accessibleName() == "metric"
+    assert isinstance(box.editors["methods"], ChoiceListEditor)
+    sources = box.editors["sources"]
+    assert isinstance(sources, ChoiceListEditor) and sources.accessibleName() == "Data sources"
+    assert any(button.property("choiceAdd") for button in sources.findChildren(QToolButton))
+
+
+def test_array_of_enum_values_edits_as_a_choice_list():
+    from frontend.config_panel.editors import ChoiceListEditor, value_editor
+
+    written = []
+    editor = value_editor(["b"], {"type": "array", "items": {"type": "string", "enum": ["a", "b", "c"]}},
+                          written.append)
+    assert isinstance(editor, ChoiceListEditor) and editor.choices == ["a", "b", "c"]
+    editor.add("a")
+    assert written == [["b", "a"]]
+    plain = value_editor(["x"], {"type": "array", "items": {"type": "string"}}, written.append)
+    assert not isinstance(plain, ChoiceListEditor)
 
 
 def test_first_environment_child_preserves_selector_identity(viewer):
@@ -935,8 +1541,8 @@ def test_runtime_booleans_wrap_as_complete_controls_and_still_edit(viewer):
     controller = parameter_controller(widget, "Run methods in parallel", "Timestamp experiment")
     move_parameter(widget, controller, "Timestamp experiment", "Run methods in parallel")
     assert not widget.is_dirty
-    widget.chk_timestamp_experiment.setChecked(True)
-    assert widget.raw_data["timestamp_experiment"] is True
+    widget.chk_timestamp_experiment.setChecked(False)
+    assert widget.raw_data["timestamp_experiment"] is False
     custom = next(control for control in controls if control.property("parameterPath") == "custom_flag")
     custom.findChild(ToggleSlider).setChecked(True)
     assert widget.raw_data["custom_flag"] is True
@@ -990,7 +1596,7 @@ def test_environment_and_site_children_do_not_overlap_labels(viewer, rel, width)
 @pytest.mark.parametrize("resources", [{}, {"cores": 8, "memory": "16G"}])
 def test_explicit_site_stays_beside_its_label_with_both_actions(viewer, rel, resources):
     widget = load(viewer, {"paradigm": "online_rl", "env": {"num_envs": 1},
-                           "defaults": [{"override /site": "ncshare/common"}],
+                           "defaults": [{"override /site": "cluster/cpu"}],
                            "resources": resources, "methods": {}}, rel)
     widget.resize(960, 1000)
     app.processEvents()
@@ -1002,7 +1608,7 @@ def test_explicit_site_stays_beside_its_label_with_both_actions(viewer, rel, res
     assert field_rect.left() > caption_rect.right()
     assert abs(field_rect.center().y() - caption_rect.center().y()) <= 4
     assert field_rect.x() == widget.combo_paradigm.mapTo(box, QPoint()).x()
-    assert field.currentText() == "ncshare/common"
+    assert field.currentText() == "cluster/cpu"
     assert any(button.toolTip() == "Use inherited site" for button in box.findChildren(QToolButton))
     assert not widget.is_dirty
 
@@ -1257,7 +1863,8 @@ def test_real_component_monitors_show_individual_toggles_before_a_run(tmp_path):
     from pathlib import Path
     from src.app.telemetry.monitors import available_monitors
 
-    tree = ConfigTree(Path(__file__).resolve().parents[1] / "in/config")
+    from conftest import base_workspace
+    tree = ConfigTree(base_workspace() / "src/usr/config")
     set_config_tree(tree)
     data = {"telemetry": {"monitors": {"enabled": True, "disabled": []}},
             "methods": {"demo": {"agent": "sb3-dev/ppo", "model": {
@@ -1277,8 +1884,8 @@ def test_real_component_monitors_show_individual_toggles_before_a_run(tmp_path):
     assert not any(name.endswith("/") for name in fields)
     assert all(isinstance(field, ToggleSlider) and field.isChecked() for field in fields.values())
     assert not box.findChildren(QCheckBox)
-    assert "blend/train/logic_0/coverage" in fields
-    assert "blend/eval/agreement/logic_0__neural_1/js_divergence" in fields
+    assert "blend/train/logic/coverage" in fields
+    assert "blend/eval/agreement/logic__neural/js_divergence" in fields
     assert "diagnostics/learning_rate" in fields
     assert "losses/train/value_loss" in fields
     assert widget.raw_data["telemetry"]["monitors"] == {"enabled": True, "disabled": []}
@@ -1287,8 +1894,8 @@ def test_real_component_monitors_show_individual_toggles_before_a_run(tmp_path):
 
 
 def test_sweep_and_variability_use_two_columns_without_seed_summary(viewer):
-    widget = load(viewer, {"methods": {}, "tuning": {"direction": "maximize"},
-                           "variability": {"training_runs": 2, "starting_seed": 4,
+    widget = load(viewer, {"methods": {}, "tuning": {"component": "search", "direction": "maximize"},
+                           "variability": {"training_runs": 2, "parallel_runs": 2,
                                            "evaluation_seed": 7}, "eval_episodes": 10})
     for name in ("Hyperparameter Sweep", "Training and Evaluation Variability"):
         box = next(box for box in boxes(widget) if title(box) == name)
@@ -1303,6 +1910,19 @@ def test_sweep_and_variability_use_two_columns_without_seed_summary(viewer):
         assert grid.columnCount() == 2
     variance = next(box for box in boxes(widget) if title(box) == "Training and Evaluation Variability")
     assert not any(label.text().startswith("Training seeds:") for label in variance.findChildren(QLabel))
+
+
+def test_unset_seeds_are_drawn_per_launch_and_pinning_offers_reproduction(viewer):
+    viewer[1].paradigms["online_rl"].raw["training"] = {"budget": "timesteps"}
+    widget = load(viewer, {"methods": {}, "paradigm": "online_rl", "seed": None,
+                           "variability": {"training_runs": 3}, "eval_episodes": 10})
+    assert "seed" not in widget.field_widgets
+    variance = next(box for box in boxes(widget) if title(box) == "Training and Evaluation Variability")
+    assert variance.findChild(QLineEdit, "variabilityStartingSeed") is None
+    widget = load(viewer, {"methods": {}, "paradigm": "online_rl", "seed": None, "eval_episodes": 10,
+                           "variability": {"training_seeds": [], "evaluation_seed": None}})
+    seeds = widget.findChild(QLineEdit, "variabilityTrainingSeeds")
+    assert seeds is not None and seeds.placeholderText() == "Recorded seeds of the run to reproduce"
 
 
 def test_variability_parallel_limit_uses_shared_optional_parameter_row(viewer):
@@ -1321,7 +1941,7 @@ def test_variability_parallel_limit_uses_shared_optional_parameter_row(viewer):
 
 
 def test_sweep_parameters_fill_space_beside_objective_children(viewer):
-    widget = load(viewer, {"methods": {}, "tuning": {"direction": "maximize"},
+    widget = load(viewer, {"methods": {}, "tuning": {"component": "search", "direction": "maximize"},
                            "objective": {"component": "learning_curve", "params": {}}})
     sweep = next(box for box in boxes(widget) if title(box) == "Hyperparameter Sweep")
     group = next(group for group in sweep.findChildren(IndentedHierarchyBlock)
@@ -1564,7 +2184,8 @@ def test_removing_invalid_monitor_instance_clears_warning_and_preserves_componen
     from pathlib import Path
     from src.app.telemetry.monitors import available_monitors
 
-    set_config_tree(ConfigTree(Path(__file__).resolve().parents[1] / "in/config"))
+    from conftest import base_workspace
+    set_config_tree(ConfigTree(base_workspace() / "src/usr/config"))
     data = {"telemetry": {"monitors": {"enabled": True, "disabled": []}},
             "methods": {"demo": {"agent": "sb3-dev/ppo", "model": {
                 "name": "blendrl-dev", "neural": {"name": "dnn"}, "symbolic": {"type": "nsfr"}}}}}
@@ -1594,27 +2215,25 @@ def test_removing_invalid_monitor_instance_clears_warning_and_preserves_componen
 
 def test_data_loader_box_edits_method_bindings_and_preserves_inherited_selection(viewer):
     widget = load(viewer, {
-        'paradigm': 'online_rl', 'data_module': {'name': 'demo', 'params': {'scale': 2}},
-        'symbolic_state_loader': {'name': 'demo', 'params': {'scale': 3}},
+        'paradigm': 'online_rl', 'data_module': {'name': 'demo', 'params': {'scale': 3}},
         'methods': {'policy': {'agent': 'ppo', 'model': 'basics/dnn',
-                               'symbolic_state_loader': {'name': 'other', 'params': {'depth': 7}}}},
+                               'data_module': {'name': 'other', 'params': {'depth': 7}}}},
     })
     box = next(box for box in boxes(widget) if title(box) == 'Data Loaders')
-    assert widget.field_widgets['methods.policy.data_module'].currentData() == ''
-    assert widget.field_widgets['methods.policy.symbolic_state_loader'].currentData() == 'other'
+    assert widget.field_widgets['methods.policy.data_module'].currentData() == 'other'
     editor = next(w for w in box.findChildren(QAbstractSpinBox)
-                  if w.property('parameterPath') == 'methods.policy.symbolic_state_loader.params.depth')
+                  if w.property('parameterPath') == 'methods.policy.data_module.params.depth')
     assert isinstance(editor.parentWidget(), QWidget)
     editor.setValue(9)
-    assert widget.raw_data['methods']['policy']['symbolic_state_loader']['params']['depth'] == 9
-    widget._set_loader_binding(('methods', 'policy', 'symbolic_state_loader'), 'demo')
+    assert widget.raw_data['methods']['policy']['data_module']['params']['depth'] == 9
+    widget._set_loader_binding(('methods', 'policy', 'data_module'), 'demo')
     app.processEvents()
-    assert widget.raw_data['methods']['policy']['symbolic_state_loader'] == {
+    assert widget.raw_data['methods']['policy']['data_module'] == {
         'name': 'demo', 'params': {'scale': 1, 'nested': {'depth': 2}}}
-    widget._set_loader_binding(('methods', 'policy', 'symbolic_state_loader'), '')
+    widget._set_loader_binding(('methods', 'policy', 'data_module'), '')
     app.processEvents()
-    assert 'symbolic_state_loader' not in widget.raw_data['methods']['policy']
-    assert widget.raw_data['symbolic_state_loader'] == {'name': 'demo', 'params': {'scale': 3}}
+    assert 'data_module' not in widget.raw_data['methods']['policy']
+    assert widget.raw_data['data_module'] == {'name': 'demo', 'params': {'scale': 3}}
     assert not next(card for card in boxes(widget) if title(card) == "Data Loaders").findChildren(QCheckBox)
 
 
@@ -1622,22 +2241,22 @@ def test_data_loader_box_edits_method_bindings_and_preserves_inherited_selection
 def test_site_always_above_runtime_settings_without_creating_override(viewer, rel):
     widget = load(viewer, {'paradigm': 'online_rl', 'trainer': {'max_epochs': 3}}, rel)
     site = widget.field_widgets['site']
-    assert site.currentText() == 'local (default)'
+    assert site.currentText() == 'local/default (default)'
     assert widget._site_selection(widget.raw_data) is None
     site_label = next(item for item in boxes(widget)[0].findChildren(QLabel) if item.text() == 'Site')
     trainer_label = next(item for item in boxes(widget)[0].findChildren(QLabel) if item.text() == 'trainer')
     assert site_label.mapTo(widget, QPoint()).y() < trainer_label.mapTo(widget, QPoint()).y()
-    assert site.findText('ncshare/common') >= 0
-    site.setCurrentIndex(site.findData('ncshare/common'))
-    assert widget.raw_data['defaults'][-1] == {'override /site': 'ncshare/common'}
-    assert 'site=ncshare/common' in widget.get_overrides()
+    assert site.findText('cluster/cpu') >= 0
+    site.setCurrentIndex(site.findData('cluster/cpu'))
+    assert widget.raw_data['defaults'][-1] == {'override /site': 'cluster/cpu'}
+    assert 'site=cluster/cpu' in widget.get_overrides()
     widget._set_experiment_site(None)
     assert widget._site_selection(widget.raw_data) is None
-    assert widget.field_widgets['site'].currentText() == 'local (default)'
+    assert widget.field_widgets['site'].currentText() == 'local/default (default)'
 
 
 def test_site_resources_use_shared_nested_controls(viewer):
-    widget = load(viewer, {'defaults': [{'override /site': 'ncshare'}], 'resources': {'cores': 8, 'memory': '16G'}})
+    widget = load(viewer, {'defaults': [{'override /site': 'cluster'}], 'resources': {'cores': 8, 'memory': '16G'}})
     block = next(block for block in widget.findChildren(IndentedHierarchyBlock)
                  if any(label.text() == 'cores' for label in block.findChildren(QLabel)))
     assert boxes(widget)[0].isAncestorOf(block)
@@ -1648,12 +2267,15 @@ def test_site_resources_use_shared_nested_controls(viewer):
     assert widget.raw_data['resources'] == {'cores': 12, 'memory': '16G'}
 
 
-def test_ncshare_cpu_component_large_limits_render_and_round_trip(viewer):
-    from pathlib import Path
+def test_site_execution_large_limits_render_and_round_trip(viewer):
     from frontend.widgets import IntegerField
-    project = Path(__file__).resolve().parents[1]
-    data = yaml.safe_load((project / 'src/usr/sites/ncshare/configs/site/ncshare/common.yaml').read_text())
-    widget = load(viewer, data, 'site/ncshare/common.yaml')
+    data = {'defaults': ['/site/cluster/_defaults', '_self_'], 'scheduler': 'batch',
+            'resources': {'partition': 'cpu', 'cores': 4, 'memory': '8G', 'gpus': 0},
+            'execution': {'schema_version': 1, 'runtime': 'scratch', 'chunk_bytes': 8388608,
+                          'max_pending_bytes': 2147483648, 'max_published_bytes': 17179869184,
+                          'max_input_bytes': 2147483648, 'max_runtime_bytes': 8589934592,
+                          'diagnostic_bytes': 134217728}}
+    widget = load(viewer, data, 'site/cluster/cpu.yaml')
     assert not widget.is_dirty
     limits = data['execution']
     for name in ('max_pending_bytes', 'max_published_bytes', 'max_input_bytes', 'max_runtime_bytes'):
@@ -1673,7 +2295,7 @@ def test_ncshare_cpu_component_large_limits_render_and_round_trip(viewer):
     assert type(widget.raw_data['execution']['max_published_bytes']) is int
     assert widget.save_to_disk()
     assert yaml.safe_load(widget.current_path.read_text())['execution']['max_published_bytes'] == exact
-    widget.load_file(widget.current_path, 'site/ncshare/common.yaml')
+    widget.load_file(widget.current_path, 'site/cluster/cpu.yaml')
     assert not widget.is_dirty
 
 
@@ -1709,7 +2331,7 @@ def test_external_dataset_browse_and_save_use_project_relative_path(viewer, tmp_
     with patch.object(QFileDialog, 'getOpenFileName', return_value=(str(source), 'CSV')):
         widget._browse_dataset_path()
     import os
-    from frontend.config_viewer import _dataset_workspace
+    from frontend.config_panel.catalogs import _dataset_workspace
     expected = Path(os.path.relpath(source, _dataset_workspace().root)).as_posix()
     assert expected.startswith('../')
     assert widget.combo_dataset_path.currentText() == expected
@@ -1721,7 +2343,7 @@ def test_external_dataset_browse_and_save_use_project_relative_path(viewer, tmp_
 
 
 def test_sweep_bounds_are_inline_with_type_below_caption(viewer):
-    widget = load(viewer, {"tuning": {}, "methods": {"m": {"agent": "ppo", "model": "dnn", "lr": 0.001,
+    widget = load(viewer, {"tuning": {"component": "search"}, "methods": {"m": {"agent": "ppo", "model": "dnn", "lr": 0.001,
         "tune": {"agent.lr": {"type": "float", "low": 0.0001, "high": 0.01}}}}})
     picker = widget.findChild(QComboBox, "sweepType_m_agent.lr")
     low = widget.findChild(QAbstractSpinBox, "sweep_low_m_agent.lr")
@@ -1749,7 +2371,7 @@ def test_sweep_bounds_are_inline_with_type_below_caption(viewer):
 
 
 def test_sweep_lists_resize_wrap_and_add_remove_values(viewer):
-    widget = load(viewer, {"tuning": {}, "methods": {"m": {"agent": "ppo", "model": "dnn",
+    widget = load(viewer, {"tuning": {"component": "search"}, "methods": {"m": {"agent": "ppo", "model": "dnn",
         "tune": {"model.hidden_sizes.0": {"type": "choice", "values": [32, 64, 128, 256]}}}}})
     target = "model.hidden_sizes.0"
     inline = widget.findChild(QWidget, f"sweepInline_m_{target}")
@@ -1771,7 +2393,7 @@ def test_sweep_lists_resize_wrap_and_add_remove_values(viewer):
 
 
 def test_sweep_choices_reuse_parameter_dropdown_options(viewer):
-    widget = load(viewer, {"tuning": {}, "methods": {"m": {"agent": "ppo", "model": "dnn"}}})
+    widget = load(viewer, {"tuning": {"component": "search"}, "methods": {"m": {"agent": "ppo", "model": "dnn"}}})
     widget.raw_data["methods"]["m"]["tune"] = {"model.activation": {"type": "choice", "values": ["relu", "tanh"]}}
     row = QHBoxLayout()
     original = QComboBox()
@@ -1796,7 +2418,7 @@ def test_sweep_choices_reuse_parameter_dropdown_options(viewer):
 def test_inline_sweep_numbers_preserve_precision_and_validate_edits(viewer, kind, low, high):
     from PyQt6.QtTest import QTest
     from PyQt6.QtCore import Qt
-    widget = load(viewer, {"tuning": {}, "methods": {"m": {"agent": "ppo", "model": "dnn",
+    widget = load(viewer, {"tuning": {"component": "search"}, "methods": {"m": {"agent": "ppo", "model": "dnn",
         "tune": {"agent.custom": {"type": kind, "low": low, "high": high}}}}})
     inline = widget.findChild(QWidget, "sweepInline_m_agent.custom")
     edit = next(w for w in inline.findChildren(QWidget) if w.objectName() == "sweep_low_m_agent.custom")
@@ -1821,11 +2443,12 @@ def test_inline_sweep_numbers_preserve_precision_and_validate_edits(viewer, kind
 
 def test_sweep_list_removal_collapses_until_hover(viewer):
     from PyQt6.QtCore import QEvent
-    widget = load(viewer, {"tuning": {}, "methods": {"m": {"agent": "ppo", "model": "dnn",
+    widget = load(viewer, {"tuning": {"component": "search"}, "methods": {"m": {"agent": "ppo", "model": "dnn",
         "tune": {"agent.custom": {"type": "choice", "values": ["one", "two"]}}}}})
     edit = widget.findChild(QLineEdit, "sweep_choice_m_agent.custom_0")
     entry = edit.parentWidget()
-    remove = next(w for w in entry.findChildren(QToolButton) if w.toolTip() == "Remove value")
+    remove = next(w for w in widget.findChildren(QToolButton) if w.toolTip() == "Remove value"
+                  and w.findChild(_RowHoverReveal)._parent() is entry)
     hover = remove.findChild(_RowHoverReveal)
     assert not remove.sizePolicy().retainSizeWhenHidden()
     with patch("frontend.config_viewer.QCursor.pos", return_value=entry.mapToGlobal(QPoint(-100, -100))):
@@ -1837,7 +2460,12 @@ def test_sweep_list_removal_collapses_until_hover(viewer):
         hover.eventFilter(edit, QEvent(QEvent.Type.Enter))
         app.processEvents()
     assert remove.isVisible()
-    assert entry.sizeHint().width() >= collapsed_width + remove.width()
+    assert entry.sizeHint().width() == collapsed_width
+    assert hover._row().indexOf(remove) == -1
+    assert remove.mapToGlobal(QPoint()).x() >= entry.mapToGlobal(QPoint(entry.width(), 0)).x()
+    with patch("frontend.config_viewer.QCursor.pos", return_value=remove.mapToGlobal(remove.rect().center())):
+        hover._update_visibility()
+    assert remove.isVisible()  # The overlay remains clickable outside the entry.
     with patch("frontend.config_viewer.QCursor.pos", return_value=entry.mapToGlobal(QPoint(-100, -100))):
         hover.eventFilter(edit, QEvent(QEvent.Type.Leave))
         app.processEvents()
@@ -1847,7 +2475,7 @@ def test_sweep_list_removal_collapses_until_hover(viewer):
 
 @pytest.mark.parametrize("width", [850, 1050])
 def test_sweep_additions_stay_in_their_wrapping_row(viewer, width):
-    widget = load(viewer, {"tuning": {}, "methods": {"m": {"agent": "ppo", "model": "dnn", "lr": 0.001, "gamma": 0.99,
+    widget = load(viewer, {"tuning": {"component": "search"}, "methods": {"m": {"agent": "ppo", "model": "dnn", "lr": 0.001, "gamma": 0.99,
         "tune": {"agent.lr": {"type": "float", "low": 0.0000001, "high": 0.1234567},
                  "agent.gamma": {"type": "choice", "values": ["long choice", "another choice", "third choice"]}}},
         "other": {"agent": "ppo", "model": "dnn"}}})
@@ -1889,7 +2517,7 @@ def test_sweep_additions_stay_in_their_wrapping_row(viewer, width):
 @pytest.mark.parametrize("key", ["low", "high", "step"])
 def test_sweep_numeric_fields_fit_the_text_while_typing(viewer, kind, text, key):
     from PyQt6.QtTest import QTest
-    widget = load(viewer, {"tuning": {}, "methods": {"m": {"agent": "ppo", "model": "dnn",
+    widget = load(viewer, {"tuning": {"component": "search"}, "methods": {"m": {"agent": "ppo", "model": "dnn",
         "tune": {"agent.custom": {"type": kind, "low": 1, "high": 2, "step": 1}}}}})
     inline = widget.findChild(QWidget, "sweepInline_m_agent.custom")
     control = next(w for w in inline.findChildren(QWidget) if w.objectName() == f"sweep_{key}_m_agent.custom")
@@ -1910,7 +2538,7 @@ def test_sweep_numeric_fields_fit_the_text_while_typing(viewer, kind, text, key)
 
 def test_sweep_list_numbers_fit_as_they_grow(viewer):
     from PyQt6.QtTest import QTest
-    widget = load(viewer, {"tuning": {}, "methods": {"m": {"agent": "ppo", "model": "dnn",
+    widget = load(viewer, {"tuning": {"component": "search"}, "methods": {"m": {"agent": "ppo", "model": "dnn",
         "tune": {"agent.custom": {"type": "choice", "values": [1, 2]}}}}})
     edit = widget.findChild(QLineEdit, "sweep_choice_m_agent.custom_0")
     width = edit.width()
@@ -1923,7 +2551,7 @@ def test_sweep_list_numbers_fit_as_they_grow(viewer):
 
 def test_sweep_hover_only_reveals_actions_for_the_live_row(viewer):
     from PyQt6.QtCore import QEvent
-    widget = load(viewer, {"tuning": {}, "methods": {"m": {"agent": "ppo", "model": "dnn", "lr": 0.001, "gamma": 0.99,
+    widget = load(viewer, {"tuning": {"component": "search"}, "methods": {"m": {"agent": "ppo", "model": "dnn", "lr": 0.001, "gamma": 0.99,
         "tune": {"agent.lr": {"type": "float", "low": 0.0001, "high": 0.01},
                  "agent.gamma": {"type": "choice", "values": [0.9, 0.99]}}}}})
     low = widget.findChild(QAbstractSpinBox, "sweep_low_m_agent.lr")
@@ -1938,10 +2566,152 @@ def test_sweep_hover_only_reveals_actions_for_the_live_row(viewer):
     assert remove.isHidden()
     hover.eventFilter(choice, QEvent(QEvent.Type.FocusIn))
     assert remove.isHidden()
-    entry_remove = next(w for w in choice.parentWidget().findChildren(QToolButton) if w.toolTip() == "Remove value")
+    entry_remove = next(w for w in widget.findChildren(QToolButton) if w.toolTip() == "Remove value"
+                        and w.findChild(_RowHoverReveal)._parent() is choice.parentWidget())
     entry_hover = entry_remove.findChild(_RowHoverReveal)
     with patch("frontend.config_viewer.QCursor.pos", return_value=choice.mapToGlobal(choice.rect().center())):
         entry_hover._update_visibility()
     assert entry_remove.isVisible()
     # Reveal must lay the collapsing button out immediately, before painting.
-    assert entry_remove.x() >= choice.x() + choice.width()
+    assert entry_remove.mapToGlobal(QPoint()).x() >= choice.mapToGlobal(QPoint(choice.width(), 0)).x()
+
+
+def test_absent_tuner_hides_new_controls_and_preserves_saved_recipe(viewer):
+    import copy
+    from PyQt6.QtTest import QTest
+    from src.app.workspace import WorkspacePaths
+    widget, _, root = viewer
+    widget._loader_paths = lambda: WorkspacePaths(root / 'absent-workspace', application=root / 'empty-application')
+    widget = load(viewer, {'methods': {'params': {'batch_size': 32}}})
+    assert not any(a.text() == 'Hyperparameter Sweep' for a in widget.btn_add_block.menu().actions())
+    widget.add_block('tuning')
+    assert 'tuning' not in widget.raw_data
+    data = {'tuning': {'component': 'missing-tuner'}, 'methods': {'params': {
+        'batch_size': 32, 'tune': {
+            'agent.batch_size': {'type': 'int', 'low': 1, 'high': 4, 'step': 1},
+            'agent.custom': {'type': 'choice', 'values': ['first', 'second']},
+            'agent.lr': {'type': 'log_float', 'low': 0.0001, 'high': 0.1},
+        }}}}
+    widget = load(viewer, copy.deepcopy(data))
+    assert widget.raw_data == data
+    notice = widget.findChild(QLabel, 'tunerReadinessNotice')
+    assert notice is not None and 'install a compatible provider' in notice.text()
+    assert not any(b.objectName().startswith('sweepToggle_') for b in widget.findChildren(QToolButton))
+    # Existing parameters and targets without ordinary rows retain the same
+    # range/list layout. No unavailable provider can mutate their saved values.
+    for target, dimension in data['methods']['params']['tune'].items():
+        picker = widget.findChild(QComboBox, f'sweepType_params_{target}')
+        inline = widget.findChild(QWidget, f'sweepInline_params_{target}')
+        assert picker is not None and picker.currentData() == dimension['type']
+        assert inline is not None and not inline.isHidden()
+        assert not picker.isEnabled() and not inline.isEnabled()
+        assert 'read-only' in picker.toolTip()
+        remove = widget.findChild(QToolButton, f'sweepRemove_params_{target}')
+        assert remove is not None and not remove.isEnabled()
+        remove.click()
+    low = widget.findChild(QAbstractSpinBox, 'sweep_low_params_agent.batch_size')
+    high = widget.findChild(QAbstractSpinBox, 'sweep_high_params_agent.batch_size')
+    step = widget.findChild(QAbstractSpinBox, 'sweep_step_params_agent.batch_size')
+    assert (low.value(), high.value(), step.value()) == (1, 4, 1)
+    choice = widget.findChild(QLineEdit, 'sweep_choice_params_agent.custom_0')
+    assert choice.text() == 'first' and not choice.isEnabled()
+    QTest.keyClicks(choice, 'changed')
+    add = widget.findChild(QToolButton, 'sweepAddChoice_params_agent.custom')
+    assert not add.isEnabled()
+    add.click()
+    # Hover actions have already moved outside the disabled content widget.
+    entry_remove = next(button for button in widget.findChildren(QToolButton)
+                        if button.toolTip() == 'Remove value')
+    assert entry_remove.parentWidget() is widget.window() and not entry_remove.isEnabled()
+    entry_remove.click()
+    assert widget.raw_data == data and not widget.is_dirty
+
+
+@pytest.mark.parametrize('selector', [None, '', 3])
+def test_unselected_saved_tuner_requires_explicit_choice_and_preserves_ranges(viewer, selector):
+    import copy
+    import shutil
+    from pathlib import Path
+    from src.app.workspace import WorkspacePaths
+    widget, _, root = viewer
+    paths = WorkspacePaths(root, application=root / 'empty-application')
+    shutil.copytree(Path(__file__).parent / 'fixtures/contribution_tuner', root / 'src/usr/tuners/lattice')
+    widget._loader_paths = lambda: paths
+    tuning = {'direction': 'maximize', 'options': {'lattice': {'token': 'configured'}}}
+    if selector is not None:
+        tuning['component'] = selector
+    data = {'tuning': tuning, 'methods': {'params': {'batch_size': 32,
+            'tune': {'agent.batch_size': {'type': 'int', 'low': 16, 'high': 64}}}}}
+    before = copy.deepcopy(data)
+    widget = load(viewer, copy.deepcopy(data))
+    assert widget.raw_data == before and not widget.is_dirty
+    assert not widget._tuner_ready()
+    assert not any(b.objectName().startswith('sweepToggle_') for b in widget.findChildren(QToolButton))
+    assert not widget.findChild(QComboBox, 'sweepType_params_agent.batch_size').isEnabled()
+    assert not widget.findChild(QAbstractSpinBox, 'sweep_low_params_agent.batch_size').isEnabled()
+    notice = widget.findChild(QLabel, 'tunerReadinessNotice')
+    assert 'tuning.component' in notice.text()
+    combo = widget.findChild(QComboBox, 'sweepComponent')
+    assert combo.currentText() == 'Select a tuner' and combo.currentData() is None
+    combo.setCurrentIndex(combo.findData('lattice'))
+    app.processEvents()
+    assert widget.raw_data['tuning']['component'] == 'lattice' and widget.is_dirty
+    assert widget.raw_data['tuning']['options'] == before['tuning']['options']
+    assert widget.raw_data['methods'] == before['methods'] and widget._tuner_ready()
+    assert widget.findChild(QComboBox, 'sweepType_params_agent.batch_size').isEnabled()
+    low = widget.findChild(QAbstractSpinBox, 'sweep_low_params_agent.batch_size')
+    assert low.isEnabled() and low.value() == 16
+    low.setValue(17)
+    assert widget.raw_data['methods']['params']['tune']['agent.batch_size']['low'] == 17
+    assert not any(w.objectName() == 'tunerReadinessNotice' and w.isVisible() for w in widget.findChildren(QLabel))
+    widget.save_to_disk()
+    assert yaml.safe_load(widget.current_path.read_text())['tuning']['component'] == 'lattice'
+
+
+def test_independent_tuner_setup_readiness_defaults_and_required_children(viewer):
+    import shutil
+    from pathlib import Path
+    from src.app.workspace import WorkspacePaths
+    from src.app.core.contributions import ContributionRegistry
+    widget, _, root = viewer
+    paths = WorkspacePaths(root, application=root / 'empty-application')
+    # The independent provider must be the only tuner: remove the installed test tuner.
+    from src.app.components.installer import HubInstaller
+    from src.app.components.models import HubComponent
+    from src.app.core.provider_catalog import get_catalog
+    installed = get_catalog(paths).package('search-tuner')
+    assert HubInstaller(paths.root, paths.data_dir).uninstall(HubComponent.from_dict(installed.manifest))
+    shutil.copytree(Path(__file__).parent / 'fixtures/contribution_tuner', root / 'src/usr/tuners/lattice')
+    widget._loader_paths = lambda: paths
+    dimension = {'type': 'int', 'low': 16, 'high': 64}
+    widget = load(viewer, {'methods': {'params': {'batch_size': 32,
+                          'tune': {'agent.batch_size': dimension.copy()}}}})
+    action = next(a for a in widget.btn_add_block.menu().actions() if a.text() == 'Hyperparameter Sweep')
+    action.trigger()
+    assert widget.raw_data['tuning']['component'] == 'lattice'
+    assert widget.raw_data['tuning']['options']['lattice']['attempts'] == 3
+    assert 'n_trials' not in widget.raw_data['tuning']
+    assert widget.findChild(QLabel, 'tunerReadinessNotice') is not None
+    assert not widget._tuner_ready()
+    assert not widget.findChild(QComboBox, 'sweepType_params_agent.batch_size').isEnabled()
+    widget.findChild(QLineEdit, 'sweep_token').setText('configured')
+    app.processEvents()
+    assert widget._tuner_ready()
+    assert widget.findChild(QLabel, 'tunerReadinessNotice') is None
+    assert widget.findChild(QComboBox, 'sweepType_params_agent.batch_size').isEnabled()
+    widget.findChild(QComboBox, 'sweep_mode').setCurrentText('resume')
+    app.processEvents()
+    assert widget.findChild(QLineEdit, 'sweep_reference') is not None
+    assert widget.findChild(QToolButton, 'sweepRemoveOption_reference') is None
+    before = dict(widget.raw_data['tuning'])
+    ContributionRegistry(paths).set_enabled('tuner', 'lattice', False)
+    widget._render_boxes()
+    app.processEvents()
+    from PyQt6.QtCore import QCoreApplication, QEvent
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert widget.raw_data['tuning'] == before
+    assert 'disabled' in widget.findChild(QLabel, 'tunerReadinessNotice').text()
+    assert not any(b.objectName().startswith('sweepToggle_') for b in widget.findChildren(QToolButton))
+    assert not widget.findChild(QComboBox, 'sweepType_params_agent.batch_size').isEnabled()
+    assert not widget.findChild(QAbstractSpinBox, 'sweep_low_params_agent.batch_size').isEnabled()
+    assert widget.raw_data['methods']['params']['tune']['agent.batch_size'] == dimension

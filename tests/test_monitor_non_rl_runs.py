@@ -119,30 +119,21 @@ def test_an_unsupervised_run_charts_its_reconstruction_loss():
     assert [p["val/recon_loss"] for p in points] == [0.91, 0.28]
 
 
-def test_a_real_supervised_run_on_disk_charts():
-    """The run that showed two empty charts: 61 rows, 0 points."""
-    import csv
-    from pathlib import Path
+def test_an_offline_run_is_placed_by_training_updates(monkeypatch):
+    """Its `transitions` is the dataset size, constant while a learner trains, so it cannot place points."""
+    from types import SimpleNamespace
 
-    found = sorted(Path("results/logs").glob("*/*/*/version_*/metrics.csv"))
-    non_rl = []
-    for path in found:
-        with open(path) as handle:
-            header = handle.readline()
-        if "transitions" not in header and "val/loss" in header:
-            non_rl.append(path)
-    if not non_rl:
-        import pytest
+    import frontend.config_panel.catalogs as catalogs
+    from frontend.model import reads_static_dataset
 
-        pytest.skip("no non-RL run on disk; run tabular_classification/quick_test to make one")
-    with open(non_rl[0]) as handle:
-        rows = [{k: (float(v) if v not in ("", None) else None) for k, v in r.items()} for r in csv.DictReader(handle)]
-    assert metric_points(rows), f"{non_rl[0]} still charts nothing"
-
-
-# ---------------------------------------------------------------------------
-# The run caption
-# ---------------------------------------------------------------------------
+    paradigms = {"offline_rl": SimpleNamespace(uses_static_dataset=True),
+                 "online_rl": SimpleNamespace(uses_static_dataset=False)}
+    monkeypatch.setattr(catalogs, "config_tree", lambda: SimpleNamespace(paradigms=paradigms))
+    assert reads_static_dataset("offline_rl") and not reads_static_dataset("online_rl")
+    assert not reads_static_dataset(None)
+    rows = [{"step": 1000.0 * i, "transitions": 5000.0, "train/critic_loss": 1.0 / i} for i in range(1, 4)]
+    assert [p["step"] for p in metric_points(rows, by_updates=True)] == [1000, 2000, 3000]
+    assert [p["step"] for p in metric_points(rows)] == [5000, 5000, 5000]
 
 
 def _run(simulated=False, env="breast_cancer", agents=("clf",)):
@@ -274,7 +265,7 @@ def test_rl_environments_keep_episode_reward():
 def test_offline_environments_headline_validation_loss():
     """breast_cancer and mimic declare monitor_metric: val/loss, which is already
     the number build_trainer selects best_model.ckpt on."""
-    from frontend.config_viewer import config_tree
+    from frontend.config_panel.catalogs import config_tree
     tree = config_tree()
     for env in ("breast_cancer", "mimic"):
         if not tree or env not in tree.environments:
@@ -314,7 +305,7 @@ def test_every_environment_declares_what_it_is_judged_by():
 def test_the_headline_value_comes_from_the_run():
     from frontend.model import latest, metric_points
     from frontend.monitor import headline_metric
-    from frontend.config_viewer import config_tree
+    from frontend.config_panel.catalogs import config_tree
 
     tree = config_tree()
     if not tree or "breast_cancer" not in tree.environments:

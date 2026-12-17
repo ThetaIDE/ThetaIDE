@@ -34,7 +34,6 @@ def config_from_experiment(data: dict | None, fallback_name: str = "default_expe
     exp_id = data.get("experiment_id") or fallback_name
     seed = int(data.get("seed") if data.get("seed") is not None else 42)
     steps = int(data.get("total_timesteps") or 10000)
-    tb = bool(data.get("tensorboard", False))
     methods = data.get("methods", {})
     method_name, method = next(iter(methods.items()), ("method", {})) if isinstance(methods, dict) else ("method", {})
     method = method if isinstance(method, dict) else {}
@@ -43,7 +42,7 @@ def config_from_experiment(data: dict | None, fallback_name: str = "default_expe
     gamma = float(method.get("gamma") or 0.99)
     return Config(name=str(exp_id), method_name=str(method_name), agent=str(method.get("agent") or ""),
                   model=str(method.get("model") or ""), seed=seed, total_timesteps=steps, lr=lr,
-                  batch_size=batch, gamma=gamma, tensorboard=tb)
+                  batch_size=batch, gamma=gamma)
 
 
 def composed_facts(composed: dict | None) -> dict:
@@ -65,13 +64,31 @@ def config_with_facts(config: Config, facts: dict | None) -> Config:
     return replace(config, **known) if known else config
 
 
+def launch_group(composed: dict | None, experiment: str | None) -> str | None:
+    """The results group a launch writes under: the composed config's `group`, else the experiment's folder."""
+    return (composed or {}).get("group") or (experiment or "").split("/")[0] or None
+
+
+def stamp_format(composed: dict | None) -> str:
+    """The strftime format of a timestamped launch's folder (the experiment may choose its own)."""
+    from src.app.pipeline.result_paths import EXPERIMENT_STAMP_FORMAT
+    return (composed or {}).get("experiment_stamp_format", EXPERIMENT_STAMP_FORMAT)
+
+
+def resumes_study(composed: dict | None) -> bool:
+    """True when the experiment's tuner resumes its study, which must keep writing to the same folder."""
+    tuning = (composed or {}).get("tuning") or {}
+    options = (tuning.get("options") or {}).get(tuning.get("component")) or {}
+    return options.get("study_mode") == "resume"
+
+
 def next_experiment_id(name: str, *, group: str | None, issued: set, logs_dir: Path,
-                       is_recover: bool = False, now: datetime | None = None) -> str:
-    """<name>/<date>-<time>, with a counter for jobs in the same second. Recovery keeps `name` as it is."""
+                       is_recover: bool = False, now: datetime | None = None, stamp_format: str | None = None) -> str:
+    """<name>/<stamp>, with a counter for launches that share a stamp. Recovery keeps `name` as it is."""
     if is_recover:
         return name
-    from src.app.pipeline.result_paths import saved_run_id
-    base = saved_run_id(name, f"_{(now or datetime.now()):%Y%m%d-%H%M%S}")
+    from src.app.pipeline.result_paths import EXPERIMENT_STAMP_FORMAT, saved_run_id
+    base = saved_run_id(name, (now or datetime.now()).strftime(stamp_format or EXPERIMENT_STAMP_FORMAT))
     experiment_id, n = base, 2
     while experiment_id in issued or (group and (Path(logs_dir) / group / experiment_id).exists()):
         experiment_id, n = f"{base}-{n}", n + 1
@@ -102,12 +119,14 @@ class QueuePlan:
 
 def plan_queue(experiment: str, config_name: str, *, base_overrides: Iterable[str] = (),
                extra_overrides: Iterable[Any] = (), label: str = "", timestamp: bool = False,
-               is_recover: bool = False, unique_id: Callable[..., str]) -> QueuePlan:
+               is_recover: bool = False, composed: dict | None = None, unique_id: Callable[..., str]) -> QueuePlan:
     """The results folder and command line for queueing `experiment`.
 
     A labelled variant gets its own folder (<result id>-<label>) so variants never overwrite each other or earlier
     results; with timestamping each launch gets a new folder; otherwise the run writes to its result id.
+    A tuner resuming its study (`composed`'s tuning options) keeps its folder, so it is never timestamped.
     `unique_id(name, is_recover=False)` makes a folder name unique (the window's or the session's)."""
+    timestamp = timestamp and not resumes_study(composed)
     from src.app.pipeline.result_paths import result_identity
     _, result_id = result_identity(experiment, experiment_id=config_name)
     label = str(label or "").strip()
@@ -131,10 +150,10 @@ def queued_run(config: Config, job: dict, *, description: str = "", paradigm: st
     return run
 
 
-def record_variant(run: dict, plan: QueuePlan) -> bool:
+def record_variant(run: dict, extra: list[str], label: str) -> bool:
     """Note a variant's overrides and label on its run record. True when there was anything to note."""
-    if not (plan.extra or plan.label):
+    if not (extra or label):
         return False
-    run["overrides"] = plan.extra
-    run["label"] = plan.label or None
+    run["overrides"] = list(extra)
+    run["label"] = label or None
     return True

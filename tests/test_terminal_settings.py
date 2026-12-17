@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import time
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -106,6 +107,34 @@ class TestTerminalSettings(unittest.TestCase):
     def test_terminal_page_is_registered(self):
         self.assertIn("terminal", self.view.tab_buttons)
         self.assertIn("terminal", self.view.page_widgets)
+
+    def test_shell_sidebar_toggle_hides_the_list_and_frees_its_space(self):
+        panel = self.window.terminal_panel
+        first = panel.new_shell(output_only=True)
+        second = panel.new_shell(output_only=True)
+        self.window.tabs.setCurrentWidget(panel)
+        self.window.show()
+        app.processEvents()
+        slider = self.view.terminal_shell_sidebar_slider
+        self.assertTrue(slider.isChecked())
+        self.assertTrue(panel.shell_list.isVisible())
+        width_with_sidebar = panel.stack.width()
+
+        slider.click()
+        app.processEvents()
+
+        saved = tomllib.loads(self.sm.workspace_settings_path.read_text())
+        self.assertFalse(saved["terminal"]["show_frame"])
+        self.assertTrue(panel.shell_list.isHidden())
+        self.assertEqual(panel.stack.width(), panel.width())
+        self.assertGreater(panel.stack.width(), width_with_sidebar)
+        self.assertEqual(panel.terminals, [first, second])
+        self.assertIs(panel.terminal, second)
+
+        self.sm.set("terminal", "show_frame", True)
+        self.assertTrue(slider.isChecked())
+        self.assertTrue(panel.shell_list.isVisible())
+        self.assertEqual(panel.terminals, [first, second])
 
     def test_picking_a_detected_shell_saves_it(self):
         combo = self.view.terminal_shell_combo

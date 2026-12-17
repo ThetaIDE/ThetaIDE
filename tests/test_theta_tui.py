@@ -307,7 +307,7 @@ def test_configs_read_validate_and_launch():
             configs = app.query_one(ConfigsView)
             await settle(pilot, lambda: configs.files is not None and configs.shown == ("file", configs.current))
             assert configs.files[0] == "experiment/cartpole.yaml"
-            await settle(pilot, lambda: ("read_file", {"path": "in/config/experiment/cartpole.yaml"}) in server.calls)
+            await settle(pilot, lambda: ("read_file", {"path": "experiment/cartpole.yaml"}) in server.calls)
             await pilot.press("v")
             await settle(pilot, lambda: ("validate_experiment", {"path": "cartpole"}) in server.calls)
             await pilot.press("j", "j")  # method/ppo.yaml: not an experiment

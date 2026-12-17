@@ -6,12 +6,12 @@ from pathlib import Path
 import re
 import socket
 import sys
+from threading import Thread
 from typing import Optional
 
-from PyQt6.QtCore import QObject, QProcess, pyqtSignal
+from PyQt6.QtCore import QCoreApplication, QObject, QProcess, QTimer, pyqtSignal
 
-from src.app.services import PROJECT_ROOT, TENSORBOARD_DIR
-from src.app.services.processes import kill_process_tree
+from src.app.api.execution import kill_process_tree
 
 READY_LINE = re.compile(r"TensorBoard \S+ at (http://\S+)")
 
@@ -35,10 +35,17 @@ class TensorBoardServer(QObject):
     ready = pyqtSignal(str)  # url
     stopped = pyqtSignal(str)  # error text, or "" when stopped intentionally
 
-    def __init__(self, python: Optional[str] = None, logdir: Optional[Path] = None, parent: Optional[QObject] = None):
+    def __init__(self, python: Optional[str] = None, logdir: Optional[Path] = None, parent: Optional[QObject] = None,
+                 working_dir: Optional[Path] = None):
         super().__init__(parent)
         self.python = python or sys.executable
-        self.logdir = logdir or TENSORBOARD_DIR
+        if logdir is None or working_dir is None:
+            from src.app.api.workspace import WorkspacePaths
+            paths = WorkspacePaths.for_process()
+            logdir = logdir or paths.results / "tensorboard"
+            working_dir = working_dir or paths.root
+        self.logdir = Path(logdir)
+        self.working_dir = Path(working_dir)
         self.process: Optional[QProcess] = None
         self.url: Optional[str] = None
         self._output = ""
@@ -76,7 +83,7 @@ class TensorBoardServer(QObject):
             "--port", str(_free_port()),
             "--reload_interval", "5",
         ])
-        self.process.setWorkingDirectory(str(PROJECT_ROOT))
+        self.process.setWorkingDirectory(str(self.working_dir))
         self.process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self.process.readyReadStandardOutput.connect(self._on_output)
         self.process.finished.connect(self._on_finished)
@@ -98,8 +105,11 @@ class TensorBoardServer(QObject):
             self.ready.emit(self.url)
 
     def _on_error(self, error) -> None:
-        if error == QProcess.ProcessError.FailedToStart:
-            self.stopped.emit(f"Could not start TensorBoard: {self.process.errorString()}")
+        if error == QProcess.ProcessError.FailedToStart and self.process is not None:
+            process, self.process = self.process, None
+            self.url = None
+            process.deleteLater()
+            self.stopped.emit("" if self._stopping else f"Could not start TensorBoard: {process.errorString()}")
 
     def _on_finished(self, *_) -> None:
         error = "" if self._stopping else (self._output.strip().splitlines() or ["TensorBoard exited"])[-1]
@@ -111,18 +121,26 @@ class TensorBoardServer(QObject):
 
     def stop(self) -> None:
         """Terminate the running server and all its child processes."""
-        if not self.is_running():
+        if not self.is_running() or self._stopping:
             return
         self._stopping = True
-        try:
-            pid = int(self.process.processId())
-            if pid > 0:
+        process = self.process
+        process.setParent(QCoreApplication.instance())
+        process.finished.connect(process.deleteLater)
+        fallback = QTimer(process)
+        fallback.setSingleShot(True)
+        fallback.timeout.connect(process.kill)
+        fallback.start(2500)
+        pid = int(process.processId())
+        if pid <= 0:
+            process.started.connect(process.kill)
+            process.kill()
+            return
+
+        def terminate():
+            try:
                 kill_process_tree(pid)
-        except Exception:
-            pass
-        if self.process is not None:
-            if self.process.state() != QProcess.ProcessState.NotRunning:
-                self.process.kill()
-                self.process.waitForFinished(2000)
-            if self.url is not None:
-                self._on_finished()
+            except (OSError, RuntimeError):
+                pass  # The Qt timer also handles a failed process-tree stop.
+
+        Thread(target=terminate, name="tensorboard-stop", daemon=True).start()

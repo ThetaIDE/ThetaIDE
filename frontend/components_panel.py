@@ -3,7 +3,7 @@ import shutil
 from pathlib import Path
 
 import yaml
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QDialog,
     QFrame,
@@ -17,6 +17,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from src.app.workspace import WorkspacePaths
 
 from .config_tree import ConfigTreeWidget
 from .config_viewer import ConfigViewer
@@ -41,6 +43,9 @@ class ComponentsPanel(QWidget):
         self.is_hub_active = False
         self._init_ui()
         self._default_pending = lazy
+        self._activation_timer = QTimer(self)
+        self._activation_timer.setSingleShot(True)
+        self._activation_timer.timeout.connect(self._activate_if_visible)
         if not lazy:
             self.init_default_component()
 
@@ -52,7 +57,15 @@ class ComponentsPanel(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
-        self.activate()
+        # Finish showing the stacked page and its descendants before building
+        # and explicitly showing editor cards. Keep native widget creation out
+        # of the macOS visibility transition.
+        if self._default_pending:
+            self._activation_timer.start(0)
+
+    def _activate_if_visible(self):
+        if self.isVisible():
+            self.activate()
 
     def _init_ui(self):
         root_layout = QVBoxLayout(self)
@@ -92,7 +105,7 @@ class ComponentsPanel(QWidget):
         # Page 0: Parameters configuring panels (Viewer + Raw YAML Preview)
         self.content_splitter = QSplitter(Qt.Orientation.Horizontal)
 
-        self.viewer = ConfigViewer()
+        self.viewer = ConfigViewer(workspace=WorkspacePaths.from_config_root(self.components_tree.root_dir))
         self.viewer.is_component_mode = True
         self.viewer.auto_save = True
         self.viewer.btn_save = self.btn_save
@@ -178,8 +191,8 @@ class ComponentsPanel(QWidget):
         if not self.active_path or not self.active_path.exists():
             return
         try:
-            from .component_actions import find_component_assets
-            assets = find_component_assets(self.active_path, self.active_rel_path)
+            from src.app.services.component_exporter import find_component_assets
+            assets = find_component_assets(self.active_path, self.active_rel_path, workspace_dir=WorkspacePaths.from_config_root(self.components_tree.root_dir))
             comp_name = assets["comp_name"]
             is_comp = assets["is_component"]
             target_code = assets["primary_code_file"]
@@ -224,8 +237,8 @@ class ComponentsPanel(QWidget):
         if not target_cfg or not target_cfg.exists():
             return
 
-        from .component_actions import ComponentDevelopmentActions, find_workspace_root
-        ComponentDevelopmentActions(find_workspace_root(target_cfg), self, self.hub_client).edit(target_cfg)
+        from .component_actions import ComponentDevelopmentActions
+        ComponentDevelopmentActions(WorkspacePaths.from_config_root(self.components_tree.root_dir).root, self, self.hub_client).edit(target_cfg)
 
     def prompt_export_active_component(self, file_path=None, rel_path=None):
         """Export the active component as a Theta Hub package (.zip) or standalone directory."""
@@ -238,7 +251,7 @@ class ComponentsPanel(QWidget):
             self.save_current()
 
         from .export_dialog import ExportComponentDialog
-        workspace_root = self.components_tree.root_dir.parent
+        workspace_root = WorkspacePaths.from_config_root(self.components_tree.root_dir).root
         dlg = ExportComponentDialog(
             config_path=target_cfg,
             rel_path=target_rel,
@@ -266,21 +279,21 @@ class ComponentsPanel(QWidget):
             QMessageBox.warning(self, "Cannot Delete", "The root config.yaml cannot be deleted.")
             return
 
-        from .component_actions import DeleteComponentDialog, find_component_assets
-        assets = find_component_assets(target_cfg, target_rel)
+        from .component_actions import DeleteComponentDialog
+        from src.app.services.component_exporter import find_component_assets
+        assets = find_component_assets(target_cfg, target_rel, workspace_dir=WorkspacePaths.from_config_root(self.components_tree.root_dir))
         comp_name = assets["comp_name"]
         files_to_delete = assets["files_to_delete"]
         is_comp = assets["is_component"]
         is_hub = assets.get("is_hub_installed", False)
         from src.app.services.local_components import LocalComponents
 
-        from .component_actions import find_workspace_root
-        lifecycle = LocalComponents(find_workspace_root(target_cfg))
+        lifecycle = LocalComponents(WorkspacePaths.from_config_root(self.components_tree.root_dir).root)
         record = lifecycle.state()["records"].get(assets["comp_id"], {})
         is_local = record.get("source") == "local"
         if is_local:
             from .component_actions import ComponentDevelopmentActions
-            from .hub.models import HubComponent
+            from src.app.components.models import HubComponent
             installer = self.components_tree._get_installer()
             component = HubComponent.from_dict(assets["meta"])
             if ComponentDevelopmentActions(lifecycle.workspace, self, self.hub_client).delete_local(component, installer):
@@ -310,7 +323,7 @@ class ComponentsPanel(QWidget):
         if is_hub and assets.get("meta") and installer:
             try:
                 if assets["kind"] in ("model", "method", "agent", "algorithm", "env", "data", "datamodule", "eval", "evaluator", "plot", "plotter", "monitor"):
-                    from .hub.models import HubComponent
+                    from src.app.components.models import HubComponent
                     lifecycle.uninstall(HubComponent.from_dict(assets["meta"]), installer)
                 else:
                     installer.uninstall_by_metadata(assets["meta"])
@@ -353,10 +366,10 @@ class ComponentsPanel(QWidget):
         action_desc = "Uninstalled component" if is_hub else ("Deleted component" if is_comp else "Deleted configuration")
         self.log_fn(f"{action_desc} '{comp_name}' and all associated files.")
 
-        from .config_viewer import invalidate_config_tree
+        from .config_panel.catalogs import invalidate_config_tree
         invalidate_config_tree()
         main_window = self.window()
-        config_tabs = getattr(main_window, "config_tab_manager", None)
+        config_tabs = getattr(main_window, "config_workspace", None)
         if config_tabs is not None:
             config_tabs.refresh_component_choices()
 
@@ -388,12 +401,11 @@ class ComponentsPanel(QWidget):
         if parent is not None and hasattr(parent, "hub_client") and parent.hub_client is not None:
             self.hub_client = parent.hub_client
             return self.hub_client
-        workspace_dir = (
-            self.components_tree.root_dir.parent.parent
-            if hasattr(self, "components_tree") and self.components_tree.root_dir
-            else __import__("src.app.workspace", fromlist=["WorkspacePaths"]).WorkspacePaths.for_process().root
-        )
-        data_dir = workspace_dir / ".thetaide"
+        from src.app.workspace import WorkspacePaths
+        paths = (self.components_tree._workspace_paths()
+                 if hasattr(self, "components_tree") and self.components_tree.root_dir
+                 else WorkspacePaths.for_process())
+        workspace_dir, data_dir = paths.root, paths.data_dir
         self.hub_client = HubClient(
             workspace_dir=workspace_dir,
             data_dir=data_dir,
@@ -474,6 +486,8 @@ class ComponentsPanel(QWidget):
 
     def _on_viewer_saved(self):
         """Fired when viewer saves to disk."""
+        if self.viewer.current_path:
+            self.components_tree.file_saved(self.viewer.current_path)
         self._update_raw_yaml_view()
         if self.active_rel_path:
             self.log_fn(f"Saved component configuration: {self.active_rel_path}")

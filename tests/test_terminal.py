@@ -89,16 +89,12 @@ class TestTerminalPanelAndWidget(unittest.TestCase):
         self.panel.close()
 
     def test_panel_structure(self):
-        self.assertIsNotNone(self.panel.toolbar)
-        self.assertIsNotNone(self.panel.restart_btn)
-        self.assertIsNotNone(self.panel.clear_btn)
-        self.assertIsNotNone(self.panel.status_dot)
-        self.assertIsNotNone(self.panel.title_label)
+        self.assertFalse(hasattr(self.panel, "toolbar"))
+        self.assertFalse(hasattr(self.panel, "clear_btn"))
         self.assertIsNotNone(self.panel.terminal)
-        self.assertEqual(self.panel.new_btn.text(), "New shell")
-        self.assertEqual(self.panel.close_btn.text(), "Close shell")
-        self.assertEqual(self.panel.clear_btn.text(), "Clear")
-        self.assertEqual(self.panel.shell_list.count(), 1)
+        self.assertEqual(self.panel.new_btn.text(), "+ New shell")
+        self.assertEqual(self.panel.shell_list.count(), 2)
+        self.assertIs(self.panel.shell_list.itemWidget(self.panel.new_item), self.panel.new_btn)
 
     def test_theme_application(self):
         # Dark theme
@@ -172,17 +168,15 @@ class TestTerminalPanelAndWidget(unittest.TestCase):
         content = HTML_PATH.read_text(encoding="utf-8")
         self.assertIn("Symbols Nerd Font Mono", content)
         self.assertIn("Symbols Nerd Font", content)
-        self.assertIn("xterm-addon-canvas.js", content)
-        self.assertIn("xterm-addon-unicode11.js", content)
-        self.assertIn("lineHeight: 1.0", content)
-        self.assertIn("customGlyphs: true", content)
+        self.assertIn("vendor/ghostty-web.js", content)
+        self.assertNotIn("xterm", content)
 
         vendor_dir = HTML_PATH.parent / "vendor"
         self.assertTrue((vendor_dir / "SymbolsNerdFontMono-Regular.ttf").is_file())
         self.assertTrue((vendor_dir / "SymbolsNerdFont-Regular.ttf").is_file())
-        self.assertTrue((vendor_dir / "xterm-addon-canvas.js").is_file())
-        self.assertTrue((vendor_dir / "xterm-addon-unicode11.js").is_file())
-
+        self.assertTrue((vendor_dir / "ghostty-web.js").is_file())
+        self.assertIn("libghostty-vt", (vendor_dir / "THIRD_PARTY_LICENSES.txt").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(p.name for p in vendor_dir.glob("xterm*")), [])
 
 if __name__ == "__main__":
     unittest.main()

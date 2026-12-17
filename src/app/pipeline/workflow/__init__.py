@@ -1,38 +1,6 @@
-"""Workflow string-diagram package for Theta-IDE."""
+"""Workflows: experiments and plots as nodes, with artifacts passed along their connections.
 
-from .model import (
-    Port,
-    PortDirection,
-    PortType,
-    WorkflowGraph,
-    WorkflowNode,
-    WorkflowString,
-)
-from .presets import BUILTIN_PRESETS, get_preset
-from .templates import (
-    make_distillation_node,
-    make_feature_augmenter_node,
-    make_offline_rl_node,
-    make_online_rl_node,
-    make_plot_evaluator_node,
-    make_reward_shaper_node,
-    make_supervised_node,
-)
-
-__all__ = [
-    "Port",
-    "PortDirection",
-    "PortType",
-    "WorkflowNode",
-    "WorkflowString",
-    "WorkflowGraph",
-    "BUILTIN_PRESETS",
-    "get_preset",
-    "make_online_rl_node",
-    "make_offline_rl_node",
-    "make_supervised_node",
-    "make_distillation_node",
-    "make_feature_augmenter_node",
-    "make_reward_shaper_node",
-    "make_plot_evaluator_node",
-]
+``document`` parses the workflow file, ``ports`` derives what each node produces and accepts,
+``artifacts`` reads what a finished launch recorded, and ``executor`` checks, runs and records a
+workflow run. See docs/reference/WORKFLOWS.md.
+"""

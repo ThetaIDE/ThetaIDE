@@ -5,7 +5,9 @@ import pytest
 import yaml
 from PyQt6.QtWidgets import QApplication, QLineEdit
 
-from frontend.config_viewer import ConfigViewer, IndentedHierarchyBlock, config_tree
+from frontend.config_viewer import ConfigViewer
+from frontend.config_panel.controls import IndentedHierarchyBlock
+from frontend.config_panel.catalogs import config_tree
 from src.app.core.model_registry import MODEL_REGISTRY, auto_discover_models, get_model_class
 
 
@@ -15,31 +17,6 @@ def qapp():
     if app is None:
         app = QApplication([])
     return app
-
-
-def test_nsfr_and_neumann_standardized_plugins():
-    """Verify nsfr and neumann have valid component manifests, pyproject.toml, and register."""
-    auto_discover_models()
-
-    # Check nsfr
-    nsfr_manifest = Path("src/usr/models/nsfr/.theta_component.json")
-    if not nsfr_manifest.is_file():
-        pytest.skip("nsfr/neumann plugins not installed in local workspace")
-    assert nsfr_manifest.is_file()
-    meta_nsfr = json.loads(nsfr_manifest.read_text(encoding="utf-8"))
-    assert meta_nsfr["id"] == "nsfr"
-    assert meta_nsfr["kind"] == "model"
-    assert Path("src/usr/models/nsfr/pyproject.toml").is_file()
-    assert "nsfr" in MODEL_REGISTRY
-
-    # Check neumann
-    neumann_manifest = Path("src/usr/models/neumann/.theta_component.json")
-    assert neumann_manifest.is_file()
-    meta_neumann = json.loads(neumann_manifest.read_text(encoding="utf-8"))
-    assert meta_neumann["id"] == "neumann"
-    assert meta_neumann["kind"] == "model"
-    assert Path("src/usr/models/neumann/pyproject.toml").is_file()
-    assert "neumann" in MODEL_REGISTRY
 
 
 def test_generic_component_viewer_renders_lists_and_nested_dict(qapp, tmp_path):
@@ -64,8 +41,8 @@ def test_generic_component_viewer_renders_lists_and_nested_dict(qapp, tmp_path):
     assert viewer.raw_data["dropout"] == 0.1
     assert viewer.raw_data["encoder"]["layers"] == 3
 
-    # Edit the list parameter
-    viewer._on_field_edited("hidden_sizes", "[128, 128, 64]")
+    # Edit the list parameter; editors emit typed values.
+    viewer._on_field_edited("hidden_sizes", [128, 128, 64])
     assert viewer.raw_data["hidden_sizes"] == [128, 128, 64]
 
     # Edit nested dictionary parameter

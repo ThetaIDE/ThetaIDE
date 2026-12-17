@@ -23,11 +23,9 @@ def isolate_provider_snapshot(monkeypatch):
 ])
 def test_nested_recipe_identity_reaches_every_provider(fixture_workspace, monkeypatch, override, expected):
     from hydra.core.override_parser.overrides_parser import OverridesParser
-    import src.app.pipeline.compose as composition
 
     monkeypatch.chdir(fixture_workspace)
-    root = fixture_workspace / "in/config"
-    monkeypatch.setattr(composition, "CONFIG_DIR", root)
+    root = fixture_workspace / "src/usr/config"
     recipe = root / "experiment/thetaide/path/dir/run.yaml"
     recipe.parent.mkdir(parents=True)
     recipe.write_text("# @package _global_\ndefaults:\n  - /experiment/thetaide/_base\n  - _self_\n")
@@ -46,15 +44,15 @@ def test_nested_recipe_identity_reaches_every_provider(fixture_workspace, monkey
 
 def test_nested_results_can_be_discovered_read_and_plotted(tmp_path, monkeypatch):
     from frontend.figures.model import available_experiments
-    from plot.base import BasePlotter
+    from src.app.core.plotting.base import BasePlotter
     from src.app import telemetry
     from src.app.pipeline.experiment_snapshot import save_experiment_snapshot, save_run_config
     from src.app.pipeline.local_runner import _setup_output_dirs
     from src.app.services import catalog, executions
 
+    monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
     monkeypatch.chdir(tmp_path)
-    logs = tmp_path / "results/logs"
-    monkeypatch.setattr(catalog, "LOGS_DIR", logs)
+    logs = tmp_path / "src/usr/results/logs"
     cfg = OmegaConf.create({"group": "group", "experiment_id": "path/dir/run", "seed": 73,
                             "plotting": {"enabled": True}, "plots": ["losses"]})
     _setup_output_dirs(cfg)
@@ -68,15 +66,16 @@ def test_nested_results_can_be_discovered_read_and_plotted(tmp_path, monkeypatch
     assert catalog.run_metrics("group", "path/dir/run", "ppo")["total_rows"] == 1
     assert catalog.run_manifest("group", "path/dir/run")["agents"] == {"ppo": ["version_0"]}
     assert available_experiments(logs) == [("group", "path/dir/run")]
-    plotter = BasePlotter("test")
+    from src.app.workspace import WorkspacePaths
+    plotter = BasePlotter("test", paths=WorkspacePaths(tmp_path))
     assert plotter.get_experiment_config("group/path/dir/run")["seed"] == 73
     assert "ppo" in plotter.load_metrics("group", "group/path/dir/run")
-    assert plotter.get_effective_config("group/path/dir/run")[2].as_posix() == "results/plots/group/path/dir/run"
-    manifest = tmp_path / "results/executions/group/path/dir/run/execution/manifest.json"
+    assert plotter.get_effective_config("group/path/dir/run")[2] == tmp_path / "src/usr/results/plots/group/path/dir/run"
+    manifest = tmp_path / "src/usr/results/executions/group/path/dir/run/execution/manifest.json"
     manifest.parent.mkdir(parents=True)
     manifest.write_text(json.dumps({"runs": [{"status": "completed", "experiment_id": cfg.experiment_id,
                                              "agent": "ppo", "version": "version_0", "training_seed": 73}]}))
-    assert executions.list_executions(completed_only=True) == [str(manifest.relative_to(tmp_path))]
+    assert executions.list_executions(completed_only=True) == [str(manifest)]
     details = catalog.run_manifest("group", "path/dir/run")["version_details"]
     assert details["ppo"]["version_0"] == {"seed": 73, "status": "completed"}
 
@@ -87,28 +86,23 @@ def test_nested_result_paths_reject_traversal(path):
         check_result_path(path)
 
 
-@pytest.mark.parametrize("consolidate", [False, True])
-def test_slurm_nested_results_use_valid_script_names(tmp_path, monkeypatch, consolidate):
-    import sys
-    from pathlib import Path
-    from types import SimpleNamespace
-    from src.app.sites.execution import submit
 
+
+def test_manifest_lists_every_method_past_the_artifact_cap(tmp_path, monkeypatch):
+    from src.app.services import catalog
+
+    monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "run_pipeline.py").write_text("# pipeline")
-    submitted = []
-    def sbatch(arguments, **kwargs):
-        assert arguments[0] == "sbatch"
-        submitted.append(Path(arguments[-1]).read_text())
-        return SimpleNamespace(returncode=0, stdout="123\n", stderr="")
-    monkeypatch.setattr("subprocess.run", sbatch)
-    cfg = OmegaConf.create({"group": "group", "experiment_id": "path/dir/run",
-                            "site": {"name": "cluster", "python_executable": sys.executable},
-                            "paradigm": "online_rl", "consolidate": consolidate, "plots": ["losses"]})
-    record = submit(tmp_path, "group/path/dir/run", [], cfg)
-    directory = tmp_path / "results/slurm" / record["execution_id"]
-    assert (directory / "job.sbatch").is_file()
-    assert len(submitted) == 1
-    assert record["result_experiment_id"] == "path/dir/run/" + record["execution_id"]
-    assert "#SBATCH --job-name=theta_" in submitted[0]
-    assert not (tmp_path / "results/plots/group/path/dir/run").exists()
+    monkeypatch.setattr(catalog, "MANIFEST_LIMIT", 5)
+    run = tmp_path / "src/usr/results/logs/group/sweep"
+    for method in ("Alpha", "Beta", "Gamma"):
+        for seed in range(3):
+            version = run / method / f"version_sweep_abc_trial_0_def_sample_123_seed_{seed}"
+            version.mkdir(parents=True)
+            (version / "metrics.csv").write_text("step,eval/reward\n1,1\n")
+            (version / "events.jsonl").write_text("{}\n")
+    manifest = catalog.run_manifest("group", "sweep")
+    assert manifest["truncated"] and len(manifest["artifacts"]) == 5
+    # Methods past the cap, alphabetically last, still list all their seeds.
+    assert {method: len(versions) for method, versions in manifest["agents"].items()} == {
+        "Alpha": 3, "Beta": 3, "Gamma": 3}

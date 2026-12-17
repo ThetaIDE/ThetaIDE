@@ -17,7 +17,6 @@ from src.app.monitoring.api import Context, ModelAccess, ProbeSet, load_snapshot
 from src.app.monitoring.config import instances, validate_context
 from src.app.monitoring.measurements import linear_cka
 from src.app.monitoring.runtime import MonitorManager
-from src.app.monitoring.sb3 import PostUpdateHook
 from src.app.telemetry.run import Run
 from src.app.telemetry.sinks import MemorySink
 
@@ -225,6 +224,7 @@ def test_post_update_boundary_counts_optimizer_steps_and_restores_wrapper():
             optimizer.step(); optimizer.step()
     calls = []
     algorithm = Algorithm()
+    PostUpdateHook = load_module(get_catalog().package("sb3-dev"), "sb3_monitoring.py").PostUpdateHook
     hook = PostUpdateHook(algorithm, SimpleNamespace(collect=lambda *args: calls.append(args)))
     algorithm.train()
     assert calls == [(8, 2)]
@@ -235,7 +235,7 @@ def test_post_update_boundary_counts_optimizer_steps_and_restores_wrapper():
 
 def test_preflight_rejects_unsupported_runner_and_invalid_params():
     catalog = get_catalog()
-    cfg = {**monitor_cfg(), "agent": {"name": "sb3-dev/sac", "entrypoint": "package://sb3-dev/sb3_runner.py"}}
+    cfg = {**monitor_cfg(), "agent": {"name": "sb3-dev/sac"}}
     with pytest.raises(ValueError, match="lacks required hooks"):
         validate_context(cfg, catalog=catalog)
     cfg["agent"]["name"] = "sb3-dev/dqn"
@@ -297,11 +297,11 @@ def test_monitor_scaffold_has_native_capability_and_exact_output_catalog(tmp_pat
 
 
 @pytest.mark.parametrize("algorithm", ["ppo", "dqn"])
-def test_real_sb3_training_is_identical_with_and_without_diagnostics(tmp_path, algorithm):
+def test_real_sb3_training_is_identical_with_and_without_diagnostics(tmp_path, fixture_workspace, algorithm):
     module = load_module(get_catalog().package("sb3-dev"), "theta_sb3_policy.py")
     algorithm_class = module.ThetaPPO if algorithm == "ppo" else module.ThetaDQN
     policy = module.ThetaActorCriticPolicy if algorithm == "ppo" else module.ThetaDQNPolicy
-    from src.app.monitoring.sb3 import monitored_learn
+    monitored_learn = load_module(get_catalog().package("sb3-dev"), "sb3_monitoring.py").monitored_learn
     kwargs = {"seed": 13, "device": "cpu", "policy_kwargs": {
         "theta_config": {"model": {"hidden_sizes": [8], "dueling": False}},
         "theta_model": "dnn", "env_name": "cartpole"}}
@@ -331,3 +331,29 @@ def test_real_sb3_training_is_identical_with_and_without_diagnostics(tmp_path, a
     for key in results[0]:
         assert torch.equal(results[0][key], results[1][key]), key
     assert list((tmp_path / "True/monitors").rglob("snapshot_*.json"))
+
+
+def test_monitor_suggestions_follow_installed_capabilities(tmp_path):
+    """Suggested monitor instances come from the catalog, not from names core knows."""
+    import json
+    from src.app.core.provider_catalog import get_catalog
+    from src.app.monitoring.config import schema_for
+    from src.app.workspace import WorkspacePaths
+
+    paths = WorkspacePaths(tmp_path)
+    for package, ids in (("probe-a", ["probe-a/salience", "probe-a/drift"]), ("probe-b", ["probe-b/drift"])):
+        root = paths.user("monitor") / package
+        root.mkdir(parents=True)
+        (root / "monitor.py").write_text("raise AssertionError('schema executed monitor code')\n")
+        (root / ".theta_component.json").write_text(json.dumps({
+            "id": package, "name": package, "kind": "monitor", "version": "1.0.0",
+            "storage_version": 3, "api_version": 1,
+            "capabilities": [{"id": cid, "kind": "monitor", "entry_point": "monitor.py:Monitor",
+                              "hooks": ["probe_forward.v1"]} for cid in ids],
+            "payload": {"implementations": ["monitor.py"], "resources": [], "configs": {}}}))
+    properties = schema_for(("monitors",), {}, get_catalog(paths))["properties"]
+    assert properties == {
+        "salience": {"type": "object", "default": {"component": "probe-a/salience", "enabled": True}},
+        "probe-a_drift": {"type": "object", "default": {"component": "probe-a/drift", "enabled": True}},
+        "probe-b_drift": {"type": "object", "default": {"component": "probe-b/drift", "enabled": True}},
+    }

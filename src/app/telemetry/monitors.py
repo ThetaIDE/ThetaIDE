@@ -172,7 +172,8 @@ def system_monitors(cfg=None) -> list[MonitorSpec]:
         ids = devices if isinstance(devices, list) else range(devices if isinstance(devices, int) and devices > 0 else 1)
         for device in ids:
             fields += [(f"gpu{device}_mem_allocated_mb", f"GPU {device} allocated memory (MB)"),
-                       (f"gpu{device}_mem_reserved_mb", f"GPU {device} reserved memory (MB)")]
+                       (f"gpu{device}_mem_reserved_mb", f"GPU {device} reserved memory (MB)"),
+                       (f"gpu{device}_utilization_percent", f"GPU {device} engine utilization (%)")]
     return [MonitorSpec("system/" + name, title, "System resources") for name, title in fields]
 
 
@@ -355,5 +356,7 @@ def available_monitors(cfg: dict, *, catalog=None, script: str | None = None,
         from src.app.pipeline.tuning_config import tuning_enabled
         if tuning_enabled(context) or context.get("theta_tuning"):
             tuning = context.get("theta_tuning") or context.get("tuning") or {}
-            visit("tuner", tuning.get("component", "optuna"))
+            selected = tuning.get("component") if hasattr(tuning, "get") else None
+            if isinstance(selected, str) and selected.strip():
+                visit("tuner", selected)
     return sorted(specs.values(), key=lambda spec: (spec.source, spec.group, spec.name))

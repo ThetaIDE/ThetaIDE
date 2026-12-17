@@ -22,7 +22,7 @@ class ComponentDevelopment:
     def _records(self):
         from src.app.core.provider_catalog import get_catalog
         return [(p.root / ".theta_component.json", {**p.manifest, "origin": p.origin, "writable": p.writable})
-                for p in get_catalog(self.paths).packages if p.origin != "python_distribution" and not p.manifest.get("legacy_loose")]
+                for p in get_catalog(self.paths).packages if p.origin != "python_distribution"]
 
     def _resolve(self, reference):
         reference = str(reference)
@@ -39,9 +39,9 @@ class ComponentDevelopment:
                 configs = [*data.get("config_paths", []), *data.get("user_config_paths", [])]
                 if data.get("config_path"):
                     configs.append(data["config_path"])
-                files = [*configs, *data.get("installed_files", [])]
-                if (path == manifest.parent or manifest.parent in path.parents
-                        or path in {(self.paths.root / p).resolve() for p in files}):
+                files = {(self.paths.config / p).resolve() for p in configs}
+                files |= {(self.paths.root / p).resolve() for p in data.get("installed_files", [])}
+                if path == manifest.parent or manifest.parent in path.parents or path in files:
                     candidates.append((manifest, data))
         if len(candidates) != 1:
             detail = ", ".join(str(manifest) for manifest, _ in candidates)
@@ -54,12 +54,13 @@ class ComponentDevelopment:
 
     def inspect(self, reference):
         manifest, meta = self._resolve(reference)
-        configs = list(dict.fromkeys([*meta.get("config_paths", []), *([meta["config_path"]] if meta.get("config_path") else [])]))
+        configs = list(meta.get("payload", {}).get("configs", {}))
         profiles = []
-        for value in configs:
-            path = self.paths.config_file(value)
-            profiles.append({"path": str(path), "selector": path.relative_to(self.paths.config).with_suffix("").as_posix(),
-                             "exists": path.is_file(), "read_only": self.installer.is_installed_file(path)})
+        for selector in configs:
+            resolved = self.paths.config_resolver().resolve(selector, required=True)
+            profiles.append({"path": str(resolved.file), "selector": str(Path(selector).with_suffix("")),
+                             "exists": resolved.file.is_file(), "read_only": self.installer.is_installed_file(resolved.file),
+                             "origin": resolved.origin, "overridden": resolved.overridden})
         registrations = []
         digest = hashlib.sha256()
         for source in sorted(manifest.parent.rglob("*.py")):
@@ -89,15 +90,6 @@ class ComponentDevelopment:
         from src.app.components.forking import fork_package
         return fork_package(self.paths, meta["id"], new_id, name)
 
-    def _validate_schema(self, meta, path, data):
-        schema = meta.get("parameter_schema") or {}
-        relative = path.relative_to(self.paths.root).as_posix()
-        selected = (schema.get("x-theta-config-schemas") or {}).get(relative, schema)
-        if selected.get("x-theta-validate", schema.get("x-theta-validate")) is True:
-            from jsonschema import Draft202012Validator
-            Draft202012Validator.check_schema(selected)
-            Draft202012Validator(selected).validate(data)
-
     def validate_profile(self, path, *, effective_data=None):
         """Validate YAML/schema and report the exact source for a model selector.
 
@@ -108,7 +100,11 @@ class ComponentDevelopment:
         if effective_data is not None:
             data = effective_data
         result = {"path": str(path), "validation": "static", "components": []}
-        if path.relative_to(self.paths.config).parts[0] == "model":
+        selector_key = next((key for key in self.paths.config_resolver().selectors()
+                             if self.paths.resolve_config(key) == path), None)
+        if selector_key is None:
+            raise ValueError(f"Not an effective workspace profile: {path}")
+        if selector_key.split("/", 1)[0] == "model":
             selector = data.get("architecture") or data.get("name") or data.get("type")
             if not isinstance(selector, str):
                 raise ValueError(f"Model profile needs an architecture, name, or type selector: {path}")
@@ -118,13 +114,26 @@ class ComponentDevelopment:
             package, capability = selected
             candidates = [(self.inspect(package.id), package.manifest)]
             info, meta = candidates[0]
-            self._validate_schema(meta, path, data)
+            schema = self.paths.config_resolver().resolve(selector_key, required=True).schema
+            if not schema:
+                declared = meta.get("parameter_schema") or {}
+                schema = declared.get("x-theta-config-schemas", {}).get(selector_key, declared)
+            if schema.get("x-theta-validate", (meta.get("parameter_schema") or {}).get("x-theta-validate")) is True:
+                from jsonschema import Draft202012Validator
+                Draft202012Validator.check_schema(schema)
+                Draft202012Validator(schema).validate(data)
             result["components"].append({**info, "selector": selector})
         else:
-            owner = self.installer.find_component_for_path(path)
-            if owner:
-                self._validate_schema(owner, path, data)
-                result["components"].append(self.inspect(owner["id"]))
+            # The selector's owner validates both its own file and a user override of it.
+            resolved = self.paths.config_resolver().resolve(selector_key, required=True)
+            if resolved.package is not None:
+                declared = resolved.package.manifest.get("parameter_schema") or {}
+                schema = resolved.schema
+                if schema.get("x-theta-validate", declared.get("x-theta-validate")) is True:
+                    from jsonschema import Draft202012Validator
+                    Draft202012Validator.check_schema(schema)
+                    Draft202012Validator(schema).validate(data)
+                result["components"].append(self.inspect(resolved.package.id))
         return result
 
     def validate_experiment(self, experiment, overrides=()):
@@ -147,7 +156,7 @@ class ComponentDevelopment:
                     selected = selected.get("base") or selected.get("name") or selected.get("architecture")
                 if not isinstance(selected, str) or not selected:
                     continue
-                profile = self.paths.config_file(f"{kind}/{selected}")
+                profile = self.paths.resolve_config(f"{kind}/{selected}.yaml")
                 if not profile.is_file():
                     continue
                 item = {"method": name, "kind": kind, "profile": str(profile)}

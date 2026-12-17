@@ -42,7 +42,9 @@ BUILTINS = {
     "Catppuccin Macchiato": preset("Catppuccin Macchiato", "#24273a #1e2030 #363a4f #494d64 #5b6078 #6e738d #cad3f5 #a5adcb #8087a2 #eed49f #8aadf4 #a6da95 #8bd5ca #c6a0f6 #f5bde6"),
     "Catppuccin Latte": preset("Catppuccin Latte", "#eff1f5 #e6e9ef #ccd0da #bcc0cc #acb0be #9ca0b0 #4c4f69 #6c6f85 #8c8fa1 #8839ef #1e66f5 #40a02b #179299 #fe640b #ea76cb"),
     "Paper": preset("Paper", "#ffffff #f5f7fa #edf0f5 #e2e7ef #c1cad8 #8794a6 #202b3b #526176 #65748a #6246b5 #176b91 #287448 #328a57 #8851c5 #a03876"),
-    # ── Greek / Theta Palettes ────────────────────────────────────────────────
+}
+
+GREEK_THEMES = {
     # Apollo — Sunlit marble + Attic pottery (Light / Warm)
     #   base     panel    surface  raised   border   disabled
     #   text     muted    comment  accent   secondary primary  primary_hover focus  number
@@ -74,8 +76,9 @@ BUILTINS = {
         "#080f14 #0d171d #122129 #18343c #1c2b31 #3d4f55 "
         "#d3dedc #66777c #526369 #3f9698 #527ba3 #527d69 #63947e #b77d4e #716b8c"),
 }
+BUILTINS.update(GREEK_THEMES)
 DEFAULT = BUILTINS["Gruvbox Dark"]
-_LEGACY_ROLES = {value: key for key, (_, value) in ROLES.items()}
+_SWATCH_ROLES = {value: key for key, (_, value) in ROLES.items()}
 
 
 def current_theme():
@@ -84,9 +87,9 @@ def current_theme():
 
 
 def theme_color(value):
-    """Resolve semantic roles or legacy Gruvbox swatches for painted widgets."""
+    """Resolve a semantic role, or a Gruvbox swatch from the base stylesheet, in the current theme."""
     colors = current_theme()["colors"]
-    return colors.get(_LEGACY_ROLES.get(value, value), value)
+    return colors.get(_SWATCH_ROLES.get(value, value), value)
 
 
 def validate_theme(value):
@@ -127,6 +130,7 @@ QTabWidget::pane { border: 1px solid #3c3836; }
 QTabBar::tab { background: #1d2021; color: #a89984; padding: 11px 18px; border-bottom: 2px solid transparent; }
 QTabBar::tab:selected { background: #282828; color: #fabd2f; border-bottom: 2px solid #fabd2f; }
 QTabBar::tab:hover { color: #ebdbb2; background: #32302f; }
+QTabBar[activePane="false"]::tab:selected { color: #a89984; border-bottom: 2px solid #504945; }
 QLabel#brand { color: #fabd2f; font-size: 24px; font-weight: 700; padding-right: 12px; }
 QLabel#muted { color: #a89984; }
 QLabel#heading { font-size: 23px; font-weight: 600; }
@@ -136,16 +140,28 @@ QLabel#badge { background: #3c3836; color: #fabd2f; border-radius: 4px; padding:
 QLabel#value { color: #b8bb26; font-size: 25px; font-weight: 600; }
 QFrame#card, QFrame[configBox="true"] { background: #32302f; border: 1px solid #504945; border-radius: 5px; }
 QFrame#card QLabel, QFrame[configBox="true"] QLabel { background: transparent; }
+QFrame[figureCard="true"]:hover, QFrame[figureCard="true"]:focus { border-color: #fabd2f; }
+QFrame[choiceEntry="true"] { background: #3c3836; border: 1px solid #504945; border-radius: 4px; }
+QFrame[choiceEntry="true"] QLabel { background: transparent; }
 QWidget[configBoxBody="true"] { background: transparent; }
 QWidget[parameterBoolean="true"] { background: transparent; }
 QPushButton, QToolButton { background: #3c3836; border: 1px solid #504945; border-radius: 4px; padding: 7px 12px; }
 QPushButton:hover, QToolButton:hover { background: #504945; border-color: #a89984; }
+QWidget#sectionMoveControls { background: transparent; }
+QToolButton#sectionMoveButton { background: #3c3836; border: 1px solid #504945; border-radius: 4px; padding: 0; }
+QToolButton#sectionMoveButton:hover, QToolButton#sectionMoveButton:focus { background: #504945; border-color: #fabd2f; }
+QToolButton#sectionMoveButton:pressed { background: #282828; }
+QToolButton#sectionMoveButton::up-arrow { image: url("@ARROW_UP@"); width: 18px; height: 18px; }
+QToolButton#sectionMoveButton::down-arrow { image: url("@ARROW_DOWN@"); width: 18px; height: 18px; }
+QToolButton#sectionMoveButton::up-arrow:disabled { image: url("@ARROW_UP_OFF@"); }
+QToolButton#sectionMoveButton::down-arrow:disabled { image: url("@ARROW_DOWN_OFF@"); }
 QPushButton:checked { background: #504945; color: #fabd2f; border-color: #fabd2f; font-weight: 600; }
 QPushButton#primary { background: #b8bb26; color: #1d2021; border-color: #b8bb26; font-weight: 700; }
 QPushButton#primary:hover { background: #c7c94b; }
 QPushButton:disabled, QPushButton#primary:disabled { color: #665c54; background: #32302f; border-color: #3c3836; }
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox { background: #1d2021; border: 1px solid #504945; border-radius: 3px; padding: 6px; min-height: 18px; selection-background-color: #665c54; }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus { border-color: #d79921; }
+QLineEdit[parameterInvalid="true"], QComboBox[parameterInvalid="true"], QSpinBox[parameterInvalid="true"], QDoubleSpinBox[parameterInvalid="true"] { border-color: #d79921; }
 QComboBox { combobox-popup: 0; padding-right: 30px; }
 QComboBox::drop-down { subcontrol-origin: border; subcontrol-position: top right; width: 24px; background: #3c3836; border: 0; border-left: 1px solid #504945; border-top-right-radius: 3px; border-bottom-right-radius: 3px; }
 QComboBox::drop-down:hover { background: #504945; }
@@ -159,9 +175,9 @@ QSpinBox::up-button, QDoubleSpinBox::up-button, QSpinBox::down-button, QDoubleSp
 QPlainTextEdit, QTextEdit { background: #1d2021; border: 0; padding: 10px; selection-background-color: #504945; font-family: Menlo, Monaco, 'Cascadia Code', 'Consolas', monospace; font-size: 12px; }
 QTextEdit[parameterText="true"] { background: #1d2021; border: 1px solid #504945; border-radius: 3px; padding: 6px; min-height: 18px; selection-background-color: #665c54; font-family: ".AppleSystemUIFont", "Segoe UI", system-ui, sans-serif; }
 QTextEdit[parameterText="true"]:focus { border-color: #d79921; }
-QTreeWidget, QTableWidget { background: #282828; alternate-background-color: #32302f; border: 0; outline: 0; }
-QTreeWidget::item { padding: 6px 2px; }
-QTreeWidget::item:selected, QTableWidget::item:selected { background: #504945; color: #fabd2f; }
+QTreeWidget, QTableWidget, QListWidget#resultsRunHistory { background: #282828; alternate-background-color: #32302f; border: 0; outline: 0; }
+QTreeWidget::item, QListWidget#resultsRunHistory::item { padding: 6px 2px; }
+QTreeWidget::item:selected, QTableWidget::item:selected, QListWidget#resultsRunHistory::item:selected { background: #504945; color: #fabd2f; }
 QHeaderView::section { background: #32302f; color: #a89984; border: 0; border-bottom: 1px solid #504945; padding: 8px; }
 QTableWidget::item { padding: 7px; }
 QProgressBar { background: #3c3836; border: 0; height: 5px; border-radius: 2px; }
@@ -191,6 +207,12 @@ QToolTip { background: #3c3836; color: #ebdbb2; border: 1px solid #665c54; paddi
 QStatusBar QLabel { background: transparent; }
 QToolButton#footerReload { background: transparent; border: 0; padding: 0 6px; max-height: 1em; }
 QLabel#swatch { border: 1px solid #504945; border-radius: 4px; min-width: 28px; min-height: 24px; }
+QWidget#themeGallery, QWidget#themeSection, QWidget#themeCards { background: transparent; }
+QLabel#themeSectionTitle { font-size: 13px; font-weight: 600; }
+QPushButton#themeCard { background: #282828; border-radius: 7px; padding: 0; }
+QPushButton#themeCard:hover { background: #3c3836; }
+QPushButton#themeCard:checked { background: #282828; color: #ebdbb2; border-color: #fabd2f; }
+QPushButton#themeCard:focus { border: 2px solid #d79921; }
 QLabel#themeError { color: #d79921; }
 QWidget#sideTabs { background: #282828; border-right: 1px solid #504945; min-width: 70px; max-width: 70px; }
 QWidget#sideTabsEdge { background: #282828; border-right: 1px solid #504945; }
@@ -239,6 +261,20 @@ QFrame#resultsSparkline:hover { border-color: #504945; }
 QFrame#resultsSparkline[focused="true"] { border: 1px solid #fabd2f; }
 QListWidget#resultsPlotsList { background: #282828; border: 0; outline: 0; }
 QListWidget#resultsPlotsList::item { padding: 3px 2px; }
+QPushButton#knowledgeSpace { background: #32302f; border: 1px solid #3c3836; border-radius: 10px; padding: 0; }
+QPushButton#knowledgeSpace:hover { background: #3c3836; border-color: #504945; }
+QPushButton#knowledgeSpace:pressed { border-color: #fabd2f; }
+QPushButton#knowledgeSpace:focus { border-color: #504945; }
+QLabel#knowledgeHeader { color: #ebdbb2; font-size: 15px; font-weight: 600; }
+QLabel#knowledgeSpaceIcon, QLabel#knowledgeSpaceTitle, QLabel#knowledgeSpaceDescription { background: transparent; }
+QLabel#knowledgeSpaceTitle { color: #ebdbb2; font-size: 15px; font-weight: 600; }
+QLabel#knowledgeSpaceDescription { color: #a89984; font-size: 12px; }
+QWidget#knowledgeBar { background: #282828; border-bottom: 1px solid #3c3836; }
+QPushButton#knowledgeBack { background: transparent; border: 0; color: #a89984; padding: 4px 6px; }
+QPushButton#knowledgeBack:hover { color: #ebdbb2; background: #32302f; }
+QTextBrowser#projectDocText { background: #282828; border: 1px solid #3c3836; border-radius: 6px; padding: 14px 22px; font-family: .AppleSystemUIFont, "Segoe UI", system-ui, sans-serif; font-size: 13px; }
+QPlainTextEdit#projectDocEditor { background: #282828; border: 1px solid #3c3836; border-radius: 6px; padding: 14px 22px; font-family: Menlo, Monaco, 'Cascadia Code', 'Consolas', monospace; font-size: 13px; selection-background-color: #504945; }
+QPlainTextEdit#projectDocEditor:focus { border-color: #504945; }
 QLabel#configOk { color: #b8bb26; }
 QLabel#configError { color: #d79921; }
 """
@@ -261,7 +297,7 @@ def _chevron(direction, color):
 
 def stylesheet(theme, zoom: float = 1.0):
     colors = theme["colors"]
-    style = re.sub(r"#[0-9a-fA-F]{6}", lambda m: colors[_LEGACY_ROLES[m[0]]], _BASE_STYLE)
+    style = re.sub(r"#[0-9a-fA-F]{6}", lambda m: colors[_SWATCH_ROLES[m[0]]], _BASE_STYLE)
     for direction in _CHEVRON_POINTS:
         style = style.replace(f"@ARROW_{direction}@", _chevron(direction, colors["text"]))
         style = style.replace(f"@ARROW_{direction}_OFF@", _chevron(direction, colors["disabled"]))
@@ -275,7 +311,10 @@ def stylesheet(theme, zoom: float = 1.0):
     return style
 
 
-STYLE = stylesheet(DEFAULT)  # Backward-compatible default for tests and previews.
+STYLE = stylesheet(DEFAULT)  # The stylesheet before the theme manager applies the selected theme.
+
+
+APPEARANCE_VERSION = 2
 
 
 class ThemeManager(QObject):
@@ -292,12 +331,14 @@ class ThemeManager(QObject):
         # Widget that set_zoom() styled directly. A widget's own stylesheet overrides the
         # application's, so apply() must restyle it too or theme changes never reach it.
         self._style_target = None
-        # Migrate existing .appearance.json on first load (for backward compat)
+        # Custom themes live in the appearance file; the selection lives in settings.toml.
         if self.path.exists():
             try:
                 data = json.loads(self.path.read_text(encoding="utf-8"))
-                if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("themes"), list):
-                    raise ValueError("Unsupported appearance settings format.")
+                if not isinstance(data, dict) or set(data) != {"version", "themes"} \
+                        or data["version"] != APPEARANCE_VERSION or not isinstance(data["themes"], list):
+                    raise ValueError(f"Unsupported appearance settings format (expected version {APPEARANCE_VERSION} "
+                                     "with only 'version' and 'themes').")
                 custom = {}
                 for item in data["themes"]:
                     theme = validate_theme(item)
@@ -305,17 +346,10 @@ class ThemeManager(QObject):
                         raise ValueError("A custom theme cannot replace a built-in theme.")
                     custom[theme["name"]] = theme
                 self.custom = custom
-                # Honour initial_theme (from settings.toml) over .appearance.json
-                selected = initial_theme if initial_theme and initial_theme in {**BUILTINS, **custom} \
-                    else data.get("selected")
-                if not isinstance(selected, str) or selected not in {**BUILTINS, **custom}:
-                    raise ValueError("Selected theme was not found.")
-                self.active = copy.deepcopy(self.themes()[selected])
             except (OSError, ValueError, TypeError) as exc:
-                self.error = f"Appearance settings could not be loaded; using Gruvbox Dark. {exc}"
-        elif initial_theme:
-            # No .appearance.json yet — apply whatever settings.toml declares
-            self.select_by_name(initial_theme, _emit=False)
+                self.error = f"Custom themes could not be loaded. {exc}"
+        if initial_theme in self.themes():
+            self.active = copy.deepcopy(self.themes()[initial_theme])
         self.apply(self.active, zoom=self.zoom)
 
     def themes(self):
@@ -380,7 +414,7 @@ class ThemeManager(QObject):
             return False
         return True
 
-    def select_by_name(self, name: str, _emit: bool = True) -> bool:
+    def select_by_name(self, name: str) -> bool:
         """Switch the active theme to *name* without writing to .appearance.json.
 
         Called by the :class:`SettingsManager` when a hot-reload or GUI
@@ -392,9 +426,6 @@ class ThemeManager(QObject):
         if theme is None:
             return False
         self.apply(theme)
-        if not _emit:
-            # apply() already emits; this param exists only for __init__ usage
-            pass
         return True
 
     def commit(self, theme):
@@ -408,7 +439,7 @@ class ThemeManager(QObject):
                 raise ValueError("Choose a name different from the built-in themes.")
             custom[theme["name"]] = theme
         # Write first: a failed save must not change the committed preferences.
-        write_json(self.path, {"version": 1, "selected": theme["name"], "themes": list(custom.values())})
+        write_json(self.path, {"version": APPEARANCE_VERSION, "themes": list(custom.values())})
         self.custom = custom
         self.apply(theme)
         self.committed.emit(theme["name"])

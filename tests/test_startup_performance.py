@@ -9,11 +9,75 @@ from unittest.mock import patch
 import pytest
 from PyQt6.QtWidgets import QApplication
 
-from frontend.config_tab_manager import ConfigTabManager
+from frontend.config_panes import ConfigWorkspace
 from frontend.config_viewer import ConfigViewer
 from src.app.pipeline.exceptions import ConfigurationError
 from src.app.pipeline.validation import find_missing_components, find_unavailable_components
 from src.app.workspace import WorkspacePaths
+
+
+@pytest.mark.parametrize("hide_before_activation", [False, True])
+def test_components_first_open_waits_for_page_visibility(tmp_path, monkeypatch, hide_before_activation):
+    from PyQt6.QtCore import QEvent, QObject
+    from PyQt6.QtWidgets import QStackedWidget, QVBoxLayout, QWidget
+    from frontend.components_panel import ComponentsPanel
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
+    config = tmp_path / "src/usr/config/model/demo.yaml"
+    config.parent.mkdir(parents=True)
+    config.write_text("hidden_sizes: [64, 32]\nactivation: relu\n")
+    host = QWidget()
+    stack = QStackedWidget(host)
+    QVBoxLayout(host).addWidget(stack)
+    other = QWidget()
+    stack.addWidget(other)
+    panel = ComponentsPanel(parent=host, lazy=True)
+    stack.addWidget(panel)
+    shown_windows = []
+
+    class WindowObserver(QObject):
+        def eventFilter(self, watched, event):
+            if event.type() == QEvent.Type.Show and isinstance(watched, QWidget) and watched.isWindow():
+                shown_windows.append(watched)
+            return False
+
+    observer = WindowObserver()
+    try:
+        host.show()
+        app.processEvents()
+        app.installEventFilter(observer)
+        original = panel.init_default_component
+        loads = []
+
+        def load_default():
+            # Descendants have completed their show transition before rendering.
+            assert panel.viewer.isVisible()
+            loads.append(True)
+            original()
+
+        monkeypatch.setattr(panel, "init_default_component", load_default)
+        stack.setCurrentWidget(panel)
+        assert panel.active_path is None and not loads
+        if hide_before_activation:
+            stack.setCurrentWidget(other)
+            app.processEvents()
+            assert panel.active_path is None and not loads
+            stack.setCurrentWidget(panel)
+        app.processEvents()
+        assert loads == [True]
+        assert panel.active_path == config
+        assert panel.viewer.raw_data["hidden_sizes"] == [64, 32]
+        assert not shown_windows
+        assert not host.isMinimized()
+        stack.setCurrentWidget(other)
+        stack.setCurrentWidget(panel)
+        app.processEvents()
+        assert loads == [True]
+    finally:
+        app.removeEventFilter(observer)
+        host.close()
+        host.deleteLater()
 
 
 @pytest.fixture
@@ -24,7 +88,7 @@ def declared_workspace(tmp_path, monkeypatch):
     (root / "provider.py").write_text("import missing_startup_dependency_123\nclass Provider: pass\n")
     manifest = {
         "id": "declared", "name": "Declared", "version": "1.0.0", "kind": "model",
-        "storage_version": 2, "api_version": 1,
+        "storage_version": 3, "api_version": 1,
         "capabilities": [
             {"id": name, "kind": kind, "aliases": [alias], "entry_point": "provider.py:Provider"}
             for kind, name, alias in [("algorithm", "declared/agent", "AgentAlias"),
@@ -68,14 +132,18 @@ def test_availability_uses_aliases_variants_and_one_discovery_pass(declared_work
     assert find_unavailable_components(cfg, paths=paths) == []
 
 
+def _saved_layout(rels, current):
+    return {"root": {"tabs": [{"path": rel, "pinned": False} for rel in rels], "current": current}, "active": 0}
+
+
 def test_restore_loads_only_active_and_reads_latest_inactive_file(tmp_path):
     app = QApplication.instance() or QApplication([])
-    config = tmp_path / "in/config"
+    config = tmp_path / "src/usr/config"
     folder = config / "experiment/g"
     folder.mkdir(parents=True)
     for name in ("one", "two", "three"):
         (folder / f"{name}.yaml").write_text(f"experiment_id: {name}\nseed: 1\n")
-    manager = ConfigTabManager()
+    manager = ConfigWorkspace()
     events = []
     manager.current_tab_changed.connect(lambda rel, viewer: events.append(rel))
     rels = [f"experiment/g/{name}.yaml" for name in ("one", "two", "three")]
@@ -85,12 +153,12 @@ def test_restore_loads_only_active_and_reads_latest_inactive_file(tmp_path):
         loaded.append(rel)
         return original(self, path, rel)
     with patch.object(ConfigViewer, "load_file", load):
-        manager.restore_files(config, rels + [rels[0]], rels[1])
+        assert manager.restore_layout(config, _saved_layout(rels + [rels[0]], 1))
         assert loaded == [rels[1]]
         assert events == [rels[1]]
-        assert [manager.widget(i).current_rel_path for i in range(manager.count())] == rels
-        assert all(manager.tabBar().tabData(i) == "pinned" for i in range(manager.count()))
-        inactive = manager._tabs[rels[0]]
+        assert [viewer.current_rel_path for viewer in manager.viewers()] == rels
+        assert not any(manager.is_pinned(viewer) for viewer in manager.viewers())
+        inactive = manager.viewers()[0]
         assert inactive.raw_data == {}
         with patch.object(inactive, "_build_boxes") as build:
             inactive._on_plugin_state_changed("tensorboard", True)
@@ -102,27 +170,31 @@ def test_restore_loads_only_active_and_reads_latest_inactive_file(tmp_path):
         manager.reload_open_files()
         manager.refresh_component_choices()
         assert inactive.raw_data == {}  # Refreshes do not materialize hidden forms.
-        manager.setCurrentWidget(inactive)
+        manager.focus_viewer(inactive)
         assert inactive.raw_data["seed"] == 123
         assert loaded.count(rels[0]) == 1
         inactive.raw_data["seed"] = 456
         inactive.is_dirty = True
-        manager.setCurrentIndex(1)
-        manager.setCurrentWidget(inactive)
+        manager.active_pane().setCurrentIndex(1)
+        manager.focus_viewer(inactive)
         assert inactive.raw_data["seed"] == 456 and inactive.is_dirty
         # Unseen tabs can be renamed and closed without loading or writing YAML.
         (folder / "three.yaml").rename(folder / "renamed.yaml")
         manager._on_viewer_file_renamed(rels[2], "experiment/g/renamed.yaml")
         manager.close_tabs_matching(lambda rel: rel.endswith("renamed.yaml"))
-        assert rels[2] not in loaded and "experiment/g/renamed.yaml" not in manager._tabs
+        assert rels[2] not in loaded
+        assert not any(v.current_rel_path == "experiment/g/renamed.yaml" for v in manager.viewers())
     manager.close()
 
 
 def test_missing_saved_active_falls_back_to_first_tab(tmp_path):
     app = QApplication.instance() or QApplication([])
-    (tmp_path / "one.yaml").write_text("seed: 7\n")
-    manager = ConfigTabManager()
-    manager.restore_files(tmp_path, ["one.yaml"], "gone.yaml")
+    root = tmp_path / "src/usr/config"
+    root.mkdir(parents=True)
+    (root / "one.yaml").write_text("seed: 7\n")
+    manager = ConfigWorkspace()
+    state = {"root": {"tabs": [{"path": "one.yaml"}, {"path": "gone.yaml"}], "current": 1}, "active": 3}
+    assert manager.restore_layout(root, state)
     assert manager.current_viewer().raw_data["seed"] == 7
     manager.close()
 
@@ -167,7 +239,7 @@ module.TerminalPanel = Terminal
 module.JobManager = Jobs
 module.LocalBackend = Backend
 root = Path(sys.argv[1])
-folder = root / 'in/config/experiment/g'
+folder = root / 'src/usr/config/experiment/g'
 folder.mkdir(parents=True)
 for name in ('one', 'two'):
     (folder / (name + '.yaml')).write_text('experiment_id: ' + name + '\nmethods: {m: {agent: startup/agent, model: startup/model}}\n')
@@ -176,19 +248,20 @@ provider.mkdir(parents=True)
 (provider / 'provider.py').write_text('import torch\nraise AssertionError("provider executed")\n')
 (provider / '.theta_component.json').write_text(json.dumps({
     'id': 'startup', 'name': 'Startup', 'version': '1.0.0', 'kind': 'model',
-    'storage_version': 2, 'api_version': 1,
+    'storage_version': 3, 'api_version': 1,
     'capabilities': [{'kind': k, 'id': 'startup/' + n, 'entry_point': 'provider.py:Provider'}
                      for k, n in [('algorithm', 'agent'), ('model', 'model'), ('env', 'env')]],
     'payload': {'implementations': ['provider.py'], 'resources': [], 'configs': {}}}))
 data = root / '.thetaide'
 data.mkdir()
 (data / 'settings.toml').write_text('[plugins]\nenabled = []\ndisabled = ["documentation", "text_editor", "arxiv_papers", "tensorboard", "model_builder"]\n'
-    '[session]\nactive_pane = "config"\nopen_configs = ["experiment/g/one.yaml", "experiment/g/two.yaml"]\nactive_config = "experiment/g/two.yaml"\n')
+    '[session]\nactive_pane = "config"\n'
+    '[session.config_layout]\nroot = { tabs = [{ path = "experiment/g/one.yaml" }, { path = "experiment/g/two.yaml" }], current = 1 }\nactive = 0\n')
 saved_session = sys.argv[2] == 'True'
 if not saved_session:
     settings = (data / 'settings.toml').read_text().replace(
-        'open_configs = ["experiment/g/one.yaml", "experiment/g/two.yaml"]',
-        'open_configs = ["experiment/g/missing.yaml"]')
+        '{ path = "experiment/g/one.yaml" }, { path = "experiment/g/two.yaml" }',
+        '{ path = "experiment/g/missing.yaml" }')
     (data / 'settings.toml').write_text(settings)
 expected = 'experiment/g/two.yaml' if saved_session else 'experiment/g/one.yaml'
 loads = []
@@ -204,13 +277,23 @@ assert window.components_panel.active_path is None
 assert window.backend.compositions == [] and window.backend.schemas == []
 assert loads.count(expected) == 1, loads
 assert bool(fallbacks) is not saved_session
-assert window.config_tab_manager.count() == (2 if saved_session else 1)
+assert window.config_workspace.count() == (2 if saved_session else 1)
 if saved_session:
     assert 'experiment/g/one.yaml' not in loads
 assert not window.start_button.isEnabled()
 window.show()
 app.processEvents()
 # First pane selection must not reload the already loaded form.
+assert loads.count(expected) == 1, loads
+original_fingerprint = module.config_fingerprint
+def reject_navigation_scan(*_args, **_kwargs):
+    raise AssertionError("sidebar switch scanned the workspace")
+module.config_fingerprint = reject_navigation_scan
+for _ in range(50):
+    window.tabs.setCurrentWidget(window.console_panel)
+    window.tabs.setCurrentWidget(window.config_panel)
+app.processEvents()
+module.config_fingerprint = original_fingerprint
 assert loads.count(expected) == 1, loads
 window.request_compose()
 assert len(window.backend.compositions) == 1
@@ -228,11 +311,13 @@ callback(report, None)
 assert window.start_button.isEnabled(), window.start_button.toolTip()
 assert not window.backend.schemas
 if saved_session:
-    window.config_tab_manager.setCurrentIndex(0)
+    window.config_workspace.focus_viewer(window.config_workspace.viewers()[0])
     assert loads.count('experiment/g/one.yaml') == 1
     assert not window.start_button.isEnabled()
     callback(report, None)  # The preceding tab's validation must stay obsolete.
     assert not window.start_button.isEnabled()
+    from PyQt6.QtTest import QTest
+    QTest.qWait(300)  # rapid tab changes coalesce before starting validation
     latest = window.backend.compositions[-1][0][2]
     latest(None, 'provider dependency unavailable')
     assert not window.start_button.isEnabled()

@@ -2,7 +2,7 @@
 
 Two tiers, because not every plotter can draw into an Axes someone else
 owns. Those that can (BasePlotter.panels()) become composable panels. Those
-that build their own figures are offered through plot.capture instead, as
+that build their own figures are offered through src.app.core.plotting.capture instead, as
 whole figures that can be restyled and exported but not merged into a grid.
 
 Discovery is cached per (plotter, experiment): panels() reloads every
@@ -42,7 +42,9 @@ class _CapturedPanel:
 class PanelSource:
     """The catalogue of panels available for an experiment."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, paths=None) -> None:
+        from src.app.workspace import WorkspacePaths
+        self.paths = paths or WorkspacePaths.for_process()
         self._registry: dict[str, Any] | None = None
         self._panels: dict[tuple[str, str], list] = {}
         self._figures: dict[tuple[str, str], list] = {}
@@ -52,13 +54,13 @@ class PanelSource:
 
     def registry(self) -> dict[str, Any]:
         if self._registry is None:
-            from plot.manager import discover_plotters
+            from src.app.core.plotting.manager import discover_plotters
 
             from src.app.core.plotter_registry import get_plotter_class
             self._registry = {}
-            for name, cls in discover_plotters().items():
+            for name, cls in discover_plotters(paths=self.paths).items():
                 try:
-                    cls = cls or get_plotter_class(name)
+                    cls = cls or get_plotter_class(name, paths=self.paths)
                     if cls is not None:
                         self._registry[name] = cls
                 except Exception as exc:
@@ -93,7 +95,7 @@ class PanelSource:
             self._panels[cache_key] = []
             return []
         try:
-            found = cls().panels(exp_id)
+            found = cls(paths=self.paths).panels(exp_id)
         except Exception as exc:
             # One broken plotter must not empty the whole catalogue.
             self._errors[cache_key] = f"{type(exc).__name__}: {exc}"
@@ -183,15 +185,15 @@ class PanelSource:
     def capture(self, plotter_name: str, exp_id: str) -> list:
         """Figures from a plotter that cannot draw into a supplied Axes.
 
-        Nothing is written to disk; see plot/capture.py.
+        Nothing is written to disk; see src/app/core/plotting/capture.py.
         """
-        from plot.capture import figures_from
+        from src.app.core.plotting.capture import figures_from
 
         cls = self.registry().get(plotter_name)
         if cls is None:
             return []
         try:
-            return figures_from(cls(), exp_id)
+            return figures_from(cls(paths=self.paths), exp_id)
         except Exception as exc:
             self._errors[(plotter_name, exp_id)] = f"{type(exc).__name__}: {exc}"
             return []

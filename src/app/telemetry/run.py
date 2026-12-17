@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import atexit
 from contextlib import contextmanager
+from contextvars import ContextVar
 import math
 import os
 import platform
@@ -30,6 +31,7 @@ from .monitors import available_monitors, monitors_from_config, system_monitors
 from .sinks import DEFAULT_SINKS, Sink, resolve_sink
 from .system import DEFAULT_INTERVAL, SystemSampler
 
+_worker_log_version = ContextVar("worker_log_version", default=None)
 
 class Run:
     """One training run's telemetry, written to a list of sinks. Safe to call from several threads."""
@@ -226,14 +228,23 @@ class Run:
 
 
 def version_dir_for(
-    group: str, experiment_id: str, agent: str, base_dir: str | Path = "results/logs", version: str | None = None
+    group: str, experiment_id: str, agent: str, base_dir: str | Path | None = None, version: str | None = None
 ) -> Path:
-    """results/logs/<group>/<experiment_id>/<agent>/version_N: the next free N unless `version` is given."""
+    """<logs>/<group>/<experiment_id>/<agent>/version_N: the next free N unless `version` is given.
+
+    <logs> is `base_dir`, or the workspace's results logs.
+    """
     from src.app.core.contract_logger import ContractLogger
 
-    return ContractLogger._resolve_version_dir(
-        Path(base_dir) / group / experiment_id / agent.replace("/", "_"), version
-    )
+    if base_dir is None:
+        from src.app.workspace import WorkspacePaths
+        base_dir = WorkspacePaths.for_process().results / "logs"
+
+    method = agent.replace("/", "_")
+    worker_version = _worker_log_version.get()
+    if worker_version is not None and worker_version[:3] == (group, experiment_id, method):
+        version = worker_version[3]
+    return ContractLogger._resolve_version_dir(Path(base_dir) / group / experiment_id / method, version)
 
 
 def init(
@@ -243,7 +254,7 @@ def init(
     *,
     version_dir: str | Path | None = None,
     version: str | None = None,
-    base_dir: str | Path = "results/logs",
+    base_dir: str | Path | None = None,
     sinks: Iterable[str | Sink] | None = None,
     config: dict[str, Any] | None = None,
     system_interval: float = DEFAULT_INTERVAL,

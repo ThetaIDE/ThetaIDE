@@ -17,7 +17,8 @@ try:
     from PyQt6.QtCore import Qt
     from PyQt6.QtWidgets import QApplication, QCheckBox, QComboBox, QLabel, QLineEdit
 
-    from frontend.config_viewer import ConfigViewer, SpinBox
+    from frontend.config_viewer import ConfigViewer
+    from frontend.widgets import SpinBox
     HAS_PYQT6 = True
     app = QApplication.instance() or QApplication(sys.argv[:1])
 except ImportError:
@@ -35,7 +36,10 @@ class TestExperimentParamsCrud(unittest.TestCase):
             "seed: 123\n"
             "total_timesteps: 25000\n"
             "eval_episodes: 50\n"
-            "tensorboard: true\n"
+            "logging:\n"
+            "  backends:\n"
+            "    tensorboard:\n"
+            "      enabled: true\n"
             "methods:\n"
             "  ppo:\n"
             "    agent: ppo\n"
@@ -50,14 +54,14 @@ class TestExperimentParamsCrud(unittest.TestCase):
         self.viewer.close()
         self.temp_dir.cleanup()
 
-    def test_timestamp_toggle_defaults_off_and_persists(self):
-        self.assertFalse(self.viewer.chk_timestamp_experiment.isChecked())
-        self.viewer.chk_timestamp_experiment.setChecked(True)
-        self.assertTrue(yaml.safe_load(self.file_path.read_text())["timestamp_experiment"])
-        self.viewer._render_boxes()
+    def test_timestamp_toggle_defaults_on_and_persists(self):
         self.assertTrue(self.viewer.chk_timestamp_experiment.isChecked())
         self.viewer.chk_timestamp_experiment.setChecked(False)
         self.assertFalse(yaml.safe_load(self.file_path.read_text())["timestamp_experiment"])
+        self.viewer._render_boxes()
+        self.assertFalse(self.viewer.chk_timestamp_experiment.isChecked())
+        self.viewer.chk_timestamp_experiment.setChecked(True)
+        self.assertTrue(yaml.safe_load(self.file_path.read_text())["timestamp_experiment"])
 
     def test_remove_total_timesteps_relies_on_default(self):
         """Removing total_timesteps pops it from config to rely on group base."""

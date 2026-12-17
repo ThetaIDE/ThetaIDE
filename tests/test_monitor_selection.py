@@ -80,7 +80,7 @@ def test_unset_and_empty_exclusions_keep_current_and_future_outputs():
     assert MonitorSelection().keeps("future/metric")
     assert monitor_errors(config()) == []
     assert MonitorSelection(["blend/train/"]).keeps("blend/eval/entropy")
-    assert not MonitorSelection(["blend/train/"]).keeps("blend/train/neural_0/weight_std")
+    assert not MonitorSelection(["blend/train/"]).keeps("blend/train/neural/weight_std")
 
 
 def test_removed_sets_filter_streams_and_box_bypass_preserves_them(tmp_path):
@@ -186,7 +186,7 @@ def test_selected_components_are_intersected_with_actual_runner_hooks(tmp_path):
         {"name": "interp/", "requires": ["activations.v1"]}]}})
     tuner = package("tuner", "tuner", {"monitoring": {"provides": [{"name": "tuning/score"}]}})
     unrelated = package("unrelated", "model", {"monitoring": {"provides": [{"name": "unrelated/"}]}})
-    standalone = package("standalone", "monitor", {"requires": ["scalars.v1"],
+    standalone = package("standalone", "monitor", {"hooks": ["scalars.v1"],
         "monitoring": {"provides": [{"name": "standalone/score"}]}})
     catalog.packages = [runner, model, tuner, unrelated, standalone]
     script = str(runner.root / "component.py")
@@ -211,8 +211,8 @@ def test_selected_components_are_intersected_with_actual_runner_hooks(tmp_path):
     available_monitors(cfg, catalog=catalog, read_config=read, errors=errors)
     assert errors == []
     cfg.pop("monitors")
-    # Historical script selectors do not redefine the registered backend's
-    # monitor hooks. They remain inspectable but execution rejects them.
+    # An entrypoint key does not change the registered backend's monitor
+    # hooks. The recipe stays inspectable, but execution rejects the key.
     cfg["methods"]["one"]["entrypoint"] = str(tmp_path / "custom.py")
     assert {spec.name for spec in available_monitors(cfg, catalog=catalog, read_config=read)} == {
         "train/loss", "blend/", "tuning/score"}
@@ -242,7 +242,7 @@ def test_lightning_bridge_applies_live_settings_without_filtering_csv(tmp_path):
         logger.log_metrics({"val/loss": 1., "train/loss": 2.}, step=0)
         logger.save()
     finish_telemetry(SimpleNamespace(loggers=loggers))
-    version = next((tmp_path / "results/logs/g/e/m").glob("version_*"))
+    version = next((tmp_path / "logs/g/e/m").glob("version_*"))
     assert "val/loss" not in next(rec for rec in records(version) if rec["type"] == "metrics")["data"]
     assert "val/loss" in (version / "metrics.csv").read_text()
 
@@ -281,7 +281,7 @@ def test_all_individual_diagnostics_removed_skip_optional_collection(tmp_path):
            "model": {"name": "blendrl-dev", "neural": {"name": "dnn"}, "symbolic": {"name": "nsfr"}}}
     specs = available_monitors(cfg)
     removed = [spec.name for spec in specs if spec.name.startswith("blend/train/")]
-    assert "blend/train/logic_0/weight_mean" in removed
+    assert "blend/train/logic/weight_mean" in removed
     assert all(not name.endswith("/") for name in removed)
     cfg.update(config(*removed))
     with Run(tmp_path / "model", ["stream"], config=cfg, system_interval=0) as run:

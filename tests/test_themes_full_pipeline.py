@@ -7,8 +7,7 @@ import torch
 from sklearn.metrics import adjusted_rand_score
 from test_themes_integration import workspace,launch
 
-ROOT=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(ROOT/'src/usr/packages/themes-dev'))
+sys.path.insert(0,str(Path(__file__).resolve().parent/'fixtures/base_usr/packages/themes-dev'))
 from themes_al.temporal import aggregate
 from themes_al.rmt_ticc import variable_viterbi,RewardTICC
 from themes_al.source_artifacts import SourceBundle,verify_source
@@ -95,7 +94,7 @@ def test_complete_worker_round_replay_monitors_and_plotman(workspace):
     assert {'themes/outer_iteration','themes/irl_final_nll','themes/feedback_std'}<=set(logs)
     from src.app.core.provider_catalog import get_catalog
     from src.app.core.provider_loader import load_capability
-    plotter=load_capability(*get_catalog(workspace).resolve('plotter','themes-dev/themes_full'),paths=workspace)()
+    plotter=load_capability(*get_catalog(workspace).resolve('plotter','themes-dev/themes_full'),paths=workspace)(paths=workspace)
     panels=plotter.panels('AL/codex/themes_paper_synthetic')
     assert any(p.key.endswith('/reward_matrix') for p in panels)
     from matplotlib.figure import Figure

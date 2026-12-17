@@ -13,16 +13,33 @@ from src.app.core.provider_loader import resolve_resource
 from src.app.workspace import WorkspacePaths
 
 
+def _effective_profiles(paths, package):
+    """Hash of each declared selector's effective profile: a user override or the package file."""
+    resolver = paths.config_resolver()
+    result = {}
+    for selector in (package.manifest.get("payload") or {}).get("configs", {}):
+        resolved = resolver.resolve(selector)
+        result[selector] = file_hash(resolved.file) if resolved is not None else None
+    return result
+
+
 def provider_snapshot(paths=None):
     paths = paths or WorkspacePaths.for_process()
     return {"workspace": str(paths.root), "providers": [
         {"id": p.id, "version": p.version, "origin": p.origin, "hash": provider_hash(p) if p.origin != "python_distribution" else None,
          "distribution":p.manifest.get("distribution"),
-         "parent": p.manifest.get("parent"), "configs": {rel: file_hash(paths.root / rel) for rel in p.manifest.get("config_paths", []) if (paths.root / rel).is_file()}}
+         "parent": p.manifest.get("parent"), "configs": _effective_profiles(paths, p)}
         for p in get_catalog(paths).packages],
         "overrides": get_catalog(paths).overrides,
-        "user_rules": {file.relative_to(paths.rules).as_posix(): file_hash(file) for file in paths.rules.rglob('*')
-                       if file.is_file() and '__pycache__' not in file.parts}}
+        "workspace_resources": _workspace_resources(paths)}
+
+
+def _workspace_resources(paths):
+    """Digests of the workspace resource directories packages declare."""
+    from src.app.core.workspace_resources import workspace_directories
+    return {(Path("src/usr") / directory.name / file.relative_to(directory)).as_posix(): file_hash(file)
+            for directory in workspace_directories(paths) for file in directory.rglob('*')
+            if file.is_file() and '__pycache__' not in file.parts}
 
 
 def verify_snapshot(snapshot, paths=None):
@@ -32,16 +49,14 @@ def verify_snapshot(snapshot, paths=None):
         package = current.get(record["id"])
         if package is None or package.version != record["version"] or (record.get("hash") is not None and provider_hash(package) != record["hash"]):
             raise RuntimeError(f"Provider {record['id']} differs from launch snapshot; synchronize provider versions/resources before running")
+        current_profiles = _effective_profiles(paths, package)
         for relative, digest in record.get('configs', {}).items():
-            config = paths.config_file(relative)
-            if not config.is_file() or file_hash(config) != digest:
+            if current_profiles.get(relative) != digest:
                 raise RuntimeError(f'Provider config {relative} differs from launch snapshot')
     if get_catalog(paths).overrides != snapshot.get('overrides', get_catalog(paths).overrides):
         raise RuntimeError('Provider override selection differs from launch snapshot')
-    rules = {file.relative_to(paths.rules).as_posix(): file_hash(file) for file in paths.rules.rglob('*')
-             if file.is_file() and '__pycache__' not in file.parts}
-    if rules != snapshot.get('user_rules', rules):
-        raise RuntimeError('Authored rules differ from launch snapshot')
+    if _workspace_resources(paths) != snapshot['workspace_resources']:
+        raise RuntimeError('Workspace resources differ from launch snapshot')
 
 
 def run(script, args=(), run_name="__main__"):
@@ -74,14 +89,22 @@ def run(script, args=(), run_name="__main__"):
             else: sys.modules[run_name] = previous
 
 
+def _interrupt_on_terminate(signum, frame):
+    raise KeyboardInterrupt
+
+
 def main():
     if len(sys.argv) < 2: raise SystemExit("Usage: python -m src.app.pipeline.provider_worker SCRIPT [ARGS...]")
+    # Cancellation sends SIGTERM. Unwind like Ctrl-C so owners such as a tuning
+    # sweeper close their open trials; the default action would exit without cleanup.
+    import signal
+    signal.signal(signal.SIGTERM, _interrupt_on_terminate)
     from src.app.services.worker_priority import research_activity
     from src.app.services.resource_budget import configure_worker_threads
     configure_worker_threads()
     with research_activity():
-        allowed = {"src/app/train.py", "src/app/pipeline/repeated_task.py"}
-        if sys.argv[1] not in allowed:
+        from src.app.core.provider_loader import APPLICATION_BOOTSTRAPS
+        if sys.argv[1] not in APPLICATION_BOOTSTRAPS:
             raise ValueError("Training workers accept only Theta-owned bootstraps; select a registered paradigm runner")
         run(sys.argv[1], sys.argv[2:])
 
@@ -98,6 +121,8 @@ def execute_method(cfg):
     from src.app.services.cancellation import requested, TrainingCancelled
 
     paths = WorkspacePaths.for_process()
+    from src.app.pipeline.seeds import settle_worker_seed
+    settle_worker_seed(cfg, paths)
     execution_backend(cfg, paths=paths)
     definition = load_paradigm_definition(cfg.get("paradigm"))
     run_id = uuid.uuid4().hex
@@ -105,13 +130,15 @@ def execute_method(cfg):
     name = str(agent.get("name") or "run").replace("/", "_")
     # Each normal execution owns an isolated directory, as do repeats and trials.
     from src.app.pipeline.trial_artifacts import trial_checkpoint_dir_from_config
+    from src.app.pipeline.result_paths import is_seed_version, training_result_version
+    from src.app.telemetry.run import _worker_log_version
     method_root = paths.results / "checkpoints" / str(cfg.get("group", "default_group")) / str(cfg.get("experiment_id", "default_exp")) / name
-    directory = trial_checkpoint_dir_from_config(method_root, cfg)
-    if directory is None:
-        directory = method_root / str(cfg.get("variability_version") or run_id)
+    version = training_result_version(cfg)
+    directory = (method_root / version if version else
+                 trial_checkpoint_dir_from_config(method_root, cfg) or method_root / run_id)
     directory.mkdir(parents=True, exist_ok=True)
     targets = json.loads(os.environ.get("THETA_CANCEL_TARGETS", "[]"))
-    seed = int(agent.get("seed", cfg.get("seed", 42)))
+    seed = int(agent.get("seed", cfg.seed))
     context = RunContext(run_id, paths, seed, directory,
                          checkpoint=cfg.get("resume_from"),
                          cancelled=lambda: requested(targets, os.environ.get("THETA_CANCEL_DIR")))
@@ -129,6 +156,10 @@ def execute_method(cfg):
     previous_signals = {}
     for signum in (signal.SIGTERM, signal.SIGINT):
         previous_signals[signum] = signal.signal(signum, cancelled_signal)
+    log_identity = (str(cfg.get("group", "default_group")), str(cfg.get("experiment_id", "default_exp")), name)
+    if is_seed_version(version):
+        (paths.results / "logs" / Path(*log_identity) / version).mkdir(parents=True, exist_ok=True)
+    token = _worker_log_version.set((*log_identity, version) if version else None)
     try:
         with provider_lease(paths):
             snapshot = os.environ.get("THETA_PROVIDER_SNAPSHOT")
@@ -140,6 +171,21 @@ def execute_method(cfg):
                 raise TypeError(f"Runner {definition.raw['runner']} must return RunResult v1")
             if result.status == "cancelled":
                 raise TrainingCancelled()
+            from src.app.core.checkpoints import discard_models, saves_models
+            if not saves_models(cfg):
+                result.artifacts = discard_models(result.artifacts, directory)
+            if version and "/" in version and cfg.get("theta_tuning"):
+                # A trial-level hard link lets older tuners promote the winner after scratch stage-out.
+                trial_dir = trial_checkpoint_dir_from_config(method_root, cfg)
+                if trial_dir is not None:
+                    for checkpoint in ("best_model.ckpt", "best_model.zip"):
+                        if (directory / checkpoint).is_file():
+                            trial_dir.mkdir(parents=True, exist_ok=True)
+                            alias = trial_dir / checkpoint
+                            try:
+                                os.link(directory / checkpoint, alias)
+                            except FileExistsError:
+                                pass
             status.update(status=result.status, result=asdict(result), metadata=context.metadata)
             return result
     except (TrainingCancelled, KeyboardInterrupt):
@@ -156,6 +202,7 @@ def execute_method(cfg):
             status.update(status='failed', cleanup_error=f'{type(exc).__name__}: {exc}')
             raise
         finally:
+            _worker_log_version.reset(token)
             status["metadata"] = context.metadata
             for signum, previous in previous_signals.items():
                 signal.signal(signum, previous)

@@ -36,6 +36,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from src.app.pipeline.result_paths import format_run_path
 from src.app.services.config_service import LaunchError
 
 from . import wheel_guard
@@ -43,18 +44,17 @@ from .about import AboutDialog
 from .app_icon import (
     DESKTOP_FILE_NAME,
     ICON_PATH,
-    ICON_PNG_PATH,
-    app_icon,
     install_desktop_entry,
+    macos_icon_png,
     register_windows_app_identity,
     set_windows_app_id,
+    window_icon,
 )
 from .components_panel import ComponentsPanel
 from .config_model import config_fingerprint
-from .config_tab_manager import ConfigTabManager
+from .config_panes import ConfigWorkspace
 from .config_tree import ConfigTreeWidget
 from .config_viewer import ConfigViewer
-from .export_dialog import ExportExperimentDialog
 from .editor_service import EditorService
 from .hub import HubClient, HubDialog
 from .job_manager import JobManager
@@ -63,10 +63,12 @@ from .launching import (
     composed_facts,
     config_from_experiment,
     config_with_facts,
+    launch_group,
     next_experiment_id,
     plan_queue,
     queued_run,
     record_variant,
+    stamp_format,
 )
 from .local_backend import LocalBackend
 from .model import (
@@ -79,11 +81,11 @@ from .model import (
     remote_run_is_active,
     metric_points,
     metric_points_from_api,
+    reads_static_dataset,
     new_run,
     sample,
 )
 from .monitor import MonitorPanel
-from .plots import PlotViewer
 from .plugins import CommandRegistry, ExtensionSlotRegistry, PluginManager
 from .results.panel import ResultsPanel
 from .run_notifier import RunNotifier
@@ -98,46 +100,15 @@ from .workflows import WorkflowsPanel
 
 startup_mark("imports_complete")
 
-REPO_ROOT = Path(__file__).resolve().parent.parent  # holds venv/, in/, results/
+REPO_ROOT = Path(__file__).resolve().parent.parent  # holds venv/
 PERSIST_SECONDS = 5.0  # how often a training run's growing record is saved to the run store
 
 # Metrics the monitor's second chart can show: key -> (card title, chart title, subtitle, value format)
 
 
-# Panes the default and restored sidebar leave hidden. Workflows can draw a pipeline but not run it yet.
+# Panes the default and restored sidebar leave hidden. Workflows run locally only, node by node.
 HIDDEN_BY_DEFAULT = {"workflows", "monitor"}
 
-
-class _LazyFigureWorkspace(QWidget):
-    """Load Matplotlib after the main window is visible, not during startup."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._loaded = False
-        layout = QVBoxLayout(self)
-        layout.addStretch()
-        message = QLabel("Loading figure workspace…")
-        message.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(message)
-        layout.addStretch()
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        if not self._loaded:
-            self._loaded = True
-            # Give Qt a chance to paint the window before Matplotlib scans system fonts.
-            QTimer.singleShot(250, self._load)
-
-    def _load(self):
-        from .figures.view import FigureWorkspace
-
-        layout = self.layout()
-        while layout.count():
-            item = layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
-        layout.addWidget(FigureWorkspace())
 
 def normalize_menu_shortcut(shortcut_str: str) -> str:
     """Normalize user-entered shortcut string for Qt QKeySequence.
@@ -158,10 +129,11 @@ def launch_buttons(window):
 
 def configure_macos_application():
     """Give an unbundled Python process a normal macOS app policy and Dock icon."""
-    if sys.platform != "darwin":
-        return
+    if sys.platform != "darwin" or QApplication.platformName() != "cocoa":
+        return  # other Qt platforms (offscreen) create no NSApplication
     try:
         from AppKit import NSApp, NSApplicationActivationPolicyRegular, NSImage
+        from Foundation import NSData
     except ImportError as exc:
         print(f"[ThetaIDE] macOS Dock integration unavailable: {exc}", file=sys.stderr)
         return
@@ -181,7 +153,8 @@ def configure_macos_application():
         return
     if not accepted and initial_policy == final_policy:
         print("[ThetaIDE] macOS app was already using regular activation policy.", file=sys.stderr, flush=True)
-    icon = NSImage.alloc().initWithContentsOfFile_(str(ICON_PNG_PATH))
+    png = macos_icon_png()
+    icon = NSImage.alloc().initWithData_(NSData.dataWithBytes_length_(png, len(png)))
     if icon is not None:
         NSApp.setApplicationIconImage_(icon)
 
@@ -221,6 +194,18 @@ def activate_macos_window(window):
         )
 
     QTimer.singleShot(500, report_activation_state)
+
+
+
+def _profile_exists(tree, selector):
+    """Whether the tree's workspace resolves ``selector`` to a profile (user file or package)."""
+    workspace = getattr(tree, "workspace", None)
+    if workspace is None:
+        return False
+    try:
+        return workspace.config_resolver().resolve(selector) is not None
+    except ValueError:
+        return False
 
 
 class Window(QMainWindow):
@@ -292,20 +277,19 @@ class Window(QMainWindow):
         self.backend_connected = False  # True once the training pipeline imports and composes in-process
         self.active_runs: list[dict] = []  # runs training now (several when the queue runs N at once)
         self.selected = None
-        self._replicate_views: dict[tuple[str, str], dict] = {}
-        self._replicate_metrics: dict[tuple[str, str], list[dict]] = {}
         self.timer = QTimer(self)
         self.timer.setInterval(350)
         self.timer.timeout.connect(self.tick)
         # Configs compose in-process and training runs as a QProcess: no server to start.
-        self.backend = LocalBackend(self, isolate_validation=True)
+        self.backend = LocalBackend(self, isolate_validation=True, workspace=paths)
         self.jobs = JobManager(
             project_root=workspace_dir,
             logs_dir=WorkspacePaths(workspace_dir, ide_data_dir).results / "logs",
-            store_path=Path(data_dir) / "jobs" / "jobs.db",
+            store_path=paths.jobs / "jobs.db",
             settings_path=self.settings_manager.workspace_settings_path,
             enabled_plugins_provider=lambda: list(self.plugin_manager.instances),
             defer_telemetry=True,
+            async_snapshots=True,
             parent=self,
         )
         if hasattr(self.jobs, "readiness_changed"):
@@ -314,6 +298,8 @@ class Window(QMainWindow):
         self.jobs.job_output.connect(self.on_job_output)
         self.jobs.job_metrics.connect(self.on_job_metrics)
         self.jobs.job_records.connect(self.on_job_records)
+        if hasattr(self.jobs, "job_tail_drained"):
+            self.jobs.job_tail_drained.connect(self.on_job_tail_drained)
         # (job_id, agent) -> LiveRun: every record a training run reported, with its speed, ETA and events
         self.live_runs: dict[tuple[str, str], LiveRun] = {}
         self._persisted_at: dict[str, float] = {}  # job_id -> when its run was last saved while training
@@ -324,6 +310,7 @@ class Window(QMainWindow):
         self.run_notifier = RunNotifier(self)  # toast or system notification and a chime when a run ends
         self._quitting = False  # an explicit Quit (menu, tray, reload) closes for real
         self._shutting_down = False  # set once closeEvent commits to closing
+        self._reload_geometry = None  # fullscreen geometry a reload saves after leaving fullscreen
         self.schema = None
         self.schema_pending = False
         self.compose_serial = 0
@@ -333,6 +320,7 @@ class Window(QMainWindow):
         self.compose_timer.timeout.connect(self.request_compose)
         self.compose_valid = False
         self.compose_error = None
+        self._launch_missing = []
         self.issued_ids = set()
         self.queue_running = False
         self._queue_has_active_jobs = None
@@ -360,7 +348,7 @@ class Window(QMainWindow):
         step("Restoring layout…", 0.66)
         self.load_layout()
         self.restore_session()
-        if not self.config_tab_manager.count():
+        if not self.config_workspace.count():
             step("Loading the default experiment…", 0.66)
             self.init_default_experiment()
         self._queue_has_active_jobs = None
@@ -399,9 +387,20 @@ class Window(QMainWindow):
         self.hotkey_manager = HotkeyManager(self, self.settings_manager)
         # The form already reflects this generation. Do not reload it merely
         # because the Experiment pane is selected for the first time.
-        fingerprint = config_fingerprint(self.config_tree.root_dir)
+        fingerprint = config_fingerprint(self.config_tree.root_dir, workspace=self.workspace_paths,
+                                         include_recipes=False)
         self._config_fingerprint = fingerprint
-        self.config_tab_manager.current_viewer()._config_fingerprint = fingerprint
+        self._config_scan_pending = False
+        self._config_scan_timer = QTimer(self)
+        self._config_scan_timer.setInterval(2500)
+        self._config_scan_timer.timeout.connect(self._check_config_revision)
+        if callable(getattr(self.backend, "config_revision", None)):
+            self._config_scan_timer.start()
+            self.components_panel.component_saved.connect(lambda _path: self._check_config_revision())
+        self._pane_save_timer = QTimer(self)
+        self._pane_save_timer.setSingleShot(True)
+        self._pane_save_timer.setInterval(600)
+        self._pane_save_timer.timeout.connect(self._persist_active_pane)
         self._initializing = False
         self._history_complete = False
         startup_mark("window_constructed")
@@ -430,17 +429,19 @@ class Window(QMainWindow):
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.config_splitter = splitter
 
-        # 1. Config Tree (mirrors in/config/experiment/) - extends to top!
+        # 1. Config Tree (mirrors the experiment config group) - extends to top!
         self.config_tree = ConfigTreeWidget(mode="experiments", settings_manager=getattr(self, "settings_manager", None))
-        self.tree = self.config_tree.tree  # backwards compatibility alias
         self.config_tree.file_selected.connect(self.on_config_file_selected)
-        self.config_tree.file_opened.connect(self.on_config_file_opened)
+        self.config_tree.file_open_requested.connect(self.on_config_file_open_requested)
         self.config_tree.file_deleted.connect(self.on_config_file_deleted)
         self.config_tree.dir_deleted.connect(self.on_config_dir_deleted)
         splitter.addWidget(self.config_tree)
-        from .site_sync import ExperimentSiteSyncControl
+        from .site_sync import ExperimentSiteSyncControl, SiteSyncRecords
+        # Syncs from any Sync control or a terminal `site sync` reload the runs once each.
+        self.site_sync_records = SiteSyncRecords(self.workspace_paths, self)
+        self.site_sync_records.recorded.connect(self.request_disk_runs)
         self.experiment_site_sync = ExperimentSiteSyncControl(self.config_tree, button=self.config_tree.btn_sync)
-        self.experiment_site_sync.synced.connect(lambda _: self.request_disk_runs())
+        self.experiment_site_sync.synced.connect(self.site_synced)
 
         # Square buttons located at the top of the filetree next to 'New' and 'Copy'
         self.btn_save = self.config_tree.btn_save
@@ -466,20 +467,20 @@ class Window(QMainWindow):
         preview_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.preview_splitter = preview_splitter
 
-        # Multi-tabbed Config Tab Manager (replaces single ConfigViewer)
-        self.config_tab_manager = ConfigTabManager(
-            self.settings_manager, self, plugin_manager=self.plugin_manager
+        # Config tabs, in panes that split side by side
+        self.config_workspace = ConfigWorkspace(
+            self.settings_manager, self, plugin_manager=self.plugin_manager, workspace=self.workspace_paths
         )
-        self.config_tab_manager.auto_save = True
-        self.config_tab_manager.btn_save = self.btn_save
-        self.config_tab_manager.config_changed.connect(self.update_config)
-        self.config_tab_manager.save_requested.connect(self.on_config_saved)
-        self.config_tab_manager.dirty_state_changed.connect(self.config_tree.set_file_dirty)
-        self.config_tab_manager.file_renamed.connect(self.on_config_file_renamed)
-        self.config_tab_manager.current_tab_changed.connect(self.on_config_tab_switched)
-        self.config_tree.dir_renamed.connect(self.config_tab_manager.on_dir_renamed)
-        self.config_tree.refresh_requested.connect(self.config_tab_manager.reload_open_files)
-        preview_splitter.addWidget(self.config_tab_manager)
+        self.config_workspace.auto_save = True
+        self.config_workspace.btn_save = self.btn_save
+        self.config_workspace.config_changed.connect(self.update_config)
+        self.config_workspace.save_requested.connect(self.on_config_saved)
+        self.config_workspace.dirty_state_changed.connect(self.config_tree.set_file_dirty)
+        self.config_workspace.file_renamed.connect(self.on_config_file_renamed)
+        self.config_workspace.current_tab_changed.connect(self.on_config_tab_switched)
+        self.config_tree.dir_renamed.connect(self.config_workspace.on_dir_renamed)
+        self.config_tree.refresh_requested.connect(self.config_workspace.reload_open_files)
+        preview_splitter.addWidget(self.config_workspace)
 
         # Preview Panel (Hydra YAML - hidden by default!)
         preview_panel = QWidget()
@@ -530,7 +531,9 @@ class Window(QMainWindow):
         self.tabs.addTab(self.config_panel, "Experiment", "config", "Experiment", tab_id="config")
 
         # 3. Workflows Panel (String Diagrams)
-        self.workflows_panel = WorkflowsPanel(log_fn=self.log, parent=self)
+        self.workflows_panel = WorkflowsPanel(log_fn=self.log, parent=self, paths=self.workspace_paths,
+                                              settings_manager=self.settings_manager)
+        self.workflows_panel.run_requested.connect(self.run_workflow)
         self.tabs.addTab(self.workflows_panel, "Workflows", "workflow", "Workflows", tab_id="workflows")
 
         # 4. Training Monitor Panel
@@ -542,25 +545,29 @@ class Window(QMainWindow):
 
         # 4. Results Browser Panel: every metric of the ticked runs
         self.results_view = ResultsPanel(self.backend, self.settings_manager, load_config=self.load_results_config)
+        self.results_view.external_listing.connect(self._results_files_changed)
+        self.results_view.artifact_link_failed.connect(lambda message: self.statusBar().showMessage(message, 10000))
         self.results_panel = self.results_view
         self.tabs.addTab(self.results_panel, "Results browser", "results", "Results", tab_id="results")
 
-        # 5. Plot Viewer
-        self.plot_viewer = PlotViewer()
-        # The runs list: the runs ticked in it are plotted together here. Past runs are viewed in this tab;
-        # the Training monitor shows only the current or most recent run.
-        self.plot_viewer.add_runs_list(self.monitor.sidebar)
-        self.monitor.sidebar.compare_changed.connect(self.plot_ticked_runs)
-        self.tabs.addTab(self.plot_viewer, "Plot Viewer", "plots", "Plots", tab_id="plots")
+        from .discussion.panel import DiscussionPanel
+        self.discussion_panel = DiscussionPanel(self.workspace_paths, self.settings_manager, backend=self.backend)
+        self.tabs.addTab(self.discussion_panel, "Discussion", "discussion", "Discussion", tab_id="discussion")
 
-        # 5b. Figure workspace: defer Matplotlib's potentially slow macOS font
-        # scan until after the main window is visible.
-        self.figure_workspace = _LazyFigureWorkspace()
-        self.tabs.addTab(self.figure_workspace, "Figure workspace", "export", "Figures", tab_id="figures")
+        from .knowledge_panel import KnowledgePanel
+        self.knowledge_panel = KnowledgePanel(self.tabs, docs_dir=self.workspace_paths.root / "docs",
+                                              settings_manager=self.settings_manager,
+                                              archive_dir=self.workspace_paths.knowledge_archive)
+        self.knowledge_panel.paths_restored.connect(self._refresh_restored_archive_paths)
+        self.tabs.addTab(self.knowledge_panel, "Knowledge Base", "knowledge", "Knowledge", tab_id="knowledge")
+        self.results_view.explorer.add_figure_requested.connect(self.open_discussion_figure_picker)
 
         # 8. Terminal Panel
         command, cwd, env = self.terminal_config()
-        self.terminal_panel = TerminalPanel(cwd=cwd, parent=self, command=command, env=env, lazy=True)
+        self.terminal_panel = TerminalPanel(
+            cwd=cwd, parent=self, command=command, env=env, lazy=True,
+            show_shell_sidebar=self.settings_manager.terminal_show_shell_sidebar,
+        )
         self.tabs.addTab(self.terminal_panel, "Terminal", "terminal", "Terminal", tab_id="terminal")
 
         # 9. Console Panel
@@ -605,40 +612,53 @@ class Window(QMainWindow):
 
     @property
     def config_viewer(self) -> ConfigViewer:
-        """Backwards-compatibility proxy returning the active ConfigViewer."""
-        if hasattr(self, "config_tab_manager") and self.config_tab_manager is not None:
-            return self.config_tab_manager.current_viewer()
+        """The active ConfigViewer."""
+        if hasattr(self, "config_workspace") and self.config_workspace is not None:
+            return self.config_workspace.current_viewer()
         return None
 
-    def on_config_file_selected(self, file_path, rel_path, pinned=False):
-        if hasattr(self, "config_tab_manager"):
-            self.config_tab_manager.open_file(file_path, rel_path, pinned=pinned)
+    def on_config_file_selected(self, file_path, rel_path):
+        if hasattr(self, "config_workspace"):
+            self.config_workspace.open_file(file_path, rel_path)
 
-    def on_config_file_opened(self, file_path, rel_path):
-        if hasattr(self, "config_tab_manager"):
-            self.config_tab_manager.open_file(file_path, rel_path, pinned=True)
+    def on_config_file_open_requested(self, file_path, rel_path, target):
+        if hasattr(self, "config_workspace"):
+            self.config_workspace.open_file(file_path, rel_path, target)
 
     def on_config_file_deleted(self, rel_path):
         norm = Path(rel_path).as_posix()
-        if hasattr(self, "config_tab_manager"):
-            self.config_tab_manager.close_tabs_matching(lambda p: Path(p).as_posix() == norm)
+        if hasattr(self, "config_workspace"):
+            self.config_workspace.close_tabs_matching(lambda p: Path(p).as_posix() == norm)
 
     def on_config_dir_deleted(self, rel_path):
         norm = Path(rel_path).as_posix()
-        if hasattr(self, "config_tab_manager"):
-            self.config_tab_manager.close_tabs_matching(
+        if hasattr(self, "config_workspace"):
+            self.config_workspace.close_tabs_matching(
                 lambda p: Path(p).as_posix() == norm or Path(p).as_posix().startswith(norm + "/")
             )
 
+    def _refresh_restored_archive_paths(self, paths):
+        config = self.workspace_paths.config
+        if any(path.is_relative_to(config) for path in paths):
+            self.config_tree.populate()
+            self.components_panel.components_tree.populate()
+            self._check_config_revision()
+        if any(path.is_relative_to(self.workflows_panel.workflow_dir) for path in paths):
+            self.workflows_panel.tree.populate()
+        if any(path.is_relative_to(self.workspace_paths.discussion) for path in paths):
+            self.discussion_panel.tree.populate()
+
     def close_active_tab(self):
-        if hasattr(self, "config_tab_manager") and self.config_tab_manager is not None:
-            self.config_tab_manager.close_current_tab()
+        if hasattr(self, "config_workspace") and self.config_workspace is not None:
+            self.config_workspace.close_current_tab()
 
     def on_config_tab_switched(self, rel_path, viewer):
         if not viewer or not rel_path:
             self.active_config_path = None
             self.active_config_rel_path = None
             self.current_experiment = None
+            self._invalidate_compose()
+            self.compose_timer.stop()
             for button in launch_buttons(self):
                 button.setEnabled(False)
             return
@@ -654,14 +674,13 @@ class Window(QMainWindow):
             self.current_experiment = exp_name
         else:
             self.current_experiment = None
-        self.update_launch_state()
-
         if hasattr(self, "config_tree") and self.config_tree is not None:
             self.config_tree.select_file(rel_path, emit_signal=False)
 
         if Path(rel_path).name.startswith("_") or not norm_rel.startswith("experiment/"):
             is_group_base = viewer._is_base_config()
-            self.compose_valid = False
+            self._invalidate_compose()
+            self.compose_timer.stop()
             self.update_launch_state()
             if getattr(self, "preview_status", None) is not None:
                 self.preview_status.setText("Template configuration • not directly executable")
@@ -685,7 +704,7 @@ class Window(QMainWindow):
                 self.plugin_manager.notify_experiment_changed(self.current_experiment, self.active_config_path)
             return
 
-        self.request_compose()
+        self.update_config()
         if hasattr(self, "plugin_manager"):
             self.plugin_manager.notify_experiment_changed(self.current_experiment, self.active_config_path)
 
@@ -699,11 +718,26 @@ class Window(QMainWindow):
             if ok and viewer.current_rel_path:
                 self.statusBar().showMessage(f"Saved {viewer.current_rel_path}", 4000)
 
-    def on_config_saved(self):
+    def on_config_saved(self, saved=None):
         viewer = self.config_viewer
+        saved_viewer = saved if saved is not None else viewer
+        if saved_viewer is not None and saved_viewer.current_path:
+            self.config_tree.file_saved(saved_viewer.current_path)
         if viewer and viewer.current_rel_path:
             self.statusBar().showMessage(f"Saved {viewer.current_rel_path}", 4000)
+        if saved is not None and saved is viewer and Window._last_check_covers(self, viewer):
+            return  # the check already requested for this exact content stays valid
         self.compose_timer.start()  # debounced: an edit's config_changed has usually queued one already
+
+    def _last_check_covers(self, viewer):
+        """Whether the latest validation request checked `viewer`'s content as it now is on disk.
+
+        Saving normalizes the YAML, so the saved data is compared with the draft that was checked; any
+        edit since that request has advanced compose_serial."""
+        request = getattr(self, "_compose_request", None)
+        if request is None or request[0] != self.compose_serial or request[1] is None:
+            return False
+        return request[1] == viewer._preamble + yaml.safe_dump(viewer.raw_data, sort_keys=False)
 
     def on_config_file_renamed(self, old_rel, new_rel):
         viewer = self.config_viewer
@@ -807,22 +841,18 @@ class Window(QMainWindow):
         if hasattr(self, "tabs"):
             self.tabs.set_settings_button_logo(self.settings_manager.settings_button_logo)
 
-        # --- Terminal: shell, folder and venv apply from the next new shell ---
+        # --- Terminal: appearance applies immediately, shell settings on launch ---
         if hasattr(self, "terminal_panel"):
             command, cwd, env = self.terminal_config()
-            self.terminal_panel.configure(command=command, cwd=cwd, env=env)
+            self.terminal_panel.configure(
+                command=command, cwd=cwd, env=env,
+                show_shell_sidebar=self.settings_manager.terminal_show_shell_sidebar,
+            )
 
         # --- Theme hot-reload ---
         new_theme = self.settings_manager.theme
-        if new_theme != self.theme_manager.active.get("name"):
-            if not self.theme_manager.select_by_name(new_theme):
-                self.log(f"[settings] Unknown theme '{new_theme}' in settings.toml; keeping current theme.")
-            else:
-                # Sync the dropdown in the Settings panel if it's already built
-                if hasattr(self, "settings_theme_select"):
-                    self.settings_theme_select.blockSignals(True)
-                    self.settings_theme_select.setCurrentText(new_theme)
-                    self.settings_theme_select.blockSignals(False)
+        if new_theme != self.theme_manager.active.get("name") and not self.theme_manager.select_by_name(new_theme):
+            self.log(f"[settings] Unknown theme '{new_theme}' in settings.toml; keeping current theme.")
 
         # --- Sidebar visibility hot-reload ---
         known_set = set(self.settings_manager.sidebar_order)
@@ -975,27 +1005,15 @@ class Window(QMainWindow):
                 self._clear_layout(item.layout())
 
     def _create_plugin_row(self, pid: str, manifest, is_core: bool = False):
-        row = QHBoxLayout()
-        row.setSpacing(10)
+        from .settings_controls import settings_row
 
-        info_layout = QVBoxLayout()
-        info_layout.setSpacing(1)
-        badge = "  ·  Core" if is_core else ""
-        title_lbl = label(f"{manifest.name}  ·  v{manifest.version}{badge}")
-        title_lbl.setStyleSheet("font-weight: 500;")
-        info_layout.addWidget(title_lbl)
-        if manifest.description:
-            desc_lbl = label(manifest.description, "muted")
-            info_layout.addWidget(desc_lbl)
-        row.addLayout(info_layout, 1)
-
+        actions = []
         is_enabled = self.plugin_manager.is_plugin_enabled(pid)
         slider = ToggleSlider(checked=is_enabled)
         slider.setToolTip(f"Enable or disable {manifest.name}")
         slider.setAccessibleName(f"Toggle {manifest.name} plugin")
         slider.toggled.connect(lambda chk, p=pid: self.on_plugin_slider_toggled(p, chk))
         self.plugin_sliders[pid] = slider
-        row.addWidget(slider)
 
         instance = self.plugin_manager.instances.get(pid)
         has_settings = False
@@ -1014,7 +1032,7 @@ class Window(QMainWindow):
             btn_settings.setStyleSheet("QToolButton { padding: 0; }")
             btn_settings.setCursor(Qt.CursorShape.PointingHandCursor)
             btn_settings.clicked.connect(lambda _, p=pid: self.open_plugin_settings(p))
-            row.addWidget(btn_settings)
+            actions.append(btn_settings)
 
         if not is_core:
             btn_trash = QToolButton()
@@ -1025,14 +1043,12 @@ class Window(QMainWindow):
             btn_trash.setFixedSize(28, 28)
             btn_trash.setIconSize(QSize(16, 16))
             btn_trash.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_trash.setStyleSheet(
-                "QToolButton { padding: 0; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 4px; background: rgba(255, 255, 255, 0.04); } "
-                "QToolButton:hover { background: rgba(251, 73, 52, 0.2); border-color: #fb4934; }"
-            )
+            btn_trash.setStyleSheet("QToolButton { padding: 0; }")
             btn_trash.clicked.connect(lambda _, p=pid: self.uninstall_plugin_from_settings(p))
-            row.addWidget(btn_trash)
+            actions.append(btn_trash)
 
-        return row
+        return settings_row(manifest.name, slider, actions=actions, help_text=manifest.description or "",
+                            tooltip=f"{manifest.name} · v{manifest.version}")
 
     def refresh_plugins_ui(self):
         self.plugin_sliders = {}
@@ -1140,7 +1156,7 @@ class Window(QMainWindow):
         dialog.exec()
 
     def _on_hub_component_changed(self, component_id: str, action: str):
-        from .config_viewer import invalidate_config_tree
+        from .config_panel.catalogs import invalidate_config_tree
         invalidate_config_tree()
 
         # The last compose result describes the providers before this change.
@@ -1151,7 +1167,7 @@ class Window(QMainWindow):
 
         comp = self.hub_client.get_component(component_id) if hasattr(self, "hub_client") else None
 
-        # Determine target category folder in in/config/ (e.g. "agent", "model", "env", "experiment")
+        # Determine the config group to reveal (e.g. "agent", "model", "env", "experiment")
         target_folder = None
         target_config_rel = None
         if comp:
@@ -1166,13 +1182,11 @@ class Window(QMainWindow):
                 target_config_rel = f"{target_folder}/{comp.id}.yaml"
 
         if comp and action in ("install", "copy"):
-            try:
-                config = self.hub_client.local_components.installed_config(comp, self.hub_client.installer)
-                target_config_rel = config.relative_to(self.hub_client.workspace_dir / "in/config").as_posix()
-            except (ValueError, AttributeError):
-                relative = comp.extra.get("config_path")
-                if relative and relative.startswith("in/config/"):
-                    target_config_rel = relative[len("in/config/"):]
+            from src.app.core.provider_catalog import get_catalog
+            package = get_catalog(self.workspace_paths).package(comp.id)
+            selectors = list((package.manifest if package else comp.extra).get("payload", {}).get("configs", {}))
+            if selectors:
+                target_config_rel = selectors[0]
 
         # Refresh components panel and config tree so added or removed YAMLs update immediately without collapsing folders
         if hasattr(self, "components_panel") and self.components_panel is not None:
@@ -1182,8 +1196,12 @@ class Window(QMainWindow):
             )
         if hasattr(self, "config_tree") and self.config_tree is not None:
             self.config_tree.populate(ensure_expanded=target_folder)
-        if hasattr(self, "config_tab_manager") and self.config_tab_manager is not None:
-            self.config_tab_manager.refresh_component_choices()
+        if hasattr(self, "config_workspace") and self.config_workspace is not None:
+            self.config_workspace.refresh_component_choices()
+        # Site sync controls follow installed scheduler components; they never poll.
+        from .site_sync import SiteSyncControl
+        for control in self.findChildren(SiteSyncControl):
+            control.refresh_availability()
 
         # Non-plugin components (methods, models, envs) are filesystem assets only — no plugin UI to update.
         if comp and comp.kind != "plugin":
@@ -1239,7 +1257,8 @@ class Window(QMainWindow):
             "workflows",
             "monitor",
             "results",
-            "plots",
+            "discussion",
+            "knowledge",
             "tensorboard",
             "terminal",
             "console",
@@ -1314,18 +1333,15 @@ class Window(QMainWindow):
                  if entry.get("widget") is self.tabs.currentWidget()),
                 "config",
             )
-            manager = getattr(self, "config_tab_manager", None)
-            open_configs = [manager.widget(i).current_rel_path for i in range(manager.count())] if manager else []
-            current_viewer = manager.current_viewer() if manager else None
-            active_config = current_viewer.current_rel_path if current_viewer else ""
+            manager = getattr(self, "config_workspace", None)
             session = {
                 "active_pane": pane_id,
-                "open_configs": open_configs,
-                "active_config": active_config or "",
+                "config_layout": manager.layout_state() if manager else {},
                 "config_splitter": self.config_splitter.sizes(),
                 "preview_splitter": self.preview_splitter.sizes(),
                 "preview_visible": not self.preview_panel.isHidden(),
-                "window_geometry": bytes(self.saveGeometry().toBase64()).decode("ascii"),
+                # A reload leaves fullscreen before closing; keep the fullscreen geometry.
+                "window_geometry": bytes((self._reload_geometry or self.saveGeometry()).toBase64()).decode("ascii"),
             }
             self.settings_manager.persist_many("session", session)
         except Exception as exc:
@@ -1341,14 +1357,8 @@ class Window(QMainWindow):
             saved_geometry = sm.get("session", "window_geometry", default="")
             if isinstance(saved_geometry, str) and saved_geometry:
                 self.restoreGeometry(QByteArray.fromBase64(saved_geometry.encode("ascii")))
-            manager = self.config_tab_manager
-            saved_configs = sm.get("session", "open_configs", default=[])
-            if isinstance(saved_configs, list):
-                paths = [str(p) for p in saved_configs if isinstance(p, str)]
-                valid = [p for p in paths if (self.config_tree.root_dir / p).is_file()]
-                if valid:
-                    active = sm.get("session", "active_config", default="")
-                    manager.restore_files(self.config_tree.root_dir, valid, active)
+            self.config_workspace.restore_layout(
+                self.config_tree.root_dir, sm.get("session", "config_layout", default={}))
 
             config_sizes = sm.get("session", "config_splitter", default=[])
             if isinstance(config_sizes, list) and len(config_sizes) == 2:
@@ -1398,16 +1408,20 @@ class Window(QMainWindow):
         self.console_command(command)
 
     def make_menus(self):
+        from .deep_links import prompt_for_link
+
         self.menu_actions = {}
         file_menu = self.menuBar().addMenu("File")
         for aid, title, default_sc, callback in (
             ("new_experiment", "New", "Ctrl+N", lambda: self._editor_action("new", self.new_experiment)),
             ("open_text_file", "Open text file…", "Ctrl+O", self.open_text_file),
+            ("open_theta_link", "Open Theta Link…", "", lambda: prompt_for_link(self)),
             ("scaffold_plugin", "Scaffold New Component Plugin…", "Ctrl+Shift+P", self.scaffold_plugin),
             ("reload_components", "Reload Component Code", "Ctrl+Alt+R", self.reload_components),  # Ctrl+Shift+R is the queue's
-            ("export_config", "Save As / Export YAML…", "Ctrl+Shift+S", lambda: self._editor_action("save_as", self.export_config)),
+            ("export_config", "Save As YAML…", "Ctrl+Shift+S", lambda: self._editor_action("save_as", self.export_config)),
             ("save_config", "Save", "Ctrl+S", lambda: self._editor_action("save", self.save_current_config)),
             ("close_tab", "Close tab", "Ctrl+W", lambda: self._editor_action("close", self.close_active_tab)),
+            ("split_tab_right", "Split tab right", "Ctrl+\\", lambda: self.config_workspace.split_current()),
             ("restart_app", "Restart ThetaIDE", "", self.reload_frontend),
             ("quit", "Quit", "Ctrl+Q", self.quit_app),
         ):
@@ -1443,8 +1457,7 @@ class Window(QMainWindow):
             self.addAction(action)
             self.menu_actions[aid] = action
         view_menu = self.menuBar().addMenu("View")
-        self.themes_menu = view_menu.addMenu("Themes")
-        self.themes_menu.aboutToShow.connect(self.populate_themes_menu)
+        view_menu.addAction("Themes…", lambda: self.show_settings("appearance"))
         view_menu.addAction("Theme builder…", self.show_theme_builder)
         view_menu.addSeparator()
 
@@ -1481,7 +1494,8 @@ class Window(QMainWindow):
         view_menu.addAction("Workflows", lambda: self.tabs.setCurrentWidget(self.workflows_panel))
         view_menu.addAction("Training monitor", lambda: self.tabs.setCurrentWidget(self.monitor_panel))
         view_menu.addAction("Results browser", lambda: self.tabs.setCurrentWidget(self.results_panel))
-        view_menu.addAction("Plot Viewer", lambda: self.tabs.setCurrentWidget(self.plot_viewer))
+        view_menu.addAction("Discussion", lambda: self.tabs.setCurrentWidget(self.discussion_panel))
+        view_menu.addAction("Knowledge Base", lambda: self.tabs.setCurrentWidget(self.knowledge_panel))
         if hasattr(self, "tabs") and "tensorboard" in self.tabs.tabs:
             view_menu.addAction("TensorBoard", self.show_tensorboard)
         view_menu.addAction("Terminal", lambda: self.tabs.setCurrentWidget(self.terminal_panel))
@@ -1518,6 +1532,10 @@ class Window(QMainWindow):
         panel = getattr(instance, "panel", None)
         if panel is not None and self.tabs.currentWidget() is panel:
             return panel.perform_action(action)
+        discussion = getattr(self, "discussion_panel", None)
+        if action == "save" and discussion is not None and self.tabs.currentWidget() is discussion \
+                and discussion.save_and_compile():
+            return None  # a LaTeX document: save and recompile, as Overleaf does
         return fallback()
 
     def open_text_file(self):
@@ -1625,42 +1643,14 @@ class Window(QMainWindow):
     def tab_changed(self, index):
         if getattr(self, "_initializing", False):
             return
-        if not getattr(self, "_restoring_session", False) and index >= 0:
-            pane_id = next(
-                (pid for pid, entry in self.tabs.tabs.items()
-                 if entry.get("widget") is self.tabs.widget(index)),
-                None,
-            )
-            if pane_id:
-                self.settings_manager.persist_key("session", "active_pane", pane_id)
-        # 1. If leaving components panel, auto-save any unsaved edits
-        if hasattr(self, "components_panel") and self.components_panel is not None:
-            if hasattr(self.components_panel, "viewer") and self.components_panel.viewer and self.components_panel.viewer.is_dirty:
-                self.components_panel.save_current()
-
-        # Refresh the config panels only when something under in/config changed since they last
-        # loaded (the Components panel, a hub install, an edit in the terminal). Reloading on every
-        # switch rebuilt the tree and re-rendered the open form each time (~0.5s).
-        if self._configs_changed_since(self):
-            from .config_viewer import invalidate_config_tree
-            invalidate_config_tree()  # other panels read the shared tree too
+        if not getattr(self, "_restoring_session", False) and index >= 0 and hasattr(self, "_pane_save_timer"):
+            self._pane_save_timer.start()
 
         w = self.tabs.widget(index)
         if hasattr(w, "activate") and callable(w.activate):
             w.activate()
-
-        # If switching to config_panel (Experiment panel), refresh the active viewer so dropdowns update
-        if w is getattr(self, "config_panel", None):
-            if hasattr(self, "config_tab_manager"):
-                active_v = self.config_tab_manager.current_viewer()
-                if active_v and hasattr(active_v, "reload_data") and self._configs_changed_since(active_v):
-                    active_v.reload_data(force_tree_refresh=True)
-
-        # If switching to components_panel, refresh viewer
-        if w is getattr(self, "components_panel", None):
-            viewer = getattr(self.components_panel, "viewer", None)
-            if hasattr(viewer, "reload_data") and self._configs_changed_since(viewer):
-                viewer.reload_data(force_tree_refresh=True)
+        if hasattr(self, "_config_scan_timer"):
+            QTimer.singleShot(0, self._refresh_visible_config)
 
         if hasattr(self, "terminal_panel") and self.tabs.widget(index) is self.terminal_panel:
             term = self.terminal_panel.terminal
@@ -1676,12 +1666,42 @@ class Window(QMainWindow):
                     self._settings_styles_stale = False
                     self.settings_view.refresh_styles()
 
-    def _configs_changed_since(self, holder) -> bool:
-        """True if in/config changed since `holder` last checked; remembers the new state on it."""
-        fingerprint = config_fingerprint(self.config_tree.root_dir)
-        changed = getattr(holder, "_config_fingerprint", None) != fingerprint
-        holder._config_fingerprint = fingerprint
-        return changed
+    def _persist_active_pane(self):
+        current = self.tabs.currentWidget()
+        pane_id = next((key for key, entry in self.tabs.tabs.items() if entry["widget"] is current), None)
+        if pane_id:
+            self.settings_manager.persist_key("session", "active_pane", pane_id)
+
+    def _check_config_revision(self):
+        if self._config_scan_pending or self._shutting_down:
+            return
+        self._config_scan_pending = True
+        self.backend.config_revision(self.config_tree.root_dir, self._config_revision_received)
+
+    def _config_revision_received(self, fingerprint, error):
+        self._config_scan_pending = False
+        if error or self._config_fingerprint == fingerprint:
+            return
+        self._config_fingerprint = fingerprint
+        from .config_panel.catalogs import invalidate_config_tree
+        invalidate_config_tree()
+        self.config_workspace.invalidate_component_choices()
+        if self.components_panel.viewer is not None:
+            self.components_panel.viewer._choices_stale = True
+        self._refresh_visible_config()
+
+    def _refresh_visible_config(self):
+        if self._shutting_down:
+            return
+        pane = self.tabs.currentWidget()
+        if pane is self.config_panel:
+            if self.config_workspace.refresh_visible_choices():
+                self.update_config()
+        elif pane is self.components_panel:
+            viewer = pane.viewer
+            if viewer is not None and getattr(viewer, "_choices_stale", False):
+                viewer._choices_stale = False
+                viewer.reload_data(force_tree_refresh=False)
 
     def show_settings(self, tab_id=None):
         """Open Settings, on `tab_id` (e.g. "hotkeys") if given."""
@@ -1709,14 +1729,16 @@ class Window(QMainWindow):
                      getattr(getattr(self, "components_panel", None), "components_tree", None)):
             if tree is not None:
                 tree.refresh_icons()
+        if hasattr(self, "config_workspace"):
+            self.config_workspace.refresh_icons()
         if hasattr(self, "results_view"):
-            self.results_view.explorer.refresh_icons()
+            self.results_view.refresh_icons()
+        if hasattr(self, "discussion_panel"):
+            self.discussion_panel.apply_theme()
+        if hasattr(self, "knowledge_panel"):
+            self.knowledge_panel.refresh_icons()
         if hasattr(self, "monitor") and self.selected:
             self.monitor.refresh_live()
-        if hasattr(self, "settings_theme_select"):
-            self.settings_theme_select.blockSignals(True)
-            self.settings_theme_select.setCurrentText(self.theme_manager.active["name"])
-            self.settings_theme_select.blockSignals(False)
         if hasattr(self, "settings_backend_status"):
             # Recolour only: re-running the check would recompose the whole pipeline config.
             self.color_backend_status()
@@ -1784,7 +1806,7 @@ class Window(QMainWindow):
         self.reconnect_live_run()
         if self.selected is None and self.runs:
             self.selected = self.runs[0]
-            if self.monitor.isVisible() or self.plot_viewer.isVisible():
+            if self.monitor.isVisible():
                 self.select_run(self.selected)
 
     def _on_runner_readiness(self, ready, error):
@@ -1797,19 +1819,8 @@ class Window(QMainWindow):
             self.log(error)
         self.update_launch_state()
 
-    def populate_themes_menu(self):
-        self.themes_menu.clear()
-        for name, theme in self.theme_manager.themes().items():
-            action = self.themes_menu.addAction(name)
-            action.setCheckable(True)
-            action.setChecked(name == self.theme_manager.active["name"])
-            action.triggered.connect(lambda _, palette=theme: self.select_theme(palette))
-        self.themes_menu.addSeparator()
-        self.themes_menu.addAction("Theme builder…", self.show_theme_builder)
-
     def persist_theme_choice(self, theme_name):
-        """Record a chosen theme in settings.toml. Every way of picking a theme (View menu, Settings
-        dropdown, theme builder) ends here, so a later settings reload can't revert to a stale name."""
+        """Record a theme chosen in the gallery or saved in the builder in settings.toml."""
         if hasattr(self, "settings_manager") and self.settings_manager.theme != theme_name:
             self.settings_manager.set("appearance", "theme", theme_name)
 
@@ -1831,7 +1842,7 @@ class Window(QMainWindow):
             return config_from_experiment(viewer.raw_data, stem)
         return Config()
 
-    def update_config(self, *_):
+    def _invalidate_compose(self):
         # The previous validation describes the old YAML. Do not allow Run or
         # Queue during the debounce window before the new preview is requested.
         self.compose_serial += 1
@@ -1840,7 +1851,12 @@ class Window(QMainWindow):
         if callable(cancel):
             cancel()
         self.compose_valid = False
+        self.compose_error = None
         self.composed_config = None
+        self._launch_missing = []
+
+    def update_config(self, *_):
+        Window._invalidate_compose(self)
         self.update_launch_state()
         if getattr(self, "_initializing", False) or getattr(self, "_startup_validation_pending", False):
             return
@@ -1873,7 +1889,9 @@ class Window(QMainWindow):
         self.compose_valid = False
         self.compose_error = None
         self.composed_config = None
+        self._launch_missing = []
         self.update_launch_state()
+        self._compose_request = (serial, draft)
         startup_mark("validation_requested", experiment=exp_target)
         self.backend.compose(exp_target, overrides,
                              lambda data, error: self.compose_finished(serial, config, data, error), draft_yaml=draft)
@@ -1888,6 +1906,8 @@ class Window(QMainWindow):
             # Do not let the launch guard inspect a previous experiment's
             # resolved configuration after a failed refresh.
             self.composed_config = None
+            self._launch_missing = []
+            Window.show_composed_methods(self, ())
             self.update_launch_state()
             self.set_backend_state(False, error or "Invalid pipeline response")
             self.preview_status.setText("Pipeline unavailable • local recipe draft, not validated")
@@ -1913,10 +1933,12 @@ class Window(QMainWindow):
         # this the run record keeps generic placeholder values instead of the
         # environment and method declared by the composed experiment.
         self.composed_config = data.get("config") if isinstance(data.get("config"), dict) else None
+        Window.show_composed_methods(self, data.get("methods") or ())
         if self.composed_config is not None:
             self.composed_facts = composed_facts(self.composed_config)
         if data["valid"]:
             self.compose_error = None
+            self._launch_missing = []
             self.preview_status.setText("Resolved config • ✓ valid for the training pipeline")
             self.preview_errors.hide()
             self.builder_status.setObjectName("configOk")
@@ -1929,12 +1951,19 @@ class Window(QMainWindow):
             self.preview_errors.show()
             self.builder_status.setObjectName("configError")
             missing = self.check_missing_components()
+            self._launch_missing = missing
             if missing:
                 self.builder_status.setText(f"✗ Missing component: {', '.join(missing)}")
             else:
-                self.builder_status.setText("✗ " + messages[0].splitlines()[0])
+                self.builder_status.setText("✗ " + self.compose_error)
         self.update_launch_state()
         self.builder_status.setStyle(self.builder_status.style())
+
+    def show_composed_methods(self, method_names):
+        viewer = getattr(self, "config_viewer", None)
+        show = getattr(viewer, "set_composed_methods", None)
+        if callable(show):
+            show(method_names)
 
     def set_backend_state(self, connected, error=None):
         was_connected, self.backend_connected = self.backend_connected, connected
@@ -1980,7 +2009,6 @@ class Window(QMainWindow):
                 d["experiment_id"] = getattr(config, "name", "experiment")
                 d["seed"] = getattr(config, "seed", 42)
                 d["total_timesteps"] = getattr(config, "total_timesteps", 10000)
-                d["tensorboard"] = getattr(config, "tensorboard", False)
                 methods = d.setdefault("methods", {})
                 if isinstance(methods, dict):
                     method_name = getattr(config, "method_name", "method")
@@ -2016,6 +2044,17 @@ class Window(QMainWindow):
             self.statusBar().showMessage(f"Could not save run: {exc}", 12000)
             return False
 
+    def _persist_history_later(self, run):
+        if not hasattr(self, "history_loader") or run.get("transient") or run.get("simulated"):
+            return self.persist(run)
+
+        def saved(error):
+            if error:
+                self.log(f"SAVE FAILED: {error}")
+                self.statusBar().showMessage(f"Could not save run: {error}", 12000)
+
+        self.history_loader.save_run(run, saved)
+
     def check_missing_components(self) -> list[str]:
         """Check if current experiment references any missing agent, model, or environment."""
         if not getattr(self, "current_experiment", None):
@@ -2050,7 +2089,7 @@ class Window(QMainWindow):
                     env_exists = (
                         env_val in tree.environments
                         or any(getattr(e, "name", None) == env_val for e in tree.environments.values())
-                        or (getattr(tree, "config_root", Path("in/config")) / "env" / f"{env_val}.yaml").is_file()
+                        or _profile_exists(tree, f"env/{env_val}.yaml")
                     )
                     if not env_exists:
                         missing.append(f"environment: {env_val}")
@@ -2068,7 +2107,7 @@ class Window(QMainWindow):
                             ag_exists = (
                                 ag_str in tree.agents
                                 or any(getattr(a, "name", None) == ag_str or getattr(a, "algorithm", None) == ag_str for a in tree.agents.values())
-                                or (getattr(tree, "config_root", Path("in/config")) / "agent" / f"{ag_str}.yaml").is_file()
+                                or _profile_exists(tree, f"agent/{ag_str}.yaml")
                             )
                             if not ag_exists:
                                 missing.append(f"agent: {ag_str}")
@@ -2083,8 +2122,8 @@ class Window(QMainWindow):
                             mo_exists = (
                                 mo_str in tree.models
                                 or mo_stem in tree.models
-                                or (getattr(tree, "config_root", Path("in/config")) / "model" / f"{mo_str}.yaml").is_file()
-                                or (getattr(tree, "config_root", Path("in/config")) / "model" / "basics" / f"{mo_stem}.yaml").is_file()
+                                or _profile_exists(tree, f"model/{mo_str}.yaml")
+                                or _profile_exists(tree, f"model/basics/{mo_stem}.yaml")
                             )
                             if not mo_exists:
                                 missing.append(f"model: {mo_str}")
@@ -2097,8 +2136,9 @@ class Window(QMainWindow):
                 data = None
         if not data:
             exp_target = getattr(self, "current_experiment", None)
-            if exp_target:
-                p = Path("in/config/experiment") / f"{exp_target}.yaml"
+            workspace = getattr(self, "workspace_paths", None)
+            if exp_target and workspace is not None:
+                p = workspace.resolve_config(f"experiment/{exp_target}.yaml")
                 if p.is_file():
                     try:
                         import yaml
@@ -2139,19 +2179,74 @@ class Window(QMainWindow):
         elif not any(r is run for r in self.active_runs):
             self.active_runs = [*self.active_runs, run]
 
+    def run_workflow(self, workflow_id):
+        """Queue a saved workflow (the Workflows panel's Run) as one job.
+
+        The launch check, off the GUI thread, preflights every node. The job runs
+        ``run_pipeline.py workflow <group>/<name> --stamp <stamp>``, so its results folder,
+        ``<group>/<name>/<stamp>``, is known when it is queued."""
+        from src.app.pipeline.workflow.executor import load_workflow, workflow_stamp
+        try:
+            graph = load_workflow(workflow_id, self.workspace_paths)
+        except (OSError, ValueError) as exc:
+            self.queued(None, None, f"workflow {workflow_id}: {exc}")
+            return
+        arguments = [workflow_id, *(["--stamp", workflow_stamp()] if graph.timestamp else [])]
+        overwrite = not graph.timestamp  # an unstamped workflow reuses its node folders, as an unstamped experiment does
+
+        def submitted(job, error):
+            if error is not None:
+                self.queued(None, None, error)
+            else:
+                Window._record_workflow_job(self, workflow_id, job)
+
+        def prepared(plan, error):
+            if error is not None:
+                submitted(None, error)
+                return
+            Window._submit_queue_command(self, "launch", "workflow", arguments, done=submitted,
+                                         queue=True, overwrite=overwrite, plan=plan)
+
+        self.statusBar().showMessage(f"Checking workflow {workflow_id} before queueing…")
+        self.backend.prepare_launch("workflow", arguments, overwrite, self.jobs.launch_claims(), prepared)
+
+    def _record_workflow_job(self, workflow_id, job):
+        """The run record of a queued workflow job; the queue and monitor follow it like a desktop launch."""
+        run = new_run(Config(name=str(job["experiment_id"]), total_timesteps=1), simulated=False)
+        run.update(origin="workflow", workflow=workflow_id, status="queued", log_since=0, metrics_since=0,
+                   metrics_byte=0, queue_position=job.get("position"), backend={
+                       key: job.get(key) for key in ("job_id", "experiment", "group", "experiment_id", "agents",
+                                                     "total_timesteps", "effective_timesteps")})
+        if not self.persist(run):
+            return None
+        self.runs.insert(0, run)
+        self.refresh_runs()
+        self.queue_running = bool(job.get("queue_running"))
+        hint = ("it runs after the jobs ahead of it" if self.queue_running
+                else "the queue is paused; use Start or pause queue (Ctrl+Shift+R) to begin")
+        self.log(f"Queued workflow {workflow_id} as {job['group']}/{job['experiment_id']}: {hint}.")
+        self.statusBar().showMessage(f"Added workflow {workflow_id} to the queue; {hint}.", 8000)
+        self.update_launch_state()
+        return run
+
     def update_launch_state(self):
         training = len(self.active_runs)
         has_experiment = bool(getattr(self, "current_experiment", None))
-        missing_components = Window.check_missing_components(self) if has_experiment else []
+        missing_components = getattr(self, "_launch_missing", None) if has_experiment else []
+        if missing_components is None:
+            missing_components = Window.check_missing_components(self)
         if not isinstance(missing_components, list):
             missing_components = []
-        remote_site = ((getattr(self, "composed_config", None) or {}).get("site") or {}).get("scheduler") == "slurm"
+        from src.app.sites.detached import batch_shell
+        profile = (getattr(self, "composed_config", None) or {}).get("site") or {}
+        remote_site = profile.get("scheduler", "local") != "local"
+        terminal_launch = remote_site and not batch_shell(profile)
         if hasattr(self, "experiment_site_sync"):
             self.experiment_site_sync.set_config(
                 getattr(self, "composed_config", None) if has_experiment else None,
                 experiment=getattr(self, "current_experiment", None))
         runner_ready = getattr(getattr(self, "jobs", None), "ready", True)
-        ready = self.compose_valid and has_experiment and not missing_components and (runner_ready or remote_site)
+        ready = self.compose_valid and has_experiment and not missing_components and (runner_ready or terminal_launch)
         for button in launch_buttons(self):
             button.setEnabled(ready)
         if not has_experiment:
@@ -2169,16 +2264,19 @@ class Window(QMainWindow):
                 self.builder_status.setObjectName("configError")
                 self.builder_status.setText(f"✗ Missing component: {missing_str}")
                 self.builder_status.setStyle(self.builder_status.style())
-        elif remote_site:
-            tip = "Upload project in a new shell in the Terminal pane, then connect to SSH. Paste and Enter to submit."
+        elif terminal_launch and self.compose_valid:
+            tip = "Open a cluster terminal to follow the upload and launch."
             btn_text = "Open cluster terminal"
-        elif not runner_ready:
+        elif not runner_ready and not terminal_launch:
             tip = getattr(self.jobs, "readiness_error", "Training runner is connecting")
             btn_text = "Connecting runner…"
+        elif remote_site and self.compose_valid:
+            tip = "Queue the experiment for detached cluster submission."
+            btn_text = "Queue and submit"
         elif not self.compose_valid:
-            err = getattr(self, "compose_error", None) or "This configuration has not passed pipeline validation."
-            tip = f"Cannot run: {err}"
-            btn_text = "Validation failed"
+            err = getattr(self, "compose_error", None)
+            tip = f"Cannot run: {err}" if err else "Waiting for configuration validation."
+            btn_text = "Validation failed" if err else "Checking configuration…"
         else:
             exp_name = getattr(self, "current_experiment", "experiment")
             tip = f"Add {exp_name} to the queue and run when a slot is available (F5)"
@@ -2198,7 +2296,7 @@ class Window(QMainWindow):
                 self.state_label.setText(f"Demo · {run['status']}")
             else:
                 experiment_id = run.get("backend", {}).get("experiment_id", "")
-                self.state_label.setText(f"{run['status'].capitalize()} · {experiment_id}" if experiment_id
+                self.state_label.setText(f"{run['status'].capitalize()} · {format_run_path(experiment_id)}" if experiment_id
                                          else run["status"].capitalize())
 
     def activate(self, run):
@@ -2215,7 +2313,7 @@ class Window(QMainWindow):
 
     def launch_training(self):
         """Submit through the queue; available slots decide when training starts."""
-        if ((getattr(self, "composed_config", None) or {}).get("site") or {}).get("scheduler") == "slurm":
+        if ((getattr(self, "composed_config", None) or {}).get("site") or {}).get("scheduler", "local") != "local":
             from .site_launch import launch
             launch(self)
             return
@@ -2244,9 +2342,39 @@ class Window(QMainWindow):
         if not self.persist(run):
             return
         self.activate(run)
-        self.log(f"Job {job['job_id']} started. Metrics: results/logs/{job['group']}/{job['experiment_id']}/")
+        self.log(f"Job {job['job_id']} started. Metrics: {self.jobs.logs_dir / job['group'] / job['experiment_id']}/")
         self.on_job_changed(job)  # it may have started (or failed to start) before the run existed
         self.on_queue_changed(self.jobs.queue_state())
+
+    def adopt_terminal_job(self, job):
+        """A run record for a pipeline started from a terminal, so the monitor follows it like a desktop launch.
+
+        Returns None for jobs that are not terminal runs (desktop launches create their record when submitted)."""
+        from src.app.services.terminal_runs import is_terminal
+        if not is_terminal(job):
+            return None
+        experiment_id = job.get("experiment_id") or job.get("experiment") or "terminal run"
+        try:
+            steps = int(job.get("effective_timesteps") or job.get("total_timesteps") or Config.total_timesteps)
+        except (TypeError, ValueError):
+            steps = Config.total_timesteps
+        run = new_run(Config(name=str(experiment_id), total_timesteps=steps), simulated=False)
+        started = job.get("started") or job.get("created")
+        if isinstance(started, (int, float)):
+            run["created"] = datetime.fromtimestamp(started).astimezone().isoformat()
+        status = {"pending": "starting"}.get(job.get("status"), job.get("status"))
+        run.update(origin="cli", status=status, log_since=0, metrics_since=0, metrics_byte=0, backend={
+            key: job.get(key) for key in ("job_id", "experiment", "group", "experiment_id", "agents", "total_timesteps",
+                                          "effective_timesteps")})
+        if not self.persist(run):
+            return None
+        self.runs.insert(0, run)
+        if status in LIVE_STATUSES:
+            self.active_runs.append(run)
+            self.log(f"Following terminal run {job.get('experiment') or experiment_id} ({job['job_id']}).")
+        self.refresh_runs()
+        self.update_launch_state()
+        return run
 
     def run_for_job(self, job_id):
         return next((r for r in self.runs if not r["simulated"] and r["backend"].get("job_id") == job_id), None)
@@ -2264,7 +2392,10 @@ class Window(QMainWindow):
         for run in self.runs:
             if run["simulated"] or run["status"] not in (*LIVE_STATUSES, "queued"):
                 continue
-            job = self.jobs.job(run["backend"].get("job_id", ""))
+            job_id = run["backend"].get("job_id")
+            if not job_id or run.get("remote"):
+                continue  # This runner only reconciles jobs it owns.
+            job = self.jobs.job(job_id)
             status = job["status"] if job else "interrupted"
             if status in ("pending", "running"):
                 status = "starting" if status == "pending" else status
@@ -2285,36 +2416,20 @@ class Window(QMainWindow):
 
     def on_job_output(self, job_id, lines):
         run = self.run_for_job(job_id)
-        selected_job = (self.selected or {}).get("backend", {}).get("job_id")
-        if run is not None and (run is self.selected or selected_job == job_id) and hasattr(self, "monitor"):
-            self.monitor.append_log(self.selected if selected_job == job_id else run, lines)
         if run is None or not any(r is run for r in self.active_runs):
             return
-        prefix = f"{run['backend'].get('experiment_id', '')} " if len(self.active_runs) > 1 else ""
-        for line in lines:
-            self.log(f"│ {prefix}{line}")
-            if "Auto-Generating" in line:
-                run["phase"] = "plotting"
+        prefix = f"{format_run_path(run['backend'].get('experiment_id') or '')} " if len(self.active_runs) > 1 else ""
+        if lines:
+            self.log("\n".join(f"│ {prefix}{line}" for line in lines))
+        if any("Auto-Generating" in line for line in lines):
+            run["phase"] = "plotting"
 
     def on_job_metrics(self, job_id, agent, rows, reset):
         run = self.run_for_job(job_id)
         if run is None:
             return
         if " · seed " in str(agent) or " · trial " in str(agent):
-            key = (job_id, str(agent))
-            history = self._replicate_metrics.setdefault(key, [])
-            if reset:
-                history.clear()
-            points = metric_points(rows) if rows else []
-            history.extend(points)
-            view = self._replicate_views.get(key)
-            if view is not None:
-                if reset:
-                    view["metrics"] = []
-                view["metrics"].extend(points)
-                if self.selected is view:
-                    self.render_run()
-            return
+            return  # replicate and trial processes are drawn from their LiveRuns (on_job_records)
         if reset:
             run.pop("_metrics_deferred", None)
             run.pop("_metric_summary", None)
@@ -2323,7 +2438,7 @@ class Window(QMainWindow):
             from .model import load_run_metrics
             load_run_metrics(run)
         if rows:
-            run["metrics"].extend(metric_points(rows))
+            run["metrics"].extend(metric_points(rows, by_updates=reads_static_dataset(run.get("paradigm"))))
         if self.selected is run:
             self.render_run()
         elif hasattr(self, "monitor"):
@@ -2333,7 +2448,7 @@ class Window(QMainWindow):
         now = time.monotonic()
         if rows and run["status"] == "running" and now - self._persisted_at.get(job_id, 0) >= PERSIST_SECONDS:
             self._persisted_at[job_id] = now
-            self.persist(run)
+            Window._persist_history_later(self, run)
 
     def on_job_records(self, job_id, agent, records, reset):
         """Keep each agent's LiveRun current, and echo the active run's events to the console."""
@@ -2352,6 +2467,11 @@ class Window(QMainWindow):
             for event in events:
                 self.log(f"{marks.get(event.get('level'), '◆')} {agent}: {event.get('message', '')}")
 
+    def on_job_tail_drained(self, job_id):
+        run = self.run_for_job(job_id)
+        if run is not None and run["status"] in FINAL_STATUSES:
+            self._persist_history_later(run)
+
     def live_runs_for_job(self, job_id) -> dict[str, LiveRun]:
         """agent -> LiveRun for one job."""
         return {agent: live for (job, agent), live in self.live_runs.items() if job == job_id}
@@ -2365,8 +2485,9 @@ class Window(QMainWindow):
         job = self.jobs.job(backend.get("job_id"))
         if job is not None and run.get("status") in (*LIVE_STATUSES, "queued"):
             # The runner owns source identity. Never fill gaps with older disk versions.
-            active = {label for label, *_path, status in self.jobs._run_sources(job)
-                      if status == "running"}
+            labels = getattr(self.jobs, "active_source_labels", None)
+            active = labels(backend.get("job_id")) if callable(labels) else {
+                label for label, *_path, status in self.jobs._run_sources(job) if status == "running"}
             return {label: live for label, live in followed.items()
                     if label in active and (live.start or live.rows) and not live.is_finished()}
         if load and run.get('remote') and backend.get('group') and backend.get('experiment_id'):
@@ -2380,7 +2501,7 @@ class Window(QMainWindow):
                         active[label] = live
                 return active
         if load and backend.get("group") and backend.get("experiment_id"):
-            from .monitor.sweep_view import study_summaries
+            from src.app.pipeline.tuning_monitor import study_summaries
             for method, study in study_summaries(self.jobs.project_root, run):
                 for trial in study.get("trials", []):
                     version = trial.get("log_version")
@@ -2425,16 +2546,16 @@ class Window(QMainWindow):
             self.monitor.show_hardware(hardware)
 
     def on_job_changed(self, job):
+        if job.get('request', {}).get('site_ticket'):
+            return
         run = self.run_for_job(job["job_id"])
         if run is None:
+            if job.get("status") in ("pending", *LIVE_STATUSES):
+                self.adopt_terminal_job(job)
             return
         status = {"pending": "starting"}.get(job.get("status"), job.get("status"))
-        selected = self.selected
-        if selected and selected.get("_replicate_view") and selected.get("backend", {}).get("job_id") == job["job_id"]:
-            selected["status"] = status
-            self.render_run()
         if run["status"] == "queued" and status in ("starting", "running"):
-            self.log(f"Queue: {run['backend']['experiment_id']} started.")
+            self.log(f"Queue: {format_run_path(run['backend']['experiment_id'])} started.")
             run["status"] = status
             self.persist(run)
             self.activate(run)
@@ -2453,7 +2574,7 @@ class Window(QMainWindow):
         elif run["status"] != status and status in (*FINAL_STATUSES, "queued"):
             previous_status = run["status"]
             run["status"] = status  # e.g. removed from the queue, or finished while another run was followed
-            self.persist(run)
+            Window._persist_history_later(self, run)
             if status in FINAL_STATUSES and not (previous_status == "queued" and status == "cancelled"):
                 self.run_notifier.run_finished(run, status)
             self.refresh_runs()
@@ -2462,33 +2583,37 @@ class Window(QMainWindow):
     # ── Job queue ────────────────────────────────────────────────────────────
 
     def unique_experiment_id(self, name, is_recover=False):
-        """<name>/<date>-<time>, with a counter for jobs in the same second.
+        """<name>/<stamp>, with a counter for launches that share a stamp.
         When recovering a checkpoint (is_recover=True), preserves the exact experiment name."""
-        from src.app.services import LOGS_DIR
-        group = getattr(self, "current_experiment", "").split("/")[0] if getattr(self, "current_experiment", None) else None
-        return next_experiment_id(name, group=group, issued=self.issued_ids, logs_dir=LOGS_DIR, is_recover=is_recover)
+        config = getattr(self, "composed_config", None) or {}
+        return next_experiment_id(name, group=launch_group(config, getattr(self, "current_experiment", None)),
+                                  issued=self.issued_ids, logs_dir=self.workspace_paths.results / "logs",
+                                  is_recover=is_recover, now=datetime.now(), stamp_format=stamp_format(config))
 
     def add_to_queue(self, *, start=False):
         Window.queue_current(self, start=start)
 
-    def queue_current(self, *, start=False, extra_overrides=(), label="", strict=False):
-        """Queue the selected experiment and return its run record, or None when it was refused.
+    def queue_current(self, *, start=False, extra_overrides=(), label="", strict=False, done=None):
+        """Queue the selected experiment.
 
-        The Queue and Run buttons call this with no options. Agents comparing variants (the AI Assistant,
-        and agents connected through it) pass `extra_overrides`, appended to the command line and recorded on
-        the run, and a `label`, which gives the variant its own results folder (<experiment id>-<label>), so
-        variants never overwrite each other or earlier results. A refusal is shown in the status bar, or with
-        `strict` raised as LaunchError so the caller can report it."""
+        The Queue and Run buttons call this with no options. Agents comparing variants pass
+        `extra_overrides`, appended to the command line and recorded on the run, and a `label`, which gives
+        the variant its own results folder (<experiment id>-<label>), so variants never overwrite each other
+        or earlier results. A refusal before the launch check is shown in the status bar, or with `strict`
+        raised as LaunchError. The launch check itself runs in the validation process, off the GUI thread;
+        `done(run, error)` receives its outcome (run is None when the launch was refused)."""
 
         def refuse(message, timeout=5000):
             if strict:
                 raise LaunchError(message)
             self.statusBar().showMessage(message, timeout)
 
-        if ((getattr(self, "composed_config", None) or {}).get("site") or {}).get("scheduler") == "slurm":
-            if strict:
-                raise LaunchError("Slurm experiments are launched from the Run button, not queued.")
-            return None
+        if ((getattr(self, "composed_config", None) or {}).get("site") or {}).get("scheduler", "local") != "local":
+            from src.app.sites.detached import batch_shell
+            if not batch_shell(self.composed_config['site']):
+                return refuse('This site requires an interactive launch from Run.')
+            from .site_launch import launch
+            return launch(self, queue_only=not start, overrides=extra_overrides, done=done)
         missing = self.check_missing_components()
         if missing:
             return refuse(f"Cannot queue: Missing component ({', '.join(missing)})", 6000)
@@ -2508,22 +2633,38 @@ class Window(QMainWindow):
         is_recover = False
         if hasattr(self, "config_viewer") and getattr(self.config_viewer, "raw_data", None):
             is_recover = bool(self.config_viewer.raw_data.get("recover", False))
-        timestamp = bool(getattr(getattr(self, "config_viewer", None), "chk_timestamp_experiment", None)
-                         and self.config_viewer.chk_timestamp_experiment.isChecked())
+        timestamp_toggle = getattr(getattr(self, "config_viewer", None), "chk_timestamp_experiment", None)
         plan = plan_queue(exp_target, config.name,
                           base_overrides=[] if hasattr(self, "config_viewer") else config.overrides(),
-                          extra_overrides=extra_overrides, label=label, timestamp=timestamp, is_recover=is_recover,
+                          extra_overrides=extra_overrides, label=label,
+                          timestamp=timestamp_toggle.isChecked() if timestamp_toggle is not None else True,
+                          is_recover=is_recover, composed=getattr(self, "composed_config", None),
                           unique_id=lambda name, **kw: self.unique_experiment_id(name, **kw))
-        self.log(f"Queuing {plan.experiment_id}:\n  {plan.command}")
-        try:
-            job = self.jobs.launch(plan.experiment, plan.overrides, queue=True, overwrite=plan.overwrite)
-        except LaunchError as exc:
-            if strict:
-                raise
-            self.queued(config, None, str(exc))
-            return None
+        experiment_id, overrides, overwrite, extra = plan.experiment_id, plan.overrides, plan.overwrite, plan.extra
+        self.log(f"Queuing {format_run_path(experiment_id)}:\n  {plan.command}")
+
+        def submitted(job, error):
+            run = None
+            if error is None:
+                run = Window._record_queued(self, config, job, extra, label, start)
+            if error is not None:
+                self.queued(config, None, error)
+            if done is not None:
+                done(run, error)
+
+        def prepared(plan, error):
+            if error is not None:
+                submitted(None, error)
+                return
+            Window._submit_queue_command(self, "launch", exp_target, overrides, done=submitted,
+                                         queue=True, overwrite=overwrite, plan=plan)
+
+        self.statusBar().showMessage(f"Checking {format_run_path(experiment_id)} before queueing…")
+        self.backend.prepare_launch(exp_target, overrides, overwrite, self.jobs.launch_claims(), prepared)
+
+    def _record_queued(self, config, job, extra, label, start):
         run = self.queued(config, job, None)
-        if run is not None and record_variant(run, plan):
+        if run is not None and record_variant(run, extra, label):
             self.persist(run)
         if start and run is not None:
             self.open_job(job["job_id"])
@@ -2545,23 +2686,22 @@ class Window(QMainWindow):
         self.runs.insert(0, run)
         self.refresh_runs()
         self.queue_running = bool(job.get("queue_running"))
-        place = f"position {job['position'] + 1}"
+        position = job.get("position")
+        place = f"position {position + 1}" if position is not None else "confirmed by runner"
         hint = ("it runs after the jobs ahead of it" if self.queue_running
                 else "the queue is paused; use Start or pause queue (Ctrl+Shift+R) to begin")
-        self.log(f"Queued {job['experiment_id']} ({place}): {hint}.")
-        self.statusBar().showMessage(f"Added {job['experiment_id']} to the queue ({place}); {hint}.", 8000)
-        self.on_queue_changed(self.jobs.queue_state())
+        run_label = format_run_path(job["experiment_id"])
+        self.log(f"Queued {run_label} ({place}): {hint}.")
+        self.statusBar().showMessage(f"Added {run_label} to the queue ({place}); {hint}.", 8000)
         self.update_launch_state()
         return run
 
     def on_queue_changed(self, data):
-        self._set_monitor_active(bool(data.get("active") or data.get("queued")) or bool(self.active_runs))
+        unread = getattr(getattr(self, 'monitor', None), 'unread_site_tickets', lambda: {})()
+        self._set_monitor_active(bool(data.get("active") or data.get("queued") or unread) or bool(self.active_runs))
         if self.queue_running != data["running"]:
             self.queue_running = data["running"]
             self.render_run()
-        for job in data.get("active", []):
-            run = self.run_for_job(job.get("job_id"))
-            job["description"] = run.get("description", "") if run else ""
         positions = {job["job_id"]: job["position"] for job in data.get("queued", [])}
         changed = False
         for run in [r for r in self.runs if r["status"] == "queued"]:
@@ -2578,11 +2718,13 @@ class Window(QMainWindow):
         # Reconcile visibility even when the queue was already idle: layout
         # restoration and manually opened views can have made the tab visible.
         self._queue_has_active_jobs = active
-        self.tabs.set_tab_visible("monitor", active)
+        entry = self.tabs.tabs.get("monitor")
+        visible = active or (entry is not None and self.tabs.currentWidget() is entry["widget"])
+        self.tabs.set_tab_visible("monitor", visible)
         slider = self.pane_sliders.get("monitor")
         if slider:
             slider.blockSignals(True)
-            slider.setChecked(active)
+            slider.setChecked(visible)
             slider.blockSignals(False)
             self.update_pane_sliders_state()
 
@@ -2593,26 +2735,42 @@ class Window(QMainWindow):
             return
         self._set_monitor_active(False)
         backend = run.get("backend") or {}
-        if backend.get("group") and backend.get("experiment_id"):
+        if run.get("remote") and backend.get("group") and backend.get("experiment_id"):
             self.results_view.open_run(backend["group"], backend["experiment_id"],
                                        failure=run.get("status") in ("failed", "error"),
                                        job_id=backend.get("job_id"))
             self.tabs.setCurrentWidget(self.results_panel)
 
-    def set_max_parallel(self, count):
-        """Compatibility with older callers; width is now resource-driven."""
-        self.jobs.set_max_parallel(count)
-        self.update_launch_state()
+    def _submit_queue_command(self, method, *args, done, **kwargs):
+        submit = getattr(self.jobs, "submit_command", None)
+        if callable(submit):
+            status = self.statusBar()
+            status.showMessage("Waiting for the training runner…")
+
+            def acknowledged(result, error):
+                status.clearMessage()
+                done(result, error)
+
+            submit(method, *args, done=acknowledged, delayed=status.showMessage, **kwargs)
+            return
+        try:
+            result = getattr(self.jobs, method)(*args, **kwargs)
+        except (LaunchError, KeyError) as exc:
+            done(None, str(exc))
+        else:
+            done(result, None)
 
     def set_queue_running(self, running):
         action = "start" if running else "pause"
-        data = self.jobs.start_queue() if running else self.jobs.pause_queue()
-        self.queue_toggled(action, data, None)
+        Window._submit_queue_command(self, f"{action}_queue",
+                                     done=lambda data, error: self.queue_toggled(action, data, error))
 
     def queue_toggled(self, action, data, error):
         if error:
             self.log(f"Could not {action} the queue: {error}")
+            self.statusBar().showMessage(error, 8000)
             return
+        self.queue_running = data["running"]
         if action == "start" and not data["running"]:
             self.statusBar().showMessage("The queue is empty; add experiments first.", 5000)
         else:
@@ -2622,28 +2780,24 @@ class Window(QMainWindow):
                 self.statusBar().showMessage("Queue running: jobs start as training slots become available.", 5000)
 
     def move_queued(self, job_id, position):
-        try:
-            self.jobs.move(job_id, position)
-        except LaunchError as exc:
-            self.log(f"Move failed: {exc}")
+        Window._submit_queue_command(self, "move", job_id, position,
+                                     done=lambda _result, error: self._queue_action_result("Move", error))
 
     def remove_queued(self, job_id):
-        try:
-            self.jobs.cancel(job_id)
-        except KeyError:
-            self.log("Remove failed: that job no longer exists.")
+        self.cancel_queue_job(job_id)
 
-    def plot_ticked_runs(self, run_ids):
-        """The runs list's ticks changed: draw those runs in the Plot Viewer (loading their curves if needed)."""
-        for run_id in run_ids:
-            run = self.by_id(run_id)
-            if run is not None:
-                self.load_disk_metrics(run)  # command-line runs load their curves on first use
-        self.plot_viewer.set_compared(run_ids, self.monitor.sidebar.colors())
+    def _queue_action_result(self, action, error):
+        if error:
+            self.log(f"{action} failed: {error}")
+            self.statusBar().showMessage(f"{action} failed: {error}", 8000)
+
+    def cancel_queue_job(self, job_id, target=""):
+        Window._submit_queue_command(self, "cancel", job_id, target,
+                                     done=lambda _result, error: self._queue_action_result("Cancel", error))
 
     def open_job(self, job_id, method_name=None):
         """Open the selected process in the Training Monitor."""
-        run = self.run_for_job(job_id)
+        run = self.run_for_job(job_id) or self.adopt_terminal_job(self.jobs.job(job_id) or {})
         if run is None:
             self.statusBar().showMessage("That job has no run record in this workspace.", 5000)
             return
@@ -2657,10 +2811,11 @@ class Window(QMainWindow):
         self.tabs.setCurrentWidget(self.monitor_panel)
 
     def view_run(self, run):
-        """Open a run from its completion toast in the Plot Viewer."""
-        if run["id"] not in self.monitor.sidebar.compared:
-            self.monitor.sidebar.tick(run["id"])
-        self.tabs.setCurrentWidget(self.plot_viewer)
+        """Open the run's generated output in Results."""
+        backend = run.get("backend") or {}
+        if backend.get("group") and backend.get("experiment_id"):
+            self.results_view.open_run(backend["group"], backend["experiment_id"])
+        self.tabs.setCurrentWidget(self.results_view)
 
     def latest_run(self):
         """The run the Training monitor shows: the one training now, else the most recent one."""
@@ -2688,7 +2843,6 @@ class Window(QMainWindow):
             return
         metric = sample(Config(**run["config"]), len(run["metrics"]) + 1)
         run["metrics"].append(metric)
-        self.plot_viewer.update_runs(self.runs)
         if self.selected is run:
             self.render_run()
         if len(run["metrics"]) % 10 == 0:
@@ -2708,11 +2862,8 @@ class Window(QMainWindow):
         if run["simulated"]:
             self.finish("stopped", run=run)
             return
-        self.log(f"Stopping {run['backend']['experiment_id']}: terminating the pipeline and its training processes…")
-        try:
-            self.jobs.cancel(run["backend"]["job_id"])  # job_changed reports "cancelled" and finishes the run
-        except KeyError:
-            self.finish("stopped", run=run)
+        self.log(f"Stopping {format_run_path(run['backend']['experiment_id'])}: terminating the pipeline and its training processes…")
+        self.cancel_queue_job(run["backend"]["job_id"])
 
     def finish(self, status, detail="", run=None):
         """`run` (by default the active run you are looking at) ended with `status`."""
@@ -2722,9 +2873,9 @@ class Window(QMainWindow):
         if run["simulated"]:
             self.timer.stop()
         run["status"] = status
-        self.persist(run)
+        Window._persist_history_later(self, run)
         prefix = "[demo] " if run["simulated"] else ""
-        self.log(f"{prefix}{status.capitalize()}{detail} · {run['id']} · config and metrics saved locally")
+        self.log(f"{prefix}{status.capitalize()}{detail} · {run['id']}")
         if status == "failed":
             self.statusBar().showMessage("Training failed; output and error logs are in Results → Files.", 10000)
         self.active_runs = [r for r in self.active_runs if r is not run]
@@ -2732,23 +2883,38 @@ class Window(QMainWindow):
         self.update_launch_state()
         self.refresh_runs()
         if not run["simulated"] and self.backend_connected:
-            self.request_disk_runs()
+            backend = run.get("backend") or {}
+            group, experiment = backend.get("group"), backend.get("experiment_id")
+            self.request_disk_runs([(group, experiment)] if group and experiment else None)
         self.render_run()
         QTimer.singleShot(0, lambda: self._open_last_run_results(run))
 
     def select_run(self, run):
-        from .model import load_run_metrics
-        try:
-            load_run_metrics(run)
-        except (OSError, ValueError) as exc:
-            self.log(f"Could not load run metrics: {exc}")
         self.selected = run
         if hasattr(self, "monitor"):
             self.monitor.show_selected(run)
         self.render_run()
-        if not run.get("_replicate_view"):
-            self.backfill_metrics(run)
-            self.load_disk_metrics(run)
+        path = run.get("_metrics_deferred")
+        if path and hasattr(self, "history_loader"):
+            def received(points, error):
+                if error:
+                    self.log(f"Could not load run metrics: {error}")
+                elif run.get("_metrics_deferred") == path:
+                    run["metrics"] = points
+                    run.pop("_metrics_deferred", None)
+                    run.pop("_metric_summary", None)
+                    if self.selected is run:
+                        self.render_run()
+
+            self.history_loader.load_metrics(run, received)
+        elif path:
+            from .model import load_run_metrics
+            try:
+                load_run_metrics(run)
+            except (OSError, ValueError) as exc:
+                self.log(f"Could not load run metrics: {exc}")
+        self.backfill_metrics(run)
+        self.load_disk_metrics(run)
 
     # ── Training monitor (widgets and drawing live in MonitorPanel) ──────────
 
@@ -2774,7 +2940,7 @@ class Window(QMainWindow):
         run["metrics_backfilled"] = True  # try once; the results folder may have been deleted
         if error:
             return
-        points = metric_points_from_api(data["metrics"])
+        points = metric_points_from_api(data["metrics"], by_updates=reads_static_dataset(run.get("paradigm")))
         if points:
             run.pop("_metrics_deferred", None)
             run.pop("_metric_summary", None)
@@ -2784,18 +2950,43 @@ class Window(QMainWindow):
                 self.render_run()
 
     def refresh_runs(self, *_):
-        self.plot_viewer.update_runs(self.runs)
         if hasattr(self, "settings_runs_count_label"):
-            self.settings_runs_count_label.setText(f"Total run records:  {len(self.runs)} runs")
+            self.settings_runs_count_label.setText(str(len(self.runs)))
         # Sync the Monitor's run selector
         if hasattr(self, "monitor"):
             self.monitor.set_runs(self.runs)
 
-    def request_disk_runs(self):
-        """List every results/logs folder (catalog.list_runs on the background thread)."""
+    def site_synced(self, *_):
+        """A Sync control finished; reload runs unless the recorded sync was already handled."""
+        self.site_sync_records.check()
+
+    def request_disk_runs(self, targets=None):
+        """Refresh the shared inventory after a run change or site sync."""
+        targeted = getattr(self.backend, "refresh_run_listing", None)
+        if targets and callable(targeted):
+            def received(data, error):
+                if data is not None and "updated_runs" in data:
+                    for key in targets:
+                        self.disk_entries.pop(key, None)
+                    self.disk_entries.update(((entry["group"], entry["experiment_id"]), entry)
+                                             for entry in data["updated_runs"])
+                else:
+                    self.disk_runs_received(data, error)
+                if hasattr(self, "results_view"):
+                    self.results_view.receive_run_listing(data, error)
+
+            targeted(targets, received)
+            return
         self.backend.list_runs(self.disk_runs_received)
         if hasattr(self, "results_view"):
-            self.results_view.refresh()
+            self.results_view.loader.list_runs()
+
+    def _results_files_changed(self, data, error):
+        if error or "updated_runs" not in data or data.get("removed_runs") or any(
+            self.disk_entries.get((entry["group"], entry["experiment_id"])) != entry
+            for entry in data["updated_runs"]
+        ):
+            self.disk_runs_received(data, error)
 
     def disk_runs_received(self, data, error):
         if error:
@@ -2803,15 +2994,17 @@ class Window(QMainWindow):
             return
         remote_active = {run["id"] for run in self.runs if remote_run_is_active(run)}
         self.disk_entries = {(entry["group"], entry["experiment_id"]): entry for entry in data.get("runs", [])}
-        linked = {(run["backend"]["group"], run["backend"]["experiment_id"])
-                  for run in self.runs if not run["simulated"] and not run.get("transient")}
+        linked = {}
+        for run in self.runs:
+            if not run["simulated"] and not run.get("transient"):
+                key = run["backend"]["group"], run["backend"]["experiment_id"]
+                linked.setdefault(key, []).append(run)
         previous = {run["id"]: run for run in self.runs if run.get("transient")}
         self.runs = [run for run in self.runs if not run.get("transient")]
         for key, entry in self.disk_entries.items():
             if key in linked:
-                for run in self.runs:
-                    if (run.get('remote') and run['backend']['group'] == key[0]
-                            and run['backend']['experiment_id'] == key[1]):
+                for run in linked[key]:
+                    if run.get('remote'):
                         run['remote'] = entry.get('remote') or run['remote']
                         run['status'] = disk_run(entry)['status']
                 continue  # the app already has a record for this run
@@ -2820,8 +3013,9 @@ class Window(QMainWindow):
             if run is None:
                 run = fresh
             else:  # keep the same record (and any metrics already loaded) so selections stay valid
+                previous_remote = run.get("remote") or {}
                 run.update({k: v for k, v in fresh.items() if k not in ("metrics", "notes")})
-                if run.get("remote"):
+                if run.get("remote") and (entry.get("remote") or {}) != previous_remote:
                     run["metrics"] = []
                     run.pop("metrics_requested", None)
             self.runs.append(run)
@@ -2842,7 +3036,7 @@ class Window(QMainWindow):
 
     def load_disk_metrics(self, run):
         """Fetch the metrics of a run found in results/logs (the app has none recorded for it)."""
-        if run.get("_replicate_view") or run.get("origin") != "cli" or run["metrics"] or run.get("metrics_requested"):
+        if run.get("origin") != "cli" or run["backend"].get("job_id") or run["metrics"] or run.get("metrics_requested"):
             return
         agents = run["backend"].get("agents") or []
         if not agents:
@@ -2854,11 +3048,12 @@ class Window(QMainWindow):
     def disk_metrics_received(self, run, data, error):
         if error:
             run["metrics_requested"] = False  # allow a retry on the next selection
-            self.log(f"Could not load metrics for {run['backend']['experiment_id']}: {error}")
+            self.log(f"Could not load metrics for {format_run_path(run['backend']['experiment_id'])}: {error}")
             return
         run.pop("_metrics_deferred", None)
         run.pop("_metric_summary", None)
-        run["metrics"] = metric_points_from_api(data["metrics"])
+        run["metrics"] = metric_points_from_api(data["metrics"],
+                                                by_updates=reads_static_dataset(run.get("paradigm")))
         if not run.get("transient"):
             self.persist(run)
         if self.selected is run:
@@ -2867,11 +3062,6 @@ class Window(QMainWindow):
 
     def by_id(self, run_id):
         return next((run for run in self.runs if run["id"] == run_id), None)
-
-    def view_selected_plot(self):
-        if self.selected:
-            self.monitor.sidebar.tick(self.selected["id"])  # the plot draws the ticked runs
-        self.tabs.setCurrentWidget(self.plot_viewer)
 
     def tree_selected(self, item, _):
         pass
@@ -2882,8 +3072,7 @@ class Window(QMainWindow):
         group = run.get("backend", {}).get("group")
         exp_id = run.get("backend", {}).get("experiment_id")
         if group and exp_id:
-            from src.app.services import LOGS_DIR
-            saved_cfg = LOGS_DIR / group / exp_id / "config.yaml"
+            saved_cfg = self.workspace_paths.results / "logs" / group / exp_id / "config.yaml"
             if saved_cfg.is_file():
                 try:
                     cfg_dict = yaml.safe_load(saved_cfg.read_text(encoding="utf-8"))
@@ -2910,6 +3099,11 @@ class Window(QMainWindow):
             return None
 
         return "Could not load saved configuration for this run."
+
+    def open_discussion_figure_picker(self, target):
+        # Results already has the run catalog, even before Discussion's first refresh returns.
+        self.tabs.setCurrentWidget(self.discussion_panel)
+        self.discussion_panel.open_picker(target, runs=self.results_view.explorer.runs)
 
     def load_results_config(self, run_key):
         """The Results panel's Load in experiment builder: find the run record for a results/logs folder."""
@@ -2939,29 +3133,27 @@ class Window(QMainWindow):
         elif hasattr(config, "recipe_yaml"):
             raw_yaml = config.recipe_yaml()
 
-        dialog = ExportExperimentDialog(
-            experiment_id=str(exp_target),
-            workspace_root=self.workspace_paths.root,
-            raw_yaml_text=raw_yaml,
-            parent=self,
-        )
-        if dialog.exec():
-            if dialog.export_result and dialog.export_result.success:
-                res = dialog.export_result
-                self.log(f"Exported Theta Hub component package ({len(res.files_included)} files) to {res.archive_path}.")
-                QMessageBox.information(
-                    self,
-                    "Export Successful",
-                    f"Successfully exported experiment component package:\n\n{res.archive_path}\n\nBundled {len(res.files_included)} files (manifest, configs, rules, models).",
-                )
-            else:
-                self.log(f"Exported configuration to {dialog.edit_dest.text()}.")
+        if not raw_yaml:
+            source = self.workspace_paths.resolve_config(f"experiment/{exp_target}.yaml")
+            raw_yaml = source.read_text(encoding="utf-8") if source.is_file() else ""
+        from PyQt6.QtWidgets import QFileDialog
+        default = self.workspace_paths.results / "exports" / f"{Path(str(exp_target)).name}.yaml"
+        path, _ = QFileDialog.getSaveFileName(self, "Save recipe YAML", str(default), "YAML (*.yaml *.yml)")
+        if not path:
+            return
+        try:
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            Path(path).write_text(raw_yaml, encoding="utf-8")
+        except OSError as exc:
+            QMessageBox.warning(self, "Save Failed", f"Could not write YAML: {exc}")
+            return
+        self.log(f"Saved recipe YAML to {path}.")
 
     def scaffold_plugin(self):
         from .scaffold_dialog import ScaffoldPluginDialog
         dialog = ScaffoldPluginDialog(workspace_root=self.workspace_paths.root, parent=self)
         if dialog.exec() and dialog.scaffold_result and dialog.scaffold_result.success:
-            from .config_viewer import invalidate_config_tree
+            from .config_panel.catalogs import invalidate_config_tree
             invalidate_config_tree()
             res = dialog.scaffold_result
             self.log(f"Scaffolded {res.component_id} component plugin at {res.target_dir} ({len(res.created_files)} files).")
@@ -3008,7 +3200,7 @@ class Window(QMainWindow):
             self.log("help    Show commands\nstatus  Show the active run\nconfig  Show the equivalent run_pipeline command\nclear   Clear output\n(Use the Terminal tab for an interactive shell with tmux support.)")
         elif command == "status":
             states = [f"simulated demo {run['status']}" if run["simulated"] else
-                      f"{run['status']} · {run['backend']['experiment_id']} · job {run['backend']['job_id']}"
+                      f"{run['status']} · {format_run_path(run['backend']['experiment_id'])} · job {run['backend']['job_id']}"
                       for run in self.active_runs]
             self.log(f"Training: {' | '.join(states) or 'idle'} · {len(self.runs)} records")
         elif command == "config":
@@ -3020,7 +3212,8 @@ class Window(QMainWindow):
         """Quit the desktop; training continues in the independent runner."""
         self._quitting = True
         if not self.close():
-            self._quitting = False  # the user cancelled closing unsaved work
+            if not getattr(self, "_draining_run_saves", False):
+                self._quitting = False  # the user cancelled closing unsaved work
             return
         QApplication.quit()
 
@@ -3028,11 +3221,28 @@ class Window(QMainWindow):
         if self._shutting_down:
             event.accept()
             return
-        if hasattr(self, "plugin_manager") and not self.plugin_manager.can_shutdown():
+        if (not getattr(self, "_draining_run_saves", False) and hasattr(self, "plugin_manager")
+                and not self.plugin_manager.can_shutdown()):
             event.ignore()
             return
-        self._shutting_down = True
         history = getattr(self, "history_loader", None)
+        if history is not None and hasattr(history, "saves_finished"):
+            if not getattr(self, "_draining_run_saves", False):
+                self._draining_run_saves = True
+                if getattr(self.jobs, "timer", None) is not None:
+                    self.jobs.timer.stop()
+                for run in self.active_runs:
+                    if not run["simulated"]:
+                        self._persist_history_later(run)
+                if history.saving:
+                    history.saves_finished.connect(self._close_after_run_saves)
+            if history.saving:
+                self.statusBar().showMessage("Saving run history…")
+                event.ignore()
+                return
+        self._shutting_down = True
+        if hasattr(self, "discussion_panel"):
+            self.discussion_panel.shutdown()
         if history is not None:
             history.shutdown()
         shutdown_backend = getattr(getattr(self, "backend", None), "shutdown", None)
@@ -3044,7 +3254,7 @@ class Window(QMainWindow):
         for run in list(self.active_runs):
             if run["simulated"]:
                 self.finish("stopped", run=run)
-            else:
+            elif not getattr(self, "_draining_run_saves", False):
                 self.persist(run)
         self.jobs.shutdown()
         if hasattr(self, "plugin_manager") and self.plugin_manager is not None:
@@ -3068,6 +3278,15 @@ class Window(QMainWindow):
         # native macOS termination before this close event returns, leaving
         # deferred WebEngine widget deletion to run during native exit cleanup.
 
+    def _close_after_run_saves(self):
+        resume_reload = getattr(self, "_resume_frontend_reload", None)
+        if resume_reload is not None:
+            self._resume_frontend_reload = None
+            resume_reload()
+            return
+        if self.close() and self._quitting:
+            QApplication.quit()
+
     def _make_reload_button(self):
         button = QToolButton()
         button.setObjectName("footerReload")
@@ -3090,6 +3309,7 @@ def main():
     from src.app.workspace import WorkspacePaths
     parser.add_argument("--workspace", type=Path, default=WorkspacePaths.for_process().root)
     parser.add_argument("--data-dir", type=Path)
+    parser.add_argument("--open-link", help="Open a Theta viewer link on launch")
     parser.add_argument("--startup-diagnostics", type=Path, help="Write startup profiles and UI latency diagnostics")
     parser.add_argument("--startup-latency-only", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--diagnostics-exit-after", type=float, default=0, help=argparse.SUPPRESS)
@@ -3103,6 +3323,8 @@ def main():
         entry, icon = install_desktop_entry()
         print(f"Installed {entry}\nInstalled {icon}")
         return 0
+    from . import error_log
+    error_log.install(WorkspacePaths(args.workspace).data_dir)  # a raising slot must not abort the desktop
     set_windows_app_id()  # before any window: the taskbar then shows ThetaIDE's icon, not python.exe's
     if sys.platform == "darwin":
         try:
@@ -3121,6 +3343,8 @@ def main():
     QApplication.setOrganizationDomain("thetaide.org")
 
     app = QApplication(["ThetaIDE"] + sys.argv[1:])
+    from .deep_links import LinkEvents, open_link
+    link_events = LinkEvents(app)
     app.setApplicationName("ThetaIDE")
     app.setApplicationDisplayName("ThetaIDE")
     configure_macos_application()
@@ -3133,7 +3357,7 @@ def main():
     app.wheel_guard = wheel_guard.install(app)
 
     if ICON_PATH.is_file():
-        app.setWindowIcon(app_icon())  # default icon inherited by top-level windows
+        app.setWindowIcon(window_icon())  # default icon inherited by top-level windows
 
     from .splash import SplashScreen, splash_theme
 
@@ -3147,7 +3371,14 @@ def main():
         QMessageBox.critical(None, "Workspace unavailable", f"Could not open local run storage:\n{exc}")
         return 1
     splash.set_progress("Opening window…", 0.88)
-    window.setWindowIcon(app_icon())
+
+    def report_error(message, path):
+        window.log(f"Unexpected error: {message}. Details: {path}")
+        window.statusBar().showMessage(f"Unexpected error: {message} (logged to {path.name})", 10000)
+
+    error_log.set_reporter(report_error)
+    app.aboutToQuit.connect(lambda: error_log.set_reporter(None))
+    window.setWindowIcon(window_icon())
     window.show()
     splash.finish(window)
     if args.startup_diagnostics:
@@ -3158,7 +3389,7 @@ def main():
         # for a Python-launched Qt app; set it on the native top-level window too.
         native_window = window.windowHandle()
         if native_window is not None:
-            native_window.setIcon(app_icon())
+            native_window.setIcon(window_icon())
         # Let the event loop start before asking macOS to expose the app in the Dock
         # and bring the window forward.
         QTimer.singleShot(0, lambda: activate_macos_window(window))
@@ -3166,6 +3397,13 @@ def main():
     from .tray import TrayController
 
     window.tray = TrayController(window)
+
+    def open_startup_links():
+        link_events.connect(lambda value: open_link(window, value))
+        if args.open_link:
+            open_link(window, args.open_link)
+
+    QTimer.singleShot(0, open_startup_links)
     app.setQuitOnLastWindowClosed(True)  # jobs live in the independent runner
     app.aboutToQuit.connect(window.jobs.shutdown)  # disconnect; background training continues
     app.aboutToQuit.connect(window.backend.shutdown)

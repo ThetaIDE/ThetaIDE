@@ -11,8 +11,7 @@ import pandas as pd
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = ROOT / 'src/usr/packages/themes-dev'
-sys.path.insert(0, str(PACKAGE))
+from themes_fixtures import PACKAGE, themes_package
 from themes_al.csv_data import load_csv
 from themes_al.data import PHYSIOLOGY
 from themes_al.artifacts import verify
@@ -37,8 +36,18 @@ def csv_fixture(path, visits=24):
     return frame
 
 
+_WORKSPACE = []
+
+
+@pytest.fixture(scope='module', autouse=True)
+def loader_workspace(tmp_path_factory):
+    root = tmp_path_factory.mktemp('themes-loader')
+    themes_package(root)
+    _WORKSPACE[:] = [WorkspacePaths(root)]
+
+
 def loader(**params):
-    paths = WorkspacePaths(ROOT)
+    paths, = _WORKSPACE
     selected = get_catalog(paths).resolve('datamodule', 'themes-dev/csv_trajectories')
     return load_capability(*selected, paths=paths)(**params)
 
@@ -148,19 +157,13 @@ def test_csv_model_reload_preserves_timestamps_rows_and_custom_schema(tmp_path):
 
 
 def test_external_csv_recipes_preflight_and_real_worker_use_custom_loader(tmp_path, monkeypatch):
-    import shutil
     from src.app.pipeline.compose import compose_experiment, validate_composed
     workspace = tmp_path / 'workspace'
-    shutil.copytree(ROOT / 'src/app/config_defaults', workspace / 'in/config')
-    package = workspace / 'src/usr/packages/themes-dev'
-    shutil.copytree(PACKAGE, package, ignore=shutil.ignore_patterns('__pycache__', '*.egg-info', 'build'))
-    manifest = json.loads((package / '.theta_component.json').read_text())
-    for dest, source in manifest['payload']['configs'].items():
-        target = workspace / dest
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(package / source, target)
+    themes_package(workspace)
+    monkeypatch.delenv('THETA_DATA_DIR', raising=False)
+    monkeypatch.delenv('THETA_PROVIDER_SNAPSHOT', raising=False)
     from test_themes_integration import historical_test_workspace
-    historical_test_workspace(workspace)
+    historical_test_workspace(WorkspacePaths(workspace))
     external = tmp_path / 'downloaded'
     external.mkdir()
     for name in ['MIMIC_md_expert_Q10_120.csv', 'MIMIC_cleantrain_md_expert_Q10_116.csv']:
@@ -184,7 +187,7 @@ def test_external_csv_recipes_preflight_and_real_worker_use_custom_loader(tmp_pa
         cwd=workspace, env={**os.environ, 'PYTHONPATH': str(ROOT), 'MPLCONFIGDIR': os.environ.get('MPLCONFIGDIR', str(tmp_path / 'mpl'))},
         text=True, capture_output=True, timeout=90)
     assert result.returncode == 0, result.stdout + result.stderr
-    record = json.loads(next((workspace / 'results').rglob('execution.json')).read_text())
+    record = json.loads(next((workspace / 'src/usr/results').rglob('execution.json')).read_text())
     assert record['metadata']['data_provider'] == 'themes-dev/csv_trajectories'
     assert record['status'] == 'completed'
     bundle = Path(record['result']['artifacts'][0]['path'])

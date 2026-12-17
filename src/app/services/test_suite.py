@@ -8,6 +8,7 @@ unsafe or underspecified launch before the runner starts.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -228,11 +229,13 @@ def evaluate_test_suite(
 
 def evaluate_component_contracts(suite: TestSuite, workspace_dir: str | Path) -> tuple[ComponentContractResult, ...]:
     """Verify that installed components retain the configuration capabilities a suite needs."""
-    root = Path(workspace_dir)
+    from src.app.workspace import WorkspacePaths
+    paths = workspace_dir if isinstance(workspace_dir, WorkspacePaths) else WorkspacePaths(Path(workspace_dir))
     results: list[ComponentContractResult] = []
     for contract in suite.components:
-        config_path = root / contract.config_path
-        if not config_path.is_file():
+        resolved = paths.config_resolver().resolve(contract.config_path)
+        config_path = resolved.file if resolved is not None else None
+        if config_path is None or not config_path.is_file():
             results.append(ComponentContractResult(contract, False, f"Missing config: {contract.config_path}"))
             continue
         try:
@@ -254,9 +257,11 @@ def run_pipeline_case(
     case: TestCase, workspace_dir: str | Path, python: str | None = None, timeout: int = 120
 ) -> dict[str, Any]:
     """Run one suite recipe using the same CLI path as a user launch."""
-    root = Path(workspace_dir)
-    command = [python or sys.executable, "run_pipeline.py", case.experiment, *case.overrides]
-    completed = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=timeout)
+    from src.app.workspace import WorkspacePaths
+    paths = WorkspacePaths(workspace_dir)
+    command = [python or sys.executable, str(paths.application / "run_pipeline.py"), case.experiment, *case.overrides]
+    completed = subprocess.run(command, cwd=paths.root, env={**os.environ, **paths.process_environment()},
+                               capture_output=True, text=True, timeout=timeout)
     return {
         "success": completed.returncode == 0,
         "returncode": completed.returncode,

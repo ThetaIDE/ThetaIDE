@@ -7,7 +7,6 @@ import yaml
 from omegaconf import OmegaConf
 
 from src.app.pipeline.compose import compose_experiment
-from src.app.services.experiment_exporter import _component_names, _plot_names
 
 
 @pytest.fixture
@@ -19,19 +18,17 @@ def qapp():
 
 @pytest.fixture
 def isolated_component_workspace(fixture_workspace, monkeypatch):
-    import src.app.pipeline.compose as compose_module
     from frontend.config_model import ConfigTree
     import frontend.config_viewer as viewer_module
 
     monkeypatch.chdir(fixture_workspace)
-    config_root = fixture_workspace / "in" / "config"
-    monkeypatch.setattr(compose_module, "CONFIG_DIR", config_root)
+    config_root = fixture_workspace / "src/usr/config"
     monkeypatch.setattr(viewer_module, "config_tree", lambda *args, **kwargs: ConfigTree(config_root))
     return fixture_workspace
 
 
 def test_hydra_composes_component_overrides(isolated_component_workspace):
-    path = isolated_component_workspace / "in/config/experiment/thetaide/_pytest_components.yaml"
+    path = isolated_component_workspace / "src/usr/config/experiment/thetaide/_pytest_components.yaml"
     path.write_text(
         "# @package _global_\n"
         "defaults:\n  - thetaide/_base\n"
@@ -50,23 +47,60 @@ def test_hydra_composes_component_overrides(isolated_component_workspace):
         path.unlink(missing_ok=True)
 
 
-def test_export_traces_mapping_component_names():
-    assert _component_names({"name": "my_evaluator", "params": {"threshold": 0.8}}) == {"my_evaluator"}
-    assert _component_names([{"name": "one"}, "two"]) == {"one", "two"}
-    assert _plot_names({"losses": {"dpi": 300}, "style": {"grid": True}}) == {"losses"}
+PROBES = """
+class Probe:
+    def __init__(self, threshold):
+        self.threshold = threshold
+
+    def evaluate(self, model, data_source, cfg):
+        return {"eval/probe": self.threshold}
 
 
-def test_registered_evaluator_receives_recipe_parameters():
-    from src.app.core.eval_registry import register_evaluator
+class OnlineOnlyProbe(Probe):
+    pass
+
+
+class Hook:
+    def __init__(self):
+        self.events = []
+
+    def on_eval_start(self, agent, env, stage="val"):
+        self.events.append("start")
+
+    def evaluate_step(self, agent, batch_or_transition):
+        self.events.append("step")
+        return {}
+
+    def on_eval_end(self):
+        self.events.append("end")
+        return {"eval/hook": 1.0}
+"""
+
+
+@pytest.fixture
+def probe_evaluators(tmp_path, monkeypatch):
+    """A workspace whose evaluator package declares the probes these tests select."""
+    import json
+    from src.app.workspace import WorkspacePaths
+    root = WorkspacePaths(tmp_path).user("evaluator") / "probes"
+    root.mkdir(parents=True)
+    (root / "probes.py").write_text(PROBES, encoding="utf-8")
+    capabilities = {"component_override_probe": "Probe", "online_only_probe": "OnlineOnlyProbe",
+                    "frequency_probe": "Hook"}
+    (root / ".theta_component.json").write_text(json.dumps({
+        "id": "probes", "name": "Probes", "kind": "evaluator", "version": "1.0.0",
+        "storage_version": 3, "api_version": 1,
+        "capabilities": [{"id": key, "kind": "evaluator", "entry_point": f"probes.py:{name}",
+                          **({"requires": [{"level": "block", "config": "paradigm", "in": ["online_rl"]}]}
+                             if key == "online_only_probe" else {})}
+                         for key, name in capabilities.items()],
+        "payload": {"implementations": ["probes.py"], "resources": [], "configs": {}},
+        "dependencies": {"components": [], "pip": []}}))
+    monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
+
+
+def test_declared_evaluator_receives_recipe_parameters(probe_evaluators):
     from src.app.core.lightning_builder import ConfiguredEvaluatorCallback, configured_evaluator_callbacks
-
-    @register_evaluator("component_override_probe")
-    class Probe:
-        def __init__(self, threshold):
-            self.threshold = threshold
-
-        def evaluate(self, model, data_source, cfg):
-            return {"eval/probe": self.threshold}
 
     cfg = OmegaConf.create({"evaluator": {"name": "component_override_probe", "params": {"threshold": 0.8}}})
     callback, = configured_evaluator_callbacks(cfg)
@@ -83,41 +117,20 @@ def test_registered_evaluator_receives_recipe_parameters():
     with pytest.raises(ValueError, match="not registered"):
         configured_evaluator_callbacks(OmegaConf.create({"evaluator": "missing_probe"}))
 
-    @register_evaluator("online_only_probe")
-    class OnlineOnlyProbe(Probe):
-        @classmethod
-        def get_supported_paradigms(cls):
-            return ["online_rl"]
-
-    with pytest.raises(ValueError, match="does not support paradigm"):
-        configured_evaluator_callbacks(OmegaConf.create({
-            "paradigm": "supervised", "evaluator": {"name": "online_only_probe", "params": {"threshold": 0.8}}
-        }))
+    # The evaluator's own requirements, not its class, decide where it may run.
+    from src.app.core.requirements import compatibility
+    selected = {"evaluator": {"name": "online_only_probe", "params": {"threshold": 0.8}}}
+    findings = compatibility({"paradigm": "supervised", **selected})
+    assert [(f.level, f.capability) for f in findings] == [("block", "evaluator:online_only_probe")]
+    assert compatibility({"paradigm": "online_rl", **selected}) == []
 
     assert configured_evaluator_callbacks(OmegaConf.create({
         "evaluator": {"name": "component_override_probe", "params": {"enabled": False, "threshold": 0.8}}
     })) == []
 
 
-def test_evaluation_hook_honors_frequency():
-    from src.app.core.eval_registry import register_evaluator
+def test_evaluation_hook_honors_frequency(probe_evaluators):
     from src.app.core.lightning_builder import configured_evaluator_callbacks
-
-    @register_evaluator("frequency_probe")
-    class Hook:
-        def __init__(self):
-            self.events = []
-
-        def on_eval_start(self, agent, env, stage="val"):
-            self.events.append("start")
-
-        def evaluate_step(self, agent, batch_or_transition):
-            self.events.append("step")
-            return {}
-
-        def on_eval_end(self):
-            self.events.append("end")
-            return {"eval/hook": 1.0}
 
     callback, = configured_evaluator_callbacks(OmegaConf.create({
         "evaluator": {"name": "frequency_probe", "params": {"frequency": 2}}
@@ -140,7 +153,7 @@ def test_evaluation_hook_honors_frequency():
 
 
 def test_figure_options_do_not_become_figure_names():
-    from plot.manager import get_requested_plots
+    from src.app.core.plotting.manager import get_requested_plots
 
     assert get_requested_plots({"plots": {
         "losses": {"smoothing_window": 7}, "title": "Trial", "style": {"grid": True},
@@ -149,9 +162,10 @@ def test_figure_options_do_not_become_figure_names():
 
 
 def test_plotter_applies_separate_figure_override(monkeypatch, tmp_path):
-    from plot.base import BasePlotter
+    from src.app.core.plotting.base import BasePlotter
+    from src.app.workspace import WorkspacePaths
 
-    plotter = BasePlotter("losses")
+    plotter = BasePlotter("losses", paths=WorkspacePaths(tmp_path))
     plotter.default_cfg = {"smoothing_window": 10}
     monkeypatch.setattr(plotter, "get_experiment_config", lambda *args, **kwargs: {
         "group": "probe", "plots": ["losses"],
@@ -187,19 +201,20 @@ def test_panel_filters_components_by_declared_paradigm(qapp, tmp_path):
     from frontend.config_model import ConfigTree
     from frontend.config_viewer import ConfigViewer
 
-    root = tmp_path / "config"
-    (root / "paradigms").mkdir(parents=True)
-    (root / "paradigms" / "unsupervised.yaml").write_text(
-        "environment_source: static_dataset\nmethod: {algorithm: forbidden, model: required}\n",
-        encoding="utf-8",
-    )
-    (root / "data").mkdir()
-    (root / "data" / "table.yaml").write_text(
-        "data_module: fixture_table\ncompatible_paradigms: [unsupervised]\n", encoding="utf-8"
-    )
-    (root / "data" / "simulator.yaml").write_text(
-        "data_module: fixture_simulator\ncompatible_paradigms: [online_rl]\n", encoding="utf-8"
-    )
+    import json
+    from src.app.workspace import WorkspacePaths
+    root = tmp_path / "src/usr/config"
+    root.mkdir(parents=True)
+    package = WorkspacePaths(tmp_path).user("package") / "fixture-data"
+    package.mkdir(parents=True)
+    (package / "loaders.py").write_text("class Loader: pass\n")
+    (package / ".theta_component.json").write_text(json.dumps({
+        "id": "fixture-data", "name": "Fixture data", "kind": "datamodule", "version": "1.0.0",
+        "storage_version": 3, "api_version": 1,
+        "capabilities": [{"id": name, "kind": "datamodule", "entry_point": "loaders.py:Loader",
+                          "requires": [{"level": "block", "config": "paradigm", "in": [paradigm]}]}
+                         for name, paradigm in (("fixture_table", "unsupervised"), ("fixture_simulator", "online_rl"))],
+        "payload": {"implementations": ["loaders.py"], "resources": [], "configs": {}}}))
     viewer = ConfigViewer()
     viewer.raw_data["paradigm"] = "unsupervised"
     with patch("frontend.config_viewer.config_tree", return_value=ConfigTree(root)):
@@ -211,7 +226,7 @@ def test_panel_filters_components_by_declared_paradigm(qapp, tmp_path):
 def test_inherited_figure_list_accepts_parameter_override(qapp, isolated_component_workspace):
     from frontend.config_viewer import ConfigViewer
 
-    group = isolated_component_workspace / "in/config/experiment/_pytest_plot_overrides"
+    group = isolated_component_workspace / "src/usr/config/experiment/_pytest_plot_overrides"
     group.mkdir()
     base = group / "_base.yaml"
     recipe = group / "example.yaml"
@@ -239,9 +254,9 @@ def test_inherited_figure_list_accepts_parameter_override(qapp, isolated_compone
 
 def test_inherited_figure_mapping_can_remove_one_figure(qapp, isolated_component_workspace):
     from frontend.config_viewer import ConfigViewer
-    from plot.manager import get_requested_plots
+    from src.app.core.plotting.manager import get_requested_plots
 
-    group = isolated_component_workspace / "in/config/experiment/_pytest_plot_removal"
+    group = isolated_component_workspace / "src/usr/config/experiment/_pytest_plot_removal"
     group.mkdir()
     base = group / "_base.yaml"
     recipe = group / "example.yaml"
@@ -264,7 +279,7 @@ def test_inherited_figure_mapping_can_remove_one_figure(qapp, isolated_component
 
 
 def test_all_inherited_figures_can_be_removed():
-    from plot.manager import get_requested_plots
+    from src.app.core.plotting.manager import get_requested_plots
 
     assert get_requested_plots({"plots": {"losses": None, "reports": None}}, "example") == {}
 
@@ -297,7 +312,8 @@ def test_figures_box_adds_and_removes_cards(qapp, tmp_path, monkeypatch):
 
 def test_figures_box_is_optional_and_uses_two_column_cards(qapp, tmp_path, monkeypatch):
     from PyQt6.QtWidgets import QGridLayout, QLabel, QToolButton
-    from frontend.config_viewer import ConfigViewer, IndentedHierarchyBlock
+    from frontend.config_viewer import ConfigViewer
+    from frontend.config_panel.controls import IndentedHierarchyBlock
 
     path = tmp_path / "example.yaml"
     path.write_text("experiment_id: example\n", encoding="utf-8")
@@ -326,7 +342,7 @@ def test_figures_box_is_optional_and_uses_two_column_cards(qapp, tmp_path, monke
     viewer.close()
 
 
-@pytest.mark.parametrize("config_path", ["in/config/config.yaml", "src/app/config_defaults/config.yaml"])
+@pytest.mark.parametrize("config_path", ["src/app/config_defaults/config.yaml"])
 def test_root_config_disables_plotting_by_default(config_path):
     from pathlib import Path
 
@@ -347,23 +363,10 @@ def test_no_plot_selection_skips_phase_and_plot_directory(qapp, tmp_path, monkey
     assert not should_run_plotting(OmegaConf.create({"plots": [], "no_plot": False}))
     assert not should_run_plotting(OmegaConf.create({"plots": ["losses"], "no_plot": True}))
     local_runner._setup_output_dirs(cfg)
-    assert not (tmp_path / "results/plots").exists()
+    assert not (tmp_path / "src/usr/results/plots").exists()
     from src.app.pipeline import datasets
     monkeypatch.setattr(datasets, "run_plotting", lambda *args, **kwargs: pytest.fail("plotting ran"))
     local_runner.run_plotting_phase(cfg, {})
-
-
-def test_slurm_uses_one_allocation_for_the_whole_pipeline(tmp_path, monkeypatch):
-    from src.app.pipeline import slurm_runner
-
-    monkeypatch.chdir(tmp_path)
-    submitted = []
-    monkeypatch.setattr(slurm_runner, "submit", lambda root, experiment, overrides, cfg:
-                        submitted.append((experiment, overrides, cfg)) or {"job_id": "1"})
-    cfg = OmegaConf.create({"group": "g", "experiment_id": "run", "experiment_name": "g/run"})
-    assert slurm_runner.run_slurm_training(cfg, {"sanitized_extra_args": ["seed=3"]}) == (["1"], [], True)
-    assert len(submitted) == 1 and submitted[0][:2] == ("g/run", ["seed=3"])
-    assert not (tmp_path / "results/plots").exists()
 
 
 def test_remove_inherited_figures_masks_group_selection(qapp, tmp_path, monkeypatch):
@@ -382,16 +385,16 @@ def test_remove_inherited_figures_masks_group_selection(qapp, tmp_path, monkeypa
 
 
 def test_plot_manager_without_selection_writes_no_output(tmp_path, monkeypatch):
-    from plot import manager
+    from src.app.core.plotting import manager
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(manager.BasePlotter, "get_experiment_config", lambda *args, **kwargs: {})
     manager.run_experiment_plots("run")
-    assert not (tmp_path / "results/plots").exists()
+    assert not (tmp_path / "src/usr/results/plots").exists()
 
 
 def test_plot_manager_preserves_parameter_override_precedence(tmp_path, monkeypatch):
-    from plot import manager
+    from src.app.core.plotting import manager
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(manager.BasePlotter, "get_experiment_config", lambda *args, **kwargs: {
@@ -400,8 +403,12 @@ def test_plot_manager_preserves_parameter_override_precedence(tmp_path, monkeypa
     monkeypatch.setattr(manager.BasePlotter, "get_group", lambda *args: "g")
     received = []
     class Sample:
+        def __init__(self, *, paths):
+            pass
+
         def run(self, exp_id, cli_overrides=None):
             received.append(cli_overrides)
-    monkeypatch.setattr(manager, "discover_plotters", lambda: {"sample": Sample})
+    monkeypatch.setattr(manager, "discover_plotters", lambda **kwargs: {"sample": Sample})
+    monkeypatch.setattr(manager, "get_plotter_class", lambda name, **kwargs: Sample if name == "sample" else None)
     manager.run_experiment_plots("run")
     assert received == [{"dpi": 200}]

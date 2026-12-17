@@ -26,13 +26,8 @@ log = logging.getLogger(__name__)
 
 
 def _names_a_dataset(cfg: Any) -> bool:
-    """Whether a config points at a dataset file (dataset_path, or the env's dataset_name)."""
-
-    def get(obj, key):
-        return obj.get(key) if hasattr(obj, "get") else getattr(obj, key, None)
-
-    env = get(cfg, "env")
-    return bool(get(cfg, "dataset_path") or (env is not None and get(env, "dataset_name")))
+    """Whether a config points at a dataset file (its dataset_path)."""
+    return bool(cfg.get("dataset_path") if hasattr(cfg, "get") else getattr(cfg, "dataset_path", None))
 
 
 # ---------------------------------------------------------------------------

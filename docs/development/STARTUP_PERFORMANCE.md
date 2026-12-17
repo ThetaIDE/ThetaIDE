@@ -45,10 +45,26 @@ and the original diagnosis are in the [startup report](../reports/STARTUP_PERFOR
 
 The production window uses `LocalBackend(isolate_validation=True)`. A private
 interpreter starts on the first validation request, remains warm, and handles
-composition and explicit pipeline checks serially. It receives JSON arguments
-and returns JSON reports through files in a private temporary directory. Provider
-modules and compose caches invalidate between requests so source edits and
-installs/removals remain visible. Training dependencies stay in that interpreter.
+composition, explicit pipeline checks and the launch check serially. It receives
+JSON arguments and returns JSON reports through files in a private temporary
+directory. Before each request it fingerprints provider inputs (authored Python and
+manifests under `src/usr`, every package manifest, provider selection and
+enablement); only when that changes does it re-import provider modules and clear
+its compose cache, so source edits and installs/removals remain visible while
+config edits never pay for a reload. Results are cached on the full inputs
+fingerprint, which also covers every effective config file, so switching back to an
+experiment or undoing an edit reuses its report. Training dependencies stay in that
+interpreter.
+
+Each check is one discovery read: `compose_experiment`, `validate_composed`,
+`method_plans`, the cached services and `prepare_launch` run inside
+`provider_discovery_snapshot()`, so manifests, the provider catalog and config
+resolvers are built once per check rather than once per lookup.
+
+Run and Queue send `prepare_launch` to the validation interpreter and hand its plan
+to the runner; the GUI thread never composes. Saving a draft that was just checked
+does not check it again. `run_pipeline.py` still validates before training, since a
+queued job can start long after it was checked.
 
 Validation has its own work queue. Run catalog/file operations keep their
 separate queue and can complete while validation runs. Editing cancels pending
@@ -76,11 +92,25 @@ A missing, stale, or invalid snapshot retains the last valid jobs/queue while
 reconnecting. Once the handshake succeeds, saved jobs reconcile and telemetry
 can replay. Loading history after an early telemetry poll resets feeds only for
 those restored records, preserving new jobs created in the current session.
-Existing synchronous action RPCs remain separate from this startup handshake.
+Desktop queue actions await acknowledgments asynchronously, including the
+Settings controls and the tray's Stop All sequence.
+The current runner writes a small heartbeat every second and keeps 16 revisions
+of changed jobs, queue status, and telemetry sources. The desktop decodes updates
+on a worker and fetches a full snapshot on startup, reconnect, or a gap beyond
+the retained revisions. Older runners and desktops can still exchange full
+snapshots through the compatibility protocol.
+
+Results watches directory changes and files for selected or recently cached runs.
+It batches notifications and refreshes only the affected run or newly changed
+branch. Watch counts are bounded. Periodic scans catch missed notifications and
+cover paths beyond the watch budget.
 
 ## Saved run summaries
 
-`record.json` remains authoritative. Each successful save also attempts an
+`record.json` remains the finalized export. During training the desktop appends
+metrics to a journal and atomically publishes the committed byte count and run
+summary. Recovery reads only committed bytes. A final save writes the existing
+JSON and CSV exports. Each full save also attempts an
 atomic `summary.json` cache containing metadata, latest metric values, progress,
 best reward, and a bounded sparkline. Its source stamp includes size, modification
 time, change time, and inode. External/atomic record changes invalidate it;
@@ -129,3 +159,21 @@ so compare responsiveness using the latency-only mode. An empty runner fixture
 cannot reproduce startup replay costs: include a snapshot with many completed
 jobs in regression coverage. Desktop startup skips archive streaming entirely;
 live catch-up reads bounded batches and drains final tails across UI turns.
+
+## Measuring warm navigation
+
+Open two panes, experiment tabs, or Discussion figures before timing. Alternate
+100 times at 10 switches per second. Compare switch-handler duration, time from
+input to the destination becoming visible, and the worst heartbeat gap. Aim for
+8 ms p95 in the handler, 33 ms p95 to visible content, and heartbeat gaps below
+50 ms. Run the same checks with several active sweep sources, long saved histories,
+a delayed runner acknowledgment, and a LaTeX build in progress. Time cold opens
+separately.
+
+Switches reuse loaded config forms and Discussion displays. Config choice freshness
+comes from a background revision check and run history writes are serialized and
+coalesced per run. Discussion keeps up to four Vega views in one WebEngine page
+and checks figure inputs after navigation settles. A warm figure switch should
+emit no plotter build or Vega embed. Regression tests for those paths live in
+`tests/test_startup_performance.py`, `tests/test_startup_services.py`, and
+`tests/test_discussion_panel.py`.

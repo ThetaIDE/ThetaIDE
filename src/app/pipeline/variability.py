@@ -18,8 +18,18 @@ from omegaconf import OmegaConf, open_dict
 
 from src.app.pipeline.engine import resolve_engine, runner_supports_episode_outcomes
 from src.app.pipeline.exceptions import ConfigurationError
-from src.app.pipeline.config import normalize_agent_name
-from src.app.pipeline.result_paths import saved_run_id, result_experiment_id as experiment_folder
+from src.app.pipeline.config import method_result_dir, normalize_agent_name
+from src.app.pipeline.result_paths import (
+    EXPERIMENT_STAMP_FORMAT, is_seed_version, owns_run_folder, saved_run_id, seed_result_version,
+)
+from src.app.workspace import WorkspacePaths
+
+
+def _executions(paths, group, experiment_id):
+    return (paths or WorkspacePaths.for_process()).results / "executions" / str(group) / str(experiment_id)
+
+
+VARIABILITY_KEYS = frozenset({"training_runs", "training_seeds", "evaluation_seed", "parallel_runs"})
 
 
 def make_plan(cfg, context):
@@ -28,30 +38,24 @@ def make_plan(cfg, context):
         return None
     if not hasattr(variability, "get"):
         raise ConfigurationError("variability must be a mapping")
-    explicit_seeds = variability.get("training_seeds")
-    has_count = variability.get("training_runs") is not None
-    has_start = variability.get("starting_seed") is not None
-    if explicit_seeds is not None and (has_count or has_start):
-        raise ConfigurationError(
-            "Choose either variability.training_seeds or variability.training_runs with starting_seed; do not configure both forms."
-        )
-    if explicit_seeds is not None:
-        seeds = explicit_seeds
-    else:
-        count = variability.get("training_runs", 1)
-        start = variability.get("starting_seed", cfg.get("seed", 1))
-        if isinstance(count, bool) or not isinstance(count, int) or count < 1:
-            raise ConfigurationError("variability.training_runs must be a positive integer")
-        if isinstance(start, bool) or not isinstance(start, int) or not 0 <= start <= 2**32 - 1:
-            raise ConfigurationError("variability.starting_seed must be an integer between 0 and 4294967295")
-        if start + count - 1 > 2**32 - 1:
-            raise ConfigurationError("variability.starting_seed plus training_runs exceeds the supported seed range")
-        seeds = list(range(start, start + count))
+    unknown = sorted(set(variability) - VARIABILITY_KEYS)
+    if unknown:
+        raise ConfigurationError(f"Unknown variability settings {unknown}; expected {sorted(VARIABILITY_KEYS)}. "
+                                 "Seeds are drawn per launch; list training_seeds only to reproduce a run.")
+    count = variability.get("training_runs")
+    if count is not None and (isinstance(count, bool) or not isinstance(count, int) or count < 1):
+        raise ConfigurationError("variability.training_runs must be a positive integer")
+    seeds = variability.get("training_seeds")
+    if seeds is None:
+        # Launches draw open seeds (src/app/pipeline/seeds.py) before planning.
+        raise ConfigurationError("variability.training_seeds is unset; the launch draws them from training_runs")
     if not isinstance(seeds, (list, tuple)) and not OmegaConf.is_list(seeds):
         raise ConfigurationError("variability.training_seeds must be a nonempty list of unique integer seeds")
     seeds = list(seeds)
     if not seeds or any(isinstance(s, bool) or not isinstance(s, int) or not 0 <= s <= 2**32 - 1 for s in seeds) or len(set(seeds)) != len(seeds):
         raise ConfigurationError("variability.training_seeds must contain unique integers between 0 and 4294967295")
+    if count is not None and count != len(seeds):
+        raise ConfigurationError(f"variability.training_runs is {count} but training_seeds lists {len(seeds)} seeds")
     parallel = variability.get("parallel_runs", 1)
     if isinstance(parallel, bool) or not isinstance(parallel, int) or parallel < 1:
         raise ConfigurationError("variability.parallel_runs must be a positive integer")
@@ -59,19 +63,30 @@ def make_plan(cfg, context):
     if evaluation_seed is not None and (isinstance(evaluation_seed, bool) or not isinstance(evaluation_seed, int) or not 0 <= evaluation_seed <= 2**32 - 1):
         raise ConfigurationError("variability.evaluation_seed must be an integer between 0 and 4294967295")
     episodes = cfg.get("eval_episodes", 0)
-    if cfg.get("workflow"):
-        raise ConfigurationError("variability does not yet support workflow launches")
     if not context.get("is_interactive", True):
-        raise ConfigurationError("variability is not yet supported by the Slurm launcher")
+        raise ConfigurationError("variability is not yet supported for scheduler-site launches")
     if cfg.get("recover"):
         raise ConfigurationError("variability cannot yet be combined with recovery")
-    capabilities = {}
+    capabilities = method_capabilities(cfg, context["methods"])
+    for name, capability in capabilities.items():
+        if evaluation_seed is not None and not capability["evaluation_seed_control"]:
+            raise ConfigurationError(f"Method {name!r} does not support the requested variability.evaluation_seed; omit it to use the runner's existing evaluation protocol")
+    from src.app.pipeline.seeds import DRAWN_KEY
+    return {"training_seeds": seeds, "evaluation_seed": evaluation_seed, "parallel_runs": parallel,
+            "eval_episodes": episodes, "capabilities": capabilities,
+            "drawn_seeds": list(cfg.get(DRAWN_KEY) or [])}
+
+
+def method_capabilities(cfg, methods):
+    """Each method's runner and whether it records evaluation episodes under a controlled seed."""
     from src.app.telemetry.selection import selection_from_config
+    episodes = cfg.get("eval_episodes", 0)
     selection = selection_from_config(cfg)
     if (cfg.get("paradigm") == "online_rl" and isinstance(episodes, int) and episodes > 0
             and selection.keeps_section("eval") and not selection.keeps("eval/reward")):
         raise ConfigurationError("variability evaluation requires telemetry.metrics to include eval/reward")
-    for name, method in context["methods"].items():
+    capabilities = {}
+    for name, method in methods.items():
         script = resolve_engine(method, cfg)[0]
         runner_supports_eval = runner_supports_episode_outcomes({**dict(cfg.items()), **method})
         episode_events = (runner_supports_eval and cfg.get("paradigm") == "online_rl"
@@ -80,53 +95,66 @@ def make_plan(cfg, context):
         capabilities[name] = {"runner": script, "episode_events": episode_events,
                               "evaluation_seed_control": episode_events,
                               "training_seed": "passed to runner; component support varies"}
-        if evaluation_seed is not None and not episode_events:
-            raise ConfigurationError(f"Method {name!r} does not support the requested variability.evaluation_seed; omit it to use the runner's existing evaluation protocol")
-    return {"training_seeds": seeds, "evaluation_seed": evaluation_seed, "parallel_runs": parallel,
-            "eval_episodes": episodes, "capabilities": capabilities}
+    return capabilities
 
 
-def run_execution(cfg, context, plan, *, dispatch=None, parent=None, raise_on_failure=True):
+def run_execution(cfg, context, plan, *, dispatch=None, parent=None, raise_on_failure=True, on_manifest=None):
     """Execute a seed panel through one lifecycle for experiments and resolved trials.
 
     A resolved-task dispatcher receives (config, run, on_start, on_wait). It
     launches the worker; this executor owns identity, status and cancellation.
+    ``on_manifest(path)`` runs once the manifest exists, before any seed starts.
     """
     from src.app.pipeline.local_runner import _run_methods_sequential, _setup_output_dirs, run_plotting_phase
 
+    # Run records hold workspace-relative paths, so a workspace can move.
+    paths = context.get("workspace") or WorkspacePaths.for_process()
+    context = {**context, "workspace": paths}
     execution_id = uuid.uuid4().hex
     identity = str(cfg.experiment_id)
     # IDE and cluster launches already own a unique folder. Keep seed output
     # there so cluster publication includes every replicate.
-    result_experiment_id = (identity if parent or experiment_folder(identity) != identity else
-                            saved_run_id(identity, f"_{datetime.now():%Y%m%d-%H%M%S}_{execution_id[:8]}"))
-    root = Path("results/executions") / str(cfg.group) / str(cfg.experiment_id) / execution_id
+    result_experiment_id = identity
+    if not (parent or owns_run_folder(identity)):
+        stamp = datetime.now().strftime(cfg.get("experiment_stamp_format", EXPERIMENT_STAMP_FORMAT))
+        result_experiment_id = saved_run_id(identity, f"{stamp}_{execution_id[:8]}")
+    relative_root = Path(paths.results_relative) / "executions" / str(cfg.group) / str(cfg.experiment_id) / execution_id
+    root = paths.root / relative_root
     root.mkdir(parents=True, exist_ok=False)
     runs = []
-    logs_root = Path("results/logs") / str(cfg.group) / result_experiment_id
+    relative_logs = Path(paths.results_relative) / "logs" / str(cfg.group) / result_experiment_id
+    logs_root = paths.root / relative_logs
     for method in context["methods"]:
         for version_index, seed in enumerate(plan["training_seeds"]):
             run_id = uuid.uuid4().hex
-            version = (f"{parent['log_version']}_sample_{execution_id[:10]}_seed_{version_index}" if parent
-                       else f"version_{version_index}")
-            agent = str(context["methods"][method].get("name") or normalize_agent_name(method)).replace("/", "_")
+            if owns_run_folder(result_experiment_id):
+                version = seed_result_version(seed, (parent or {}).get("trial_number"))
+            elif parent:
+                version = f"{parent['log_version']}_sample_{execution_id[:10]}_seed_{version_index}"
+            else:
+                version = f"version_{version_index}"
+            agent = method_result_dir(method, context["methods"][method])
             runs.append({"run_id": run_id, "method": method, "training_seed": seed,
                          "status": "queued", "experiment_id": result_experiment_id,
                          "version": version, "agent": agent,
-                         "output_log": str(root / "runs" / f"{run_id}.log"),
-                         "logs": str(logs_root),
-                         "event_path": str(logs_root / agent / version / "evaluation_events.jsonl"),
-                         "checkpoints": str(Path("results/checkpoints") / str(cfg.group) / result_experiment_id / agent / version)})
+                         "output_log": str(relative_logs / agent / version / "worker.log"
+                                           if is_seed_version(version) else relative_root / "runs" / f"{run_id}.log"),
+                         "logs": str(relative_logs),
+                         "event_path": str(relative_logs / agent / version / "evaluation_events.jsonl"),
+                         "checkpoints": str(Path(paths.results_relative) / "checkpoints" / str(cfg.group) / result_experiment_id / agent / version)})
     if OmegaConf.is_config(cfg):
         from src.app.pipeline.compose import effective_config
         config = effective_config(cfg)
     else:
         config = dict(cfg)
+    from src.app.core.requirements import warnings_record
+    # A run records the compatibility warnings it ran with, so results show off-label use.
     manifest = {"schema_version": 1, "execution_id": execution_id, "group": str(cfg.group),
                 "experiment_id": str(cfg.experiment_id), "result_experiment_id": result_experiment_id,
                 "created_at": datetime.now(timezone.utc).isoformat(),
                 "owner_pid": int(os.environ.get("THETA_PIPELINE_PID", os.getpid())),
-                "parent": parent, "config": config, "plan": plan, "runs": runs}
+                "parent": parent, "config": config, "plan": plan, "runs": runs,
+                "compatibility_warnings": warnings_record(cfg, paths=paths)}
     path = root / "manifest.json"
     lock = threading.Lock()
 
@@ -141,9 +169,9 @@ def run_execution(cfg, context, plan, *, dispatch=None, parent=None, raise_on_fa
     # Prepare the unique result experiment once. Workers then prepare only their
     # own agent/version subtree, so parallel setup cannot erase sibling output.
     if dispatch is None:
-        _setup_output_dirs(run_cfg_base)
+        _setup_output_dirs(run_cfg_base, paths=paths)
         save_experiment_snapshot(run_cfg_base, context)
-        save_run_config(run_cfg_base)
+        save_run_config(run_cfg_base, paths=paths)
 
     resource_pool = None
     tickets = {}
@@ -188,6 +216,9 @@ def run_execution(cfg, context, plan, *, dispatch=None, parent=None, raise_on_fa
                           f"++variability_version={run['version']}"])
         if context["methods"][run["method"]].get("agent"):
             overrides.append(f"++agent.seed={run['training_seed']}")
+        from src.app.pipeline.seeds import bind_seed, seed_bindings
+        bound = seed_bindings(cfg, run["training_seed"])  # a workflow's paired connections
+        overrides.extend(f"++{key}={json.dumps(value)}" for key, value in bound.items())
         if plan["evaluation_seed"] is not None:
             overrides.append(f"++variability_evaluation_seed={plan['evaluation_seed']}")
         try:
@@ -204,11 +235,14 @@ def run_execution(cfg, context, plan, *, dispatch=None, parent=None, raise_on_fa
                     child.variability_version = run["version"]
                     child.variability_evaluation_seed = plan["evaluation_seed"]
                     child.theta_variability_sample = True
+                    for key, value in bound.items():
+                        OmegaConf.update(child, key, value, force_add=True)
                 dispatch(child, dict(run, resource_ticket=tickets.get(run['run_id'])), worker_started, worker_waiting)
             else:
-                _run_methods_sequential(cfg, {**context, "methods": {run["method"]: context["methods"][run["method"]]},
+                _run_methods_sequential(bind_seed(cfg, run["training_seed"]),
+                                        {**context, "methods": {run["method"]: context["methods"][run["method"]]},
                                          "sanitized_extra_args": overrides,
-                                         "output_log": run["output_log"],
+                                         "output_log": str(paths.root / run["output_log"]),
                                          "propagate_cancellation": True,
                                          "on_worker_start": worker_started,
                                          "on_worker_wait": worker_waiting,
@@ -218,7 +252,7 @@ def run_execution(cfg, context, plan, *, dispatch=None, parent=None, raise_on_fa
                 run.update(status="cancelled", elapsed_seconds=time.monotonic() - started)
                 save()
         except (Exception, SystemExit) as exc:
-            output_path = Path(run["output_log"])
+            output_path = paths.root / run["output_log"]
             output_tail = ""
             if output_path.is_file():
                 try:
@@ -242,11 +276,18 @@ def run_execution(cfg, context, plan, *, dispatch=None, parent=None, raise_on_fa
     if parent:
         # A portable link lets existing trial consumers discover the same seed
         # manifest that ordinary repeated experiments expose.
-        link = logs_root / parent["method"] / parent["log_version"] / "execution.json"
+        # An untuned objective in a saved run has no version folder: its score sits on the method.
+        result_version = parent.get("result_version", parent["log_version"])
+        link = logs_root / parent["method"] / (result_version or "") / "execution.json"
         link.parent.mkdir(parents=True, exist_ok=True)
         link.write_text(json.dumps({"manifest": os.path.relpath(path, link.parent)}) + "\n", encoding="utf-8")
     print(f"Execution manifest: {path}")
-    workers = 1 if os.environ.get('THETA_IN_ALLOCATION') == '1' else plan['parallel_runs']
+    if on_manifest is not None:
+        on_manifest(path)
+    workers = plan['parallel_runs']
+    if os.environ.get('THETA_IN_ALLOCATION') == '1':
+        # Only the scheduler can grant a larger in-allocation worker budget.
+        workers = min(workers, max(1, int(os.environ.get('THETA_ALLOCATION_SEED_WORKERS', '1'))))
     if os.environ.get('THETA_RESOURCE_POOL'):
         from src.app.services.resource_budget import orchestration_workers
         workers = min(workers, orchestration_workers(len(runs)))
@@ -281,16 +322,16 @@ def run_execution(cfg, context, plan, *, dispatch=None, parent=None, raise_on_fa
     return path
 
 
-def mark_cancelled(group, experiment_id, owner_pid):
+def mark_cancelled(group, experiment_id, owner_pid, *, paths=None):
     """Mark a terminated GUI launch's unfinished replicates, preserving completed work."""
-    from src.app.services.catalog import check_path_segment
+    from src.app.services.catalog import check_path_segment, check_result_path
 
     try:
         check_path_segment(str(group))
-        check_path_segment(str(experiment_id))
+        check_result_path(str(experiment_id))  # nested ids such as "MountainCar/sweep"
     except ValueError:
         return
-    for path in (Path("results/executions") / str(group) / str(experiment_id)).glob("*/manifest.json"):
+    for path in _executions(paths, group, experiment_id).glob("*/manifest.json"):
         try:
             manifest = json.loads(path.read_text(encoding="utf-8"))
             if manifest.get("owner_pid") != owner_pid:
@@ -305,11 +346,11 @@ def mark_cancelled(group, experiment_id, owner_pid):
             continue
 
 
-def finish_trial_runs(group, experiment_id, log_version, status, *, owner_pid=None, method=None):
+def finish_trial_runs(group, experiment_id, log_version, status, *, owner_pid=None, method=None, paths=None):
     """Close unfinished seed records after their owning processes have stopped."""
     if not group or not experiment_id or not (log_version or (owner_pid and method)):
         return
-    for path in (Path("results/executions") / str(group) / str(experiment_id)).glob("*/manifest.json"):
+    for path in _executions(paths, group, experiment_id).glob("*/manifest.json"):
         try:
             manifest = json.loads(path.read_text(encoding="utf-8"))
             parent = manifest.get("parent") or {}

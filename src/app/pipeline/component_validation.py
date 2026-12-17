@@ -1,8 +1,8 @@
 """Optional component parameter validation against their declared JSON Schema.
 
-Legacy parameter schemas describe UI controls and may not model runtime values.
-A schema opts into validation with x-theta-validate: true, at either the package
-or profile schema level. Components without that declaration remain compatible.
+Parameter schemas describe UI controls and may not model runtime values. A
+schema opts into validation with x-theta-validate: true, at either the package
+or profile schema level; without that declaration values are not validated.
 """
 from __future__ import annotations
 
@@ -23,29 +23,25 @@ def schemas_for_method(workspace: Path, settings: dict, *, validation_only: bool
         if isinstance(selected, dict):
             selected = selected.get("name") or selected.get("algorithm") or selected.get("architecture") or selected.get("type")
         if isinstance(selected, str) and selected:
-            wanted[f"in/config/{kind}/{selected}.yaml"] = kind
+            wanted[f"{kind}/{selected}.yaml"] = kind
     result = {}
-    from src.app.core.provider_catalog import get_catalog
     from src.app.workspace import WorkspacePaths
-    for package in get_catalog(WorkspacePaths(workspace)).packages:
+    paths = workspace if isinstance(workspace, WorkspacePaths) else WorkspacePaths(workspace)
+    resolver = paths.config_resolver()
+    for selector, kind in wanted.items():
+        package, _ = resolver.owner(selector)
+        if package is None:
+            continue
         data = package.manifest
         schema = data.get("parameter_schema")
         if not isinstance(schema, dict):
             continue
         profiles = schema.get("x-theta-config-schemas") or {}
-        declared = list(data.get("config_paths") or [])
-        if data.get("config_path"):
-            declared.append(data["config_path"])
-        for config_path, kind in wanted.items():
-            if config_path not in declared and config_path not in profiles:
-                continue
-            selected_schema = profiles.get(config_path, schema)
-            if not isinstance(selected_schema, dict):
-                continue
-            if not validation_only or selected_schema.get("x-theta-validate", schema.get("x-theta-validate")) is True:
-                if kind in result and result[kind] != selected_schema:
-                    raise ConfigurationError(f"Multiple validation schemas claim {config_path}.")
-                result[kind] = selected_schema
+        selected_schema = profiles.get(selector, schema)
+        if not isinstance(selected_schema, dict):
+            continue
+        if not validation_only or selected_schema.get("x-theta-validate", schema.get("x-theta-validate")) is True:
+            result[kind] = selected_schema
     return result
 
 
@@ -65,7 +61,7 @@ def validate_method_components(cfg, schemas: dict[str, dict], method: str) -> No
 
 def validate_sweep_dimensions(settings: dict, schemas: dict[str, dict], method: str) -> None:
     """Check every choice and both bounds against the opted-in field schema."""
-    dimensions = settings.get("tune") or settings.get("search_space") or {}
+    dimensions = settings.get("tune") or {}
     for target, dimension in dimensions.items():
         if not isinstance(target, str) or not hasattr(dimension, "get"):
             continue

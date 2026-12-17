@@ -6,6 +6,7 @@ resolves exactly like the same experiment launched from the command line.
 
 from __future__ import annotations
 
+import functools
 import json
 import threading
 from dataclasses import dataclass
@@ -16,13 +17,31 @@ from hydra import compose, initialize_config_dir
 from hydra.core.global_hydra import GlobalHydra
 from omegaconf import DictConfig, OmegaConf
 
-from src.app.pipeline.config import resolve_experiment_config_name
+from src.app.core.provider_discovery import provider_discovery_snapshot
+from src.app.pipeline.config import resolve_experiment_config_name, select_site_method
 from src.app.pipeline.result_paths import result_identity
 from src.app.pipeline.tuning_config import tuning_disabled, tuning_enabled
 from src.app.pipeline.validation import validate_experiment_config
 from src.app.workspace import WorkspacePaths
 
-CONFIG_DIR = WorkspacePaths.for_process().config
+def composition_workspace(config_dir=None, workspace=None):
+    # Runtime workspace selection occurs at the entry point, never while importing this service.
+    if workspace is not None:
+        return workspace
+    if config_dir is not None:
+        return WorkspacePaths.from_config_root(config_dir)
+    return WorkspacePaths.for_process()
+
+def one_discovery(function):
+    """Run `function` as one discovery read: workspace manifests, the provider catalog and config
+    resolvers are built once and shared by every lookup inside it (and by an enclosing caller's).
+    Without this, one validation rescans the workspace about ninety times."""
+    @functools.wraps(function)
+    def scoped(*args, **kwargs):
+        with provider_discovery_snapshot():
+            return function(*args, **kwargs)
+    return scoped
+
 
 # The compose API cannot parse Optuna sweep operators or hydra internal configs
 _SWEEP_MARKERS = ("interval(", "choice(", "range(", "hydra.", "hydra/")
@@ -34,7 +53,7 @@ _HYDRA_LOCK = threading.Lock()
 @dataclass
 class ComposedExperiment:
     experiment: str
-    """Resolved experiment config path relative to in/config/experiment/."""
+    """Resolved experiment selector relative to the experiment config group."""
     cfg: DictConfig
     extra_args: list[str]
     """User-supplied overrides exactly as they would be typed on the command line."""
@@ -50,15 +69,16 @@ class ComposedExperiment:
         return ["python", "run_pipeline.py", self.experiment, *self.extra_args]
 
 
+@one_discovery
 def compose_experiment(raw_experiment: str, extra_args: list[str] | tuple[str, ...] = (), *, config_dir: Path | None = None, workspace: WorkspacePaths | None = None) -> ComposedExperiment:
     """Compose the Hydra config for an experiment plus CLI-style overrides.
 
     Raises ValueError for an unknown experiment and Hydra exceptions for invalid overrides.
     """
-    experiment = resolve_experiment_config_name(raw_experiment)
     if config_dir is None and workspace is not None:
         config_dir = workspace.config
-    workspace = workspace or WorkspacePaths.from_config_root(config_dir or CONFIG_DIR)
+    workspace = composition_workspace(config_dir, workspace)
+    experiment = resolve_experiment_config_name(raw_experiment, paths=workspace, config_dir=config_dir)
     extra_args = list(extra_args)
 
     overrides = [f"+experiment={experiment}", f"++experiment_name={experiment}"]
@@ -74,18 +94,20 @@ def compose_experiment(raw_experiment: str, extra_args: list[str] | tuple[str, .
     from src.app.core.data_loaders import loader_override_args
     overrides = loader_override_args(overrides)
 
-    with _HYDRA_LOCK:
+    from src.app.config_resolution import configuration_context
+    with _HYDRA_LOCK, configuration_context(workspace, config_dir):
         GlobalHydra.instance().clear()
         primary = Path(config_dir or workspace.config)
-        search = [f"file://{root}" for root in workspace.config_roots() if root != primary and root.is_dir()]
+        search = workspace.config_searchpath()
         if not primary.is_dir():
             primary = workspace.framework_config
-            search = [value for value in search if value != f"file://{primary}"]
         if search and not any(arg.startswith("hydra.searchpath=") for arg in overrides):
             overrides.append("hydra.searchpath=" + str(search).replace("'", ""))
         initialize_config_dir(version_base=None, config_dir=str(primary))
         cfg = compose(config_name="config", overrides=overrides, return_hydra_config=True)
 
+    if cfg.get("theta_site_method") is not None:
+        select_site_method(cfg, cfg.theta_site_method)
     cfg.group, cfg.experiment_id = result_identity(experiment, cfg.get("group"), cfg.get("experiment_id"))
 
     # Forward the resolved identity, including subdirectories, to every engine.
@@ -103,31 +125,46 @@ def compose_experiment(raw_experiment: str, extra_args: list[str] | tuple[str, .
     return ComposedExperiment(experiment, cfg, extra_args, launch_args, is_sweep, config_dir, workspace)
 
 
-def validate_composed(composed: ComposedExperiment) -> list[str]:
-    """Run pre-flight paradigm validation. Returns notices; raises ConfigurationError."""
+@one_discovery
+def validate_composed(composed: ComposedExperiment, *, resuming: bool = False,
+                      bound: frozenset[str] = frozenset()) -> list[str]:
+    """Run pre-flight paradigm validation. Returns notices; raises ConfigurationError.
+
+    ``bound`` names keys a workflow connection sets after its upstream node runs.
+    """
     notices = validate_experiment_config(
         composed.cfg, composed.experiment, is_sweep=composed.is_sweep,
-        config_dir=composed.config_dir, workspace=composed.workspace,
+        config_dir=composed.config_dir, workspace=composed.workspace, bound=frozenset(bound),
     )
     _validate_method_composition(composed)
     from src.app.sites import scheduler
-    if scheduler(composed.cfg) == "slurm":
-        from src.app.sites.execution import validate_allocation
-        validate_allocation(composed.cfg)
+    if scheduler(composed.cfg) != "local":
+        from src.app.sites.execution import methods_for_split, validate_allocation
+        methods_for_split(composed.cfg, paths=composed.workspace)
+        validate_allocation(composed.cfg, paths=composed.workspace)
     if composed.cfg.get("variability") is not None:
         from src.app.pipeline.config import parse_methods_dict
+        from src.app.pipeline.seeds import validate_seed_ranges, with_launch_seeds
         from src.app.pipeline.variability import make_plan
 
-        choices = composed.cfg.get("hydra", {}).get("runtime", {}).get("choices", {})
-        site = choices.get("site") or (composed.cfg.get("site") or {}).get("name") or "local"
-        make_plan(composed.cfg, {"methods": parse_methods_dict(composed.cfg),
-                                 "is_sweep": composed.is_sweep, "is_interactive": True})
+        methods = parse_methods_dict(composed.cfg)
+        seeded = with_launch_seeds(composed.cfg, methods, resuming=resuming)
+        plan = make_plan(seeded, {"methods": methods, "is_sweep": composed.is_sweep, "is_interactive": True})
+        if seeded.get("paradigm") == "online_rl":
+            from src.app.pipeline.exceptions import ConfigurationError
+
+            try:
+                validate_seed_ranges(seeded, methods, plan)
+            except ConfigurationError as exc:
+                if not resuming:
+                    raise
+                notices.append(f"Resuming with the original study seeds. {exc}")
     return notices
 
 
 
 def _validate_method_composition(composed: ComposedExperiment) -> None:
-    """Preflight the same per-method Hydra overrides used by the Optuna launcher.
+    """Preflight the same per-method Hydra overrides used by a tuner's sweeper.
 
     A representative value exercises path existence and Hydra composition before
     starting a study; dimension bounds and types are checked by the tuner.
@@ -139,21 +176,23 @@ def _validate_method_composition(composed: ComposedExperiment) -> None:
     )
     from src.app.pipeline.config import parse_methods_dict
     from src.app.pipeline.exceptions import ConfigurationError
-    from src.app.pipeline.tuners import tuner_name
     from src.app.pipeline.tuning_config import tuning_disabled
-    methods = parse_methods_dict(composed.cfg)
-    workspace = (composed.workspace or WorkspacePaths.from_config_root(composed.config_dir or CONFIG_DIR)).root
+    paths = composition_workspace(composed.config_dir, composed.workspace)
+    methods = parse_methods_dict(composed.cfg, paths=paths)
+    workspace = composition_workspace(composed.config_dir, composed.workspace).root
     schemas = {name: schemas_for_method(workspace, settings) for name, settings in methods.items()}
     sweep = not tuning_disabled(composed.cfg) and composed.is_sweep
     import json
 
     from hydra.core.override_parser.overrides_parser import OverridesParser
     from src.app.pipeline.tuners import get_tuner
-    inspect_override = getattr(get_tuner(composed.cfg), "preview_override", None) if sweep else None
+    tuner = get_tuner(composed.cfg, paths=paths) if sweep else None
+    inspect_override = getattr(tuner, "preview_override", None)
+    validate_runner = getattr(tuner, "validate_runner", None)
 
     parser = OverridesParser.create()
     for name, plan in method_plans(composed).items():
-        has_sweep = sweep and bool(plan["settings"].get("tune") or plan["settings"].get("search_space"))
+        has_sweep = sweep and bool(plan["settings"].get("tune"))
         fixed, sampled = {}, {}
         validate_sweep_dimensions(plan["settings"], schemas.get(name, {}), name)
         try:
@@ -171,16 +210,19 @@ def _validate_method_composition(composed: ComposedExperiment) -> None:
                 sampled.pop(key, None)
             trial = compose_experiment(composed.experiment, [*fixed.values(), *sampled.values()], config_dir=composed.config_dir, workspace=composed.workspace)
             from src.app.core.execution import execution_backend
-            execution_backend(trial.cfg, paths=composed.workspace or WorkspacePaths.from_config_root(composed.config_dir or CONFIG_DIR))
+            execution_backend(trial.cfg, paths=paths)
+            if has_sweep and callable(validate_runner):
+                validate_runner(trial.cfg, paths=paths)
             from src.app.core.paradigm_loader import load_paradigm_definition
-            runner = load_paradigm_definition(trial.cfg.get("paradigm")).runner_cls
+            runner = load_paradigm_definition(trial.cfg.get("paradigm"), paths=paths).runner_cls
             validator = getattr(runner, "validate_config", None)
             if callable(validator):
-                validator(trial.cfg, paths=composed.workspace or WorkspacePaths.from_config_root(composed.config_dir or CONFIG_DIR))
+                validator(trial.cfg, paths=composition_workspace(composed.config_dir, composed.workspace))
             validate_method_components(trial.cfg, schemas.get(name, {}), name)
         except Exception as exc:
             raise ConfigurationError(f"Method '{name}' trial configuration cannot be composed: {exc}") from exc
 
+@one_discovery
 def method_plans(composed: ComposedExperiment) -> dict[str, dict[str, Any]]:
     """Per-method settings after tier merging, plus the exact overrides each training subprocess receives.
 
@@ -191,14 +233,12 @@ def method_plans(composed: ComposedExperiment) -> dict[str, dict[str, Any]]:
     from src.app.pipeline.config import parse_methods_dict
 
     plans = {}
-    for name, settings in parse_methods_dict(composed.cfg).items():
-        method_sweeps = tuning_enabled(composed.cfg)
+    for name, settings in parse_methods_dict(composed.cfg, paths=composition_workspace(composed.config_dir, composed.workspace)).items():
         plans[name] = {
             "settings": settings,
             "train_overrides": build_method_overrides(
                 method_name=name, method_cfg=settings, extra_args=composed.launch_args, cfg=composed.cfg,
-                is_sweep=method_sweeps,
-                config_dir=composed.config_dir or CONFIG_DIR,
+                config_dir=composed.config_dir or composition_workspace(workspace=composed.workspace).config,
                 workspace=composed.workspace,
             ),
         }

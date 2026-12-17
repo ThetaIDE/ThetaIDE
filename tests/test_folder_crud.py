@@ -17,7 +17,8 @@ from PyQt6.QtWidgets import QApplication, QLabel
 app = QApplication.instance() or QApplication(sys.argv[:1])
 
 from frontend.config_model import ConfigTree, Experiment
-from frontend.config_tree import TOOL_ICON_COLORS, ConfigTreeWidget
+from frontend.config_tree import ConfigTreeWidget
+from frontend.tree_tools import TOOL_ICON_COLORS
 from frontend.sidetabs import svg_icon
 
 
@@ -25,7 +26,7 @@ class TestFolderCRUD(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name) / "src/usr/config"
 
         # Setup standard directory structure
         self.exp_root = self.root / "experiment"
@@ -290,7 +291,8 @@ class TestFolderCRUD(unittest.TestCase):
 
     def test_config_viewer_group_defaults_boxes_and_no_strip(self):
         """ConfigViewer displays Group Paradigm & Environment card on _base.yaml and preserves paradigm."""
-        from frontend.config_viewer import ConfigBox, ConfigViewer
+        from frontend.config_panel.controls import ConfigBox
+        from frontend.config_viewer import ConfigViewer
         base_file = self.root / "experiment" / "cartpole" / "_base.yaml"
         base_file.write_text(
             "# @package _global_\ndefaults:\n  - override /env: cartpole\nparadigm: online_rl\nseed: 1\n",
@@ -300,7 +302,7 @@ class TestFolderCRUD(unittest.TestCase):
         env_dir = self.root / "env"
         env_dir.mkdir()
         (env_dir / "cartpole.yaml").write_text(
-            "compatible_paradigms: [online_rl]\nenv_id: CartPole-v1\n", encoding="utf-8"
+            "env_id: CartPole-v1\n", encoding="utf-8"
         )
         tree = ConfigTree(self.root)
         with patch("frontend.config_viewer.config_tree", return_value=tree):
@@ -327,7 +329,8 @@ class TestFolderCRUD(unittest.TestCase):
 
     def test_config_viewer_prompts_required_in_experiment(self):
         """Experiments with null paradigm and env show prompt controls in budget card."""
-        from frontend.config_viewer import ConfigBox, ConfigViewer
+        from frontend.config_panel.controls import ConfigBox
+        from frontend.config_viewer import ConfigViewer
         exp_file = self.root / "experiment" / "cartpole" / "prompt_exp.yaml"
         exp_file.write_text(
             "experiment_id: prompt_exp\nparadigm: null\nenv: null\ntotal_timesteps: 5000\n",

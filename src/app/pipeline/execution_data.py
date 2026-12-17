@@ -19,10 +19,10 @@ def replicate_label(manifest, run):
 
 def synced_execution_sources(project_root, group, experiment):
     """Rebase cluster seed feeds onto the exact downloaded execution directory."""
-    from src.app.sites.storage import safe_path
+    from src.app.sites.storage import results_relative, safe_path
     relative = str(group) + '/' + str(experiment)
-    manifests = safe_path(project_root, 'results/executions/' + relative)
-    logs = safe_path(project_root, 'results/logs/' + relative)
+    manifests = safe_path(project_root, results_relative(project_root, 'executions/' + relative))
+    logs = safe_path(project_root, results_relative(project_root, 'logs/' + relative))
     found, sources = False, []
     for path in sorted(manifests.glob('*/manifest.json')):
         try:
@@ -39,37 +39,21 @@ def synced_execution_sources(project_root, group, experiment):
     return found, sources
 
 def trial_execution(logs_root, method, trial):
-    """Read a shared execution, adapting the earlier objective-runner artifacts read-only.
-
-    Compatibility stays at the data boundary; queue/monitor never understand
-    objective implementations or launch their own workers.
-    """
+    """The seed execution a trial's log version links to, or None."""
     version = trial.get("log_version")
-    if not version:
+    from src.app.pipeline.result_paths import LEGACY_TRIAL_VERSION
+    from src.app.pipeline.trial_artifacts import trial_logs
+    if "id" not in trial and (match := LEGACY_TRIAL_VERSION.fullmatch(version or "")):
+        trial = dict(trial, id=int(match[1]))
+    method_dir = Path(logs_root) / method
+    directory = trial_logs(method_dir, trial)
+    if directory == method_dir:
         return None
-    directory = Path(logs_root) / method / version
     try:
         pointer = json.loads((directory / "execution.json").read_text(encoding="utf-8"))
         path = Path(pointer["manifest"])
         path = path if path.is_absolute() else directory / path
         return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    try:
-        old = json.loads((directory / "objective.json").read_text(encoding="utf-8"))
-        runtime = old["config"]["theta_tuning"]
-        runs = []
-        for index, sample in enumerate(old["runs"]):
-            if sample is None:
-                continue
-            path = Path(sample["artifacts"]["logs"])
-            runs.append({"run_id": f"{version}:{index}", "method": method, "agent": path.parent.name,
-                         "training_seed": sample["seed"], "status": sample["status"],
-                         "logs": str(path.parent.parent), "version": path.name,
-                         "output_log": str(path / "training.log"), "legacy_execution": True})
-        return {"schema_version": 1, "runs": runs, "parent": {
-            "kind": "trial", "method": method, "study": runtime["study_name"],
-            "trial_number": runtime["trial_number"], "log_version": version}}
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -120,8 +104,11 @@ class ExecutionData:
 
     version = 1
 
-    def __init__(self, manifest_path):
+    def __init__(self, manifest_path, *, root=None):
+        """``root`` is the workspace that the manifest's relative run paths belong to."""
+        from src.app.workspace import WorkspacePaths
         self.path = Path(manifest_path)
+        self.root = Path(root) if root is not None else WorkspacePaths.for_process().root
         self.manifest = json.loads(self.path.read_text(encoding="utf-8"))
         if self.manifest.get("schema_version") != 1:
             raise ValueError("Unsupported execution manifest version")
@@ -130,7 +117,7 @@ class ExecutionData:
         return tuple(dict(run) for run in self.manifest.get("runs", []))
 
     def events(self, run):
-        path = Path(run.get("event_path") or (Path(run["logs"]) / "evaluation_events.jsonl"))
+        path = self.root / (run.get("event_path") or Path(run["logs"]) / "evaluation_events.jsonl")
         if not path.exists():
             return []
         events = []
@@ -190,27 +177,19 @@ class ExecutionData:
         return result
 
 
-class LegacyExecutionData:
-    """Expose one existing log directory as a single-run execution.
-
-    Legacy scalar telemetry does not establish episode outcomes, so this
-    adapter deliberately returns no episode events and no aggregate curve.
-    Existing plotters can continue reading the original log directory.
-    """
-    version = 1
-
-    def __init__(self, group, experiment_id, method, logs_root="results/logs"):
-        self.run = {"run_id": f"legacy:{group}/{experiment_id}/{method}", "method": method,
-                    "status": "unknown", "logs": str(Path(logs_root) / group / experiment_id),
-                    "experiment_id": experiment_id, "legacy": True}
-        self.manifest = {"schema_version": 1, "group": group, "experiment_id": experiment_id,
-                         "legacy": True, "runs": [self.run]}
-
-    def runs(self):
-        return (dict(self.run),)
-
-    def events(self, run):
-        return []
-
-    def aggregate(self, method, grid=None):
-        return []
+def trial_worker_results(paths, group, experiment, method, log_version):
+    """Return seed-indexed worker execution records, including failed workers."""
+    logs = paths.results / "logs" / str(group) / str(experiment)
+    execution = trial_execution(logs, method, {"log_version": log_version}) or {}
+    records = {}
+    for run in execution.get("runs", ()):
+        try:
+            path = (paths.root / run["checkpoints"] / "execution.json").resolve()
+            if not path.is_relative_to(paths.results.resolve()):
+                continue
+            record = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(record, dict):
+                records[run["training_seed"]] = record
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return records

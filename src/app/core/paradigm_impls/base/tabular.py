@@ -1,4 +1,4 @@
-"""Data module for the .npz datasets in/datasets/prepare_tabular.py writes.
+"""Data module for .npz datasets, such as the examples prepare_tabular.py writes.
 
 The unsupervised paradigm needs an offline dataset, and clinical trajectory data is not available
 to this project, so these are real datasets bundled with scikit-learn. The
@@ -37,9 +37,11 @@ class TabularNpzDataModule(L.LightningDataModule, BaseDataModule):
     fail on a plain object.
     """
 
-    def __init__(self, cfg: Any = None):
+    def __init__(self, cfg: Any = None, *, paths=None):
         super().__init__()
         self.cfg = cfg
+        from src.app.workspace import WorkspacePaths
+        self.paths = paths or WorkspacePaths.for_process()
         self.input_dim = 0
         self.labels: np.ndarray | None = None
         self._train: DataLoader | None = None
@@ -59,27 +61,13 @@ class TabularNpzDataModule(L.LightningDataModule, BaseDataModule):
         return getattr(cfg, key, default)
 
     def _resolve_path(self, cfg: Any) -> Path:
-        """The dataset file, from an explicit override or the env's dataset_name."""
-        explicit = self._get(cfg, "dataset_path")
-        if explicit and Path(explicit).is_file():
-            return Path(explicit)
-
-        env = self._get(cfg, "env")
-        name = self._get(env, "dataset_name") or self._get(env, "name")
-        if not name:
-            raise FileNotFoundError("TabularNpzDataModule needs dataset_path, or dataset_name on the env config.")
-        stem = str(name).replace(".npz", "")
-        for candidate in (
-            Path("in/datasets") / stem / f"{stem}.npz",
-            Path("in/datasets") / f"{stem}.npz",
-            Path("in/datasets") / stem,
-        ):
-            if candidate.is_file():
-                return candidate
-        raise FileNotFoundError(
-            f"No dataset for '{stem}' under in/datasets/. "
-            f"Generate one with: python in/datasets/prepare_tabular.py {stem}"
-        )
+        """The dataset file: the experiment's dataset_path."""
+        if not self._get(cfg, "dataset_path"):
+            raise FileNotFoundError(
+                "TabularNpzDataModule needs the experiment's dataset_path (generate an example with "
+                "`python -m src.app.core.paradigm_impls.base.prepare_tabular`).")
+        from src.app.pipeline.datasets import resolve_dataset_for_method
+        return resolve_dataset_for_method("tabular", {}, cfg, paths=self.paths)
 
     # -- BaseDataModule ---------------------------------------------------
 
@@ -171,7 +159,7 @@ class SupervisedNpzDataModule(TabularNpzDataModule):
         if self.labels is None:
             raise ValueError(
                 "SupervisedNpzDataModule needs a 'labels' array in the dataset. "
-                "in/datasets/prepare_tabular.py writes one."
+                "`python -m src.app.core.paradigm_impls.base.prepare_tabular` writes one."
             )
         split = self.train_indices if shuffle else self.val_indices
         x = torch.from_numpy(np.ascontiguousarray(array))

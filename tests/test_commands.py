@@ -6,6 +6,13 @@ from src.app.pipeline.commands import build_method_overrides
 from src.app.pipeline.config import parse_methods_dict
 
 
+@pytest.fixture(autouse=True)
+def search_workspace(monkeypatch):
+    """Sweeps compile through the selected tuner, so the test tuner is installed in the workspace."""
+    from component_fixtures import fixture_workspace_with
+    monkeypatch.setenv("THETA_WORKSPACE", str(fixture_workspace_with("search-tuner").root))
+
+
 class TestBuildMethodOverrides:
     """Tests for build_method_overrides generating clean Hydra override arguments."""
 
@@ -117,7 +124,7 @@ class TestBuildMethodOverrides:
         assert "paradigm=supervised" in overrides
         assert "model=lstm" in overrides
         assert "++model.name=ep_lstm" in overrides
-        assert "++agent.name=ep_lstm" in overrides
+        assert not any(o.startswith("++agent.") or o.startswith("agent=") for o in overrides)
         assert not any(o.startswith("agent=") for o in overrides)
         assert "++model.hidden_dim=64" in overrides
         assert "++batch_size=128" in overrides
@@ -277,7 +284,6 @@ class TestBuildMethodOverrides:
             method_name="cql_dnn",
             method_cfg=methods["cql_dnn"],
             cfg=cfg_dict,
-            is_sweep=False,
             extra_args=["--multirun"],  # Even if outer CLI passed multirun, untuned method strips it
         )
         assert "--multirun" not in overrides
@@ -293,16 +299,17 @@ class TestBuildMethodOverrides:
             "experiment_name": "mimic/test_cql",
             "paradigm": "offline_rl",
             "tuning": {
-                "n_trials": 25,
+                "component": "search",
                 "direction": "minimize",
+                "options": {"search": {"n_trials": 25}},
             },
             "methods": {
                 "cql_dnn": {
                     "agent": "cql",
                     "model": "dnn",
                     "tune": {
-                        "lr": "interval(1e-4, 1e-2)",
-                        "cql_alpha": "choice(0.1, 1.0, 5.0)",
+                        "agent.lr": {"type": "float", "low": 1e-4, "high": 1e-2},
+                        "agent.cql_alpha": {"type": "choice", "values": [0.1, 1.0, 5.0]},
                     },
                 }
             },
@@ -313,16 +320,14 @@ class TestBuildMethodOverrides:
             method_cfg=methods["cql_dnn"],
             cfg=cfg_dict,
             study_name="study_cql_v1",
-            is_sweep=True,
         )
         assert "--multirun" in overrides
         assert overrides[0] == "--multirun"
-        assert "hydra/sweeper=optuna_offline" in overrides
+        assert "hydra/sweeper=theta_search" in overrides
         assert '++hydra.sweeper.study_name="study_cql_v1"' in overrides
         assert "++hydra.sweeper.n_trials=25" in overrides
-        assert "++hydra.sweeper.direction=minimize" in overrides
-        assert "agent.lr=interval(1e-4, 1e-2)" in overrides
-        assert "agent.cql_alpha=choice(0.1, 1.0, 5.0)" in overrides
+        assert "agent.lr=interval(0.0001, 0.01)" in overrides
+        assert "agent.cql_alpha=choice(0.1,1.0,5.0)" in overrides
         # Ensure tune dict is not passed as a hyperparameter
         assert not any("agent.tune" in o for o in overrides)
 
@@ -332,7 +337,7 @@ class TestBuildMethodOverrides:
             "model.width": {"type": "int", "low": 2, "high": 6, "step": 2},
             "agent.enabled": {"type": "choice", "values": [True, False]},
         }}
-        overrides = build_method_overrides("cql", method, cfg={"paradigm": "offline_rl", "tuning": {}}, is_sweep=True)
+        overrides = build_method_overrides("cql", method, cfg={"paradigm": "offline_rl", "tuning": {"component": "search", "direction": "maximize"}})
         assert "agent.lr=tag(log, interval(0.0001, 0.01))" in overrides
         assert "model.width=range(2, 6, 2)" in overrides
         assert "agent.enabled=choice(true,false)" in overrides
@@ -341,21 +346,13 @@ class TestBuildMethodOverrides:
         method = {"agent": "ppo", "model": "dnn", "tune": {
             "agent.lr": {"type": "float", "low": 0.1, "high": 0.5, "step": 0.2},
         }}
-        overrides = build_method_overrides("m", method, cfg={"paradigm": "online_rl", "tuning": {}})
+        overrides = build_method_overrides("m", method, cfg={"paradigm": "online_rl", "tuning": {"component": "search", "direction": "maximize"}})
         assert "agent.lr=range(0.1, 0.5, 0.2)" in overrides
-
-    def test_setting_sweeper_option_still_selects_the_optuna_sweeper(self):
-        method = {"agent": "cql", "model": "dnn", "tune": {"agent.lr": "interval(0.1, 0.2)"}}
-        overrides = build_method_overrides(
-            "cql", method, cfg={"paradigm": "offline_rl", "tuning": {}}, is_sweep=True,
-            extra_args=["hydra.sweeper.n_trials=5"],
-        )
-        assert "hydra/sweeper=optuna_offline" in overrides
 
     def test_sweep_does_not_override_sample_with_base_value(self):
         method = {"agent": "cql", "model": "dnn", "lr": 0.001,
                   "tune": {"agent.lr": {"type": "float", "low": 0.0001, "high": 0.01}}}
-        overrides = build_method_overrides("cql", method, cfg={"paradigm": "offline_rl", "tuning": {}}, is_sweep=True)
+        overrides = build_method_overrides("cql", method, cfg={"paradigm": "offline_rl", "tuning": {"component": "search", "direction": "maximize"}})
         assert any(arg.lstrip("+") == "agent.lr=interval(0.0001, 0.01)" for arg in overrides)
         assert sum(arg.lstrip("+").startswith("agent.lr=") for arg in overrides) == 1
 
@@ -373,7 +370,7 @@ class TestBuildMethodOverrides:
                     "agent": "ppo",
                     "model": "dnn",
                     "tune": {
-                        "lr": "interval(1e-4, 1e-2)",
+                        "agent.lr": {"type": "float", "low": 1e-4, "high": 1e-2},
                     },
                 },
             },
@@ -385,21 +382,19 @@ class TestBuildMethodOverrides:
             method_name="ppo_normal",
             method_cfg=methods["ppo_normal"],
             cfg=cfg_dict,
-            is_sweep=True,
         )
         assert "--multirun" not in m1_overrides
         assert not any("hydra/sweeper" in o for o in m1_overrides)
 
-        # Method 2: tuned -> Optuna sweep
+        # Method 2: tuned -> sweep
         m2_overrides = build_method_overrides(
             method_name="ppo_tuned",
             method_cfg=methods["ppo_tuned"],
-            cfg={**cfg_dict, "tuning": {}},
+            cfg={**cfg_dict, "tuning": {"component": "search", "direction": "maximize"}},
             study_name="cartpole_ppo_tuned_v1",
-            is_sweep=False,
         )
         assert "--multirun" in m2_overrides
-        assert "hydra/sweeper=optuna_online" in m2_overrides
-        assert "agent.lr=interval(1e-4, 1e-2)" in m2_overrides
+        assert "hydra/sweeper=theta_search" in m2_overrides
+        assert "agent.lr=interval(0.0001, 0.01)" in m2_overrides
 
 

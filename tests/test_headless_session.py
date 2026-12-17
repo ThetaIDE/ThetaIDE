@@ -112,7 +112,7 @@ def test_queueing_records_the_run_where_the_desktop_reads_it(session):
     assert experiment == "g/cartpole" and overwrite is False
     assert overrides[0] == "++model.use_edit=true"
     # A variant gets its own folder, with a new timestamped run inside it on every launch (as in the window).
-    assert re.fullmatch(r"\+\+experiment_id='cartpole-edit-on/\d{8}-\d{6}'", overrides[1])
+    assert re.fullmatch(r"\+\+experiment_id='cartpole-edit-on/\d{4}-\d{4}'", overrides[1])
     assert session.jobs.started == 1
     assert run["status"] == "queued" and run["label"] == "edit on" and run["description"] == "try it"
     assert run["config"]["env"] == "CartPole-v1" and run["paradigm"] == "online_rl"

@@ -5,8 +5,8 @@ from src.app.core.provider_catalog import DuplicateProvider, get_catalog
 from src.app.core.provider_discovery import discovery_cached
 
 
-# These framework providers predate package manifests. They intentionally have
-# no compatibility restriction, matching their previous selector behavior.
+# Core data modules and evaluators of the base paradigms. They have no package
+# manifest and declare no compatibility rules.
 BUILTIN_SELECTORS = {
     "datamodule": (
         "RLDataModule", "SimulatorDataModule", "RLReplayBufferDataModule",
@@ -32,10 +32,7 @@ def capability_metadata(kind, name, paths):
     if selected is None:
         return {}
     package, capability = selected
-    metadata = {"id": capability.id, **capability.metadata}
-    metadata["paradigms"] = (metadata.get("compatible_paradigms") or metadata.get("paradigms")
-                             or package.manifest.get("compatible_paradigms") or package.manifest.get("paradigms"))
-    return metadata
+    return {"id": capability.id, **capability.metadata}
 
 
 @discovery_cached

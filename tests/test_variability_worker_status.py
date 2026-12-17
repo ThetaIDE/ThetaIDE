@@ -9,14 +9,14 @@ def test_variance_waits_for_worker_start_before_marking_running(tmp_path, monkey
     from src.app.pipeline import local_runner
     from src.app.pipeline.variability import run_execution
 
-    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
     cfg = OmegaConf.create({"group": "g", "experiment_id": "e", "plotting": {"enabled": False}})
     ctx = {"methods": {"m": {"agent": "ppo"}}, "sanitized_extra_args": []}
     plan = {"training_seeds": [1], "evaluation_seed": None, "parallel_runs": 1}
     seen = []
 
     def dispatch(cfg, context):
-        path = next(tmp_path.glob("results/executions/g/e/*/manifest.json"))
+        path = next(tmp_path.glob("src/usr/results/executions/g/e/*/manifest.json"))
         run = json.loads(path.read_text())["runs"][0]
         assert run["status"] == "pending"
         assert not run.get("execution_started")
@@ -31,7 +31,7 @@ def test_variance_waits_for_worker_start_before_marking_running(tmp_path, monkey
     monkeypatch.setattr(local_runner, "run_plotting_phase", lambda *_: None)
     run_execution(cfg, ctx, plan)
     assert len(seen) == 1
-    path = next(tmp_path.glob("results/executions/g/e/*/manifest.json"))
+    path = next(tmp_path.glob("src/usr/results/executions/g/e/*/manifest.json"))
     assert json.loads(path.read_text())["runs"][0]["status"] == "completed"
 
 
@@ -56,10 +56,10 @@ def test_worker_start_notification_happens_inside_resource_slot(monkeypatch):
             assert (token, pid) == ("lease", 42)
             events.append("attached")
 
-    monkeypatch.setattr(runtime, "get_subprocess_env", lambda _: {
+    monkeypatch.setattr(runtime, "get_subprocess_env", lambda _site=None, **_context: {
         "THETA_RESOURCE_POOL": "unused.db", "THETA_RESOURCE_SPEC": json.dumps({"memory": 1})})
     monkeypatch.setattr(resource_budget, "ResourcePool", Pool)
-    monkeypatch.setattr(resource_budget, "workload_estimate", lambda _: {"memory": 1, "minimum_memory": 0})
+    monkeypatch.setattr(resource_budget, "workload_estimate", lambda _config, **_context: {"memory": 1, "minimum_memory": 0})
 
     def execute(cmd, env, output_log, on_start=None, should_retry=None):
         assert events == ["admitted"]

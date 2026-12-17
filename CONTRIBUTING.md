@@ -10,7 +10,7 @@ Follow [INSTALL.md](docs/guides/INSTALL.md), cloning your fork instead of the ma
 ```bash
 git clone https://github.com/<your-username>/Theta-IDE.git
 cd Theta-IDE
-python3 -m venv venv                      # Python 3.10–3.13
+python3.11 -m venv venv                   # CI uses Python 3.11
 source venv/bin/activate
 pip install -e ".[dev,gui]"
 pre-commit install
@@ -68,24 +68,23 @@ isolated fixtures rather than a fixed set of private researcher files.
 ```
 run_pipeline.py          # Command-line entry point
 frontend/                # The desktop IDE (PyQt6)
-  plugins/               # Generic Qt plugin infrastructure and compatibility imports
-  hub/                   # Theta Hub GUI client and compatibility imports
+  plugins/               # Generic Qt plugin infrastructure
+  hub/                   # Theta Hub GUI client
 src/app/                 # Framework
   components/            # Headless installer, development operations, config I/O and CLI
-  workspace.py           # Shared paths for the existing checkout layout
+  workspace.py           # Shared workspace paths
   pipeline/              # Config composition, validation and orchestration
   core/                  # Interfaces, registries (agents, plotters, ...), factories, callbacks
   services/              # Run catalog, metrics and job store used by the IDE
   data/                  # Offline replay data modules
 src/plugins/             # Bundled and managed research providers and app plugins
-src/usr/                 # User-authored implementations and rules
-in/config/               # Hydra configs: experiment/, agent/, model/, env/, paradigms/, plot/
-plot/                    # Compatibility imports and plotting CLI
+src/usr/                 # User-authored implementations, rules and datasets
+src/usr/config/          # Your Hydra configs and overrides: experiment/, agent/, model/, env/, paradigms/, plot/
 tests/                   # pytest suite
 ```
 
-Managed packages under `src/plugins/{components,app}/installed/` and active component profiles are
-gitignored. Component authors develop native packages separately and install built archives for verification.
+Managed packages under `src/plugins/{components,app}/installed/` and personal profiles under
+`src/usr/config/` are gitignored. Component authors develop native packages separately and install built archives for verification.
 
 ## Common contributions
 
@@ -101,10 +100,11 @@ Plugin…** (Ctrl+Shift+P) generates a starting point.
 Plotters are declared as capabilities in native package manifests. Bundled examples live under
 `src/plugins/components/bundled/standard_figures/`:
 
-1. Subclass `BasePlotter` from `src/app/core/plotting/base.py`, passing the plotter's name to `super().__init__("my_plot")`.
+1. Subclass `BasePlotter` from `src.app.api.plotting`. The constructor takes the host's workspace and passes it on:
+   `def __init__(self, *, paths): super().__init__("my_plot", paths=paths)`.
 2. Implement `run(self, exp_id, cli_overrides=None)`. Call `self.get_effective_config(exp_id, cli_overrides)`
    to get the merged settings, the experiment's group and the output folder.
-3. Put the default settings in `in/config/plot/<library>/my_plot.yaml`. Research plotters and their defaults
+3. Declare the default settings as the package profile `plot/<library>/my_plot.yaml`. Research plotters and their defaults
    are supplied by components; do not assume a particular losses/convergence package is installed.
 4. Experiments request the plotter by name under their `plots:` section, which can also override its settings.
 
@@ -132,6 +132,6 @@ Use [Conventional Commits](https://www.conventionalcommits.org/), with a scope w
 - Formatter and linter: [Ruff](https://github.com/astral-sh/ruff), configured in `pyproject.toml`, with
   120-character lines.
 - Type checker: [mypy](https://mypy-lang.org/), configured in `pyproject.toml`.
-- Python 3.10+ syntax. Code must also run on 3.10, so avoid features newer than that.
+- Keep code compatible with Python 3.11, the version exercised in CI.
 
 Provider implementations belong in `src/plugins/{components,app}/bundled`; managed local payloads belong in the matching `installed` roots, and authored code stays in `src/usr`. Follow [the storage contract](docs/reference/PLUGIN_STORAGE.md) for package manifests, exports, headless discovery and lifecycle operations. See [provider integration checks](docs/development/PLUGIN_NATIVE_INTEGRATION.md) for targeted verification.

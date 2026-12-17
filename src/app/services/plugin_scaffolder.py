@@ -18,7 +18,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import PROJECT_ROOT
 from src.app.workspace import WorkspacePaths
 
 log = logging.getLogger(__name__)
@@ -52,7 +51,8 @@ class PluginScaffolder:
     """Scaffolds new component plugins adhering to Theta-IDE protocols."""
 
     def __init__(self, workspace_root: Path | None = None):
-        self.paths = WorkspacePaths(workspace_root or PROJECT_ROOT)
+        self.paths = (workspace_root if isinstance(workspace_root, WorkspacePaths) else
+                      WorkspacePaths(workspace_root) if workspace_root is not None else WorkspacePaths.for_process())
         self.workspace_root = self.paths.root
 
     def scaffold(self, options: ScaffoldOptions) -> ScaffoldResult:
@@ -111,18 +111,22 @@ class PluginScaffolder:
     def _native_metadata(self, meta, target_dir, code_file, class_name, cfg_file):
         import shutil
         from src.app.core.provider_catalog import kind_name
-        relative = 'configs/' + cfg_file.relative_to(self.workspace_root / 'in/config').as_posix()
+        relative = 'configs/' + cfg_file.relative_to(self.paths.config).as_posix()
         packaged = target_dir / relative
         packaged.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(cfg_file, packaged)
         kind = kind_name(meta['kind'])
         meta.pop('target_path', None)
-        meta.update(storage_version=2, api_version=1,
+        meta.update(storage_version=3, api_version=1,
                     capabilities=[{'id':meta['id'], 'kind':kind, 'entry_point':code_file.name+':'+class_name}],
                     config_paths=[meta['config_path']],
                     payload={'implementations':[code_file.name, '__init__.py'], 'resources':[],
                              'configs':{meta['config_path']:relative}})
         if kind == 'env': meta['capabilities'][0]['resource_root'] = '.'
+        # The paradigm option becomes the component's one compatibility declaration.
+        paradigms = meta.pop('paradigms', None)
+        if paradigms:
+            meta['capabilities'][0]['requires'] = [{'level': 'block', 'config': 'paradigm', 'in': list(paradigms)}]
 
     def _scaffold_model(self, name: str, opts: ScaffoldOptions) -> ScaffoldResult:
         target_dir = opts.output_dir or (self.workspace_root / "src" / "usr" / "models" / name)
@@ -139,7 +143,7 @@ from typing import Any
 import torch
 import torch.nn as nn
 
-from src.app.core.model_registry import register_model
+from src.app.api.models import register_model
 
 
 @register_model("{name}")
@@ -184,15 +188,12 @@ from . import {name}_model  # noqa: F401
         init_file.write_text(init_content, encoding="utf-8")
         created.append(init_file)
 
-        # 3. Base config in in/config/model/<name>.yaml
+        # 3. Editable base config in src/usr/config/model/<name>.yaml
         paradigms = opts.paradigms or ["online_rl", "offline_rl", "supervised"]
-        paradigms_yaml = "\n".join(f"  - {p}" for p in paradigms)
-        cfg_file = self.workspace_root / "in" / "config" / "model" / f"{name}.yaml"
+        cfg_file = self.paths.config / "model" / f"{name}.yaml"
         cfg_file.parent.mkdir(parents=True, exist_ok=True)
         cfg_yaml = f"""# Default configuration for {name}
 type: {name}
-paradigms:
-{paradigms_yaml}
 hidden_sizes: [64, 64]
 """
         cfg_file.write_text(cfg_yaml, encoding="utf-8")
@@ -208,7 +209,7 @@ hidden_sizes: [64, 64]
             "author": {"name": opts.author},
             "created_at": datetime.now(timezone.utc).isoformat(),
             "target_path": f"src/usr/models/{name}",
-            "config_path": f"in/config/model/{name}.yaml",
+            "config_path": f"model/{name}.yaml",
             "compatibility": {"theta": ">=2.0.0"},
             "paradigms": paradigms,
         }
@@ -241,7 +242,6 @@ hidden_sizes: [64, 64]
         desc = opts.description or f"Custom {name} algorithm component for Theta-IDE."
 
         paradigms = opts.paradigms or ["online_rl"]
-        paradigms_yaml = "\n".join(f"  - {p}" for p in paradigms)
 
         # 1. Python agent implementation
         code_file = target_dir / f"{name}_agent.py"
@@ -251,19 +251,14 @@ import lightning as L
 import torch
 import torch.optim as optim
 
-from src.app.core.model_registry import build_model
-from src.app.core.protocols import AuxiliaryLossProtocol, OptimizerGroupsProtocol
-from src.app.core.agent_registry import register_agent, register_algorithm
+from src.app.api.agents import register_agent
+from src.app.api.models import build_model
 
 
-@register_algorithm("{name}")
+@register_agent("{name}")
 class {class_name}(L.LightningModule):
     """Pluggable algorithm component extending PyTorch Lightning."""
 
-    @classmethod
-    def get_supported_paradigms(cls) -> List[str]:
-        """Declare which learning paradigms this algorithm supports."""
-        return {repr(paradigms)}
 
     def __init__(self, cfg: Any, env: Any = None, **kwargs: Any):
         super().__init__()
@@ -284,7 +279,7 @@ class {class_name}(L.LightningModule):
         loss = torch.nn.functional.mse_loss(q_pred, reward)
 
         # Collect optional auxiliary losses from the model
-        if isinstance(self.model, AuxiliaryLossProtocol):
+        if hasattr(self.model, "compute_auxiliary_losses"):
             aux_losses = self.model.compute_auxiliary_losses(batch, q_pred)
             for k, v in aux_losses.items():
                 loss = loss + v
@@ -295,7 +290,7 @@ class {class_name}(L.LightningModule):
 
     def configure_optimizers(self):
         # Query custom optimizer parameter groups if model provides them
-        if isinstance(self.model, OptimizerGroupsProtocol):
+        if hasattr(self.model, "configure_optimizer_groups"):
             groups = self.model.configure_optimizer_groups(base_lr=self.lr)
             return optim.Adam(groups)
         return optim.Adam(self.parameters(), lr=self.lr)
@@ -308,14 +303,12 @@ class {class_name}(L.LightningModule):
         init_file.write_text(f"from . import {name}_agent  # noqa: F401\n", encoding="utf-8")
         created.append(init_file)
 
-        # 3. Base config in in/config/agent/<name>.yaml
-        cfg_file = self.workspace_root / "in" / "config" / "agent" / f"{name}.yaml"
+        # 3. Editable base config in src/usr/config/agent/<name>.yaml
+        cfg_file = self.paths.config / "agent" / f"{name}.yaml"
         cfg_file.parent.mkdir(parents=True, exist_ok=True)
         cfg_yaml = f"""# Default algorithm hyperparameters for {name}
 algorithm: {name}
 agent: {name}
-paradigms:
-{paradigms_yaml}
 lr: 0.0003
 batch_size: 64
 gamma: 0.99
@@ -334,7 +327,7 @@ epochs: 10
             "author": {"name": opts.author},
             "created_at": datetime.now(timezone.utc).isoformat(),
             "target_path": f"src/usr/algorithms/{name}",
-            "config_path": f"in/config/agent/{name}.yaml",
+            "config_path": f"agent/{name}.yaml",
             "compatibility": {"theta": ">=2.0.0"},
             "paradigms": paradigms,
         }
@@ -361,17 +354,14 @@ epochs: 10
         desc = opts.description or f"Custom {name} simulator & grounding environment for Theta-IDE."
 
         paradigms = opts.paradigms or ["online_rl"]
-        paradigms_yaml = "\n".join(f"  - {p}" for p in paradigms)
 
-        # 1. Environment implementation adhering to EnvironmentPluginProtocol
+        # 1. Environment implementation
         env_file = target_dir / "env.py"
         env_content = f'''"""Custom environment definition for {name}."""
 from typing import Any, Callable, List, Optional
 import gymnasium as gym
 from gymnasium import spaces
 import numpy as np
-
-from src.app.core.protocols import EnvironmentPluginProtocol
 
 
 class {name.capitalize()}GymEnv(gym.Env):
@@ -393,12 +383,9 @@ class {name.capitalize()}GymEnv(gym.Env):
         return obs, reward, done, False, {{}}
 
 
-class {class_name}(EnvironmentPluginProtocol):
+class {class_name}:
     """Environment plugin contract implementation."""
 
-    @classmethod
-    def get_supported_paradigms(cls) -> List[str]:
-        return {repr(paradigms)}
 
     @classmethod
     def make_env(cls, env_id: str = "{name}", **kwargs: Any) -> gym.Env:
@@ -418,7 +405,7 @@ class {class_name}(EnvironmentPluginProtocol):
 '''
         env_content += f'''
 
-from src.app.core.env_vectorized import VectorizedBaseEnv, ActionCount
+from src.app.api.environments import VectorizedBaseEnv, ActionCount
 import torch
 
 class VectorizedEnv(VectorizedBaseEnv):
@@ -447,14 +434,12 @@ class VectorizedEnv(VectorizedBaseEnv):
         )
         created.append(init_file)
 
-        # 3. Base config in in/config/env/<name>.yaml
-        cfg_file = self.workspace_root / "in" / "config" / "env" / f"{name}.yaml"
+        # 3. Editable base config in src/usr/config/env/<name>.yaml
+        cfg_file = self.paths.config / "env" / f"{name}.yaml"
         cfg_file.parent.mkdir(parents=True, exist_ok=True)
         cfg_yaml = f"""# @package _global_
 env:
   name: {name}
-  paradigms:
-{paradigms_yaml}
   monitor_metric: "eval/reward"
   preprocess_on_load: false
   num_envs: 1
@@ -465,16 +450,7 @@ env:
         cfg_file.write_text(cfg_yaml, encoding="utf-8")
         created.append(cfg_file)
 
-        # 4. Optional starter domain rules in the research resources tree.
-        rules_dir = self.workspace_root / "src/usr/rules" / name
-        rules_dir.mkdir(parents=True, exist_ok=True)
-        rules_file = rules_dir / "default.rules"
-        rules_file.write_text(
-            f"# Domain rules for {name}\n# Example: action_preferred(X) :- state_positive(X).\n", encoding="utf-8"
-        )
-        created.append(rules_file)
-
-        # 5. Manifest
+        # 4. Manifest
         meta_file = target_dir / ".theta_component.json"
         meta = {
             "id": name,
@@ -485,7 +461,7 @@ env:
             "author": {"name": opts.author},
             "created_at": datetime.now(timezone.utc).isoformat(),
             "target_path": f"src/usr/environments/{name}",
-            "config_path": f"in/config/env/{name}.yaml",
+            "config_path": f"env/{name}.yaml",
             "compatibility": {"theta": ">=2.0.0"},
             "paradigms": paradigms,
         }
@@ -506,14 +482,13 @@ env:
         paradigms = opts.paradigms or ["offline_rl", "supervised"]
 
         code_file = target_dir / f"{name}_data_module.py"
-        code_content = f'''"""Custom DataModule adhering to DataModulePluginProtocol."""
+        code_content = f'''"""Custom DataModule with trajectory window sampling."""
 from typing import Any, List
 import lightning as L
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-from src.app.core.paradigm_loader import register_component
-from src.app.core.protocols import DataModulePluginProtocol, TrajectorySamplerProtocol
+from src.app.api.agents import register_component
 
 
 class {name.capitalize()}Dataset(Dataset):
@@ -528,12 +503,9 @@ class {name.capitalize()}Dataset(Dataset):
 
 
 @register_component("{class_name}")
-class {class_name}(L.LightningDataModule, DataModulePluginProtocol, TrajectorySamplerProtocol):
+class {class_name}(L.LightningDataModule):
     """Custom data module providing training batches and trajectory window sampling."""
 
-    @classmethod
-    def get_supported_paradigms(cls) -> List[str]:
-        return {repr(paradigms)}
 
     def __init__(self, batch_size: int = 64, **kwargs: Any):
         super().__init__()
@@ -561,8 +533,8 @@ class {class_name}(L.LightningDataModule, DataModulePluginProtocol, TrajectorySa
         init_file.write_text(f"from . import {name}_data_module  # noqa: F401\n", encoding="utf-8")
         created.append(init_file)
 
-        # 3. Base config in in/config/data/<name>.yaml
-        cfg_file = self.workspace_root / "in" / "config" / "data" / f"{name}.yaml"
+        # 3. Editable base config in src/usr/config/data/<name>.yaml
+        cfg_file = self.paths.config / "data" / f"{name}.yaml"
         cfg_file.parent.mkdir(parents=True, exist_ok=True)
         cfg_yaml = f"""# Default configuration for {name}
 data_module: {name}
@@ -582,7 +554,7 @@ num_workers: 0
             "author": {"name": opts.author},
             "created_at": datetime.now(timezone.utc).isoformat(),
             "target_path": f"src/usr/data/{name}",
-            "config_path": f"in/config/data/{name}.yaml",
+            "config_path": f"data/{name}.yaml",
             "compatibility": {"theta": ">=2.0.0"},
             "paradigms": paradigms,
         }
@@ -603,19 +575,15 @@ num_workers: 0
         paradigms = opts.paradigms or ["online_rl", "offline_rl", "supervised"]
 
         code_file = target_dir / f"{name}_evaluator.py"
-        code_content = f'''"""Custom evaluator adhering to EvaluationHookProtocol."""
+        code_content = f'''"""Custom evaluation hook."""
 from typing import Any, Dict, List
-from src.app.core.protocols import EvaluationHookProtocol
-from src.app.core.eval_registry import register_evaluator
+from src.app.api.evaluation import register_evaluator
 
 
 @register_evaluator("{name}")
-class {class_name}(EvaluationHookProtocol):
+class {class_name}:
     """Evaluates agent safety, verification bounds, or saliency attributions."""
 
-    @classmethod
-    def get_supported_paradigms(cls) -> List[str]:
-        return {repr(paradigms)}
 
     def __init__(self, **kwargs: Any):
         self.step_metrics: list[float] = []
@@ -639,8 +607,8 @@ class {class_name}(EvaluationHookProtocol):
         init_file.write_text(f"from . import {name}_evaluator  # noqa: F401\n", encoding="utf-8")
         created.append(init_file)
 
-        # 3. Base config in in/config/eval/<name>.yaml
-        cfg_file = self.workspace_root / "in" / "config" / "eval" / f"{name}.yaml"
+        # 3. Editable base config in src/usr/config/eval/<name>.yaml
+        cfg_file = self.paths.config / "eval" / f"{name}.yaml"
         cfg_file.parent.mkdir(parents=True, exist_ok=True)
         cfg_yaml = f"""# Default configuration for {name}
 evaluator: {name}
@@ -660,7 +628,7 @@ frequency: 1
             "author": {"name": opts.author},
             "created_at": datetime.now(timezone.utc).isoformat(),
             "target_path": f"src/usr/eval/{name}",
-            "config_path": f"in/config/eval/{name}.yaml",
+            "config_path": f"eval/{name}.yaml",
             "compatibility": {"theta": ">=2.0.0"},
             "paradigms": paradigms,
         }
@@ -681,7 +649,7 @@ frequency: 1
         paradigms = opts.paradigms or ["online_rl", "offline_rl", "supervised"]
 
         code_file = target_dir / f"{name}_plotter.py"
-        code_content = f'''"""Custom plotter component adhering to BasePlotter and registered via @register_plotter."""
+        code_content = f'''"""Custom plotter component; its capability's entry point names the class."""
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -689,17 +657,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from src.app.core.plotting.base import BasePlotter, clean_label, get_style_info, moving_average
-from src.app.core.plotter_registry import register_plotter
+from src.app.api.plotting import BasePlotter, clean_label, get_style_info, moving_average
 
 
-@register_plotter("{name}")
 class {class_name}(BasePlotter):
     """Custom visualization and performance diagnostic plotter."""
 
-    @classmethod
-    def get_supported_paradigms(cls) -> List[str]:
-        return {repr(paradigms)}
 
     def __init__(self):
         super().__init__("{name}")
@@ -716,8 +679,8 @@ class {class_name}(BasePlotter):
         init_file.write_text(f"from . import {name}_plotter  # noqa: F401\n", encoding="utf-8")
         created.append(init_file)
 
-        # Default configuration in in/config/plot/<name>.yaml
-        config_dir = self.workspace_root / "in" / "config" / "plot"
+        # Editable default configuration in src/usr/config/plot/<name>.yaml
+        config_dir = self.paths.config / "plot"
         config_dir.mkdir(parents=True, exist_ok=True)
         config_file = config_dir / f"{name}.yaml"
         config_content = f"""# Default configuration profile for {name} plotter component
@@ -743,7 +706,7 @@ output_dir: null
             "author": {"name": opts.author},
             "created_at": datetime.now(timezone.utc).isoformat(),
             "target_path": f"src/usr/plotters/{name}",
-            "config_path": f"in/config/plot/{name}.yaml",
+            "config_path": f"plot/{name}.yaml",
             "compatibility": {"theta": ">=2.0.0"},
             "paradigms": paradigms,
         }
@@ -759,17 +722,17 @@ output_dir: null
         target = opts.output_dir or self.paths.user("monitor") / name
         target.mkdir(parents=True, exist_ok=True)
         source = target / "monitor.py"
-        source.write_text('from src.app.monitoring.api import Result\n\nclass Monitor:\n    def collect(self, context):\n        return Result({"samples": float(len(context.probes.observations))})\n')
+        source.write_text('from src.app.api.monitoring import Result\n\nclass Monitor:\n    def collect(self, context):\n        return Result({"samples": float(len(context.probes.observations))})\n')
         (target / "__init__.py").write_text("")
-        profile = self.workspace_root / "in/config/monitor" / (name + ".yaml")
+        profile = self.paths.config / "monitor" / (name + ".yaml")
         profile.parent.mkdir(parents=True, exist_ok=True)
         profile.write_text("component: " + name + "\nparams: {}\n")
         meta = {"id": name, "name": opts.name, "kind": "monitor", "version": opts.version,
                 "description": opts.description or "Custom experiment diagnostic monitor", "author": opts.author,
-                "config_path": "in/config/monitor/" + name + ".yaml"}
+                "config_path": "monitor/" + name + ".yaml"}
         self._native_metadata(meta, target, source, "Monitor", profile)
         cap = meta["capabilities"][0]
-        cap["requires"] = ["probe_forward.v1", "post_update.v1"]
+        cap["hooks"] = ["probe_forward.v1", "post_update.v1"]
         catalog = target / "catalog.py"
         catalog.write_text('def describe(config, context):\n    return [{"name": "interp/" + config["instance"] + "/samples", "requires": ["probe_forward.v1", "post_update.v1"]}]\n')
         meta["payload"]["implementations"].append("catalog.py")

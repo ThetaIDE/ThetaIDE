@@ -24,7 +24,7 @@ KINDS = {"method": "algorithm", "agent": "algorithm", "data": "datamodule", "eva
          "plot": "plotter", "environment": "env"}
 GROUPS = {"model": "theta.models", "algorithm": "theta.agents", "env": "theta.environments",
           "datamodule": "theta.datamodules", "evaluator": "theta.evaluators", "plotter": "theta.plotters",
-          "monitor": "theta.monitors", "tuner": "theta.tuners", "run_logger": "thetaide.run_loggers", "component": "theta.components",
+          "monitor": "theta.monitors", "tuner": "theta.tuners", "scheduler": "theta.schedulers", "run_logger": "thetaide.run_loggers", "component": "theta.components",
           "plugin": "theta.plugins"}
 
 
@@ -77,7 +77,7 @@ class Package:
                   "writable": self.writable, "aliases": self.manifest.get("aliases", []),
                   "capabilities": [vars(c) for c in self.capabilities],
                   "configs": self.manifest.get("config_paths", []), "dependencies": self.manifest.get("dependencies", {}),
-                  "source": self.manifest.get("installed_from"), "legacy": False}
+                  "source": self.manifest.get("installed_from")}
         if hashes: result["hashes"] = {p.relative_to(self.root).as_posix(): file_hash(p) for p in self.root.rglob("*")
                                       if p.is_file() and not any(v in p.parts for v in ("__pycache__","node_modules",".git"))}
         return result
@@ -101,10 +101,16 @@ class ProviderCatalog:
         self.packages: list[Package] = []
         self.diagnostics: list[str] = []
         overrides = self.paths.data_dir / "provider_overrides.json"
-        self.overrides = json.loads(overrides.read_text()) if overrides.is_file() else {}
+        inputs = self.paths.launch_inputs_snapshot()
+        self.overrides = inputs["overrides"] if inputs is not None else json.loads(overrides.read_text()) if overrides.is_file() else {}
         self._discover(manifests)
 
     def _origin(self, root, meta):
+        inputs = self.paths.launch_inputs_snapshot()
+        if inputs is not None:
+            for record in inputs["packages"]:
+                if root == Path(record["manifest"]).parent.resolve():
+                    return record["origin"]
         if any(root.is_relative_to(p.resolve()) for p in self.paths.bundled_roots):
             return "bundled" if any(root == (self.paths.application / item["root"]).resolve() and meta.get("id") == item["id"]
                                     for item in self.distribution_inventory) else "unknown"
@@ -180,17 +186,21 @@ class ProviderCatalog:
         return load_capability(*resolved, paths=self.paths)
 
     def inventory(self, hashes=True):
+        resolver = self.paths.config_resolver()
         active_configs = []
         for package in self.packages:
-            for relative in package.manifest.get("config_paths", []):
-                path = self.paths.root / relative
-                active_configs.append({"owner": package.id, "path": str(path), "exists": path.is_file(),
-                    "hash": file_hash(path) if hashes and path.is_file() else None,
-                    "installed_hash": package.manifest.get("config_hashes", {}).get(relative)})
-        return {"active_configs": active_configs,"storage_version": 2, "workspace": str(self.paths.root), "application": str(self.paths.application),
+            for selector in package.manifest.get("payload", {}).get("configs", {}):
+                try:
+                    resolved = resolver.resolve(selector)
+                except DuplicateProvider:
+                    resolved = None
+                path = resolved.file if resolved is not None else package.resource(package.manifest["payload"]["configs"][selector])
+                active_configs.append({"owner": package.id, "selector": selector, "path": str(path), "exists": path.is_file(),
+                    "origin": resolved.origin if resolved is not None else None,
+                    "hash": file_hash(path) if hashes and path.is_file() else None})
+        return {"active_configs": active_configs,"storage_version": 3, "workspace": str(self.paths.root), "application": str(self.paths.application),
                 "state": str(self.paths.data_dir), "packages": [p.record(hashes) for p in self.packages],
-                "diagnostics": self.diagnostics,
-                "unsupported_rules": str(self.paths.root / "in/rules") if (self.paths.root / "in/rules").exists() else None}
+                "diagnostics": self.diagnostics}
 
 _CATALOGS = {}
 
@@ -219,8 +229,8 @@ def get_catalog(paths=None, app_roots=()):
 
 def provider_hash(package):
     """Hash executable payload and stable metadata, excluding machine-local install records."""
-    volatile = {'target_dir','origin','installed_from','sha256','source_hashes','asset_hashes','config_hashes',
-                'config_backups','installed_files','user_config_paths','retained_edits','authoring_hash','releases'}
+    volatile = {'target_dir','origin','installed_from','sha256','source_hashes','asset_hashes',
+                'installed_files','retained_edits','authoring_hash','releases'}
     def stable(value):
         if isinstance(value,dict): return {k:stable(v) for k,v in value.items() if k not in volatile}
         if isinstance(value,list): return [stable(v) for v in value]

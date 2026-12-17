@@ -6,7 +6,7 @@ chunks are closed and copied. Scheduler termination is a separate contract.
 from __future__ import annotations
 
 import hashlib
-from contextlib import closing
+from contextlib import closing, contextmanager
 import os
 import shutil
 import sqlite3
@@ -14,10 +14,10 @@ import time
 import uuid
 from pathlib import Path
 
-from .storage import read_json, safe_path, write_json
+from .storage import read_json, results_relative, results_root, safe_path, write_json
 
 SCHEMA = 'theta.publication/v1'
-SMALL = {'.json', '.jsonl', '.csv', '.yaml', '.yml', '.log', '.out', '.err', '.sbatch'}
+SMALL = {'.json', '.jsonl', '.csv', '.yaml', '.yml', '.log', '.out', '.err'}
 
 
 def committed(path, position=None):
@@ -63,23 +63,49 @@ def sqlite_export(source, target, *, seconds=20):
         raise
 
 
+@contextmanager
+def publisher_turn(control, slots):
+    """Hold one of the project's publisher slots, or yield False when all are taken."""
+    import fcntl
+    directory = control / '.thetaide/publication-slots'
+    directory.mkdir(parents=True, exist_ok=True)
+    for index in range(slots):
+        with (directory / f'{index}.lock').open('a') as stream:
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            try:
+                yield True
+            finally:
+                fcntl.flock(stream, fcntl.LOCK_UN)
+            return
+    yield False
+
+
 class Publisher:
     def __init__(self, runtime, work, record, policy, *, clock=time.monotonic):
-        self.runtime, self.work = Path(runtime), Path(work)
+        self.runtime, self.work = Path(runtime).resolve(), Path(work)
         self.record, self.policy, self.clock = record, policy, clock
-        self.directory = self.work / 'results/slurm' / record['execution_id']
+        from src.app.pipeline.tuner_execution import record_plan
+        from src.app.workspace import WorkspacePaths
+        self.paths = WorkspacePaths(self.runtime)
+        self.tuner_plan = record_plan(record, paths=self.paths)
+        self.directory = results_root(self.work) / 'sites' / record['execution_id']
         self.directory.mkdir(parents=True, exist_ok=True)
         self.manifest_path = self.directory / 'publication.json'
         self.manifest = {'schema': SCHEMA, 'execution_id': record['execution_id'],
                          'project_id': record['project_id'], 'generation': 0, 'sealed': False,
-                         'files': [], 'durable': {}, 'dependencies': dependency_versions()}
+                         'files': [], 'durable': {}, 'dependencies': dependency_versions(record, paths=self.paths)}
         self.entries, self.stamps, self.pending = {}, {}, {}
         self.append_prefixes = {}
         self.last_metrics = self.last_database = -float('inf')
         self.last_request = None
-        self.finalizing = self.final_database = False
+        self.finalizing = False
+        self.final_artifacts = set()
         self.deferred = 0
         self.last_progress = self.clock()
+        self.waiting_since = None
         self.stop_path = self.runtime / '.thetaide/publication-stop'
         self.object_bytes = 0
         self.budget_stamp = None
@@ -100,7 +126,7 @@ class Publisher:
                 self.deferred += 1
                 return False
         limit = stamp[0]
-        if path.suffix in ('.jsonl', '.csv') and limit:
+        if category != 'database' and path.suffix in ('.jsonl', '.csv') and limit:
             with path.open('rb') as source:
                 source.seek(max(0, limit - 1024 * 1024))
                 tail = source.read(min(limit, 1024 * 1024))
@@ -125,7 +151,7 @@ class Publisher:
 
     def _object(self, data):
         sha = hashlib.sha256(data).hexdigest()
-        relative = f'results/slurm/{self.record["execution_id"]}/objects/{sha}'
+        relative = results_relative(self.work, f'sites/{self.record["execution_id"]}/objects/{sha}')
         target = safe_path(self.work, relative)
         if not target.exists():
             if self.object_bytes + len(data) > self.policy['max_published_bytes']:
@@ -153,10 +179,11 @@ class Publisher:
         final = final or self.finalizing
         budget = self.runtime / '.thetaide/diagnostic-budget.json'
         if budget.exists() and budget.stat().st_mtime_ns != self.budget_stamp:
-            destination = self.runtime / 'results/slurm' / self.record['execution_id'] / 'diagnostic-budget.json'
+            destination = results_root(self.runtime) / 'sites' / self.record['execution_id'] / 'diagnostic-budget.json'
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(budget, destination)
             self.budget_stamp = budget.stat().st_mtime_ns
+        from .execution import is_submission_file
         paths = list(owned_files(self.runtime, self.record))
         stable = []
         total = 0
@@ -176,12 +203,13 @@ class Publisher:
         paths.sort(key=lambda path: (2 if '/monitors/' in str(path) else 1 if 'checkpoints' in path.parts else 0, str(path)))
         for path in paths:
             relative = path.relative_to(self.runtime).as_posix()
+            if self.tuner_plan and relative in {results_relative(self.runtime, item.path) for item in self.tuner_plan.artifacts}: continue
             if path.name.startswith('.') or path.name.endswith(('-wal', '-shm', '-journal')): continue
             if path.suffix in ('.sqlite', '.db', '.sqlite3'): continue
             category = ('metrics' if path.name == 'tuning_summary.json' else
-                        'checkpoints' if relative.startswith('results/checkpoints/') else
+                        'checkpoints' if relative.startswith(results_relative(self.runtime, 'checkpoints/')) else
                         'diagnostics' if '/monitors/' in relative else 'metrics')
-            small = path.suffix in SMALL and category != 'checkpoints'
+            small = (path.suffix in SMALL or is_submission_file(self.runtime, self.record, path)) and category != 'checkpoints'
             try: info = path.stat()
             except FileNotFoundError: continue
             stamp = (info.st_size, info.st_mtime_ns)
@@ -197,14 +225,33 @@ class Publisher:
         if due_metrics: self.last_metrics = now
         request = read_json(self.runtime / '.thetaide/db-export-request.json')
         requested = request.get('requested_ns') != self.last_request and bool(request)
-        database = self.runtime / 'results/optuna' / self.record['execution_id'] / 'study.sqlite'
-        due_db = (final and not self.final_database) or (not final and (now - self.last_database >= self.policy['database_seconds'] or (requested and now - self.last_database >= self.policy['database_min_seconds'])))
-        relative = f'results/optuna/{self.record["execution_id"]}/study.sqlite'
-        if due_db and database.exists() and relative not in self.pending:
-            target = self.runtime / '.thetaide' / ('export-' + uuid.uuid4().hex + '.sqlite')
-            sqlite_export(database.resolve(), target)
-            self._start(target, relative, 'database', request.get('position'))
-            if final: self.final_database = True
+        snapshot_started = False
+        from src.app.pipeline.tuner_execution import remote_tuner
+        for artifact in self.tuner_plan.artifacts if self.tuner_plan else ():
+            relative = results_relative(self.runtime, artifact.path)
+            source = safe_path(self.runtime, relative)
+            due = ((final and relative not in self.final_artifacts) or
+                   (not final and (now - self.last_database >= self.policy['database_seconds'] or
+                    (requested and now - self.last_database >= self.policy['database_min_seconds']))))
+            if not due or not source.is_file() or relative in self.pending:
+                continue
+            target = self.runtime / '.thetaide' / ('export-' + uuid.uuid4().hex + source.suffix)
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                remote_tuner(self.tuner_plan, paths=self.paths).snapshot_artifact(source, target, artifact=artifact)
+                if not target.is_file() or target.is_symlink():
+                    raise ValueError('Tuner snapshot hook must create a regular snapshot file')
+                started = self._start(target, relative, 'database', request.get('position'))
+                if not started:
+                    target.unlink(missing_ok=True)
+                else:
+                    snapshot_started = True
+                    if final:
+                        self.final_artifacts.add(relative)
+            except BaseException:
+                target.unlink(missing_ok=True)
+                raise
+        if snapshot_started:
             self.last_database, self.last_request = now, request.get('requested_ns')
         pending_bytes = sum(max(0, item['stamp'][0] - item['size']) for item in self.pending.values())
         if pending_bytes > self.policy['max_pending_bytes'] or (self.pending and now - self.last_progress > self.policy['max_lag_seconds']):
@@ -212,14 +259,26 @@ class Publisher:
             raise RuntimeError('Publication backlog exceeds configured limit')
 
     def tick(self, *, final=False):
-        # One bounded publisher turn across the project; all SQLite work stays on
-        # the calling allocation's compute node, even while this lock is shared.
-        from .storage import record_lock
+        """Run one bounded publisher turn. Return False when every project slot is busy."""
+        # Allocations of one project share publisher_slots turns, which bounds export
+        # load on the shared filesystem. Slots are tried without blocking: a blocked
+        # flock on NFS backs off while peers keep winning, so one allocation could wait
+        # past max_lag_seconds. Time spent without a turn is not this publisher's lag.
+        # All SQLite work stays on the calling allocation's compute node.
         control = self.record.get('control_root')
-        if control:
-            with record_lock(Path(control) / '.thetaide/publication'):
-                return self._tick(final=final)
-        return self._tick(final=final)
+        if not control:
+            self._tick(final=final)
+            return True
+        with publisher_turn(Path(control), self.policy['publisher_slots']) as turn:
+            now = self.clock()
+            if not turn:
+                self.waiting_since = now if self.waiting_since is None else self.waiting_since
+                return False
+            if self.waiting_since is not None:
+                self.last_progress += now - self.waiting_since
+                self.waiting_since = None
+            self._tick(final=final)
+            return True
 
     def _tick(self, *, final=False):
         self.discover(final)
@@ -235,9 +294,16 @@ class Publisher:
                 self.counters['source_bytes_read'] += len(data)
                 remaining -= len(data)
                 if data:
+                    try:
+                        chunk = self._object(data)
+                    except BaseException:
+                        # Not stored (a full disk, the byte cap): reread these bytes next tick, so the
+                        # entry's size, hash and chunks always describe the same bytes.
+                        item['stream'].seek(item['size'])
+                        raise
                     item['hash'].update(data)
                     item['size'] += len(data)
-                    item['chunks'].append(self._object(data))
+                    item['chunks'].append(chunk)
                     if item['path'].suffix in ('.jsonl', '.csv', '.log', '.out', '.err') and item['size'] % self.policy['chunk_bytes'] == 0:
                         item['prefix'] = {'chunks': list(item['chunks']), 'hash': item['hash'].copy(),
                                           'length': item['size'], 'inode': item['path'].stat().st_ino,
@@ -300,19 +366,16 @@ class Publisher:
         control = self.record.get('control_root')
         if not control or self.clock() - self.last_gc < 60: return
         from .storage import transfer_lock
-        from .maintenance import active_leases
+        from .maintenance import drop_unreferenced, leased_objects
         try:
             with transfer_lock(control):
-                if active_leases(control): return
-                referenced = {chunk['source'] for item in self.entries.values() for chunk in item['chunks']}
-                referenced.update(chunk['source'] for item in self.pending.values() for chunk in item['chunks'])
-                removed = 0
-                for path in (self.directory / 'objects').glob('*'):
-                    if path.relative_to(self.work).as_posix() not in referenced and not path.is_symlink():
-                        self.object_bytes -= path.stat().st_size
-                        path.unlink()
-                        removed += 1
-                        if removed >= 100: break
+                # A transfer keeps exactly the objects its listing offered; the rest may go.
+                pinned = leased_objects(control, self.record['execution_id'])
+                if pinned is None: return
+                referenced = {Path(chunk['source']).name for item in [*self.entries.values(), *self.pending.values()]
+                              for chunk in item['chunks']}
+                _, freed = drop_unreferenced(self.directory / 'objects', referenced | pinned, limit=1000)
+                self.object_bytes -= freed
                 self.last_gc = self.clock()
         except RuntimeError:
             pass  # an active mutation/transfer pins the old generation
@@ -328,11 +391,14 @@ class Publisher:
                 item['stream'].close()
                 item['path'].unlink(missing_ok=True)
                 del self.pending[relative]
-        self.final_database = False
-        self.tick(final=True)
+        self.final_artifacts.clear()
+        while not self.tick(final=True):
+            if self.clock() > deadline: raise TimeoutError('Final stage-out allowance exceeded')
+            time.sleep(0.2)
         while self.pending or self.deferred:
             if self.clock() > deadline: raise TimeoutError('Final stage-out allowance exceeded')
-            self.tick()  # DB is already coalesced; immutable files are skipped by stamp
+            if not self.tick():  # DB is already coalesced; immutable files are skipped by stamp
+                time.sleep(0.2)
         self.manifest.update(sealed=True, sealed_at=time.time())
         write_json(self.manifest_path, self.manifest)
 
@@ -340,11 +406,13 @@ class Publisher:
         for item in self.pending.values(): item['stream'].close()
 
 
-def dependency_versions():
+def dependency_versions(record=None, *, paths=None):
     from importlib.metadata import version, PackageNotFoundError
     import platform
+    from src.app.pipeline.tuner_execution import record_plan
+    plan = record_plan(record, paths=paths) if record else None
     versions = {'python': platform.python_version()}
-    for name in ('optuna', 'sqlalchemy', 'torch', 'numpy'):
+    for name in sorted({'torch', 'numpy', *(plan.distributions if plan else ())}):
         try: versions[name] = version(name)
         except PackageNotFoundError: versions[name] = None
     return versions

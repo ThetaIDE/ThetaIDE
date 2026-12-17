@@ -1,6 +1,5 @@
 """Native PlotMan discovery and composable, read-only THEMES panels."""
 import json
-from pathlib import Path
 import shutil
 
 import matplotlib
@@ -14,19 +13,17 @@ from src.app.core.provider_catalog import get_catalog
 from src.app.core.provider_loader import load_capability
 from src.app.workspace import WorkspacePaths
 
-ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = ROOT / 'src/usr/packages/themes-dev'
+from themes_fixtures import themes_package
 
 
 @pytest.fixture
 def plots(tmp_path, monkeypatch):
     monkeypatch.setenv('THETA_WORKSPACE', str(tmp_path))
     monkeypatch.delenv('THETA_DATA_DIR', raising=False)
-    provider = tmp_path / 'src/usr/packages/themes-dev'
-    shutil.copytree(PACKAGE, provider, ignore=shutil.ignore_patterns('__pycache__', 'build', '*.egg-info'))
+    themes_package(tmp_path)
     selected = get_catalog(WorkspacePaths(tmp_path)).resolve('plotter', 'themes-dev/themes')
     cls = load_capability(*selected, paths=WorkspacePaths(tmp_path))
-    bundle = tmp_path / 'results/checkpoints/AL/codex/example/method/run-a/bundle'
+    bundle = tmp_path / 'src/usr/results/checkpoints/AL/codex/example/method/run-a/bundle'
     bundle.mkdir(parents=True)
     meta = {'artifact_version':1,'status':'complete','action_feature':'a_2',
         'metrics':{'heldout_constant_action_nll_per_scored_step':.67,'heldout_mixture_nll_per_scored_step':.47},
@@ -40,7 +37,7 @@ def plots(tmp_path, monkeypatch):
         'policy_scored_steps':2, 'membership_probability':.8,
         'visit_start_row':3*(i%2),'source_start_slot':3*i, 'action_rate':.1 if i%2 else .8}
         for i in range(6)]).to_csv(bundle/'segments.csv',index=False)
-    return cls(), bundle
+    return cls(paths=WorkspacePaths(tmp_path)), bundle
 
 
 def test_plotman_discovers_real_provider_panels(plots):

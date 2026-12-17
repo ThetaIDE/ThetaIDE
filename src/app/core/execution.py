@@ -24,6 +24,12 @@ class RunContext:
     metadata: dict = field(default_factory=dict)
     _cleanup: list[Callable] = field(default_factory=list, repr=False)
 
+    def report_progress(self, unit: str, completed: int):
+        """Retain last measured work so failure records can account for it."""
+        if not unit or type(completed) is not int or completed < 0:
+            raise ValueError("Execution progress requires a unit and nonnegative integer count")
+        self.metadata["progress"] = {"unit": unit, "completed": completed}
+
     def check_cancelled(self):
         if self.cancelled():
             from src.app.services.cancellation import TrainingCancelled
@@ -78,9 +84,8 @@ def reject_selectors(value, location):
         from src.app.pipeline.exceptions import ConfigurationError
         fields = ", ".join(f"{location}.{key}" for key in removed + aliases)
         raise ConfigurationError(
-            f"Removed execution fields: {fields}. Conflicting declarations require manual resolution. "
-            "Select a registered paradigm runner and a migrated dev algorithm; use python for the interpreter. "
-            "Preview explicitly selected editable configs with python -m src.app.pipeline.migrate_execution."
+            f"Removed execution fields: {fields}. Select a registered algorithm and paradigm runner; "
+            "use python for the interpreter."
         )
 
 
@@ -111,32 +116,30 @@ def algorithm_selection(cfg, *, paths=None):
 
 def execution_backend(cfg, *, paths=None):
     """Component metadata owns backend choice. A supplied backend must match it."""
+    from src.app.workspace import WorkspacePaths
+    paths = paths or WorkspacePaths.for_process()
     reject_selectors(cfg, "execution")
     profile, selected = algorithm_selection(cfg, paths=paths)
-    if cfg.get("evaluator") and selected and selected[1].metadata.get("backend") in ("sb3", "d3rlpy"):
-        raise ValueError("This backend owns native evaluation; configured evaluator providers are currently supported only by Lightning")
     if selected:
         package, capability = selected
         version = capability.metadata.get("execution_contract")
-        if version != EXECUTION_CONTRACT:
+        if type(version) is not int or version != EXECUTION_CONTRACT:
             raise ValueError(f"Provider {package.id}@{package.version} ({capability.id}) declares execution_contract={version!r}; "
-                             f"requires {EXECUTION_CONTRACT}. Select the migrated sb3-dev/d3rlpy-dev component "
+                             f"requires {EXECUTION_CONTRACT}. Select a migrated component "
                              "or install a future compatible release.")
         backend = capability.metadata.get("backend")
-        if backend in ("sb3", "d3rlpy") and any(cfg.get(key) for key in ("resume", "recover", "resume_from")):
-            raise ValueError(f"{package.id}@{package.version}: exact {backend} training resume is unsupported; inference reload uses native checkpoints")
-        if backend == "d3rlpy" and cfg.get("data_module"):
-            raise ValueError("d3rlpy-dev currently requires DatasetWriter transitions via dataset_path; custom data_module selection is unsupported")
-        if backend == "d3rlpy":
-            from src.app.pipeline.tuning_config import tuning_enabled
-            if tuning_enabled(cfg):
-                raise ValueError("d3rlpy-dev tuning requires native .d3 winner-promotion support; use a direct run until that integration is migrated")
-        if backend not in ("lightning", "sb3", "d3rlpy", "numerical"):
-            raise ValueError(f"Provider {package.id}@{package.version}: unsupported backend {backend!r}")
+        if not isinstance(backend, str) or not backend.strip():
+            raise ValueError(f"Provider {package.id}@{package.version}: a nonempty backend is required")
+        from src.app.core.execution_features import selected_features
+        selected_features(selected).validate(cfg, owner=f"{package.id}@{package.version}")
     elif cfg.get("agent"):
         raise ValueError(f"Unresolved selected algorithm: {cfg.get('agent')}")
     else:
         backend = "lightning"
+    if cfg.get("theta_dynamic") is not None and (
+        selected is None or "dynamic_configuration.v1" not in selected[1].metadata.get("provides", [])
+    ):
+        raise ValueError("Selected execution provider does not support dynamic configuration v1")
     explicit = cfg.get("backend") or profile.get("backend")
     if explicit and explicit != backend:
         raise ValueError(f"Selected backend {explicit!r} conflicts with component backend {backend!r}")
@@ -145,6 +148,9 @@ def execution_backend(cfg, *, paths=None):
 
 def execute_backend(cfg, context):
     backend, selected = execution_backend(cfg, paths=context.workspace)
+    from src.app.pipeline.tuning_features import validate_tuning_compatibility, validate_pruning_runner
+    if validate_tuning_compatibility(cfg, paths=context.workspace):
+        validate_pruning_runner(cfg, paths=context.workspace)
     context.metadata["backend"] = backend
     if selected:
         context.metadata["algorithm"] = {"id": selected[1].id, "package": selected[0].id, "version": selected[0].version}
@@ -154,3 +160,27 @@ def execute_backend(cfg, context):
     from src.app.core.provider_loader import load_capability
     adapter = load_capability(*selected, paths=context.workspace)
     return adapter(cfg, context)
+
+
+def runner_tuning_profile(cfg, *, paths=None):
+    """Read the selected algorithm's budget and mutation contract without fitting."""
+    from dataclasses import replace
+
+    from src.app.core.provider_loader import load_capability
+    from src.app.workspace import WorkspacePaths
+
+    paths = paths or WorkspacePaths.for_process()
+    agent, selected = algorithm_selection(cfg, paths=paths)
+    reference = selected[1].metadata.get("tuning_profile_hook") if selected else None
+    if not reference:
+        raise ValueError("Selected algorithm does not advertise a transition-budget tuning profile")
+    package, capability = selected
+    hook = load_capability(package, replace(capability, entry_point=reference), paths=paths)
+    profile = hook(cfg, agent=agent, paths=paths)
+    if (not isinstance(profile, dict) or profile.get("api_version") != 1
+            or type(profile.get("quantum")) is not int or profile["quantum"] <= 0
+            or not isinstance(profile.get("unit"), str) or not profile["unit"]
+            or not isinstance(profile.get("budget_path"), str) or not profile["budget_path"]
+            or not isinstance(profile.get("metrics"), (tuple, list))):
+        raise ValueError(f"Invalid tuning profile v1 from algorithm {capability.id}")
+    return profile

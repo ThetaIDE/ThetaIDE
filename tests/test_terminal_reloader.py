@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -204,6 +205,20 @@ class TestTerminalReloader(unittest.TestCase):
 @unittest.skipIf(not HAS_PYQT6, "PyQt6 not installed in current environment")
 class TestReloadFrontendAction(unittest.TestCase):
     @patch("os.execv")
+    def test_reload_resumes_after_asynchronous_run_saves(self, mock_execv):
+        window, application = MagicMock(), MagicMock()
+        window._draining_run_saves = True
+        window.close.side_effect = [False, True]
+
+        reload_frontend(window=window, app=application)
+        mock_execv.assert_not_called()
+        self.assertTrue(window._frontend_reload_pending)
+
+        window._resume_frontend_reload()
+        mock_execv.assert_called_once()
+        self.assertEqual(window.close.call_count, 2)
+
+    @patch("os.execv")
     def test_cancelled_close_does_not_reload_or_stop_listener(self, mock_execv):
         window, application, reloader = MagicMock(), MagicMock(), MagicMock()
         window._quitting = False
@@ -252,7 +267,7 @@ class TestReloadFrontendAction(unittest.TestCase):
         mock_execv.assert_called_once()
 
     @patch("os.execv")
-    def test_fullscreen_native_surface_is_released_before_reexec(self, mock_execv):
+    def test_fullscreen_reload_leaves_fullscreen_before_releasing_the_window(self, mock_execv):
         from PyQt6.QtCore import QEvent, QObject
         from PyQt6.QtGui import QPlatformSurfaceEvent
         from PyQt6.QtWidgets import QMainWindow
@@ -263,19 +278,63 @@ class TestReloadFrontendAction(unittest.TestCase):
             def eventFilter(self, watched, event):
                 if (event.type() == QEvent.Type.PlatformSurface
                         and event.surfaceEventType() == QPlatformSurfaceEvent.SurfaceEventType.SurfaceAboutToBeDestroyed):
-                    events.append("destroy")
+                    events.append(("destroy", watched.windowStates()))
                 return False
 
-        window = QMainWindow()
+        class Window(QMainWindow):
+            _reload_geometry = None
+
+            def closeEvent(self, event):
+                saved.append(self._reload_geometry)
+                events.append(("close", self.windowState()))
+                event.accept()
+
+        saved = []
+        window = Window()
         window.showFullScreen()
         app.processEvents()
         observer = SurfaceObserver()
         window.windowHandle().installEventFilter(observer)
-        mock_execv.side_effect = lambda *args: events.append("exec")
+        mock_execv.side_effect = lambda *args: events.append(("exec", None))
 
         reload_frontend(window=window, app=app)
+        mock_execv.assert_not_called()  # waits for the fullscreen exit to finish
+        deadline = time.monotonic() + 5
+        while not mock_execv.called and time.monotonic() < deadline:
+            app.processEvents()
 
-        self.assertEqual(events, ["destroy", "exec"])
+        none = Qt.WindowState.WindowNoState
+        self.assertEqual(events, [("close", none), ("destroy", none), ("exec", None)])
+        relaunched = QMainWindow()
+        relaunched.restoreGeometry(saved[0])
+        self.assertTrue(relaunched.windowState() & Qt.WindowState.WindowFullScreen)
+        window.deleteLater()
+        relaunched.deleteLater()
+
+    @patch("os.execv")
+    def test_cancelled_fullscreen_reload_returns_to_fullscreen(self, mock_execv):
+        from PyQt6.QtWidgets import QMainWindow
+
+        class Window(QMainWindow):
+            _reload_geometry = None
+            _quitting = False
+
+            def closeEvent(self, event):
+                event.ignore()  # the user kept unsaved work
+
+        window = Window()
+        window.showFullScreen()
+        app.processEvents()
+
+        reload_frontend(window=window, app=app)
+        deadline = time.monotonic() + 5
+        while getattr(window, "_frontend_reload_pending", False) and time.monotonic() < deadline:
+            app.processEvents()
+
+        self.assertTrue(window.isFullScreen())
+        self.assertIsNone(window._reload_geometry)
+        self.assertFalse(window._quitting)
+        mock_execv.assert_not_called()
         window.deleteLater()
 
     @patch("os.execv")

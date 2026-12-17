@@ -18,20 +18,20 @@ def test_config_tree_fallback_uses_selected_workspace(tmp_path, monkeypatch):
     from frontend.config_tree import find_config_root
     selected = tmp_path / 'selected'
     monkeypatch.setenv('THETA_WORKSPACE', str(selected))
-    assert find_config_root() == selected / 'in/config'
+    assert find_config_root() == selected / 'src/usr/config'
 
 
 def test_managed_app_plugin_uses_catalog_identity_and_releases_contributions(tmp_path):
     archive=tmp_path/'panel.zip'
-    meta={'id':'my_panel','name':'My panel','kind':'plugin','version':'1.0.0','storage_version':2,'api_version':1,
+    meta={'id':'my_panel','name':'My panel','kind':'plugin','version':'1.0.0','storage_version':3,'api_version':1,
           'dependencies':{'components':['sequential_spec']},
           'payload':{'implementations':['__init__.py','helper.py'],'resources':[],'configs':{}},
           'capabilities':[{'id':'my_panel','kind':'plugin','entry_point':'__init__.py:Panel'}]}
     with ZipFile(archive,'w') as z:
         z.writestr('.theta_component.json',json.dumps(meta))
-        z.writestr('plugin.json',json.dumps({'id':'my_panel','entry_point':'Panel','core':True,'default_enabled':True}))
+        z.writestr('plugin.json',json.dumps({'id':'my_panel','entry_point':'Panel','core':True,'default_enabled':True,'sdk':'>=3.0,<4'}))
         z.writestr('helper.py','VALUE=7\n')
-        z.writestr('__init__.py', '''from frontend.plugins.base import Plugin
+        z.writestr('__init__.py', '''from src.app.api.desktop import Plugin
 from .helper import VALUE
 class Panel(Plugin):
     def activate(self,context):
@@ -53,7 +53,7 @@ class Panel(Plugin):
     assert not manager.manifests['my_panel_copy'].default_enabled
     assert manager.manifests['my_panel_copy'].extra['origin']=='user'
     assert not manager.manifests['my_panel'].is_core
-    assert manager.manifests['model_builder'].is_core
+    assert 'model_builder' not in manager.manifests
     assert manager.enable_plugin('my_panel'),logs
     assert window.command_registry.get_command('my_panel.run').callback()==7
     with pytest.raises(RuntimeError,match='in use'):installer.install(component,install_dependencies=False)

@@ -3,62 +3,81 @@
 Coordinates experiment methods, parameter sweeps, plotting, and cluster submissions.
 """
 
-import argparse
 import os
 import sys
 import time
-from pathlib import Path
 
-PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-from src.app.workspace import WorkspacePaths
-_process_paths = WorkspacePaths.for_process()
-os.environ.update(_process_paths.process_environment())
-
-# Dispatch component tooling before importing training/configuration backends.
-if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "component":
-    from src.app.components.__main__ import main as component_main
-    raise SystemExit(component_main(sys.argv[2:]))
-
-# Site tooling stays headless and does not import training engines.
-if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "site":
-    from src.app.sites.__main__ import main as site_main
-    raise SystemExit(site_main(sys.argv[2:]))
-
-from omegaconf import OmegaConf
-
-from src.app.pipeline.compose import CONFIG_DIR, compose_experiment, validate_composed
-from src.app.pipeline.config import normalize_agent_name, parse_methods_dict, resolve_experiment_config_name
-from src.app.pipeline.datasets import run_plotting
-from src.app.pipeline.exceptions import ConfigurationError
-from src.app.pipeline.slurm import generate_sbatch_header, submit_sbatch
+if __name__ == "__main__":
+    # Workers start this file with ``python -I``, which leaves the script's directory off sys.path.
+    _APPLICATION = os.path.dirname(os.path.abspath(__file__))
+    if _APPLICATION not in sys.path:
+        sys.path.insert(0, _APPLICATION)
 
 
-def main():
+def cli():
+    """The ``theta`` command: experiments, workflows and headless tooling."""
+    command = sys.argv[1] if len(sys.argv) > 1 else None
+    # Dispatch component and site tooling before importing training/configuration backends.
+    if command == "component":
+        from src.app.components.__main__ import main as component_main
+        return component_main(sys.argv[2:])
+    if command == "site":
+        from src.app.sites.__main__ import main as site_main
+        return site_main(sys.argv[2:])
+    if command == "link":
+        from src.app.artifact_links import main as link_main
+        return link_main(sys.argv[2:])
+    from src.app.workspace import WorkspacePaths
+    paths = WorkspacePaths.for_process()
+    os.environ.update(paths.process_environment())
+    if command == "workflow":
+        # Each node's pipeline freezes its own config, so the workflow itself takes no snapshot.
+        from src.app.pipeline.workflow.executor import main as workflow_main
+        return workflow_main(sys.argv[2:])
+    if command not in (None, "-h", "--help"):
+        print(f"Initializing Theta pipeline for: {command} ...", flush=True)
+    if command in (None, "-h", "--help", "scaffold", "new-plugin"):
+        main(paths)
+    else:
+        # Workers read private inputs; live components stay editable during the launch.
+        from src.app.pipeline.launch_config import frozen_config
+        with frozen_config(paths):
+            main(paths)
+    return 0
+
+
+def main(paths):
+    from omegaconf import OmegaConf
+
+    from src.app.pipeline.compose import compose_experiment, validate_composed
+    from src.app.pipeline.config import parse_methods_dict, resolve_experiment_config_name
+    from src.app.pipeline.datasets import run_plotting
+    from src.app.pipeline.exceptions import ConfigurationError
+
+    # A workflow node's pipeline inherits its parent's PID; only the outermost pipeline is a job.
+    nested = "THETA_PIPELINE_PID" in os.environ
     os.environ["THETA_PIPELINE_PID"] = str(os.getpid())
     if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
         print("Usage: python run_pipeline.py <group>/<experiment_id> [Hydra Overrides]")
         print("Component development: python run_pipeline.py component --help")
         print("Cluster workflow: python run_pipeline.py site --help")
+        print("Workflow: python run_pipeline.py workflow <group>/<name>")
         print("Standard Orchestration Overrides (use Hydra syntax, e.g. key=value):")
         print(
             "  site=local            Interactive CLI execution (default, for local machine or cluster interactive node)"
         )
-        print("  site=ncshare          Slurm cluster execution on NCShare (GPU consolidated, default)")
-        print("  site=ncshare_gpu      Slurm cluster on NCShare GPU partition (consolidated)")
-        print("  site=ncshare_common   Slurm cluster on NCShare CPU common partition (one job per method)")
-        print("  site=arc              Slurm cluster execution on ARC")
-        print("  plot_only=true        Plot prior local results (Slurm plot_only is unavailable)")
+        print("  site=<profile>        Run through a site profile of an installed scheduler component")
+        print("  plot_only=true        Plot prior local results (unavailable for scheduler sites)")
         print("  no_plot=false         Enable plotting of configured figures and tables (opt-in)")
         print("  no_online=true        Skip online training phase")
         print("  no_offline=true       Skip offline training phase")
         print("  dry_run=true          Validate config and exit")
-        print("  ++tuning.component=optuna  Configure an Optuna hyperparameter sweep")
-        print("  dash=true             Launch Optuna dashboard during run")
-        print("  dash_only=true        Launch Optuna dashboard and exit")
+        print("  ++tuning.component=<tuner>  Sweep with an installed tuner component")
+        print("  dash=true             Launch the selected tuner's dashboard during the run")
+        print("  dash_only=true        Launch the selected tuner's dashboard and exit")
         print("  remake=true           Force recalculation of summaries")
-        print("  consolidate=true      Consolidate Slurm jobs into 1 single GPU job")
+        print("  one_job_per_method=true  Submit each enabled method as a separate batch job")
+        print("  consolidate=true      Use the scheduler's larger resource defaults")
         print("  experiment_id=...     Override the experiment directory name")
         sys.exit(0)
 
@@ -67,33 +86,6 @@ def main():
     if os.environ.get("THETA_IN_ALLOCATION") == "1":
         # One worker at a time shares the allocation's one training device.
         extra_args += ["++run_in_parallel=false"]
-
-    # Direct CLI experiment component export
-    if raw_experiment == "export":
-        if not extra_args:
-            print("Usage: python run_pipeline.py export <group>/<experiment_id> [--include-weights] [--out bundle.zip]")
-            sys.exit(1)
-        target_exp = extra_args[0]
-        include_weights = "--include-weights" in extra_args or "include_weights=true" in extra_args
-        out_path = None
-        for i, a in enumerate(extra_args):
-            if a in ("--out", "-o") and i + 1 < len(extra_args):
-                out_path = Path(extra_args[i + 1])
-            elif a.startswith("out="):
-                out_path = Path(a.split("=", 1)[1])
-
-        from src.app.services.experiment_exporter import ExperimentExporter, ExportOptions
-
-        exporter = ExperimentExporter(workspace_root=Path(PROJECT_ROOT))
-        opts = ExportOptions(include_checkpoints=include_weights, output_path=out_path)
-        res = exporter.export(target_exp, options=opts)
-        if res.success:
-            print(f"Successfully exported experiment '{target_exp}' to {res.archive_path}")
-            print(f"Total bundled assets: {len(res.files_included)}")
-            sys.exit(0)
-        else:
-            print(f"Export failed: {res.error}")
-            sys.exit(1)
 
     # Direct CLI component scaffolding
     if raw_experiment in ("scaffold", "new-plugin"):
@@ -113,7 +105,7 @@ def main():
 
         from src.app.services.plugin_scaffolder import PluginScaffolder, ScaffoldOptions
 
-        scaffolder = PluginScaffolder(workspace_root=Path(PROJECT_ROOT))
+        scaffolder = PluginScaffolder(workspace_root=paths.root)
         opts = ScaffoldOptions(name=name, kind=kind, author=author, description=desc)
         res = scaffolder.scaffold(opts)
         if res.success:
@@ -129,21 +121,6 @@ def main():
     # Resolve experiment config path
     experiment_arg = resolve_experiment_config_name(raw_experiment)
 
-    if any(a.lower() in ("export=true", "export=1", "--export") for a in extra_args):
-        include_weights = any(a.lower() in ("include_weights=true", "include_checkpoints=true") for a in extra_args)
-        from src.app.services.experiment_exporter import ExperimentExporter, ExportOptions
-
-        exporter = ExperimentExporter(workspace_root=Path(PROJECT_ROOT))
-        opts = ExportOptions(include_checkpoints=include_weights)
-        res = exporter.export(experiment_arg, options=opts)
-        if res.success:
-            print(f"Successfully exported experiment '{experiment_arg}' to {res.archive_path}")
-            print(f"Total bundled assets: {len(res.files_included)}")
-            sys.exit(0)
-        else:
-            print(f"Export failed: {res.error}")
-            sys.exit(1)
-
     # Load configuration (shared with the HTTP API so GUI and CLI configs compose identically)
     try:
         print(f"Loading Hydra configuration for '{experiment_arg}'...", flush=True)
@@ -153,28 +130,62 @@ def main():
         sys.exit(1)
 
     cfg = composed.cfg
-    sanitized_extra_args = composed.launch_args
     is_sweep = composed.is_sweep
+
+    # Draw the seeds the config leaves open, once for the whole launch; every method,
+    # trial and replicate (and a scheduler allocation) receives them as explicit overrides.
+    dry_run = cfg.get("dry_run", False)
+    component = OmegaConf.select(cfg, "tuning.component")
+    study_mode = OmegaConf.select(cfg, f"tuning.options.{component}.study_mode") if isinstance(component, str) else None
+    resumed = None
+    if not dry_run or (is_sweep and study_mode == "resume"):
+        from src.app.pipeline.config import parse_methods_dict
+        from src.app.pipeline.seeds import pin_study_seeds, recorded_seeds, resolve_launch_seeds, study_seeds
+
+        try:
+            methods = parse_methods_dict(cfg, paths=composed.workspace)
+            continued = []
+            if is_sweep and study_mode != "new" and not cfg.get("remake", False):
+                # A study continued by this launch keeps the seeds its earlier trials used.
+                from src.app.pipeline.config import normalize_agent_name
+                from src.app.pipeline.tuners import get_tuner
+
+                tuner = get_tuner(cfg, paths=composed.workspace)
+                studies = {tuner.study_name(cfg, normalize_agent_name(name)) for name in methods}
+                resumed = study_seeds(composed.workspace, cfg.group, studies,
+                                      require_records=study_mode == "resume")
+                continued = pin_study_seeds(cfg, resumed, methods=methods)
+            drawn = [] if dry_run else resolve_launch_seeds(
+                cfg, methods, taken=recorded_seeds(composed.workspace), resuming=resumed is not None)
+        except ConfigurationError as e:
+            print(f"\n{e}\n")
+            sys.exit(1)
+        for pinned in (continued, drawn):
+            composed.extra_args.extend(pinned)
+            composed.launch_args.extend(pinned)
+        if continued:
+            print("Seeds of the continued study: " + ", ".join(arg.lstrip("+") for arg in continued), flush=True)
+        if drawn:
+            print("Seeds drawn for this launch: " + ", ".join(arg.lstrip("+") for arg in drawn[:-1]), flush=True)
+    sanitized_extra_args = composed.launch_args
 
     # Pre-flight validation
     try:
-        notices = validate_composed(composed)
+        notices = validate_composed(composed, resuming=resumed is not None)
         for n in notices:
             print(f"[Config Notice] {n}")
     except ConfigurationError as e:
         print(f"\n{e}\n")
         sys.exit(1)
 
-    if os.environ.get("THETA_IN_ALLOCATION") == "1" and cfg.get("variability") is not None:
-        cfg.variability.parallel_runs = 1
     if cfg.get("dry_run", False):
         print(f"\n[Validation Success] Experiment config '{experiment_arg}' is valid and ready to run.")
         sys.exit(0)
 
     if cfg.get("plot_only", False):
         from src.app.sites import scheduler
-        if scheduler(cfg) == "slurm":
-            raise ConfigurationError("Slurm plot_only is unavailable; plot synced prior results locally with wipe=false")
+        if scheduler(cfg) != "local":
+            raise ConfigurationError("plot_only is unavailable for scheduler sites; plot synced prior results locally with wipe=false")
         from src.app.pipeline.plot_config import should_run_plotting
         if not should_run_plotting(cfg):
             print("No figures or tables configured; skipping plotting.")
@@ -185,13 +196,14 @@ def main():
             style=cfg.get("plot_style", None),
             wipe=cfg.get("wipe", False),
             use_cache=cfg.get("use_cache", False),
+            paths=composed.workspace,
         )
         sys.exit(0)
 
     # Load paradigm definition for component assembly
     paradigm_def = None
     from src.app.core.paradigm_loader import load_paradigm_definition
-    paradigm_def = load_paradigm_definition(cfg.get("paradigm"))
+    paradigm_def = load_paradigm_definition(cfg.get("paradigm"), paths=composed.workspace)
 
     # Keep the selected site while running the common pipeline inside a batch allocation.
     site_name = None
@@ -211,17 +223,36 @@ def main():
     from src.app.sites import scheduler
     in_allocation = os.environ.get("THETA_IN_ALLOCATION") == "1"
     is_interactive = scheduler(cfg) == "local" or in_allocation
-    if scheduler(cfg) == "slurm" and not in_allocation:
+    if scheduler(cfg) != "local" and not in_allocation:
         from src.app.sites.execution import submit
-        submit(_process_paths.root, composed.experiment, composed.extra_args, cfg)
+        submit(composed.workspace.root, composed.experiment, composed.extra_args, cfg)
         return
-    print(f"Execution Mode: {'Interactive (Local CLI)' if is_interactive else f'Slurm Cluster ({site_name})'}")
+    from src.app.services.terminal_runs import RUNNER_JOB_VARIABLE, announced
+
+    # Desktop jobs and scheduler allocations already supply their result IDs.
+    # A fresh terminal launch also gets its own timestamped directory by default.
+    if (not nested and not in_allocation and not os.environ.get(RUNNER_JOB_VARIABLE) and not cfg.get("recover", False)
+            and study_mode != "resume" and cfg.get("timestamp_experiment", True)
+            and not any(arg.lstrip("+").startswith("experiment_id=") for arg in extra_args)):
+        import json
+        import uuid
+        from datetime import datetime
+        from src.app.pipeline.result_paths import saved_run_id
+
+        result_id = saved_run_id(str(cfg.experiment_id), f"{datetime.now():%Y%m%d-%H%M%S}_{uuid.uuid4().hex[:8]}")
+        cfg.experiment_id = result_id
+        override = f"++experiment_id={json.dumps(result_id)}"
+        composed.extra_args.append(override)
+        sanitized_extra_args = [arg for arg in sanitized_extra_args
+                                if not arg.lstrip("+").startswith("experiment_id=")] + [override]
+        composed.launch_args = sanitized_extra_args
+    print(f"Execution Mode: {'Interactive (Local CLI)' if is_interactive else f'Remote site ({site_name})'}")
 
     methods_dict = parse_methods_dict(cfg)
     from src.app.pipeline.tuners import get_tuner, tuner_name
 
     uses_tuning = is_sweep
-    tuner = get_tuner(cfg) if uses_tuning or cfg.get("dash") or cfg.get("dash_only") else None
+    tuner = get_tuner(cfg, paths=composed.workspace) if uses_tuning or cfg.get("dash") or cfg.get("dash_only") else None
     storage_url = tuner.storage(cfg) if tuner else None
     if is_interactive and storage_url and (cfg.get("dash") or cfg.get("dash_only")):
         dashboard = getattr(tuner, "launch_dashboard", None)
@@ -249,13 +280,6 @@ def main():
             f"Declare methods as a dict with agent + model per entry."
         )
 
-    # Reject legacy keys
-    for legacy_key in ("online_methods", "offline_methods", "offline_datasets"):
-        if cfg.get(legacy_key, None):
-            raise ConfigurationError(
-                f"[ConfigurationError] Legacy key '{legacy_key}' found in config. Use the 'methods:' dict instead."
-            )
-
     print("Declared Methods:")
     for name, mcfg in methods_dict.items():
         agent_str = f"agent={mcfg.get('agent')}, " if mcfg.get("agent") else ""
@@ -264,7 +288,8 @@ def main():
 
     # Build context for tasks
     context = {
-        "experiment_yaml": (CONFIG_DIR / "experiment" / f"{composed.experiment}.yaml").read_bytes(),
+        "workspace": composed.workspace,
+        "experiment_yaml": composed.workspace.resolve_config(f"experiment/{composed.experiment}.yaml").read_bytes(),
         "is_interactive": is_interactive,
         "site_name": site_name,
         "sanitized_extra_args": sanitized_extra_args,
@@ -275,42 +300,18 @@ def main():
     }
 
     from src.app.pipeline.variability import make_plan, run_execution
-
     variability_plan = make_plan(cfg, context)
 
-    # Warn if stale task: key is present in config
-    stale_task = cfg.get("task", None)
-    if stale_task:
-        print(
-            f"[Deprecation Warning] 'task: {stale_task}' is no longer used. "
-            f"Routing is now handled by 'paradigm:' and 'workflow:'. "
-            f"Remove 'task:' from your experiment config."
-        )
+    # An open ThetaIDE follows terminal launches as its own jobs.
+    with announced(composed, enabled=not (nested or in_allocation)):
+        if variability_plan is not None and cfg.get("objective") is None and not uses_tuning:
+            run_execution(cfg, context, variability_plan)
+        else:
+            # Scheduler submissions returned above; this process is local or inside an allocation.
+            from src.app.pipeline.local_runner import run_local_training
 
-    # Dispatch: workflow engine or direct paradigm runner
-    workflow_id = cfg.get("workflow", None)
-    if variability_plan is not None and cfg.get("objective") is None and not uses_tuning:
-        run_execution(cfg, context, variability_plan)
-    elif workflow_id:
-        from src.app.pipeline.workflow.executor import run_workflow
-
-        from src.app.pipeline.experiment_snapshot import save_run_config
-
-        save_run_config(cfg)
-        run_workflow(workflow_id, cfg, context)
-    elif is_interactive:
-        from src.app.pipeline.local_runner import run_local_training
-
-        run_local_training(cfg, context)
-    else:
-        from src.app.pipeline.slurm_runner import run_slurm_training
-
-        run_slurm_training(cfg, context)
+            run_local_training(cfg, context)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] not in ("-h", "--help"):
-        print(f"Initializing Theta pipeline for: {sys.argv[1]} ...", flush=True)
-    from src.app.components.transactions import provider_lease
-    with provider_lease(_process_paths):
-        main()
+    raise SystemExit(cli())

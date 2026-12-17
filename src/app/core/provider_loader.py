@@ -14,6 +14,7 @@ from src.app.workspace import WorkspacePaths
 
 _LOADED = {}  # (workspace, package root, version, file) -> module
 _OWNED = {}   # module name -> (workspace, package root)
+_CONTEXT = {}  # module name -> WorkspacePaths it was loaded for
 _ACTIVE_WORKSPACE = None
 
 
@@ -28,7 +29,12 @@ def _namespace(name, directory):
 
 def module_prefix(package, paths):
     if package.origin == "bundled":
-        return ".".join(package.root.relative_to(paths.application).parts)
+        source = package.root
+        inputs = paths.launch_inputs_snapshot()
+        if inputs is not None:
+            source = next(Path(record["source"]) for record in inputs["packages"]
+                          if Path(record["manifest"]).parent == package.root)
+        return ".".join(source.relative_to(paths.application).parts)
     identity = hashlib.sha256((paths.identity + "\0" + package.id).encode()).hexdigest()[:24]
     return "src.plugins._workspace.p_" + identity
 
@@ -40,7 +46,7 @@ def load_module(package, relative="__init__.py", *, paths=None, fresh=False):
     if source.is_dir(): source = source / "__init__.py"
     if not source.is_file(): raise ImportError(f"Provider {package.id}: missing entry point {source}")
     prefix = module_prefix(package, paths)
-    if package.origin == "bundled":
+    if package.origin == "bundled" and paths.launch_inputs_snapshot() is None:
         suffix = source.relative_to(package.root).with_suffix("").parts
         if suffix[-1] == "__init__": suffix = suffix[:-1]
         name = ".".join((prefix, *suffix))
@@ -79,18 +85,23 @@ def load_module(package, relative="__init__.py", *, paths=None, fresh=False):
         if spec is None or spec.loader is None: raise ImportError(str(source))
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
+        _CONTEXT[name] = paths  # module-level provider_export calls resolve in this workspace
         try:
             # Compile directly so an equal-size update within one timestamp tick cannot reuse pyc.
             exec(compile(source.read_bytes(), str(source), "exec"), module.__dict__)
         except BaseException:
             sys.modules.pop(name, None)
+            _CONTEXT.pop(name, None)
             raise
     _LOADED[key] = module
     _OWNED[name] = (str(paths.root), str(package.root))
+    _CONTEXT[name] = paths
     return module
 
 
 def load_capability(package, capability, *, paths=None):
+    from src.app.core.contributions import ensure_enabled
+    ensure_enabled(package, capability, paths=paths)
     if package.entrypoint is not None: return package.entrypoint.load()
     entry, _, attr = capability.entry_point.partition(":")
     if capability.kind == "objective":
@@ -104,11 +115,11 @@ def load_capability(package, capability, *, paths=None):
     return value
 
 
-def invalidate(paths=None, package_root=None, package_id=None):
+def invalidate(paths=None, package_root=None, package_id=None, *, include_bundled=False):
     """Remove only objects owned by this workspace/package, including decorator entries."""
     paths = paths or WorkspacePaths.for_process()
     prefixes = {module_prefix(p, paths) for p in __import__("src.app.core.provider_catalog", fromlist=["get_catalog"]).get_catalog(paths).packages
-                if p.origin not in ("python_distribution", "bundled") and (package_root is None or p.root == Path(package_root).resolve()) and (package_id is None or p.id == package_id)}
+                if p.origin != "python_distribution" and (include_bundled or p.origin != "bundled") and (package_root is None or p.root == Path(package_root).resolve()) and (package_id is None or p.id == package_id)}
     canonical_prefix = "src.plugins._workspace.p_" + hashlib.sha256((paths.identity + "\0" + str(package_id)).encode()).hexdigest()[:24] if package_id else None
     if canonical_prefix: prefixes.add(canonical_prefix)
     prefixes.update(name for name, (ws, root) in _OWNED.items()
@@ -133,6 +144,8 @@ def invalidate(paths=None, package_root=None, package_id=None):
                 remaining = [obj for obj in values if not any(getattr(obj, "__module__", "").startswith(prefix) for prefix in prefixes)]
                 if remaining: module._MODEL_CANDIDATES[key] = remaining
                 else: module._MODEL_CANDIDATES.pop(key, None)
+    for name in [name for name in _CONTEXT if name not in sys.modules]:
+        _CONTEXT.pop(name, None)
     for key in list(_LOADED):
         if key[0] == str(paths.root) and (package_root is None or key[2] == str(Path(package_root).resolve())) and (package_id is None or key[1] == package_id): _LOADED.pop(key)
     from src.app.core.provider_catalog import _CATALOGS, _entrypoint_metadata
@@ -178,12 +191,16 @@ def discover_kind(kind, paths=None):
     return [(p, c) for p in get_catalog(paths).packages for c in p.capabilities if c.kind == kind]
 
 
+# Theta-owned worker bootstraps; they ship with the application, never with a workspace.
+APPLICATION_BOOTSTRAPS = frozenset({"src/app/train.py", "src/app/pipeline/repeated_task.py"})
+
+
 def resolve_resource(value, paths=None):
-    """Resolve an explicit package URI or workspace input path."""
+    """Resolve an application bootstrap, an explicit package URI or a workspace input path."""
     from src.app.core.provider_catalog import get_catalog
     paths = paths or WorkspacePaths.for_process()
     value = str(value).replace("\\", "/")
-    if value == 'src/app/train.py':
+    if value in APPLICATION_BOOTSTRAPS:
         return paths.application / value
     if value.startswith("package://"):
         package_id, _, relative = value[10:].partition("/")
@@ -196,13 +213,128 @@ def resolve_resource(value, paths=None):
     return candidate
 
 
-def provider_object(package_id, entry_point, paths=None):
-    """Load an explicit public helper from a declared dependency package."""
-    from src.app.core.provider_catalog import get_catalog, Capability
+def _declared_dependencies(manifest):
+    for value in (manifest.get("dependencies") or {}).get("components", []) or []:
+        if isinstance(value, str): yield value, ""
+        elif isinstance(value, dict) and isinstance(value.get("id"), str): yield value["id"], value.get("version") or ""
+
+
+def module_owner(module_name, paths=None):
+    """The catalog package whose package-relative module tree contains `module_name`, if any."""
+    from src.app.core.provider_catalog import get_catalog
     paths = paths or WorkspacePaths.for_process()
-    package = get_catalog(paths).package(package_id)
-    if package is None: raise ImportError(f"Required provider package {package_id!r} is not installed")
-    return load_capability(package, Capability(entry_point, "resource", entry_point), paths=paths)
+    if not isinstance(module_name, str): return None
+    for package in get_catalog(paths).packages:
+        if package.entrypoint is not None: continue
+        try: prefix = module_prefix(package, paths)
+        except ValueError: continue
+        if module_name == prefix or module_name.startswith(prefix + "."):
+            return package
+    return None
+
+
+_CONFIGURED = object()  # requester marker: the configuration, not package code, chose the export
+
+
+def _caller_paths(caller):
+    """Provider code resolves packages in the workspace that loaded it."""
+    parts = caller.split(".") if isinstance(caller, str) else []
+    loaded = next((_CONTEXT[".".join(parts[:i])] for i in range(len(parts), 0, -1)
+                   if ".".join(parts[:i]) in _CONTEXT), None)
+    return loaded or WorkspacePaths.for_process()
+
+
+class SelectedCapability:
+    """A provider capability a configuration selected; `load()` imports its entry point."""
+
+    def __init__(self, package, capability, paths):
+        self._package, self._capability, self._paths = package, capability, paths
+        self.package_id, self.id, self.kind = package.id, capability.id, capability.kind
+        self.package_version = package.version
+        self.metadata = dict(capability.metadata)
+
+    @property
+    def package_sha256(self):
+        """Digest of the providing package's executable payload and stable metadata."""
+        from src.app.core.provider_catalog import provider_hash
+        return provider_hash(self._package)
+
+    def load(self):
+        return load_capability(self._package, self._capability, paths=self._paths)
+
+    def __repr__(self):
+        return f"SelectedCapability({self.kind}:{self.id} from {self.package_id})"
+
+
+def selected_capability(kind, selector, *, paths=None):
+    """The capability that provides `selector` for `kind` in the workspace, or None.
+
+    This is the resolution the host uses for configured selectors, including explicit owner
+    overrides; ambiguous selectors raise DuplicateProvider.
+    """
+    from src.app.core.provider_catalog import get_catalog
+    if paths is None:
+        paths = _caller_paths(sys._getframe(1).f_globals.get("__name__"))
+    resolved = get_catalog(paths).resolve(kind, str(selector))
+    return SelectedCapability(*resolved, paths) if resolved else None
+
+
+def configured_export(reference, *, paths=None):
+    """Load the declared export a configuration value names as `export://<package>/<name>`.
+
+    The configuration's author selected the package, so the calling package need not declare
+    it as a dependency. Missing packages and undeclared names raise ImportError.
+    """
+    package_id, _, name = str(reference).removeprefix("export://").partition("/")
+    if not str(reference).startswith("export://") or not package_id or not name:
+        raise ValueError(f"A configured export must be written 'export://<package>/<name>', not {reference!r}")
+    if paths is None:
+        paths = _caller_paths(sys._getframe(1).f_globals.get("__name__"))
+    return provider_export(package_id, name, paths=paths, requester=_CONFIGURED)
+
+
+def provider_export(package_id, name, *, paths=None, requester=None):
+    """Load a dependency's declared public export (manifest `exports`).
+
+    When called from provider code, the calling package must declare `package_id` in
+    `dependencies.components`; a declared version constraint must match the installed
+    version. Host code (no owning package) may load any declared export.
+    """
+    from src.app.core.provider_catalog import get_catalog
+    caller = sys._getframe(1).f_globals.get("__name__")
+    if paths is None:
+        paths = _caller_paths(caller)
+    if requester is _CONFIGURED:
+        requester = None
+    elif requester is None:
+        requester = module_owner(caller, paths)
+    catalog = get_catalog(paths)
+    package = catalog.package(package_id)
+    if requester is not None and requester.id != package_id:
+        declared = dict(_declared_dependencies(requester.manifest))
+        if package_id not in declared:
+            raise ImportError(f"Provider {requester.id!r} uses {package_id}:{name} but does not declare "
+                              f"{package_id!r} in dependencies.components")
+        if package is not None and declared[package_id]:
+            from packaging.specifiers import InvalidSpecifier, SpecifierSet
+            try: allowed = package.version in SpecifierSet(declared[package_id])
+            except InvalidSpecifier as exc:
+                raise ImportError(f"Provider {requester.id!r} declares an invalid version for {package_id!r}: {exc}") from exc
+            if not allowed:
+                raise ImportError(f"Provider {requester.id!r} requires {package_id} {declared[package_id]}, "
+                                  f"but {package.version} is installed")
+    if package is None:
+        raise ImportError(f"Required provider package {package_id!r} is not installed in {paths.root}")
+    exports = package.manifest.get("exports") or {}
+    target = exports.get(name) if isinstance(exports, dict) else None
+    if not isinstance(target, str) or ":" not in target:
+        available = ", ".join(sorted(exports)) if isinstance(exports, dict) and exports else "none"
+        raise ImportError(f"Package {package_id!r} does not export {name!r} (declared exports: {available})")
+    file, _, attribute = target.partition(":")
+    value = load_module(package, file, paths=paths)
+    for part in attribute.split("."):
+        value = getattr(value, part)
+    return value
 
 
 class _NamespaceLoader(importlib.abc.Loader):
@@ -250,3 +382,19 @@ def environment_resource(environment, relative, paths=None):
     candidate = package.resource(str(Path(resource_root) / relative))
     if not candidate.is_file(): raise FileNotFoundError(f"Environment resource is missing: {candidate}")
     return candidate
+
+
+def resource_entries(name, *, paths=None):
+    """Entry ID -> directory of a workspace resource packages declare (``workspace_resources``)."""
+    from src.app.core.workspace_resources import entries
+    if paths is None:
+        paths = _caller_paths(sys._getframe(1).f_globals.get("__name__"))
+    return entries(name, paths)
+
+
+def resource_entry(name, entry_id, *, paths=None):
+    """The directory of one entry of a declared workspace resource."""
+    from src.app.core.workspace_resources import entry
+    if paths is None:
+        paths = _caller_paths(sys._getframe(1).f_globals.get("__name__"))
+    return entry(name, entry_id, paths)

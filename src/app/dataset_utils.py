@@ -392,3 +392,12 @@ class DatasetReader:
     def __len__(self):
         """Return the total number of transitions in the dataset."""
         return len(self.obs)
+
+
+def open_replay_dataset(directory):
+    """Select the versioned reader when the dataset declares a transition manifest."""
+    from src.app.transition_datasets import MANIFEST, TransitionReader
+
+    if (Path(directory).expanduser() / MANIFEST).is_file():
+        return TransitionReader(directory)
+    return DatasetReader(directory)

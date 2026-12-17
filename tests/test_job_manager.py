@@ -5,6 +5,7 @@ then waits for a release file so the test decides when each job finishes. Two sl
 """
 
 import os
+import json
 import shutil
 import subprocess
 import sys
@@ -19,7 +20,7 @@ from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from frontend.job_manager import JobManager  # noqa: E402
 from frontend.model import BASE_EXPERIMENT, Config, metric_points  # noqa: E402
-from src.app.services import LOGS_DIR  # noqa: E402
+from src.app.workspace import WorkspacePaths  # noqa: E402
 from src.app.services.config_service import LaunchError  # noqa: E402
 from src.app.services.job_store import JobStore  # noqa: E402
 
@@ -28,23 +29,8 @@ app = QApplication.instance() or QApplication(sys.argv[:1])
 
 @pytest.fixture(autouse=True)
 def isolated_job_config(fixture_workspace, monkeypatch):
-    import src.app.pipeline.compose as compose_module
     monkeypatch.chdir(fixture_workspace)
-    monkeypatch.setattr(compose_module, "CONFIG_DIR", fixture_workspace / "in" / "config")
 
-
-@pytest.fixture(autouse=True)
-def _register_test_agents():
-    from src.usr.algorithms.agent_registry import AGENT_REGISTRY, register_agent
-    from src.usr.algorithms.base_agent import OfflineAgentBase
-
-    @register_agent("cql")
-    class MockCQL(OfflineAgentBase):
-        pass
-
-    yield
-
-    AGENT_REGISTRY.pop("cql", None)
 
 FAKE_PIPELINE = '''
 import os, sys, time
@@ -88,17 +74,34 @@ class Harness:
         self.root = tmp_path / "project"
         self.root.mkdir()
         (self.root / "run_pipeline.py").write_text(FAKE_PIPELINE, encoding="utf-8")
+        # The real runner resolves its launcher from the installed application,
+        # independently of the research workspace. Patch that application in
+        # the test runner subprocess so these tests execute their fake pipeline.
+        popen = subprocess.Popen
+
+        def start_runner(args, **kwargs):
+            if args[1:3] == ["-m", "frontend.job_runner"]:
+                bootstrap = (
+                    "from pathlib import Path; import src.app.workspace as workspace; "
+                    f"workspace.PROJECT_ROOT = Path({str(self.root)!r}); "
+                    "from frontend.job_runner import main; main()"
+                )
+                args = [args[0], "-c", bootstrap, *args[3:]]
+            return popen(args, **kwargs)
+
+        monkeypatch.setattr(subprocess, "Popen", start_runner)
         self.logs = tmp_path / "logs"
         self.control = tmp_path / "control"
         self.control.mkdir()
         monkeypatch.setenv("FAKE_LOGS", str(self.logs))
         monkeypatch.setenv("FAKE_CONTROL", str(self.control))
-        # Allow tiny test scripts on a busy machine. The old count setting is
-        # retained here to exercise compatibility; it no longer limits width.
+        # Allow tiny test scripts on a busy machine.
         settings = tmp_path / 'settings.toml'
-        settings.write_text('[training]\nmemory_percent = 95\nmax_parallel = 1\ncpu_percent=100\n')
+        settings.write_text('[training]\nmemory_percent = 95\ncpu_percent=100\n')
         self.manager = JobManager(store_path=tmp_path / "jobs" / "jobs.db", project_root=self.root,
                                   logs_dir=self.logs, settings_path=settings)
+        pump(lambda: self.manager.ready or self.manager.readiness_error != "Connecting to training runner…", 30)
+        assert self.manager.ready, self.manager.readiness_error
         self.started, self.output, self.metrics, self.statuses = [], {}, {}, {}
         self.manager.job_changed.connect(self._changed)
         self.manager.job_output.connect(lambda job_id, lines: self.output.setdefault(job_id, []).extend(lines))
@@ -112,7 +115,7 @@ class Harness:
     def launch(self, name, queue=False):
         # The workspace fixture supplies these profiles; the test no longer
         # relies on locally installed component configs being present.
-        config = Config(name=name, method_name="ppo", agent="ppo", model="dnn")
+        config = Config(name=name, method_name="ppo", agent="sb3-dev/ppo", model="dnn")
         return self.manager.launch(BASE_EXPERIMENT, config.overrides(), queue=queue)
 
     def release(self, job, code=0):
@@ -136,6 +139,107 @@ def jobs(tmp_path, monkeypatch):
 
 def tag():
     return uuid.uuid4().hex[:6]
+
+
+def test_delayed_desktop_command_acknowledges_once(tmp_path, monkeypatch):
+    from PyQt6.QtCore import QObject, QTimer
+    from frontend.job_runner import write_json
+
+    manager = JobManager.__new__(JobManager)
+    QObject.__init__(manager)
+    manager._command = None
+    manager._command_timer = QTimer(manager)
+    manager.ready = True
+    path = tmp_path / "move.request"
+    path.touch()
+    monkeypatch.setattr(manager, "_send_request", lambda *args: path)
+    outcomes, delays = [], []
+    done = lambda result, error: outcomes.append((result, error))
+    manager.submit_command("move", "job", 0, done=done, delayed=delays.append)
+    assert outcomes == []
+    _, deadline, _, _ = manager._command
+    monkeypatch.setattr(time, "monotonic", lambda: deadline + 1)
+    manager._poll_command()
+    manager._poll_command()
+    assert len(delays) == 1 and not outcomes
+    manager.submit_command("move", "job", 1, done=done)
+    assert "awaiting confirmation" in outcomes.pop()[1]
+
+    write_json(path.with_suffix(".reply"), {"result": 0})
+    path.unlink()
+    manager._poll_command()
+    manager._poll_command()
+    assert outcomes == [(0, None)]
+
+
+def test_tray_stop_all_uses_the_existing_detached_runner_commands():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from frontend.tray import TrayController
+
+    commands = []
+    window = SimpleNamespace(
+        _submit_queue_command=lambda method, *args, done: commands.append((method, args, done)),
+        _queue_action_result=Mock(),
+    )
+    TrayController.stop_all(SimpleNamespace(window=window))
+    assert [command[:2] for command in commands] == [("pause_queue", ())]
+    commands[-1][2]({}, None)
+    assert commands[-1][:2] == ("snapshot", ())
+    commands[-1][2]({"jobs": [
+        {"status": "completed", "job_id": "done"},
+        {"status": "running", "job_id": "first"},
+        {"status": "running", "job_id": "second"},
+    ]}, None)
+    assert commands[-1][:2] == ("cancel", ("first",))
+    commands[-1][2](None, "First cancel failed")
+    assert commands[-1][:2] == ("cancel", ("second",))
+    commands[-1][2]({}, None)
+    window._queue_action_result.assert_called_once_with("Stop all", "First cancel failed")
+
+
+def test_runner_recovers_legacy_queued_job_and_replays_launch_receipt(tmp_path):
+    from frontend.runner_manager import JobManager as Runner
+
+    db = tmp_path / "jobs.db"
+    JobStore(db).save_job({"job_id": "request-id", "experiment_id": "exp", "status": "queued"})
+    runner = Runner(store_path=db, project_root=tmp_path)
+    assert runner.queue_order == ["request-id"]
+    receipt = runner.launch("unused", queue=True, _request_id="request-id")
+    assert receipt["job_id"] == "request-id" and receipt["position"] == 0
+    assert runner.queue_order == ["request-id"]
+
+
+def test_desktop_cancel_acknowledges_and_the_runner_publishes_the_new_queue(jobs):
+    job = jobs.launch(f"async_cancel_{tag()}", queue=True)
+    results = []
+    jobs.manager.submit_command("cancel", job["job_id"], done=lambda result, error: results.append((result, error)))
+    assert not results
+    pump(lambda: results)
+    [(result, error)] = results
+    assert error is None and result["status"] == "cancelled"
+    pump(lambda: not jobs.manager.queue_state()["queued"])
+
+
+def test_cached_snapshot_cannot_replace_a_newer_rpc_snapshot(tmp_path, monkeypatch):
+    from PyQt6.QtCore import QObject
+
+    manager = JobManager.__new__(JobManager)
+    QObject.__init__(manager)
+    manager.ipc_dir = tmp_path
+    manager._snapshot_updated = 0.0
+    applied = []
+    monkeypatch.setattr(manager, "_rpc", lambda method: {"jobs": ["new"]})
+    monkeypatch.setattr(manager, "_apply_snapshot", lambda data, emit: applied.append(data))
+    now = time.time()
+    (tmp_path / "state.json").write_text(json.dumps({"updated": now - 1, "jobs": []}))
+    manager._refresh()
+    manager._refresh(cached=True)
+    assert applied == [{"jobs": ["new"]}]
+    (tmp_path / "state.json").write_text(json.dumps({"updated": time.time() + 1, "jobs": ["new", "next"]}))
+    manager._refresh(cached=True)
+    assert applied[-1]["jobs"] == ["new", "next"]
 
 
 # ── one job ──────────────────────────────────────────────────────────────────
@@ -221,14 +325,14 @@ def test_cancel_stops_a_running_job(jobs):
 
 def test_launch_rejects_an_invalid_config(jobs):
     with pytest.raises(LaunchError) as error:
-        jobs.manager.launch(BASE_EXPERIMENT, Config().overrides() + ["++methods.ppo.agent=cql"])
-    assert "forbidden" in str(error.value) or "not allowed" in str(error.value)
+        jobs.manager.launch(BASE_EXPERIMENT, Config(method_name="ppo", agent="d3rlpy-dev/cql", model="dnn").overrides())
+    assert "Incompatible selection" in str(error.value) and "requires paradigm" in str(error.value)
     assert not error.value.conflict
 
 
 def test_launch_refuses_to_overwrite_existing_results(jobs):
     experiment_id = f"pytest_existing_{tag()}"
-    log_dir = LOGS_DIR / "thetaide" / experiment_id
+    log_dir = WorkspacePaths.for_process().results / "logs" / "thetaide" / experiment_id
     log_dir.mkdir(parents=True)
     try:
         (log_dir / "config.yaml").write_text("previous run", encoding="utf-8")
@@ -244,8 +348,12 @@ def test_jobs_left_running_by_a_previous_session_are_marked_interrupted(tmp_path
     store = JobStore(tmp_path / "jobs.db")
     store.save_job({"job_id": "old", "status": "running", "pid": 999999, "group": "thetaide", "experiment_id": "x"})
     manager = JobManager(store_path=tmp_path / "jobs.db")
-    assert manager.job("old")["status"] in ("failed", "interrupted")
-    assert not manager.is_busy()
+    try:
+        pump(lambda: manager.ready)
+        assert manager.job("old")["status"] in ("failed", "interrupted")
+        assert not manager.is_busy()
+    finally:
+        manager.shutdown()
 
 
 # ── queue ────────────────────────────────────────────────────────────────────
@@ -350,7 +458,7 @@ def experiment_ids(project_root):
     yield make
     for experiment_id in created:
         for kind in ("logs", "checkpoints", "plots", "tensorboard"):
-            shutil.rmtree(project_root / "results" / kind / "thetaide" / experiment_id, ignore_errors=True)
+            shutil.rmtree(project_root / "src/usr/results" / kind / "thetaide" / experiment_id, ignore_errors=True)
 
 
 def real_overrides(experiment_id, total_timesteps):
@@ -358,9 +466,10 @@ def real_overrides(experiment_id, total_timesteps):
 
 
 def _has_real_training_plugins():
-    has_cartpole = Path("in/config/env/cartpole.yaml").exists() or Path("in/envs/cartpole").exists()
-    has_ppo = Path("in/config/agent/ppo.yaml").exists() or Path("in/config/agent/sb3/ppo.yaml").exists()
-    return has_cartpole and has_ppo
+    from src.app.workspace import WorkspacePaths
+    resolver = WorkspacePaths.for_process().config_resolver()
+    return resolver.resolve("env/cartpole.yaml") is not None and any(
+        resolver.resolve(selector) is not None for selector in ("agent/ppo.yaml", "agent/sb3/ppo.yaml"))
 
 
 @pytest.mark.slow
@@ -419,7 +528,7 @@ def test_real_cancel_stops_pipeline_and_training_subprocesses(tmp_path, experime
 
     # train.py is a grandchild of the job; if it survived, its telemetry stream would keep growing
     # (its system sampler alone appends a record every two seconds).
-    stream = next((LOGS_DIR / "thetaide" / experiment_id / "ppo").glob("version_*/events.jsonl"))
+    stream = next((WorkspacePaths.for_process().results / "logs" / "thetaide" / experiment_id / "ppo").glob("version_*/events.jsonl"))
     size = stream.stat().st_size
     time.sleep(4)
     assert stream.stat().st_size == size
@@ -485,9 +594,12 @@ def test_completion_while_disconnected_preserves_exit_code_and_output(jobs):
         time.sleep(.05)
     manager = JobManager(store_path=old.jobs_dir / 'jobs.db', project_root=jobs.root, logs_dir=jobs.logs)
     jobs.manager = manager
+    pump(lambda: manager.ready)
     assert manager.job(job['job_id'])['returncode'] == 7
     assert manager.job(job['job_id'])['status'] == 'failed'
-    pump(lambda: 'done' in manager.log_lines(job['job_id']))
+    # Reconnecting preserves durable output without replaying finished archives
+    # on the GUI thread (the Results panel reads those on demand).
+    assert 'done' in (manager.jobs_dir / f"{job['job_id']}.log").read_text()
 
 
 def test_cancel_after_reconnect_stops_the_original_process(jobs):
@@ -497,6 +609,7 @@ def test_cancel_after_reconnect_stops_the_original_process(jobs):
     old.shutdown()
     manager = JobManager(store_path=old.jobs_dir / 'jobs.db', project_root=jobs.root, logs_dir=jobs.logs)
     jobs.manager = manager
+    pump(lambda: manager.ready)
     assert manager.job(job['job_id'])['pid'] == job['pid']
     assert manager.cancel(job['job_id'])['status'] == 'cancelled'
     pump(lambda: manager.job(job['job_id']).get('finished'))

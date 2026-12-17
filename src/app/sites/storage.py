@@ -11,7 +11,22 @@ from contextlib import contextmanager
 from pathlib import Path
 
 
-def write_json(path, value):
+def results_root(root):
+    """The results directory of the workspace at `root`."""
+    from src.app.workspace import WorkspacePaths
+    return WorkspacePaths(root).results
+
+
+def results_relative(root, tail=''):
+    """A workspace-relative POSIX path under the results directory of the workspace at `root`."""
+    from src.app.workspace import WorkspacePaths
+    prefix = WorkspacePaths(root).results_relative
+    return prefix + '/' + tail if tail else prefix
+
+
+def write_json(path, value, *, durable=True):
+    """Replace `path` atomically. `durable=False` skips the forced flush: for scratch files
+    that a crash may lose, since a flush is slow on a cluster's shared filesystem."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, name = tempfile.mkstemp(prefix=path.name + '.', dir=path.parent)
@@ -20,7 +35,7 @@ def write_json(path, value):
             json.dump(value, stream, indent=2)
             stream.write('\n')
             stream.flush()
-            os.fsync(stream.fileno())
+            if durable: os.fsync(stream.fileno())
         os.replace(name, path)
     finally:
         if os.path.exists(name): os.unlink(name)
@@ -73,16 +88,30 @@ def safe_path(root, relative):
 
 
 @contextmanager
-def transfer_lock(root):
-    """An OS lock releases automatically after a crash; the file is intentionally retained."""
+def transfer_lock(root, *, waiting=None, timeout=None):
+    """An OS lock releases automatically after a crash; the file is intentionally retained.
+
+    A busy lock raises, unless `waiting` is given (called once, then the caller blocks until the
+    other transfer releases the lock) or `timeout` seconds (the caller retries until then).
+    """
     import fcntl
+    import time
     path = Path(root) / '.thetaide/site-transfer.lock'
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('a') as stream:
-        try:
-            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise RuntimeError('Another project transfer is in progress') from exc
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError as exc:
+                if waiting is not None:
+                    waiting()
+                    fcntl.flock(stream, fcntl.LOCK_EX)
+                    break
+                if deadline is None or time.monotonic() >= deadline:
+                    raise RuntimeError('Another project transfer is in progress') from exc
+                time.sleep(0.5)
         try:
             yield
         finally:

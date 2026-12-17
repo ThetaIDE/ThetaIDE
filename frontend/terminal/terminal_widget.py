@@ -1,4 +1,4 @@
-"""PyQt6 QWebEngineView wrapper for xterm.js terminal emulator with PTY integration."""
+"""PyQt6 QWebEngineView wrapper for the Ghostty terminal engine (libghostty-vt) with PTY integration."""
 import json
 from pathlib import Path
 from typing import Optional
@@ -338,7 +338,14 @@ class TerminalBridge(QObject):
 
     @pyqtSlot(str)
     def send_input(self, data: str):
-        """Called from xterm.js on user keyboard input."""
+        """Called from the terminal page on keyboard input, pastes and terminal replies."""
+        if self.terminal_widget.one_shot:
+            # A bare ESC is the Escape key; key sequences such as arrows carry more bytes.
+            if data == "\x1b":
+                self.terminal_widget.close_requested.emit()
+                return
+            if not self.terminal_widget.pty.is_alive():
+                return  # Enter must never rerun a one-off command such as a site launch
         if not self.terminal_widget.pty.is_alive():
             # If the process exited, pressing Enter or newline restarts the session
             if "\r" in data or "\n" in data or data == " ":
@@ -349,7 +356,7 @@ class TerminalBridge(QObject):
 
     @pyqtSlot(int, int)
     def resize_pty(self, cols: int, rows: int):
-        """Called from xterm.js when container or window resizes."""
+        """Called from the terminal page when the container or window resizes."""
         if cols > 0 and rows > 0:
             self.terminal_widget._current_cols = cols
             self.terminal_widget._current_rows = rows
@@ -368,21 +375,24 @@ class TerminalBridge(QObject):
 
     @pyqtSlot()
     def terminal_ready(self):
-        """Called when xterm.js is initialized and mounted in DOM."""
+        """Called when the terminal engine has loaded and mounted in the page."""
         self.terminal_widget._on_terminal_ready()
 
 
 class TerminalWidget(QWidget):
-    """Interactive xterm.js terminal widget backed by an OS pseudo-terminal."""
+    """Interactive Ghostty-engine terminal widget backed by an OS pseudo-terminal."""
 
     session_started = pyqtSignal()
     session_exited = pyqtSignal(int)
     closed = pyqtSignal()
+    close_requested = pyqtSignal()
 
     def __init__(self, cwd: Optional[str] = None, parent: Optional[QWidget] = None,
                  command: Optional[list[str]] = None, env: Optional[dict[str, str]] = None,
-                 output_only: bool = False):
+                 output_only: bool = False, one_shot: bool = False):
         super().__init__(parent)
+        # A one-off command (a site launch): Escape closes it and typing never reruns it.
+        self.one_shot = one_shot
         self.cwd = cwd or str(Path.cwd())
         self.pty = PtySession(cwd=self.cwd, command=command, parent=self)
         self.pty.extra_env = dict(env or {})
@@ -426,7 +436,7 @@ class TerminalWidget(QWidget):
         self.web_view.load(QUrl.fromLocalFile(str(HTML_PATH)))
 
     def _on_terminal_ready(self):
-        """xterm.js has loaded, mounted, and reported ready."""
+        """The terminal page has loaded, mounted, and reported ready."""
         # WebChannel can deliver readiness after the terminal was closed.
         # A closed terminal must never launch a hidden upload or SSH session.
         if self._closed:
@@ -456,11 +466,11 @@ class TerminalWidget(QWidget):
             self.focus_terminal()
 
     def _on_pty_data(self, text: str):
-        """Send raw data from PTY process to xterm.js."""
+        """Send raw data from the PTY process to the terminal page."""
         self.bridge.data_received.emit(text)
 
     def append_output(self, text: str):
-        """Display task output, including messages received before xterm is ready."""
+        """Display task output, including messages received before the page is ready."""
         if self._closed:
             return
         if self._is_ready:
@@ -478,8 +488,9 @@ class TerminalWidget(QWidget):
         return self.pty.is_alive()
 
     def _on_pty_exit(self, exit_code: int):
-        """Child shell exited; notify xterm and signal."""
-        msg = f"\r\n\x1b[90m[Process completed with exit code {exit_code} — Press '+ New shell' or Enter to restart]\x1b[0m\r\n"
+        """Child shell exited; tell the page and signal."""
+        hint = "Press Escape to close" if self.one_shot else "Press 'New shell' or Enter to restart"
+        msg = f"\r\n\x1b[90m[Process completed with exit code {exit_code} — {hint}]\x1b[0m\r\n"
         self.bridge.data_received.emit(msg)
         self.session_exited.emit(exit_code)
 
@@ -512,11 +523,11 @@ class TerminalWidget(QWidget):
         self.pty.extra_env = dict(env or {})
 
     def clear(self):
-        """Clear and reset xterm terminal viewport."""
+        """Reset the terminal and erase its scrollback."""
         self.bridge.clear_requested.emit()
 
     def fit_terminal(self):
-        """Trigger fitAddon.fit() in xterm.js."""
+        """Fit the terminal grid to the page and resize the PTY."""
         if self._is_ready:
             self.web_view.page().runJavaScript("if (typeof fitTerminal === 'function') fitTerminal();")
 
@@ -530,22 +541,31 @@ class TerminalWidget(QWidget):
         """Focus keyboard events on the terminal."""
         self.web_view.setFocus()
         if self._is_ready:
-            self.web_view.page().runJavaScript("if (typeof term !== 'undefined') term.focus();")
+            self.web_view.page().runJavaScript("if (typeof term !== 'undefined' && term) term.focus();")
 
     def showEvent(self, event):
         """Handle showing after tab switch to ensure layout coordinates are settled."""
         super().showEvent(event)
+        self._set_page_visible(True)
         QTimer.singleShot(60, self.fit_terminal)
         QTimer.singleShot(60, self.focus_terminal)
 
     def blur_terminal(self):
         """Blur terminal to trigger DEC 1004 FocusLost in tmux/vim."""
         if self._is_ready:
-            self.web_view.page().runJavaScript("if (typeof term !== 'undefined') term.blur();")
+            self.web_view.page().runJavaScript("if (typeof thetaBlur === 'function') thetaBlur();")
+
+    def _set_page_visible(self, visible: bool):
+        """A hidden terminal keeps parsing output but stops drawing and frees its WebGL context."""
+        if self._is_ready:
+            flag = "true" if visible else "false"
+            self.web_view.page().runJavaScript(
+                f"if (typeof thetaSetVisible === 'function') thetaSetVisible({flag});")
 
     def hideEvent(self, event):
         super().hideEvent(event)
         self.blur_terminal()
+        self._set_page_visible(False)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -570,13 +590,15 @@ class TerminalWidget(QWidget):
             text = QApplication.clipboard().text()
             if text:
                 if not self.pty.is_alive():
+                    if self.one_shot:
+                        return
                     self.restart_session()
                 self.pty.write(text)
         paste_act.triggered.connect(do_paste)
         menu.addAction(paste_act)
 
         select_all_act = QAction("Select All", menu)
-        select_all_act.triggered.connect(lambda: self.web_view.page().runJavaScript("if (typeof term !== 'undefined') term.selectAll();"))
+        select_all_act.triggered.connect(lambda: self.web_view.page().runJavaScript("if (typeof term !== 'undefined' && term) term.selectAll();"))
         menu.addAction(select_all_act)
 
         menu.addSeparator()
@@ -593,7 +615,7 @@ class TerminalWidget(QWidget):
         menu.exec(global_pos)
 
     def resolve_theme_palette(self, theme_dict: dict) -> dict:
-        """Map Theta-IDE palette to xterm.js theme object."""
+        """Map the Theta-IDE palette to a terminal theme object."""
         name_key = (theme_dict.get("name") or "").strip().casefold()
         if name_key in NATIVE_TERMINAL_PALETTES:
             return NATIVE_TERMINAL_PALETTES[name_key]
@@ -685,15 +707,15 @@ class TerminalWidget(QWidget):
         }
 
     def apply_theme(self, theme_dict: dict):
-        """Map Theta-IDE palette to xterm.js theme object and update web view."""
-        xterm_theme = self.resolve_theme_palette(theme_dict)
-        if not xterm_theme:
+        """Map the Theta-IDE palette to a terminal theme object and update the page."""
+        terminal_theme = self.resolve_theme_palette(theme_dict)
+        if not terminal_theme:
             return
-        self._current_terminal_theme = xterm_theme
+        self._current_terminal_theme = terminal_theme
         if not self._is_ready:
             self._pending_theme = theme_dict
             return
-        self.bridge.theme_received.emit(json.dumps(xterm_theme))
+        self.bridge.theme_received.emit(json.dumps(terminal_theme))
 
     @property
     def current_terminal_theme(self) -> dict:
@@ -718,7 +740,8 @@ class TerminalPanel(QWidget):
     shells_changed = pyqtSignal()
 
     def __init__(self, cwd: Optional[str] = None, parent: Optional[QWidget] = None,
-                 command: Optional[list[str]] = None, env: Optional[dict[str, str]] = None, *, lazy=False):
+                 command: Optional[list[str]] = None, env: Optional[dict[str, str]] = None, *,
+                 lazy=False, show_shell_sidebar: bool = True):
         super().__init__(parent)
         self.cwd = cwd or str(Path.cwd())
         self._command = command
@@ -734,52 +757,6 @@ class TerminalPanel(QWidget):
         root_layout = QVBoxLayout(self)
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
-
-        # Compact top control header
-        self.toolbar = QFrame(self)
-        self.toolbar.setObjectName("terminalToolbar")
-        self.toolbar.setFixedHeight(28)
-        tb_layout = QHBoxLayout(self.toolbar)
-        tb_layout.setContentsMargins(10, 0, 10, 0)
-        tb_layout.setSpacing(8)
-
-        self.status_dot = QLabel("●", self.toolbar)
-        self.status_dot.setObjectName("terminalStatusDot")
-        tb_layout.addWidget(self.status_dot)
-
-        self.title_label = QLabel("Terminal", self.toolbar)
-        self.title_label.setObjectName("terminalTitle")
-        tb_layout.addWidget(self.title_label)
-
-        tb_layout.addStretch()
-
-        # Split button: click opens the default shell, the arrow lists every installed shell
-        self.new_btn = QToolButton(self.toolbar)
-        self.new_btn.setObjectName("terminalNewShell")
-        self.new_btn.setText("New shell")
-        self.new_btn.setToolTip("Open another shell (arrow: choose which shell)")
-        self.new_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.new_btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
-        self.new_btn.clicked.connect(lambda: self.new_shell())
-        self.shell_menu = QMenu(self.new_btn)
-        self.shell_menu.aboutToShow.connect(lambda: self._fill_shell_menu(self.shell_menu))
-        self.new_btn.setMenu(self.shell_menu)
-        tb_layout.addWidget(self.new_btn)
-        self.restart_btn = self.new_btn  # backwards-compatible alias
-
-        self.close_btn = QPushButton("Close shell", self.toolbar)
-        self.close_btn.setToolTip("End the selected shell")
-        self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.close_btn.clicked.connect(lambda: self.close_shell())
-        tb_layout.addWidget(self.close_btn)
-
-        self.clear_btn = QPushButton("Clear", self.toolbar)
-        self.clear_btn.setToolTip("Clear and reset terminal output")
-        self.clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.clear_btn.clicked.connect(self._clear_terminal)
-        tb_layout.addWidget(self.clear_btn)
-
-        root_layout.addWidget(self.toolbar)
 
         # Body: the active shell, with the list of open shells beside it
         body = QHBoxLayout()
@@ -798,6 +775,21 @@ class TerminalPanel(QWidget):
         self.shell_list.customContextMenuRequested.connect(self._show_list_menu)
         self.shell_list.currentRowChanged.connect(self._on_row_changed)
         body.addWidget(self.shell_list)
+        self.shell_list.setVisible(show_shell_sidebar)
+        self.new_btn = QToolButton(self.shell_list)
+        self.new_btn.setObjectName("terminalNewShell")
+        self.new_btn.setText("+ New shell")
+        self.new_btn.setToolTip("Open another shell; use the arrow to choose a shell")
+        self.new_btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self.new_btn.clicked.connect(lambda: self.new_shell())
+        self.shell_menu = QMenu(self.new_btn)
+        self.shell_menu.aboutToShow.connect(lambda: self._fill_shell_menu(self.shell_menu))
+        self.new_btn.setMenu(self.shell_menu)
+        self.new_item = QListWidgetItem()
+        self.new_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+        self.new_item.setSizeHint(self.new_btn.sizeHint())
+        self.shell_list.addItem(self.new_item)
+        self.shell_list.setItemWidget(self.new_item, self.new_btn)
 
         root_layout.addLayout(body, 1)
 
@@ -833,13 +825,15 @@ class TerminalPanel(QWidget):
 
     def new_shell(self, command: Optional[list[str]] = None, *,
                   cwd: Optional[str] = None, output_only: bool = False,
-                  title: Optional[str] = None) -> "TerminalWidget":
+                  title: Optional[str] = None, one_shot: bool = False) -> "TerminalWidget":
         """Open another shell and switch to it: `command` if given (chosen from the menu),
-        otherwise the default shell from Settings."""
+        otherwise the default shell from Settings. A `one_shot` command closes on Escape."""
         self._shell_creations += 1
         try:
             term = TerminalWidget(cwd=cwd or self.cwd, parent=self, command=command or self._command,
-                                  env=self._env, output_only=output_only)
+                                  env=self._env, output_only=output_only, one_shot=one_shot)
+            term.close_requested.connect(
+                lambda t=term: t in self.terminals and self.close_shell(self.terminals.index(t)))
             term.session_title = title
             term.chosen_shell = command is not None  # keeps its program when the Settings default changes
             term.shell_number = self._next_number
@@ -853,8 +847,27 @@ class TerminalPanel(QWidget):
             self.terminals.append(term)
             self.stack.addWidget(term)
 
-            item = QListWidgetItem(self._shell_label(term))
-            self.shell_list.addItem(item)
+            item = QListWidgetItem()
+            item.setData(Qt.ItemDataRole.AccessibleTextRole, self._shell_label(term))
+            self.shell_list.insertItem(len(self.terminals) - 1, item)
+            row = QWidget()
+            row.setObjectName("terminalShellRow")
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(4, 2, 2, 2)
+            caption = QLabel(self._shell_label(term))
+            caption.setObjectName("terminalShellCaption")
+            caption.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            row_layout.addWidget(caption, 1)
+            close = QToolButton()
+            close.setText("×")
+            close.setObjectName("terminalShellClose")
+            close.setFixedSize(22, 22)
+            close.setAccessibleName("Close " + self._shell_label(term))
+            close.setToolTip("Close this shell")
+            close.clicked.connect(lambda _=False, t=term: self.close_shell(self.terminals.index(t)))
+            row_layout.addWidget(close)
+            item.setSizeHint(row.sizeHint())
+            self.shell_list.setItemWidget(item, row)
             self.set_current_shell(len(self.terminals) - 1)
             self.shells_changed.emit()
             return term
@@ -916,7 +929,7 @@ class TerminalPanel(QWidget):
         menu.addAction("New shell", self.new_shell)
         choose = menu.addMenu("New shell with")
         self._fill_shell_menu(choose)
-        if row >= 0:
+        if 0 <= row < len(self.terminals):
             menu.addAction("Restart shell", lambda: self.terminals[row].restart_session())
             menu.addAction("Close shell", lambda: self.close_shell(row))
         menu.exec(self.shell_list.viewport().mapToGlobal(pos))
@@ -940,39 +953,38 @@ class TerminalPanel(QWidget):
             row = self.terminals.index(term)
             item = self.shell_list.item(row)
             if item is not None:
-                item.setText(self._shell_label(term, exit_code))
-                item.setForeground(QColor(self._colors.get("muted" if exit_code is not None else "text", "#ebdbb2")))
+                text = self._shell_label(term, exit_code)
+                item.setData(Qt.ItemDataRole.AccessibleTextRole, text)
+                caption = self.shell_list.itemWidget(item).findChild(QLabel, "terminalShellCaption")
+                caption.setText(text)
+                caption.setStyleSheet(f"color: {self._colors.get('muted' if exit_code is not None else 'text', '#ebdbb2')}; background: transparent;")
         if term is self.terminal:
             self._update_status(exit_code)
 
     def _update_status(self, exit_code: Optional[int] = None):
         if not self.terminals:
             return
-        term = self.terminal
-        if term is None:
+        term = self.stack.currentWidget()
+        if term not in self.terminals:
             return
-        name = self._shell_name(term)
-        if exit_code is not None or not term.session_active():
-            self.title_label.setText(f"Terminal · {name} · exited" if exit_code is None
-                                     else f"Terminal · {name} · exited ({exit_code})")
-            dot_role = "disabled"
-        elif term.pty.is_tmux_active():
-            self.title_label.setText("Terminal · tmux (Action: C-b)")
-            dot_role = "secondary"
-        else:
-            self.title_label.setText(f"Terminal · {name}")
-            dot_role = "primary"
-        self.status_dot.setStyleSheet(f"color: {self._colors.get(dot_role, '#b8bb26')}; font-size: 11px;")
+        state = (f"exited ({exit_code})" if exit_code is not None else
+                 "exited" if not term.session_active() else
+                 "tmux (Action: C-b)" if term.pty.is_tmux_active() else "running")
+        item = self.shell_list.item(self.terminals.index(term))
+        if item is not None:
+            item.setToolTip(f"{self._shell_name(term)} · {state}")
 
     # ── Commands and appearance ──────────────────────────────────────────────
 
     def configure(self, command: Optional[list[str]] = None, cwd: Optional[str] = None,
-                  env: Optional[dict[str, str]] = None):
-        """Shell settings for every shell: open ones use them from their next restart, new ones at once."""
+                  env: Optional[dict[str, str]] = None, *, show_shell_sidebar: Optional[bool] = None):
+        """Update launch preferences and shell sidebar visibility."""
         self._command = command
         if cwd:
             self.cwd = cwd
         self._env = dict(env or {})
+        if show_shell_sidebar is not None:
+            self.shell_list.setVisible(show_shell_sidebar)
         for term in self.terminals:
             own = term.pty.command if getattr(term, "chosen_shell", False) else command
             term.configure(command=own, cwd=cwd, env=env)
@@ -994,7 +1006,7 @@ class TerminalPanel(QWidget):
             term.set_font_size(size)
 
     def apply_theme(self, theme_dict: dict):
-        """Apply active theme palette to every shell, the toolbar and the shell list."""
+        """Apply the active theme to every shell and the shell list."""
         self._theme = theme_dict
         for term in self.terminals:
             term.apply_theme(theme_dict)
@@ -1009,47 +1021,12 @@ class TerminalPanel(QWidget):
         btn_bg = colors.get("raised", "#3c3836")
         accent = colors.get("accent", "#fabd2f")
 
-        self.toolbar.setStyleSheet(f"""
-            QFrame#terminalToolbar {{
-                background-color: {panel_bg};
-                border-bottom: 1px solid {border_color};
-            }}
-            QLabel {{
-                background: transparent;
-                color: {text_color};
-            }}
-            QLabel#terminalTitle {{
-                font-weight: 600;
-                font-size: 11px;
-            }}
-            QPushButton {{
-                background-color: {btn_bg};
-                color: {text_color};
-                border: 1px solid {border_color};
-                border-radius: 3px;
-                padding: 2px 8px;
-                font-size: 11px;
-            }}
-            QPushButton:hover {{
-                border-color: {accent};
-            }}
-            QToolButton#terminalNewShell {{
-                background-color: {btn_bg};
-                color: {text_color};
-                border: 1px solid {border_color};
-                border-radius: 3px;
-                padding: 2px 18px 2px 8px;
-                font-size: 11px;
-            }}
-            QToolButton#terminalNewShell:hover {{
-                border-color: {accent};
-            }}
-            QToolButton#terminalNewShell::menu-button {{
-                border-left: 1px solid {border_color};
-                width: 14px;
-            }}
-        """)
         self.shell_list.setStyleSheet(f"""
+            QWidget#terminalShellRow, QLabel#terminalShellCaption {{ background: transparent; color: {text_color}; }}
+            QToolButton#terminalShellClose, QToolButton#terminalNewShell {{
+                background: transparent; color: {text_color}; border: none; padding: 2px;
+            }}
+            QToolButton#terminalShellClose:hover, QToolButton#terminalNewShell:hover {{ color: {accent}; }}
             QListWidget#terminalShellList {{
                 background-color: {list_bg};
                 border: 0;
@@ -1074,7 +1051,8 @@ class TerminalPanel(QWidget):
         for row, term in enumerate(self.terminals):
             item = self.shell_list.item(row)
             if item is not None:
-                item.setForeground(QColor(text_color if term.session_active() else colors.get("muted", text_color)))
+                caption = self.shell_list.itemWidget(item).findChild(QLabel, "terminalShellCaption")
+                caption.setStyleSheet(f"background: transparent; color: {text_color if term.session_active() else colors.get('muted', text_color)};")
         self._update_status()
 
     def closeEvent(self, event):

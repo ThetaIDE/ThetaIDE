@@ -20,7 +20,18 @@ class ConfigurationFiles:
         self.installer = HubInstaller(paths.root, paths.data_dir)
 
     def read(self, path):
-        path = self.paths.config_file(path)
+        candidate = Path(path)
+        if candidate.is_absolute():
+            try:
+                path = self.paths.config_file(candidate)
+            except ValueError:
+                candidate = candidate.resolve()
+                if not any(self.paths.resolve_config(key) == candidate for key in self.paths.config_resolver().selectors()):
+                    raise ValueError(f"Not an effective workspace profile: {candidate}")
+                path = candidate
+        else:
+            value = candidate.as_posix().removeprefix("src/usr/config/")
+            path = self.paths.resolve_config(value)
         text = path.read_text(encoding="utf-8")
         data = yaml.safe_load(text)
         if not isinstance(data, dict):
@@ -28,9 +39,14 @@ class ConfigurationFiles:
         return path, text, data
 
     def write(self, path, text, *, create=False, allow_external=False):
-        # The GUI has historically supported editing explicitly opened YAMLs
-        # outside in/config (e.g. exported recipes). CLI paths stay scoped.
-        path = Path(path).resolve() if allow_external and not create else self.paths.config_file(path)
+        # The GUI supports editing explicitly opened YAMLs outside the config
+        # root (e.g. exported recipes). CLI paths stay scoped.
+        if allow_external and not create:
+            path = Path(path).resolve()
+        elif not create and self._authored_profile(path) is not None:
+            path = self._authored_profile(path)
+        else:
+            path = self.paths.config_file(path)
         if path.suffix not in (".yaml", ".yml"):
             raise ValueError("Configuration must be a YAML file.")
         if not isinstance(yaml.safe_load(text), dict):
@@ -61,12 +77,53 @@ class ConfigurationFiles:
                 temporary.unlink(missing_ok=True)
         return path
 
+    def _authored_profile(self, path):
+        """A declared profile inside a writable (authored) package, edited in place."""
+        candidate = Path(path)
+        if not candidate.is_absolute():
+            return None
+        candidate = candidate.resolve()
+        from src.app.core.provider_catalog import get_catalog
+        for package in get_catalog(self.paths).packages:
+            if package.writable and candidate.is_relative_to(package.root.resolve()):
+                declared = {package.resource(source).resolve() for source in
+                            (package.manifest.get("payload") or {}).get("configs", {}).values()}
+                return candidate if candidate in declared else None
+        return None
+
     def copy(self, source, destination):
         source, text, _ = self.read(source)
-        target = self.write(destination, text, create=True)
-        owner = self.installer.find_component_for_path(source)
-        if owner:
-            self.installer.track_user_config(owner, target)
+        return self.write(destination, text, create=True)
+
+    def create_override(self, selector):
+        """Explicitly copy an effective profile to usr without changing its owner.
+
+        The complete profile (including Hydra headers) is retained. Repeated
+        requests return the existing editable copy and never replace user edits.
+        """
+        import json
+        from src.app.config_resolution import selector_path
+        from src.app.core.provider_catalog import file_hash
+        from .transactions import FileTransaction, workspace_lock, write_json
+
+        relative = selector_path(selector)
+        target = self.paths.config / relative
+        record_file = self.paths.data_dir / "config_overrides.json"
+        with workspace_lock(self.paths):
+            resolved = self.paths.config_resolver().resolve(relative, required=True)
+            # Reject symlinked destinations that would make this a package edit.
+            if self.paths.config.resolve() != self.paths.config.absolute() or target.resolve() != target.absolute():
+                raise ValueError("User override destinations cannot use symbolic links")
+            if target.is_file():
+                return target
+            record = json.loads(record_file.read_text()) if record_file.is_file() else {}
+            record[relative.as_posix()] = {"source": str(resolved.file), "sha256": file_hash(resolved.file),
+                                          "package": resolved.package.id if resolved.package else None,
+                                          "version": resolved.package.version if resolved.package else None}
+            with FileTransaction(self.paths, "config_override", relative.as_posix()) as transaction:
+                transaction.protect([target, record_file])
+                self.write(target, resolved.file.read_text(encoding="utf-8"), create=True)
+                write_json(record_file, record)
         return target
 
     def configure(self, path, assignments):

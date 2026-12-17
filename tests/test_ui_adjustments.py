@@ -34,12 +34,13 @@ except ImportError:
 class TestUIAdjustments(unittest.TestCase):
     def setUp(self):
         from frontend.config_model import ConfigTree
-        from frontend.config_viewer import set_config_tree
+        from frontend.config_panel.catalogs import set_config_tree
 
         self.temp_dir = tempfile.TemporaryDirectory()
         self.tmp_root = Path(self.temp_dir.name)
 
-        config_dir = self.tmp_root / "config"
+        # A real workspace layout: the config tree resolves profiles through the workspace.
+        config_dir = self.tmp_root / "src/usr/config"
         agent_dir = config_dir / "agent"
         agent_dir.mkdir(parents=True, exist_ok=True)
         (agent_dir / "ppo.yaml").write_text("algorithm: ppo\nlr: 0.0003\nclip_range: 0.2\n", encoding="utf-8")
@@ -50,7 +51,7 @@ class TestUIAdjustments(unittest.TestCase):
 
         paradigm_dir = config_dir / "paradigms"
         paradigm_dir.mkdir(parents=True, exist_ok=True)
-        (paradigm_dir / "online_rl.yaml").write_text("allowed_agents: [ppo]\n", encoding="utf-8")
+        (paradigm_dir / "online_rl.yaml").write_text("description: online\n", encoding="utf-8")
 
         self.mock_tree = ConfigTree(config_dir)
         set_config_tree(self.mock_tree)
@@ -60,7 +61,10 @@ class TestUIAdjustments(unittest.TestCase):
             "experiment_id: test_exp\n"
             "paradigm: null\n"
             "env: null\n"
-            "tensorboard: true\n"
+            "logging:\n"
+            "  backends:\n"
+            "    tensorboard:\n"
+            "      enabled: true\n"
             "custom_bool: false\n"
             "methods:\n"
             "  ppo_dnn:\n"
@@ -72,7 +76,7 @@ class TestUIAdjustments(unittest.TestCase):
         self.viewer.load_file(self.exp_file, "experiment/cartpole/test_exp.yaml")
 
     def tearDown(self):
-        from frontend.config_viewer import invalidate_config_tree
+        from frontend.config_panel.catalogs import invalidate_config_tree
         invalidate_config_tree()
         self.viewer.close()
         self.temp_dir.cleanup()
@@ -81,10 +85,8 @@ class TestUIAdjustments(unittest.TestCase):
         """Boolean settings in Box 1 and runtime flags render as ToggleSlider."""
         sliders = self.viewer.findChildren(ToggleSlider)
         self.assertTrue(len(sliders) >= 1, "Expected at least one ToggleSlider for boolean flags/parameters")
-        # Check that tensorboard flag widget is ToggleSlider
-        if self.viewer.chk_tb is not None:
-            self.assertIsInstance(self.viewer.chk_tb, ToggleSlider)
-            self.assertTrue(self.viewer.chk_tb.isChecked())
+        self.assertIsInstance(self.viewer.run_logger_toggles["tensorboard"], ToggleSlider)
+        self.assertTrue(self.viewer.run_logger_toggles["tensorboard"].isChecked())
 
     def test_item2_paradigm_env_labels_remove_required(self):
         """Labels for Paradigm and Environment should not contain '(Required)'."""
@@ -196,6 +198,16 @@ class TestUIAdjustments(unittest.TestCase):
         self.assertTrue(app_mock.start_button.isEnabled())
         self.assertIn("queue", app_mock.start_button.toolTip())
 
+        app_mock.composed_config = {
+            "site": {"scheduler": "batch"},
+            "env": {"name": "gym_classic_control_dev/cartpole"},
+        }
+        app_mock.compose_valid = False
+        app_mock.compose_error = "Experiment declares no enabled methods."
+        Window.update_launch_state(app_mock)
+        self.assertFalse(app_mock.start_button.isEnabled())
+        self.assertIn("no enabled methods", app_mock.start_button.toolTip())
+
     def test_single_click_title_editing(self):
         """Single click triggers inline editing for experiment title, group badge, and method title."""
         # 1. Experiment title
@@ -215,7 +227,8 @@ class TestUIAdjustments(unittest.TestCase):
         self.viewer._cancel_group_edit()
 
         # 3. Method card title
-        from frontend.config_viewer import InlineTitleEditor, TitleLabel
+        from frontend.config_panel.controls import InlineTitleEditor
+        from frontend.config_panel.controls import TitleLabel
         m_titles = [w for w in self.viewer.findChildren(TitleLabel) if w.objectName() == "cardTitle"]
         self.assertTrue(len(m_titles) >= 1)
         m_title = m_titles[0]
@@ -304,9 +317,10 @@ class TestUIAdjustments(unittest.TestCase):
         from PyQt6.QtWidgets import QFormLayout, QHBoxLayout
 
         from frontend.config_model import ConfigTree
-        from frontend.config_viewer import IndentedHierarchyBlock, set_config_tree
+        from frontend.config_panel.controls import IndentedHierarchyBlock
+        from frontend.config_panel.catalogs import set_config_tree
 
-        config_dir = self.tmp_root / "config"
+        config_dir = self.tmp_root / "src/usr/config"
         model_dir = config_dir / "model"
         model_dir.mkdir(parents=True, exist_ok=True)
         (model_dir / "blendrl.yaml").write_text(

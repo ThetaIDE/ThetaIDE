@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import pytest
 import yaml
 
 from frontend.config_model import (
@@ -22,6 +23,10 @@ from frontend.config_model import (
     remove_method,
     unique_method_name,
 )
+
+
+# Groups such as thetaide and tabular_classification are test profiles.
+pytestmark = pytest.mark.usefixtures("fixture_workspace")
 
 
 def parse(text):
@@ -65,7 +70,8 @@ class TestGroupDiscovery(unittest.TestCase):
 
     def test_groups_includes_directories_without_experiments(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            from src.app.workspace import WorkspacePaths
+            root = WorkspacePaths(Path(tmp)).config
             (root / "experiment" / "empty_group").mkdir(parents=True)
             self.assertIn("empty_group", ConfigTree(root).groups)
 
@@ -79,12 +85,11 @@ class TestGroupBaseYaml(unittest.TestCase):
         self.assertEqual(data["paradigm"], "online_rl")
         self.assertIn({"override /env": "cartpole"}, data["defaults"])
 
-    def test_offline_base_pins_fields_the_root_defaults_would_break(self):
-        """config.yaml defaults eval_episodes to 100, which offline_rl rejects,
-        so the base must override it as the existing offline bases do."""
+    def test_offline_base_leaves_the_evaluation_to_the_defaults(self):
+        """offline_rl evaluates in the environment, so only intervals_count stays out."""
         data = parse(group_base_yaml("mimic", "offline_rl", self.tree.paradigms["offline_rl"]))
         self.assertNotIn("intervals_count", data)
-        self.assertEqual(data["eval_episodes"], 0)
+        self.assertNotIn("eval_episodes", data)
 
     def test_online_base_leaves_rollout_fields_to_the_defaults(self):
         data = parse(group_base_yaml("cartpole", "online_rl", self.tree.paradigms["online_rl"]))
@@ -92,9 +97,8 @@ class TestGroupBaseYaml(unittest.TestCase):
         self.assertNotIn("eval_episodes", data)
 
     def test_generated_base_matches_the_shape_of_an_existing_offline_base(self):
-        """An offline base must pin eval_episodes to 0 and omit intervals_count."""
+        """An offline base omits intervals_count."""
         generated = parse(group_base_yaml("offline_test", "offline_rl", self.tree.paradigms["offline_rl"]))
-        self.assertEqual(generated["eval_episodes"], 0)
         self.assertNotIn("intervals_count", generated)
         self.assertEqual(generated["paradigm"], "offline_rl")
 
@@ -130,11 +134,10 @@ class TestExperimentYaml(unittest.TestCase):
         self.assertNotIn("intervals_count", data)
         self.assertIn("eval_episodes", data)
 
-    def test_offline_omits_forbidden_fields(self):
-        """The group base already pins these to their only legal values."""
+    def test_offline_keeps_the_evaluation(self):
         data = parse(experiment_yaml("mimic", "demo", self.offline))
         self.assertNotIn("intervals_count", data)
-        self.assertNotIn("eval_episodes", data)
+        self.assertIn("eval_episodes", data)
 
     def test_supervised_omits_forbidden_fields(self):
         data = parse(experiment_yaml("mimic", "demo", self.tree.paradigms["supervised"]))
@@ -254,9 +257,8 @@ class TestMethodEditing(unittest.TestCase):
 
 
 class TestAgentlessParadigms(unittest.TestCase):
-    """supervised declares `allowed_agents: []` and still requires methods to be
-    non-empty, which it satisfies with model-only methods (ep_lstm, ep_transformer).
-    Nothing in the panel may assume a method has an agent."""
+    """supervised forbids an algorithm in its methods and is satisfied by model-only
+    methods (ep_lstm, ep_transformer). Nothing in the panel may assume a method has an agent."""
 
     def setUp(self):
         self.tree = ConfigTree.discover()
@@ -319,8 +321,7 @@ class TestAgentlessParadigms(unittest.TestCase):
         self.assertEqual(default_method_model(None, {"transformer"}, fallback="transformer"), "transformer")
 
     def test_a_generated_supervised_experiment_satisfies_non_empty_methods(self):
-        """The constraint the paradigm declares is the one this must not break."""
-        self.assertEqual(self.supervised.requires.get("methods"), "non_empty")
+        self.assertFalse(self.supervised.allows_algorithm)
         data = parse(experiment_yaml("early_prediction", "demo", self.supervised, model="lstm"))
         self.assertTrue(data["methods"])
 
@@ -335,7 +336,7 @@ class TestEveryAgentlessParadigm(unittest.TestCase):
         self.agentless = {
             name: paradigm
             for name, paradigm in self.tree.paradigms.items()
-            if "allowed_agents" in paradigm.raw and not paradigm.allowed_agents
+            if not paradigm.allows_algorithm
         }
 
     def test_there_is_more_than_one(self):
@@ -363,12 +364,6 @@ class TestEveryAgentlessParadigm(unittest.TestCase):
                     if not paradigm.field_enabled(field_name):
                         self.assertNotIn(field_name, data)
 
-    def test_each_requires_non_empty_methods(self):
-        """Which is why a model-only method had to become possible at all."""
-        for name, paradigm in self.agentless.items():
-            with self.subTest(paradigm=name):
-                self.assertEqual(paradigm.requires.get("methods"), "non_empty")
-
     def test_a_generated_base_pins_what_the_root_defaults_would_break(self):
         for name, paradigm in self.agentless.items():
             with self.subTest(paradigm=name):
@@ -392,7 +387,7 @@ class TestEveryAgentlessParadigm(unittest.TestCase):
 
 
 class TestUnsupervisedParadigmInThePanel(unittest.TestCase):
-    """The panel reads in/config/paradigms/, so a new paradigm needs no UI change —
+    """The panel reads src/usr/config/paradigms/, so a new paradigm needs no UI change —
     this is the test that would fail if that stopped being true."""
 
     def setUp(self):

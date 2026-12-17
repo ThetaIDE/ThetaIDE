@@ -3,6 +3,7 @@ from datetime import datetime
 
 from frontend.launching import (
     composed_facts,
+    launch_group,
     config_from_experiment,
     config_with_facts,
     next_experiment_id,
@@ -33,17 +34,20 @@ def test_a_labelled_variant_gets_its_own_folder_and_never_overwrites():
     assert plan.overrides == ["++model.use_edit=true", "++experiment_id='cartpole-edit-on'"]
     assert plan.overwrite is False and plan.label == "edit on!"
     run = {"id": "r"}
-    assert record_variant(run, plan) and run == {"id": "r", "overrides": ["++model.use_edit=true"], "label": "edit on!"}
-    assert not record_variant({}, plan_queue("g/x", "x", unique_id=no_unique))
+    assert record_variant(run, plan.extra, plan.label) and run == {"id": "r", "overrides": ["++model.use_edit=true"], "label": "edit on!"}
+    assert not record_variant({}, [], "")
 
 
-def test_timestamped_ids_are_unique_within_a_second_and_on_disk(tmp_path):
+def test_timestamped_ids_are_unique_within_a_stamp_and_on_disk(tmp_path):
     now = datetime(2026, 11, 15, 12, 0, 0)
-    (tmp_path / "g" / "cartpole" / "20261115-120000").mkdir(parents=True)  # already on disk
+    (tmp_path / "g" / "cartpole" / "1200-1115").mkdir(parents=True)  # already on disk
     issued: set = set()
     first = next_experiment_id("cartpole", group="g", issued=issued, logs_dir=tmp_path, now=now)
     second = next_experiment_id("cartpole", group="g", issued=issued, logs_dir=tmp_path, now=now)
-    assert (first, second) == ("cartpole/20261115-120000-2", "cartpole/20261115-120000-3")
+    assert (first, second) == ("cartpole/1200-1115-2", "cartpole/1200-1115-3")
+    legacy = next_experiment_id("cartpole", group="g", issued=issued, logs_dir=tmp_path, now=now,
+                                stamp_format="%Y%m%d-%H%M%S")
+    assert legacy == "cartpole/20261115-120000"  # an experiment's experiment_stamp_format is honoured
     assert next_experiment_id("keep/me", group="g", issued=issued, logs_dir=tmp_path, is_recover=True) == "keep/me"
 
 
@@ -65,3 +69,13 @@ def test_run_records_use_what_the_composed_experiment_declares():
     assert run["status"] == "queued" and run["simulated"] is False and run["queue_position"] == 2
     assert run["backend"]["job_id"] == "j1" and "unrelated" not in run["backend"]
     assert run["description"] == "try" and run["paradigm"] == "online_rl"
+
+
+def test_a_resumed_study_keeps_its_folder_and_the_group_follows_the_composed_config():
+    resume = {"tuning": {"component": "optuna", "options": {"optuna": {"study_mode": "resume"}}}}
+    plan = plan_queue("g/x", "x", timestamp=True, composed=resume, unique_id=lambda name, **_: f"{name}/stamped")
+    assert plan.experiment_id == "x"  # the study keeps writing to its folder
+    stamped = plan_queue("g/x", "x", timestamp=True, composed={}, unique_id=lambda name, **_: f"{name}/stamped")
+    assert stamped.experiment_id == "x/stamped"
+    assert launch_group({"group": "sweeps"}, "g/x") == "sweeps"
+    assert launch_group({}, "g/x") == "g" and launch_group(None, None) is None

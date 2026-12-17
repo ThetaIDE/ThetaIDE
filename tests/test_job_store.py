@@ -1,10 +1,24 @@
 """Tests for JobStore persistence and process recovery."""
 import time
+import sqlite3
 from pathlib import Path
 
 import pytest
 
 from src.app.services.job_store import JobStore
+
+
+def test_queue_transition_rolls_back_job_and_order_together(tmp_path):
+    store = JobStore(tmp_path / "jobs.db")
+    queued = {"job_id": "one", "status": "queued"}
+    store.save_job(queued, queue_order=["one"])
+
+    with pytest.raises(sqlite3.IntegrityError):
+        store.save_job(dict(queued, status="cancelled"), queue_order=["two", "two"])
+
+    reopened = JobStore(store.db_path)
+    assert reopened.get_job("one")["status"] == "queued"
+    assert reopened.get_queue() == ["one"]
 
 
 def test_job_store_crud_and_queue(tmp_path):

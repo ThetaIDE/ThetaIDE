@@ -28,6 +28,9 @@ class ResourceBudget:
     threads_per_job: int = 2
     memory_gb_per_job: float = .75  # internal cold-start fallback, never a user reservation
     max_parallel: int = 0  # zero lets resource budgets determine concurrency
+    # A dedicated allocation pins each worker's threads, so it reserves exactly
+    # threads_per_job per worker instead of learning CPU use from process trees.
+    fixed_worker_cpu: bool = False
 
     @classmethod
     def from_settings(cls, values):
@@ -41,7 +44,8 @@ class ResourceBudget:
                    int(number('memory_percent', 75, 10, 95)),
                    int(number('threads_per_job', 2, 1, 1024)),
                    .75,
-                   int(number('max_parallel', 0, 0, 100000)))
+                   int(number('max_parallel', 0, 0, 100000)),
+                   values.get('fixed_worker_cpu') is True)
 
     def cpu_slots(self, cores):
         return max(1, math.floor(cores * self.cpu_percent / 100))
@@ -104,8 +108,12 @@ def configure_worker_threads():
         os.environ.update(managed_environment(budget.threads(host_capacity()[0])))
 
 
-def workload_estimate(config):
-    """A rough initial estimate based on engine, model size and local dataset size."""
+def workload_estimate(config, *, paths=None):
+    """Estimate demand from model/data size and selected-provider hints."""
+    from src.app.core.execution_features import resource_hints
+    from src.app.workspace import WorkspacePaths
+    paths = paths or WorkspacePaths.for_process()
+    hints = resource_hints(config, paths=paths)
     model = config.get('model') or {}
     model = model if hasattr(model, 'get') else {'name': str(model)}
     agent = config.get('agent') or {}
@@ -123,7 +131,10 @@ def workload_estimate(config):
     dataset_bytes = 0
     if dataset:
         try:
-            dataset_bytes = Path(str(dataset)).stat().st_size * 3
+            dataset_file = Path(str(dataset))
+            if paths is not None and not dataset_file.is_absolute():
+                dataset_file = paths.root / dataset_file
+            dataset_bytes = dataset_file.stat().st_size * 3
         except OSError:
             pass
     engine = str(config.get('entrypoint') or agent.get('algorithm') or agent.get('name') or '')
@@ -138,14 +149,14 @@ def workload_estimate(config):
     except (ValueError, TypeError):
         pass
     variable_memory = params * 32 + dataset_bytes + replay + activations
-    memory = (.55 if 'sb3' in engine else .8) * GIB + variable_memory
-    identity = {'engine': engine, 'model': model, 'env': config.get('env'), 'dataset': dataset,
+    memory = hints.get('base_memory_gib', .8) * GIB + variable_memory
+    identity = {'hints': hints, 'workspace': paths.identity if paths is not None else None, 'engine': engine, 'model': model, 'env': config.get('env'), 'dataset': dataset,
                 'batch_size': agent.get('batch_size', config.get('batch_size')), 'buffer_size': agent.get('buffer_size')}
     key = hashlib.sha256(json.dumps(identity, sort_keys=True, default=str).encode()).hexdigest()[:24]
-    return {'key': key, 'memory': memory, 'minimum_memory': .1 * GIB + variable_memory, 'cpu': 1.0}
+    return {'key': key, 'memory': memory, 'minimum_memory': .1 * GIB + variable_memory, 'cpu': hints.get('cpu', 1.0)}
 
 
-def uses_accelerator(config):
+def uses_accelerator(config, *, paths=None):
     if (config.get('trainer') or {}).get('accelerator') == 'cpu':
         return False
     methods = config.get('methods')
@@ -153,14 +164,10 @@ def uses_accelerator(config):
         enabled = [method for name, method in methods.items()
                    if name != 'params' and hasattr(method, 'get') and method.get('enabled', True)]
         if enabled:
-            return any(uses_accelerator(method) for method in enabled)
-    agent, model = config.get('agent') or {}, config.get('model') or {}
-    algorithm = str(agent.get('algorithm') or agent.get('name') or '') if hasattr(agent, 'get') else str(agent)
-    native_policy = model.get('sb3_native_policy', False) if hasattr(model, 'get') else False
-    # Theta's SB3 adapter selects CPU inside the worker, without a user device request.
-    if 'sb3' in algorithm and not native_policy:
-        return False
-    return True
+            return any(uses_accelerator({**dict(config), 'methods': None, **dict(method)}, paths=paths)
+                       for method in enabled)
+    from src.app.core.execution_features import resource_hints
+    return resource_hints(config, paths=paths).get('accelerator', True)
 
 
 def load_training_settings(path):
@@ -199,10 +206,6 @@ def learned_usage(path):
         active, used_memory, used_cpu = db.execute('SELECT COUNT(*), SUM(MAX(memory,rss)), SUM(cpu) FROM tasks').fetchone()
     return {'profiles': count, 'memory': (memory or .75 * GIB) * 1.15, 'cpu': max(.25, (cpu or 1.) * 1.1),
             'active': active, 'used_memory': used_memory or 0, 'used_cpu': used_cpu or 0}
-
-
-class ResourceCapacityRetry(RuntimeError):
-    """Legacy retry signal; built-in training launchers no longer emit it."""
 
 
 class ResourcePool:
@@ -351,11 +354,16 @@ class ResourcePool:
             # this atomic cap, including methods, trials and training seeds.
             if spec.get('cpu', 1) > 0 and budget.max_parallel and len(active) >= budget.max_parallel:
                 return None, f'Waiting for worker limit ({len(active)}/{budget.max_parallel} active).'
-            cpu_reservation = min(max(cpu, budget.threads(cores)), budget.cpu_slots(cores))
+            if budget.fixed_worker_cpu:
+                cpu_reservation = budget.threads(cores)
+                active_threads = [t['reserved_cpu'] for t in active]
+            else:
+                cpu_reservation = min(max(cpu, budget.threads(cores)), budget.cpu_slots(cores))
+                active_threads = [t['cpu'] for t in active]
             reason = budget.admission_reason(
                 cores=cores, total=total, available=available,
                 active_memory=[t['rss'] for t in active],
-                reservations=[t['memory'] for t in active], active_threads=[t['cpu'] for t in active],
+                reservations=[t['memory'] for t in active], active_threads=active_threads,
                 next_memory=memory, next_cpu=cpu_reservation if spec.get('cpu', 1) > 0 else 0,
                 accelerator=accelerator, active_accelerators=any(t['accelerator'] for t in active))
             if reason or not reserve:
@@ -383,20 +391,6 @@ class ResourcePool:
             self._sample(db)
             db.execute('DELETE FROM tasks WHERE id=?', (token,))
 
-    def release_coordinator_reservation(self, pid):
-        """Upgrade compatibility: an older launcher may have leased the coordinator.
-
-        Resolved seed workers now acquire their own leases. Drop only this
-        coordinator's legacy reservation before any children are launched.
-        """
-        with self.connect() as db:
-            db.execute('DELETE FROM tasks WHERE pid=? AND birth=?',
-                       (pid, psutil.Process(pid).create_time()))
-
-    def should_retry(self, token):
-        """Compatibility for older launchers: resource growth never evicts a run."""
-        return False
-
     def sample(self):
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -412,9 +406,6 @@ class ResourcePool:
         last_reason = None
         token = None
         ticket = ticket or self.enqueue()[0]
-        with self.connect() as db:
-            row = db.execute('SELECT position FROM waiters WHERE id=?', (ticket,)).fetchone()
-        retry = False
         try:
             while token is None:
                 if check_cancel:
@@ -428,19 +419,7 @@ class ResourcePool:
                 if token is None:
                     time.sleep(.5)
             yield token
-        except ResourceCapacityRetry as exc:
-            # Keep the original place: moving a retry behind not-yet-dispatched
-            # seeds can deadlock a bounded coordinator thread pool.
-            if row:
-                pid = os.getpid()
-                with self.connect() as db:
-                    db.execute('INSERT OR REPLACE INTO waiters VALUES(?,?,?,?)',
-                               (ticket, row[0], pid, psutil.Process(pid).create_time()))
-                retry = True
-                exc.resource_ticket = ticket
-            raise
         finally:
-            if not retry:
-                self.dequeue(ticket)
+            self.dequeue(ticket)
             if token:
                 self.release(token)

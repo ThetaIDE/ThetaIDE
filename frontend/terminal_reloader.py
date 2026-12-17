@@ -18,7 +18,7 @@ import sys
 import threading
 from typing import TYPE_CHECKING, Callable, Optional
 
-from PyQt6.QtCore import QObject, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, Qt, QTimer, pyqtSignal
 
 if TYPE_CHECKING:
     from PyQt6.QtWidgets import QApplication, QMainWindow
@@ -28,6 +28,10 @@ logger = logging.getLogger(__name__)
 # Key codes
 CTRL_R_BYTE = b"\x12"  # ASCII 18 = Ctrl+R
 CTRL_C_BYTE = b"\x03"  # ASCII 3  = Ctrl+C (fallback if ISIG bypassed)
+
+# Cocoa's exit-fullscreen animation takes about half a second; reload anyway if
+# the finished transition is never reported.
+FULLSCREEN_EXIT_TIMEOUT_MS = 3000
 
 
 def build_reload_command(
@@ -264,33 +268,96 @@ def reload_frontend(
     except Exception:
         pass
 
+    if window is not None and window.isFullScreen() is True:
+        _leave_fullscreen(window, lambda: _close_and_reexec(window, app, reloader, argv, was_fullscreen=True))
+        return
+    _close_and_reexec(window, app, reloader, argv, was_fullscreen=False)
+
+
+def _leave_fullscreen(window: "QMainWindow", then: Callable[[], None]) -> None:
+    """Exit macOS fullscreen and call ``then`` once the transition has finished.
+
+    execv keeps the PID, so macOS never sees the app quit and never retires the
+    fullscreen Space of a window that vanishes while still fullscreen: it stays
+    behind as a black, unclickable desktop. Leaving fullscreen first lets macOS
+    remove the Space. The fullscreen geometry is captured beforehand so the
+    session saved by close() relaunches fullscreen.
+    """
+    window._reload_geometry = window.saveGeometry()
+    handle = window.windowHandle()
+    done = []
+
+    class ExitWatcher(QObject):
+        # QWidget.isFullScreen() and the NSWindow style mask flip as soon as
+        # showNormal() is called; Cocoa reports the finished transition with a
+        # spontaneous window-state event.
+        def eventFilter(self, watched, event):
+            if (event.type() == QEvent.Type.WindowStateChange and event.spontaneous()
+                    and not watched.windowStates() & Qt.WindowState.WindowFullScreen):
+                finish()
+            return False
+
+    watcher = ExitWatcher()
+    fallback = QTimer()
+    fallback.setSingleShot(True)
+
+    def finish():
+        if done:
+            return
+        done.append(True)
+        fallback.stop()
+        handle.removeEventFilter(watcher)
+        window._fullscreen_exit = None
+        QTimer.singleShot(0, then)  # return from the native transition callback first
+
+    handle.installEventFilter(watcher)
+    fallback.timeout.connect(finish)
+    fallback.start(FULLSCREEN_EXIT_TIMEOUT_MS)
+    window._fullscreen_exit = (watcher, fallback)  # keep both alive until finish()
+    window.showNormal()
+
+
+def _close_and_reexec(
+    window: Optional["QMainWindow"],
+    app: Optional["QApplication"],
+    reloader: Optional[TerminalReloader],
+    argv: Optional[list[str]],
+    was_fullscreen: bool,
+) -> None:
     if window is not None:
         was_quitting = getattr(window, "_quitting", False)
-        try:
-            if hasattr(window, "_quitting"):
-                window._quitting = True  # a reload closes for real rather than hiding to the tray
-            if not window.close():
-                window._quitting = was_quitting
-                window._frontend_reload_pending = False
-                if reloader is not None:
-                    reloader._reloading = False
-                return
-        except Exception as exc:
+
+        def abandon():
             window._quitting = was_quitting
             window._frontend_reload_pending = False
             if reloader is not None:
                 reloader._reloading = False
+            if was_fullscreen:
+                window._reload_geometry = None
+                window.showFullScreen()
+
+        try:
+            if hasattr(window, "_quitting"):
+                window._quitting = True  # a reload closes for real rather than hiding to the tray
+            if not window.close():
+                if getattr(window, "_draining_run_saves", False) is True:
+                    window._resume_frontend_reload = (
+                        lambda: _close_and_reexec(window, app, reloader, argv, was_fullscreen))
+                    return
+                abandon()
+                return
+        except Exception as exc:
+            abandon()
             logger.exception("Error while closing window for reload: %s", exc)
             return
 
     if reloader is not None:
         reloader.stop()
 
-    # QWidget.close() normally only hides the widget. In particular, hiding a
-    # fullscreen Cocoa window leaves its dedicated desktop alive. execv skips
-    # Qt's destructors, so explicitly release the native window before replacing
-    # the process. Do this after close accepts (and saves fullscreen geometry),
-    # without deleting the widget while its restart action is still on the stack.
+    # QWidget.close() only hides the widget and execv skips Qt's destructors, so
+    # explicitly release the native window before replacing the process. Do this
+    # after close accepts (and saves the session), without deleting the widget
+    # while its restart action is still on the stack.
     if window is not None:
         native_window = window.windowHandle()
         if native_window is not None:

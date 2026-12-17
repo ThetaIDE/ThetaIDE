@@ -18,12 +18,15 @@ from typing import Any
 
 from PyQt6.QtCore import QFileSystemWatcher, QObject, QProcess, QProcessEnvironment, pyqtSignal
 
-from src.app.services import JOBS_DIR, LOGS_DIR, PROJECT_ROOT
+from src.app.pipeline.result_paths import iter_result_versions
+from src.app.pipeline.trial_artifacts import trial_metrics_version
+from src.app.workspace import WorkspacePaths
 from src.app.services.config_service import LaunchError, prepare_launch
 from src.app.services.job_store import JobStore
 from src.app.services.metrics import AgentFeed
 from src.app.services.processes import kill_process_tree, process_stats
 from src.app.services.resource_budget import ResourceBudget, ResourcePool, host_capacity, tree_memory, managed_environment
+from src.app.services.terminal_runs import RUNNER_JOB_VARIABLE, announcements, is_terminal, process_alive, read as read_announcement
 from src.app.telemetry.records import metrics_row
 
 ACTIVE_STATUSES = ("pending", "running")
@@ -52,18 +55,22 @@ class JobManager(QObject):
                  project_root: Path | None = None, logs_dir: Path | None = None, parent=None,
                  settings_path: Path | None = None, enabled_plugins_provider=None):
         super().__init__(parent)
-        self.project_root = Path(project_root or PROJECT_ROOT)
+        # Omitted context is the entry point's selected workspace, never an import-time constant.
+        paths = WorkspacePaths(project_root) if project_root else WorkspacePaths.for_process()
+        self.project_root = paths.root
+        self.results_root = paths.results
         if not python:
             venv_bin = self.project_root / "venv" / ("Scripts" if sys.platform == "win32" else "bin")
             venv_python = venv_bin / ("python.exe" if sys.platform == "win32" else "python")
             if venv_python.is_file():
                 python = str(venv_python)
         self.python = python or sys.executable
-        self.logs_dir = Path(logs_dir or LOGS_DIR)  # where run_pipeline.py writes results/logs/<group>/<id>
+        self.logs_dir = Path(logs_dir or paths.results / "logs")  # where run_pipeline.py writes <results>/logs/<group>/<id>
         self.settings_path = Path(settings_path) if settings_path else None
         self.enabled_plugins_provider = enabled_plugins_provider
-        self.jobs_dir = Path(store_path).parent if store_path else JOBS_DIR
-        self.store = JobStore(store_path or JOBS_DIR / "jobs.db")
+        self.jobs_dir = Path(store_path).parent if store_path else paths.jobs
+        self.store_path = Path(store_path or self.jobs_dir / "jobs.db")
+        self.store = JobStore(self.store_path)
         self.jobs: dict[str, dict[str, Any]] = {}
         self.queue_order: list[str] = []
         self.queue_running = False  # queued jobs start only after start_queue(); it pauses itself when drained
@@ -82,31 +89,53 @@ class JobManager(QObject):
         self._feeds: dict[tuple[str, str], AgentFeed] = {}
         self._focused_replicates: dict[str, str] = {}
         self._execution_signatures: dict[str, tuple] = {}
+        self._queue_details: dict[str, list] = {}
+        self._observed_sources: dict[str, list] = {}
         self._last_hardware: dict[str, float] = {}
         self._streamed_hardware: set[str] = set()  # jobs whose training process reports its own resource use
+        self._followed_terminal: set[str] = set()  # terminal jobs whose result folders are watched
         self.watcher = QFileSystemWatcher(self)
         self.watcher.directoryChanged.connect(self._on_path_changed)
         self.watcher.fileChanged.connect(self._on_path_changed)
+        from .site_queue import recover, watch_receipts
+        self._site_process = None
+        self._site_watcher = watch_receipts(self)
         self._recover()
+        recover(self)
 
     # ── State ────────────────────────────────────────────────────────────────
 
     def _recover(self):
         """Load past jobs. A job still marked active belonged to a previous session: QProcess jobs end
-        with the app, so it can't be reattached."""
+        with the app, so it can't be reattached. Terminal jobs are settled from their announcements."""
         self.store.recover_active_jobs()
+        unsettled = {record["job_id"] for _path, record in announcements(self.jobs_dir)}
         for job in self.store.list_jobs():
-            if job.get("status") in ACTIVE_STATUSES:
+            if is_terminal(job) and job["job_id"] in unsettled and job.get("status") != "cancelled":
+                for key in ("finished", "returncode", "error"):
+                    job.pop(key, None)
+                job["status"] = "running"
+                self.store.save_job(job)
+            elif job.get("status") in ACTIVE_STATUSES:
                 job.update(status="interrupted", finished=job.get("finished") or time.time(),
                            error="Started by a previous ThetaIDE session that has closed.")
                 self.store.save_job(job)
             self.jobs[job["job_id"]] = job
         self.queue_order = [job_id for job_id in self.store.get_queue() if self.jobs.get(job_id, {}).get("status") == "queued"]
+        # Recover records written by desktop versions that saved enqueue in two steps.
+        known = set(self.queue_order)
+        missing = (job for job in self.jobs.values() if job.get("status") == "queued" and job["job_id"] not in known)
+        self.queue_order.extend(job["job_id"] for job in sorted(missing, key=lambda job: (job.get("created") or 0, job["job_id"])))
         self.store.set_queue(self.queue_order)
 
-    def _save(self, job: dict[str, Any]):
-        self.store.save_job(job)
-        self.job_changed.emit(self.public(job))
+    def _save(self, job: dict[str, Any], *, queue_order=None, notify=True):
+        self.store.save_job(job, queue_order=queue_order)
+        self.jobs[job["job_id"]] = job
+        if queue_order is not None:
+            self.queue_order = queue_order
+        self._queue_details.pop(job["job_id"], None)
+        if notify:
+            self.job_changed.emit(self.public(job))
 
     @staticmethod
     def public(job: dict[str, Any]) -> dict[str, Any]:
@@ -127,10 +156,6 @@ class JobManager(QObject):
 
     def running_count(self) -> int:
         return sum(1 for j in self.jobs.values() if j.get("status") in ACTIVE_STATUSES)
-
-    def has_capacity(self) -> bool:
-        """Legacy query; actual admission checks each job's resource demand."""
-        return True
 
     def _load_resource_settings(self):
         import tomllib
@@ -170,8 +195,9 @@ class JobManager(QObject):
         try:
             self.resource_pool.sample()
         except (OSError, RuntimeError, psutil.Error):
-            self.waiting_reason = 'Waiting: system resource measurements are unavailable.'
-            return
+            if not self.queue_order or not self.jobs[self.queue_order[0]].get('request', {}).get('site_ticket'):
+                self.waiting_reason = 'Waiting: system resource measurements are unavailable.'
+                return
         before = self.waiting_reason
         self._start_next_queued()
         if before != self.waiting_reason:
@@ -193,7 +219,12 @@ class JobManager(QObject):
         """The active job(s), queued jobs in run order, and the ten most recent finished jobs."""
         finished = sorted((j for j in self.jobs.values() if j.get("status") in FINAL_STATUSES),
                           key=lambda j: j.get("finished") or 0, reverse=True)[:10]
-        active = [item for job in self.active_jobs() for item in self._execution_queue_items(job)]
+        active = [self.public(j) for j in self.jobs.values() if j.get("status") == "submitted"]
+        for job in self.active_jobs():
+            job_id = job["job_id"]
+            if job_id not in self._queue_details:
+                self._queue_details[job_id] = self._execution_queue_items(job)
+            active.extend(self._queue_details[job_id])
         return {
             "running": self.queue_running,
             "hierarchy_version": 2,
@@ -208,7 +239,7 @@ class JobManager(QObject):
         """Only manifests owned by this launch, even when an experiment name is reused."""
         if job.get("status") == "queued":
             return
-        root = self.project_root / "results" / "executions" / str(job.get("group")) / str(job.get("experiment_id"))
+        root = self.results_root / "executions" / str(job.get("group")) / str(job.get("experiment_id"))
         seen = set()
         for path in sorted(root.glob("*/manifest.json")):
             try:
@@ -242,18 +273,12 @@ class JobManager(QObject):
                         yield manifest
 
     def _replicate_state(self, replicate):
-        """Legacy coordinators called resource waits running; require worker startup evidence."""
-        state = replicate.get("status", "queued")
-        if state == "running" and not replicate.get("execution_started") and replicate.get("output_log"):
-            output = Path(replicate["output_log"])
-            if not output.is_absolute():
-                output = self.project_root / output
-            if not output.is_file():
-                return "pending"
-        return state
+        return replicate.get("status", "queued")
 
     def _execution_queue_items(self, job):
         """Expand one pipeline job into its visible replicate cards when a manifest exists."""
+        if job.get('request', {}).get('site_ticket'):
+            return [self.public(job)]
         sweeps = self._sweep_summaries(job)
         if sweeps:
             items = []
@@ -292,11 +317,9 @@ class JobManager(QObject):
                             if state in ("completed", "failed", "cancelled"):
                                 continue
                             label = replicate_label(execution, replicate)
-                            target = (f"trial:{trial.get('log_version')}" if replicate.get('legacy_execution')
-                                      else f"replicate:{replicate['run_id']}")
                             items.append(dict(job, queue_method=method, queue_trial=trial["id"], queue_study=summary.get("study", ""), sweep_trial=True, status=state, agents=[label],
                                               waiting_reason=replicate.get("waiting_reason", ""),
-                                              cancel_target=target,
+                                              cancel_target=f"replicate:{replicate['run_id']}",
                                               execution_started=replicate.get("execution_started"),
                                               queue_seed=replicate.get("training_seed"),
                                               trial_log_version=trial.get("log_version"),
@@ -304,7 +327,8 @@ class JobManager(QObject):
                         continue
                     label = f"{method} · {summary.get('study', '')} · trial {trial['id']}"
                     version = trial.get("log_version")
-                    trial_dir = self._run_dir(job) / (summary.get("log_method") or method) / str(version or "")
+                    method_dir = self._run_dir(job) / (summary.get("log_method") or method)
+                    trial_dir = method_dir / trial_metrics_version(method_dir, trial)
                     state = 'pending' if trial.get('state') == 'pending' else (
                         'running' if trial.get('execution_started') or version and any((trial_dir / name).exists()
                         for name in ('events.jsonl', 'metrics.csv')) else 'pending')
@@ -343,18 +367,11 @@ class JobManager(QObject):
 
     def _sweep_summaries(self, job):
         from src.app.pipeline.execution_data import study_execution_states
-        root = self.project_root / "results" / "checkpoints" / str(job.get("group")) / str(job.get("experiment_id"))
+        from src.app.pipeline.tuning_monitor import local_study_summaries
         summaries = []
-        for path in sorted(root.glob("*/tuning_summary.json")):
-            try:
-                if job.get("started") and job.get("status") in ACTIVE_STATUSES and path.stat().st_mtime < job["started"]:
-                    continue
-                summary = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if summary.get("component") == "optuna":
-                method = summary.get("log_method") or path.parent.name
-                summaries.append((path.parent.name, study_execution_states(summary, self._run_dir(job), method)))
+        started = job.get('started') if job.get('status') in ACTIVE_STATUSES else None
+        for method, summary in local_study_summaries(self.project_root, job.get('group'), job.get('experiment_id'), started=started):
+            summaries.append((method, study_execution_states(summary, self._run_dir(job), summary.get('log_method') or method)))
         return summaries
 
     def replicate(self, job_id: str, replicate_label: str) -> dict[str, Any] | None:
@@ -372,20 +389,23 @@ class JobManager(QObject):
         return None
 
     def _emit_queue(self):
-        self.store.set_queue(self.queue_order)
         self.queue_changed.emit(self.queue_state())
 
     # ── Launching ────────────────────────────────────────────────────────────
 
     def launch(self, experiment: str, overrides: list[str] | None = None, queue: bool = False,
-               overwrite: bool = False, _plan: dict | None = None) -> dict[str, Any]:
+               overwrite: bool = False, _plan: dict | None = None, _request_id: str | None = None) -> dict[str, Any]:
         """Validate exactly as the pipeline will, then start the run (or queue it). Raises LaunchError."""
+        if _request_id is not None and _request_id in self.jobs:
+            job = self.public(self.jobs[_request_id])
+            position = self.queue_order.index(_request_id) if _request_id in self.queue_order else None
+            return dict(job, position=position, queue_running=self.queue_running)
         self._load_resource_settings()
         taken = [self.public(j) for j in self.jobs.values() if j.get("status") in ("queued", *ACTIVE_STATUSES)]
         plan = _plan or prepare_launch(experiment, overrides, overwrite=overwrite, active_jobs=taken)
         if _plan and any((j.get("group"), j.get("experiment_id")) == (plan["group"], plan["experiment_id"]) for j in taken):
             raise LaunchError("An active or queued job already uses these results.", conflict=True)
-        job_id = str(uuid.uuid4())
+        job_id = _request_id or str(uuid.uuid4())
         job = {
             "job_id": job_id,
             "status": "queued" if queue else "pending",
@@ -402,13 +422,11 @@ class JobManager(QObject):
             "created": time.time(),
         }
         must_wait = bool(self._resource_reason(job))
-        self.jobs[job_id] = job
         if queue or must_wait:
             job['status'] = 'queued'
+            self._save(job, queue_order=[*self.queue_order, job_id])
             if not queue:
                 self.queue_running = True
-            self.queue_order.append(job_id)
-            self._save(job)
             self._emit_queue()
             return dict(self.public(job), position=self.queue_order.index(job_id), queue_running=self.queue_running)
         self._save(job)
@@ -432,6 +450,7 @@ class JobManager(QObject):
             env.insert(key, value)
         env.insert("PYTHONUNBUFFERED", "1")
         env.insert("THETA_CANCEL_DIR", str((self.jobs_dir / "cancellations" / job_id).resolve()))
+        env.insert(RUNNER_JOB_VARIABLE, job_id)  # this job is already followed; the pipeline must not announce itself
         env.insert("PYTHONIOENCODING", "utf-8")
         if self.settings_path is not None:
             env.insert("THETAIDE_SETTINGS_FILE", str(self.settings_path))
@@ -557,9 +576,12 @@ class JobManager(QObject):
         if job["status"] in ("failed", "error"):
             run_dir = self._run_dir(job)
             run_dir.mkdir(parents=True, exist_ok=True)
-            for stream in ("stdout", "stderr"):
-                shutil.copyfile(self.jobs_dir / f"{job_id}.{stream}.log", run_dir / f"{job_id}.{stream}.log")
+            # Terminal runs keep one combined log; their streams went to the terminal.
+            for name in ((f"{job_id}.log",) if is_terminal(job) else (f"{job_id}.stdout.log", f"{job_id}.stderr.log")):
+                if (self.jobs_dir / name).is_file():
+                    shutil.copyfile(self.jobs_dir / name, run_dir / name)
         self._unwatch(job)
+        self._followed_terminal.discard(job_id)
         process = self._processes.pop(job_id, None)
         if process is not None:
             process.deleteLater()
@@ -595,21 +617,21 @@ class JobManager(QObject):
         sweeps = self._sweep_summaries(job)
         if sweeps:
             for method, summary in sweeps:
+                agent = summary.get("log_method") or method
                 for trial in summary.get("trials", []):
-                    version = trial.get("log_version")
+                    version = trial_metrics_version(run_dir / agent, trial)
                     if version:
                         sources.append((f"{method} · {summary.get('study', '')} · trial {trial['id']}", run_dir,
-                                        summary.get("log_method") or method, version,
-                                        trial.get("state", "running")))
+                                        agent, version, trial.get("state", "running")))
             if sources:
                 return sources
         return [(str(agent), run_dir, str(agent), "", job.get("status", "running")) for agent in job.get("agents", [])]
 
     def _watch(self, job: dict[str, Any]):
         paths = [self.logs_dir, self._run_dir(job).parent]
-        execution_root = self.project_root / "results" / "executions" / str(job.get("group")) / str(job.get("experiment_id"))
-        checkpoint_root = self.project_root / "results" / "checkpoints" / str(job.get("group")) / str(job.get("experiment_id"))
-        paths.extend([self.project_root / "results", self.project_root / "results" / "checkpoints",
+        execution_root = self.results_root / "executions" / str(job.get("group")) / str(job.get("experiment_id"))
+        checkpoint_root = self.results_root / "checkpoints" / str(job.get("group")) / str(job.get("experiment_id"))
+        paths.extend([self.results_root, self.results_root / "checkpoints",
                       checkpoint_root.parent, checkpoint_root])
         paths.extend(checkpoint_root.glob("*/tuning_summary.json"))
         paths.extend(checkpoint_root.glob("*"))
@@ -620,7 +642,7 @@ class JobManager(QObject):
             paths.extend([run_dir.parent, run_dir])
             agent_dir = run_dir / agent
             paths.append(agent_dir)
-            version_dirs = [agent_dir / explicit_version] if explicit_version else list(agent_dir.glob("version_*"))
+            version_dirs = [agent_dir / explicit_version] if explicit_version else iter_result_versions(agent_dir)
             for version_dir in version_dirs:
                 paths.extend([version_dir, version_dir / "events.jsonl", version_dir / "metrics.csv"])
         existing = {str(p) for p in paths if Path(p).exists()}
@@ -632,7 +654,7 @@ class JobManager(QObject):
     def _unwatch(self, job: dict[str, Any]):
         roots = [str(run_dir) for _, run_dir, _, _, _ in self._run_sources(job)]
         roots.append(str(self._run_dir(job)))
-        roots.append(str(self.project_root / "results" / "checkpoints" / str(job.get("group")) / str(job.get("experiment_id"))))
+        roots.append(str(self.results_root / "checkpoints" / str(job.get("group")) / str(job.get("experiment_id"))))
         stale = [p for p in self.watcher.directories() + self.watcher.files()
                  if any(p.startswith(root) for root in roots)]
         if stale:
@@ -645,13 +667,14 @@ class JobManager(QObject):
     def _on_path_changed(self, _path: str):
         queue_changed = False
         for job_id, job in self.jobs.items():
-            if job.get("status") == "running":
+            if job.get("status") == "running" and not job.get('request', {}).get('site_ticket'):
                 before = self._execution_signatures.get(job_id, ())
                 self._watch(job)  # folders created since the last change (agent, version_N, metrics.csv)
                 self._scan_metrics(job_id)
                 after = self._execution_status_signature(job)
                 self._execution_signatures[job_id] = after
                 if before != after:
+                    self._queue_details.pop(job_id, None)
                     queue_changed = True
         if queue_changed:
             self._emit_queue()
@@ -665,20 +688,23 @@ class JobManager(QObject):
                     output = self.project_root / output
                 signature.append((run.get("run_id"), run.get("status"), run.get("waiting_reason"), output.is_file()))
         for method, summary in self._sweep_summaries(job):
+            method_dir = self._run_dir(job) / (summary.get("log_method") or method)
             signature.append((method, summary.get("stop_reason"),
                               tuple((t.get("id"), t.get("state"),
-                                     any((self._run_dir(job) / (summary.get("log_method") or method)
-                                          / str(t.get("log_version") or "") / name).exists()
+                                     any((method_dir / trial_metrics_version(method_dir, t) / name).exists()
                                          for name in ("events.jsonl", "metrics.csv")))
                                     for t in summary.get("trials", []))))
         return tuple(signature)
 
-    def _scan_metrics(self, job_id: str):
+    def _scan_metrics(self, job_id: str, sources=None):
         """Read what each agent's run appended since the last scan and signal it."""
         job = self.jobs.get(job_id)
         if not job:
             return
-        sources = self._run_sources(job)
+        if sources is None:
+            sources = self._run_sources(job)
+        if hasattr(self, "_observed_sources"):
+            self._observed_sources[job_id] = sources
         for source in sources:
             if source[4] in ("queued", "pending"):
                 continue
@@ -726,11 +752,16 @@ class JobManager(QObject):
             directory.mkdir(parents=True, exist_ok=True)
             request_path(directory, target).touch()
             return self.public(job)
+        if job.get('request', {}).get('site_ticket'):
+            if status != 'queued':
+                raise LaunchError('Only a queued site submission can be cancelled here.')
+            from src.app.sites.detached import status as ticket_status
+            directory = self.jobs_dir / 'site-launch' / job_id
+            ticket_status(directory, 'cancelled')
+            shutil.rmtree(directory / 'workspace', ignore_errors=True)
         if status == "queued":  # never started: take it out of the queue
-            if job_id in self.queue_order:
-                self.queue_order.remove(job_id)
-            job.update(status="cancelled", finished=time.time())
-            self._save(job)
+            job = dict(job, status="cancelled", finished=time.time())
+            self._save(job, queue_order=[key for key in self.queue_order if key != job_id])
             self._emit_queue()
             return self.public(job)
         if status not in ACTIVE_STATUSES:
@@ -738,14 +769,62 @@ class JobManager(QObject):
         job["status"] = "cancelled"
         self._save(job)
         process = self._processes.get(job_id)
+        process_id = None
         if process is not None and process.state() != QProcess.ProcessState.NotRunning:
             process_id = int(process.processId())
             kill_process_tree(process_id)
             if process.state() != QProcess.ProcessState.NotRunning:
                 process.kill()
+        elif is_terminal(job) and process_alive(job.get("pid"), job["request"].get("process_started")):
+            process_id = int(job["pid"])
+            kill_process_tree(process_id)
+        if process_id is not None:
             from src.app.pipeline.variability import mark_cancelled
-            mark_cancelled(job.get("group", ""), job.get("experiment_id", ""), process_id)
+            mark_cancelled(job.get("group", ""), job.get("experiment_id", ""), process_id,
+                           paths=WorkspacePaths(self.project_root))
         return self.public(job)
+
+    # ── Terminal runs: pipelines started outside the desktop announce themselves ──
+
+    def adopt_terminal_runs(self):
+        """Follow each announced terminal pipeline as a job and settle it when the pipeline exits."""
+        for path, record in announcements(self.jobs_dir):
+            job_id = record["job_id"]
+            job = self.jobs.get(job_id)
+            if job is None:
+                job = {key: record.get(key) for key in ("experiment", "group", "experiment_id", "agents", "pid",
+                                                       "total_timesteps", "effective_timesteps", "run_in_parallel",
+                                                       "started")}
+                job.update(job_id=job_id, status="running", created=record.get("started"),
+                           request={"source": "terminal", "experiment": record.get("experiment"),
+                                    "overrides": record.get("overrides", []), "overwrite": False,
+                                    "local": True, "accelerator": record.get("accelerator", True),
+                                    "resource_estimate": record.get("resource_estimate"),
+                                    "process_started": record.get("process_started")})
+                self.jobs[job_id] = job
+                self._save(job)
+            if not job.get("finished"):  # running, or cancelled from the desktop and still exiting
+                if job_id not in self._followed_terminal:
+                    self._followed_terminal.add(job_id)
+                    self._watch(job)
+                    self._execution_signatures[job_id] = self._execution_status_signature(job)
+                    self._emit_queue()
+                if "returncode" not in record and process_alive(record.get("pid"), record.get("process_started")) is False:
+                    record = read_announcement(path) or record  # its exit may have been recorded meanwhile
+                    if "returncode" not in record:
+                        job["error"] = "The terminal run ended without recording an exit code."
+                    self._settle_terminal(job, record)
+                elif "returncode" in record:
+                    self._settle_terminal(job, record)
+            if job.get("finished"):
+                path.unlink(missing_ok=True)
+
+    def _settle_terminal(self, job, record):
+        if record.get("interrupted"):
+            job["status"] = "cancelled"  # Ctrl+C in the terminal
+        if job.get("status") == "cancelled":
+            job.pop("error", None)
+        self._finish(job["job_id"], record.get("returncode"))
 
     def start_queue(self) -> dict[str, Any]:
         """Start queued work as resources become available."""
@@ -765,10 +844,16 @@ class JobManager(QObject):
     def move(self, job_id: str, position: int) -> int:
         if job_id not in self.queue_order:
             raise LaunchError("Only queued jobs can be moved.", conflict=True)
-        self.queue_order.remove(job_id)
-        self.queue_order.insert(max(0, min(position, len(self.queue_order))), job_id)
+        order = [key for key in self.queue_order if key != job_id]
+        order.insert(max(0, min(position, len(order))), job_id)
+        self.store.set_queue(order)
+        self.queue_order = order
         self._emit_queue()
         return self.queue_order.index(job_id)
+
+    def site_launch(self, *args, **kwargs):
+        from .site_queue import enqueue
+        return enqueue(self, *args, **kwargs)
 
     def _start_next_queued(self):
         """Admit by resources, staggering coordinator startup for measurement."""
@@ -778,10 +863,15 @@ class JobManager(QObject):
             self.waiting_reason = self._resource_reason(self.jobs[self.queue_order[0]])
             if self.waiting_reason:
                 break
-            job = self.jobs[self.queue_order.pop(0)]
-            job["status"] = "pending"
+            if self.jobs[self.queue_order[0]]['request'].get('site_ticket'):
+                from .site_queue import start
+                start(self)
+                break
+            job = dict(self.jobs[self.queue_order[0]], status="pending")
+            self._save(job, queue_order=self.queue_order[1:], notify=False)
             self._start(job)
             # Let the next resource tick observe this coordinator's startup.
+            self._last_resource_tick = time.monotonic()
             break
         if self.queue_running and not self.queue_order and not self.running_count():
             self.queue_running = False  # drained and the last job finished: jobs added later wait for Start

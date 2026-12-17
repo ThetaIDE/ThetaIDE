@@ -2,16 +2,18 @@ defaults:
   - optional agent: null
   - optional model: null
   - optional env: null
-  - site: local
-  - optional workflow: null
+  - site: local/default
   - _self_
 
 experiment_id: "default_exp"
 experiment_name: "ungrouped/default_exp"
+# Timestamped local result folders use HHMM-MMDD.
+experiment_stamp_format: "%H%M-%m%d"
 group: "ungrouped"
-seed: 1
+seed: null  # drawn once per launch; set it only to reproduce a recorded run
 total_timesteps: 10000
 eval_episodes: 0
+parallel_eval: false
 save_dataset: false
 recover: false
 paradigm: null
@@ -19,6 +21,7 @@ dataset_path: null
 
 # Pipeline Orchestration Flags
 consolidate: null
+one_job_per_method: false
 partition: null
 # Optional external training loggers. Providers are discovered from the
 # ``thetaide.run_loggers`` Python entry-point group in the training environment.
@@ -31,11 +34,10 @@ no_plot: true
 dry_run: false
 dash: false
 dash_only: false
-sweep: false
 remake: false
 use_cache: false
 
-# Default Slurm / Hardware Resources Schema
+# Hardware resource overrides for site schedulers
 resources:
   partition: null
   account: null
@@ -47,15 +49,12 @@ resources:
   nodes: null
   gpu_type: null
 
-# Paths
-results_dir: "results"
-
-# Redirect Hydra output and multirun directories inside results/hydra/
+# Hydra output and multirun directories live in the workspace's results/hydra.
 hydra:
   job:
     chdir: false
   run:
-    dir: results/hydra/outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}
+    dir: ${theta_results:}/hydra/outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}
   sweep:
-    dir: results/hydra/multirun/${now:%Y-%m-%d}/${now:%H-%M-%S}
+    dir: ${theta_results:}/hydra/multirun/${now:%Y-%m-%d}/${now:%H-%M-%S}
     subdir: ${hydra.job.num}

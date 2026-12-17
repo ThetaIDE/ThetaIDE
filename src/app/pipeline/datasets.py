@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from src.app.pipeline.runtime import get_python_executable
+from src.app.workspace import WorkspacePaths
 
 logger = logging.getLogger(__name__)
 
@@ -35,96 +36,20 @@ def fast_purge_dir(path: Path):
         shutil.rmtree(path, ignore_errors=True)
 
 
-def ensure_online_dataset_path(group: str, experiment_id: str, agent_name_internal: str, is_sweep: bool = False):
-    """Determine expected online dataset path and ensure it exists.
-
-    Returns:
-        tuple[str, bool]: (dataset_path, has_existing_dataset)
-    """
-    if is_sweep:
-        dataset_path = f"in/datasets/{experiment_id}/{agent_name_internal}"
-    else:
-        dataset_path = f"in/datasets/{group}/{experiment_id}/{agent_name_internal}"
-
-    has_pkl = False
-    if os.path.exists(dataset_path):
-        for root, dirs, files in os.walk(dataset_path):
-            if any(f.endswith(".pkl") for f in files):
-                has_pkl = True
-                break
-
-    return dataset_path, has_pkl
-
-
-@functools.lru_cache(maxsize=128)
-def resolve_dataset_path(
-    dataset_id: str, group: str = "", experiment_id: str = "", yaml_ds_path: str | None = None
-) -> Path:
-    """Robustly resolve the filesystem path for an offline dataset.
-
-    Checks in order:
-    1. in/datasets/[group]/[experiment_id]/[dataset_name]
-    2. in/datasets/[group]/[dataset_name]
-    3. in/datasets/[dataset_name]
-    4. in/datasets/[dataset_id]
-    5. yaml_ds_path (if explicitly configured and valid)
-    6. Shallowest global match under in/datasets/
-    """
-    dataset_name_internal = dataset_id.replace("/", "_")
-    alt_ids = [dataset_id, dataset_name_internal]
-    if not dataset_id.endswith("(w)"):
-        alt_ids.extend([f"{dataset_id}(w)", dataset_id.replace("_w", "(w)")])
-
-    candidates = []
-    for aid in alt_ids:
-        aid_clean = aid.replace("/", "_")
-        if group and experiment_id:
-            candidates.append(Path("in/datasets") / group / experiment_id / aid_clean)
-            candidates.append(Path("in/datasets") / group / experiment_id / aid)
-        if group:
-            candidates.append(Path("in/datasets") / group / "per_problem" / aid)
-            candidates.append(Path("in/datasets") / group / "per_problem" / aid_clean)
-            candidates.append(Path("in/datasets") / group / aid_clean)
-            candidates.append(Path("in/datasets") / group / aid)
-        candidates.extend(
-            [
-                Path("in/datasets") / aid_clean,
-                Path("in/datasets") / aid,
-            ]
-        )
-    if yaml_ds_path:
-        candidates.append(Path(yaml_ds_path))
-
-    for cand in candidates:
-        if cand.exists() and any(cand.glob("*.pkl")):
-            return cand
-        if cand.exists() and cand.is_file():
-            return cand
-        if cand.with_suffix(".npz").exists():
-            return cand.with_suffix(".npz")
-        if (cand.parent / f"{cand.name}.npz").exists():
-            return cand.parent / f"{cand.name}.npz"
-
-    if yaml_ds_path and Path(yaml_ds_path).exists():
-        return Path(yaml_ds_path)
-
-    if group:
-        return Path("in/datasets") / group / dataset_name_internal
-
-    return Path("in/datasets") / dataset_name_internal
-
-
 def resolve_dataset_for_method(method_name: str, method_cfg: dict, cfg: Any, *, paths=None) -> Path:
-    """Resolve a dataset; explicit relative paths are anchored to the workspace."""
-    explicit_ds = method_cfg.get("dataset_path") or (cfg.get("dataset_path") if hasattr(cfg, "get") else None)
+    """The experiment's dataset: its ``dataset_path``, the one place a dataset is configured and the key a
+    workflow connection binds. ``package://`` names a component resource; a relative path is anchored to
+    the workspace."""
+    from src.app.workspace import WorkspacePaths
+    paths = paths or WorkspacePaths.for_process()
+    explicit_ds = cfg.get("dataset_path") if hasattr(cfg, "get") else None
     if explicit_ds and str(explicit_ds).startswith("package://"):
         from src.app.core.provider_loader import resolve_resource
         return resolve_resource(str(explicit_ds), paths=paths)
     if explicit_ds:
         path = Path(explicit_ds).expanduser()
         if not path.is_absolute():
-            from src.app.workspace import WorkspacePaths
-            path = (paths or WorkspacePaths.for_process()).root / path
+            path = paths.root / path
         path = path.resolve()
         if path.exists():
             return path
@@ -134,53 +59,27 @@ def resolve_dataset_for_method(method_name: str, method_cfg: dict, cfg: Any, *, 
             hint = " This looks like an absolute path missing its leading '/'."
         raise FileNotFoundError(f"Dataset file or directory does not exist: {path}. Check dataset_path.{hint}")
 
-    # For offline paradigms, dataset comes from the environment config
-    env_cfg = cfg.get("env") if hasattr(cfg, "get") else getattr(cfg, "env", None)
-    if env_cfg and hasattr(env_cfg, "get"):
-        env_dataset = env_cfg.get("dataset_name", None)
-        env_name = env_cfg.get("name", None)
-        if env_dataset:
-            try:
-                group_val = env_name or (cfg.get("group", "") if hasattr(cfg, "get") else getattr(cfg, "group", ""))
-                exp_val = cfg.get("experiment_id", "") if hasattr(cfg, "get") else getattr(cfg, "experiment_id", "")
-                return resolve_dataset_path(
-                    dataset_id=str(env_dataset).replace(".npz", ""),
-                    group=group_val,
-                    experiment_id=exp_val,
-                    yaml_ds_path=str(explicit_ds) if explicit_ds else None,
-                )
-            except FileNotFoundError:
-                pass
-
-    # Fallback: look in standard dataset directories
-    group = str(cfg.get("group", "") if hasattr(cfg, "get") else getattr(cfg, "group", ""))
-    exp_id = str(cfg.get("experiment_id", "") if hasattr(cfg, "get") else getattr(cfg, "experiment_id", ""))
-    ds_root = Path("in/datasets") / group / exp_id
-    if ds_root.exists():
-        return ds_root
-
-    raise FileNotFoundError(
-        f"Cannot resolve dataset for method '{method_name}'. "
-        f"No dataset_name in env config and no datasets found at {ds_root}."
-    )
+    raise FileNotFoundError(f"Method '{method_name}' has no dataset: set the experiment's dataset_path, "
+                            "or connect one in a workflow.")
 
 
 def run_experiment(
     overrides, site_cfg=None, script_entrypoint: str | None = None, python_executable: str | None = None,
     output_log: str | Path | None = None, cancel_targets=(), on_start=None, on_wait=None,
-    task_config=None, coordinator=False, resource_ticket=None,
+    task_config=None, coordinator=False, resource_ticket=None, paths=None,
 ):
     """Run target training script as a subprocess with the given Hydra overrides."""
     from src.app.pipeline.runtime import get_subprocess_env
 
-    env = get_subprocess_env(site_cfg)
+    paths = paths or WorkspacePaths.for_process()
+    env = get_subprocess_env(site_cfg, paths=paths)
     import json
     env["THETA_CANCEL_TARGETS"] = json.dumps(cancel_targets)
     from src.app.services.cancellation import requested, TrainingCancelled
     if requested(cancel_targets, env.get("THETA_CANCEL_DIR")):
         raise TrainingCancelled()
 
-    venv_python = python_executable or get_python_executable(site_cfg)
+    venv_python = python_executable or get_python_executable(site_cfg, paths=paths)
     target_script = script_entrypoint or "src/app/train.py"
     cmd = ([venv_python, "-u", "-m"] + list(overrides) if target_script == "-m" else
            [venv_python, "-u", "-m", "src.app.pipeline.provider_worker", str(target_script)] + list(overrides))
@@ -200,14 +99,15 @@ def run_experiment(
                 group = next((arg.split('=', 1)[1] for arg in overrides if arg.lstrip('+').startswith(name + '=')), None)
                 if group:
                     task_config.setdefault(name, {})['name'] = group
-        spec = workload_estimate(task_config)
+        resource_paths = WorkspacePaths(Path(env["THETA_WORKSPACE"])) if env.get("THETA_WORKSPACE") else WorkspacePaths.for_process()
+        spec = workload_estimate(task_config, paths=resource_paths)
         # Keep dataset/architecture hints discovered by the experiment preflight.
         spec['memory'] = max(spec['memory'], inherited.get('memory', 0))
         spec['minimum_memory'] = max(spec['minimum_memory'], inherited.get('minimum_memory', 0))
         def check_cancel():
             if requested(cancel_targets, env.get('THETA_CANCEL_DIR')):
                 raise TrainingCancelled()
-        with pool.slot(spec, accelerator=uses_accelerator(task_config), check_cancel=check_cancel,
+        with pool.slot(spec, accelerator=uses_accelerator(task_config, paths=resource_paths), check_cancel=check_cancel,
                        ticket=resource_ticket, **({'on_wait': on_wait} if on_wait else {})) as token:
             def started(pid):
                 pool.attach(token, pid)
@@ -238,7 +138,7 @@ def _execute_training(cmd, env, output_log, on_start=None):
         raise TrainingCancelled()
     # A watcher also handles silent workers whose output pipe is blocked.
     if output_log is None:
-        process = subprocess.Popen(cmd, env=env)
+        process = subprocess.Popen(cmd, env=env, cwd=env.get("THETA_WORKSPACE"))
         if on_start:
             on_start(process.pid)
         watcher = threading.Thread(target=watch, daemon=True)
@@ -260,7 +160,7 @@ def _execute_training(cmd, env, output_log, on_start=None):
     from src.app.services.process_output import ProcessOutput
     with output_path.open("w", encoding="utf-8", errors="replace") as log_file, output_path.with_suffix('.err').open('w', encoding='utf-8', errors='replace') as errors:
         process = subprocess.Popen(
-            cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            cmd, env=env, cwd=env.get("THETA_WORKSPACE"), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace", bufsize=1,
         )
         capture = ProcessOutput(process, log_file, errors, stdout=sys.stdout, stderr=sys.stderr)
@@ -284,14 +184,16 @@ def _execute_training(cmd, env, output_log, on_start=None):
         raise subprocess.CalledProcessError(return_code, cmd)
 
 
-def run_plotting(experiment, style=None, base_experiment=None, site_cfg=None, wipe=False, use_cache=False):
-    """Run plot/manager.py for the given experiment."""
+def run_plotting(experiment, style=None, base_experiment=None, site_cfg=None, wipe=False, use_cache=False, *, paths=None):
+    """Run the plot manager (`python -m src.app.core.plotting.manager`) for the given experiment."""
     from src.app.pipeline.runtime import get_subprocess_env
 
-    env = get_subprocess_env(site_cfg)
+    paths = paths or WorkspacePaths.for_process()
+    env = get_subprocess_env(site_cfg, paths=paths)
+    env.update(paths.process_environment())
 
-    venv_python = get_python_executable()
-    cmd = [venv_python, "plot/manager.py", str(experiment)]
+    venv_python = get_python_executable(site_cfg, paths=paths)
+    cmd = [venv_python, "-m", "src.app.core.plotting.manager", str(experiment)]
     if base_experiment and str(base_experiment) != str(experiment):
         cmd.extend(["--experiment", str(base_experiment)])
     if style:
@@ -302,4 +204,4 @@ def run_plotting(experiment, style=None, base_experiment=None, site_cfg=None, wi
         cmd.append("--use-cache")
 
     print(f"\n=== Auto-Generating Modular Plots for experiment: {experiment} ===")
-    subprocess.run(cmd, check=True, env=env)
+    subprocess.run(cmd, check=True, env=env, cwd=paths.root)

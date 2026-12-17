@@ -1,8 +1,8 @@
-"""Tests for paradigm constraints driving the ConfigViewer form.
+"""Tests for paradigm settings and compatibility requirements driving the ConfigViewer form.
 
 Covers the wiring between frontend/config_model.py and the experiment pane:
-selecting a paradigm should restrict the environment and agent choices and
-disable the fields that paradigm forbids, so an invalid experiment cannot be
+a paradigm enables or disables its own fields, and agent choices follow the
+algorithms' declared requirements, so an invalid experiment cannot be
 constructed in the UI at all.
 """
 
@@ -19,7 +19,9 @@ try:
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
     from frontend.config_model import ConfigTree
-    from frontend.config_viewer import ConfigViewer, config_tree, set_config_tree, invalidate_config_tree
+    from frontend.config_viewer import ConfigViewer
+    from frontend.config_panel.catalogs import config_tree, invalidate_config_tree
+    from frontend.config_panel.catalogs import set_config_tree
 
     HAS_PYQT6 = True
 except ImportError:
@@ -36,43 +38,31 @@ def setUpModule():
         return
 
     _SHARED_TMP = tempfile.TemporaryDirectory()
-    root = Path(_SHARED_TMP.name)
+    root = Path(_SHARED_TMP.name) / "src/usr/config"
 
     # Paradigms
     (root / "paradigms").mkdir(parents=True, exist_ok=True)
-    (root / "paradigms" / "online_rl.yaml").write_text(
-        "allows_eval_episodes: true\n"
-        "allowed_agents: [ppo]\n"
-        "forbidden_agents: [cql, iql, cew]\n",
-        encoding="utf-8",
-    )
-    (root / "paradigms" / "offline_rl.yaml").write_text(
-        "allowed_agents: [cql, iql, cew]\n"
-        "forbidden_agents: [ppo]\n"
-        "constraints:\n"
-        "  forbids:\n"
-        "    eval_episodes: 'offline rl has no simulator'\n",
-        encoding="utf-8",
-    )
+    (root / "paradigms" / "online_rl.yaml").write_text("allows_eval_episodes: true\n", encoding="utf-8")
+    (root / "paradigms" / "offline_rl.yaml").write_text("description: offline\n", encoding="utf-8")
 
-    # Agents
-    (root / "agent").mkdir(parents=True, exist_ok=True)
-    (root / "agent" / "ppo.yaml").write_text(
-        "algorithm: ppo\ncompatible_paradigms: [online_rl]\nlr: 0.0003\n",
-        encoding="utf-8",
-    )
-    (root / "agent" / "cql.yaml").write_text(
-        "algorithm: cql\ncompatible_paradigms: [offline_rl]\ncql_alpha: 5.0\n",
-        encoding="utf-8",
-    )
-    (root / "agent" / "iql.yaml").write_text(
-        "algorithm: iql\ncompatible_paradigms: [offline_rl]\n",
-        encoding="utf-8",
-    )
-    (root / "agent" / "cew.yaml").write_text(
-        "algorithm: cew\ncompatible_paradigms: [offline_rl]\n",
-        encoding="utf-8",
-    )
+    # Agents: a package whose algorithms declare the paradigms they run in.
+    import json
+    from src.app.workspace import WorkspacePaths
+    package = WorkspacePaths(Path(_SHARED_TMP.name)).user("algorithm") / "fixture-agents"
+    (package / "configs/agent").mkdir(parents=True)
+    (package / "agents.py").write_text("class Agent:\n    pass\n", encoding="utf-8")
+    agents = {"ppo": "online_rl", "cql": "offline_rl", "iql": "offline_rl", "cew": "offline_rl"}
+    for name in agents:
+        (package / f"configs/agent/{name}.yaml").write_text(f"algorithm: {name}\n", encoding="utf-8")
+    (package / ".theta_component.json").write_text(json.dumps({
+        "id": "fixture-agents", "name": "Fixture agents", "kind": "method", "version": "1.0.0",
+        "storage_version": 3, "api_version": 1,
+        "capabilities": [{"id": name, "kind": "algorithm", "entry_point": "agents.py:Agent",
+                          "requires": [{"level": "block", "config": "paradigm", "in": [paradigm]}]}
+                         for name, paradigm in agents.items()],
+        "payload": {"implementations": ["agents.py"], "resources": [],
+                    "configs": {f"agent/{name}.yaml": f"configs/agent/{name}.yaml" for name in agents}}}),
+        encoding="utf-8")
 
     # Models
     (root / "model").mkdir(parents=True, exist_ok=True)
@@ -87,14 +77,8 @@ def setUpModule():
         "description: cartpole\n",
         encoding="utf-8",
     )
-    (root / "env" / "mimic.yaml").write_text(
-        "compatible_paradigms: [offline_rl]\n",
-        encoding="utf-8",
-    )
-    (root / "env" / "pyrenees.yaml").write_text(
-        "compatible_paradigms: [offline_rl]\n",
-        encoding="utf-8",
-    )
+    (root / "env" / "mimic.yaml").write_text("description: mimic\n", encoding="utf-8")
+    (root / "env" / "pyrenees.yaml").write_text("description: pyrenees\n", encoding="utf-8")
 
     # Experiments and groups
     exp_dir = root / "experiment"
@@ -134,14 +118,10 @@ def tearDownModule():
 def an_experiment_in(group):
     """Any experiment in `group`, as (path, rel_path)."""
     if _SHARED_TMP is not None:
-        directory = Path(_SHARED_TMP.name) / "experiment" / group
+        directory = Path(_SHARED_TMP.name) / "src/usr/config/experiment" / group
         for path in sorted(directory.glob("*.yaml")):
             if not path.name.startswith("_"):
                 return path, f"experiment/{group}/{path.name}"
-    directory = Path("in/config/experiment") / group
-    for path in sorted(directory.glob("*.yaml")):
-        if not path.name.startswith("_"):
-            return path, f"experiment/{group}/{path.name}"
     raise AssertionError(f"no experiment configs left in {directory}")
 
 
@@ -185,7 +165,7 @@ class ConfigViewerConstraintTest(unittest.TestCase):
 
     def agent_widget(self, viewer):
         for row in viewer.findChildren(QComboBox):
-            if row.toolTip().startswith(("Agents permitted", "'")):
+            if row.objectName().startswith("methodAgent_"):
                 return row
         return None
 
@@ -193,7 +173,7 @@ class ConfigViewerConstraintTest(unittest.TestCase):
 @unittest.skipIf(not HAS_PYQT6, "PyQt6 not installed in current environment")
 class TestConfigTreeAvailable(unittest.TestCase):
     def test_config_tree_is_discoverable(self):
-        self.assertIsNotNone(config_tree(), "frontend must find in/config from a checkout")
+        self.assertIsNotNone(config_tree(), "frontend must find src/usr/config from a checkout")
 
     def test_config_tree_is_cached(self):
         self.assertIs(config_tree(), config_tree())
@@ -300,8 +280,11 @@ class TestAgentFiltering(ConfigViewerConstraintTest):
         self.assertEqual(viewer.raw_data["methods"]["ppo"]["agent"], "cql")
 
     def test_off_list_agent_explains_itself(self):
+        from PyQt6.QtWidgets import QLabel
         viewer = self.load(ONLINE_EXPERIMENT.replace("agent: ppo", "agent: cql"))
-        self.assertIn("not permitted", self.agent_widget(viewer).toolTip())
+        status = [label.text() for label in viewer.findChildren(QLabel)
+                  if label.objectName() == "compatibilityStatus"]
+        self.assertTrue(any("Incompatible" in text and "paradigm" in text for text in status), status)
 
 
 @unittest.skipIf(not HAS_PYQT6, "PyQt6 not installed in current environment")
@@ -395,7 +378,7 @@ class TestTreeToolbar(unittest.TestCase):
     def setUp(self):
         from frontend.config_tree import ConfigTreeWidget
 
-        self.widget = ConfigTreeWidget(root_dir=Path(_SHARED_TMP.name), mode="experiments")
+        self.widget = ConfigTreeWidget(root_dir=Path(_SHARED_TMP.name) / "src/usr/config", mode="experiments")
         self.addCleanup(self.widget.close)
 
     def test_icon_buttons_have_icons_not_unrenderable_glyphs(self):

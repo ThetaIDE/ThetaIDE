@@ -1,4 +1,4 @@
-"""Tree widget mirroring in/config/ directory for Theta-IDE."""
+"""Tree widget for the workspace config root and package profiles."""
 import json
 import shutil
 from pathlib import Path
@@ -17,7 +17,6 @@ from PyQt6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
-    QMenu,
     QMessageBox,
     QPushButton,
     QStyle,
@@ -27,6 +26,10 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from src.app.core.provider_discovery import provider_discovery_snapshot
+from src.app.services.file_activity import NO_ACTIVITY, directory_activity, invalidate_activity, latest, path_activity
+from src.app.services.knowledge_archive import ArchiveMove, copy_entry, move_entry
 
 from .config_model import (
     ConfigTree,
@@ -39,15 +42,13 @@ from .config_model import (
     unique_method_name,
 )
 from .sidetabs import svg_icon
-from .tree_tools import (  # noqa: F401  (TOOL_ICON_COLORS and GroupItemDelegate are re-exported)
+from .tree_tools import (
     TOOL_ICON_COLORS,
-    TREE_BUTTON_MIME,
     DraggableToolButton,
+    FileTreeItem,
+    FileTreeWidget,
     GroupItemDelegate,
-    TreeHeaderActions,
-    TreeHeaderLayout,
     TreeHeaderWidget,
-    TreeToolbarPersistence,
     folder_icon,
     group_heading_font,
     refresh_tool_icons,
@@ -108,15 +109,13 @@ class ComponentConfigTree(QTreeWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.move_handler = None
-        self.delete_handler = None
         self.move_many_handler = None
+        self.last_click_button = Qt.MouseButton.LeftButton
 
-    def keyPressEvent(self, event):
-        if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and self.delete_handler:
-            self.delete_handler()
-            event.accept()
-            return
-        super().keyPressEvent(event)
+    def mouseReleaseEvent(self, event):
+        # itemClicked does not say which button clicked; middle-click opens a new tab.
+        self.last_click_button = event.button()
+        super().mouseReleaseEvent(event)
 
     def _dragged_yamls(self):
         items = self.selectedItems()
@@ -276,8 +275,8 @@ class ComponentDeleteDialog(QDialog):
 
         desc = QLabel(
             f"<b>'{rel_path}'</b> is managed by Theta Hub (<b>{comp_name}</b>).<br><br>"
-            f"Uninstalling removes its source code and hides its YAMLs. Edits and copied profiles are kept in "
-            f"ignored IDE storage and restored on reinstall. You can also delete only this folder."
+            f"Uninstalling removes the package and its default profiles. Your own config files, "
+            f"including overrides of its profiles, are kept. You can also delete only this folder."
         )
         desc.setWordWrap(True)
         desc.setStyleSheet("color: #a89984; font-size: 12px; line-height: 1.4;")
@@ -324,13 +323,13 @@ def find_config_root():
     return WorkspacePaths.for_process().config
 
 
-class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
-    """File tree that mirrors in/config/ and allows selecting, duplicating,
+class ConfigTreeWidget(FileTreeWidget):
+    """File tree over src/usr/config and package profiles that allows selecting, duplicating,
 
     and creating experiments in groups.
     """
-    file_selected = pyqtSignal(object, str)  # (Path, rel_path) - preview
-    file_opened = pyqtSignal(object, str)    # (Path, rel_path) - pinned / double-click
+    file_selected = pyqtSignal(object, str)         # (Path, rel_path) - open in the active tab
+    file_open_requested = pyqtSignal(object, str, str)  # (Path, rel_path, "tab" | "split")
     file_deleted = pyqtSignal(str)           # (rel_path)
     dir_deleted = pyqtSignal(str)            # (rel_path)
     dir_renamed = pyqtSignal(str, str)       # (old_rel, new_rel)
@@ -338,6 +337,8 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
     new_in_group_requested = pyqtSignal()
     save_requested = pyqtSignal()
     refresh_requested = pyqtSignal()
+    delete_toolbar_group = "row2_right"
+    archive_toolbar_group = "row2_right"
 
     def __init__(self, root_dir=None, parent=None, mode="all", settings_manager=None):
         super().__init__(parent)
@@ -349,10 +350,16 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         self.last_focused_group = None
         self._active_inline_item = None
         self._committing_group = False
+        self._expanded_dirs = set()
+        self._search_index = None
+        self._unsorted_directories = False
+        self._activity_cache = {}
+        self._profile_activity = None
+        self._populated = False
         self._init_ui()
         self.populate()
 
-    def _default_toolbar_groups(self) -> dict[str, list[DraggableToolButton]]:
+    def _toolbar_groups(self) -> dict[str, list[DraggableToolButton]]:
         if self.mode == "components":
             return {
                 "row1_left": [self.btn_refresh, self.btn_collapse, self.btn_expand, self.btn_search],
@@ -402,7 +409,6 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
             self.btn_plus.setToolTip("Scaffold a new component plugin (+)")
             self.btn_plus.clicked.connect(self.prompt_scaffold_component)
             self.btn_new = self.btn_plus
-            self.btn_new_group = self.btn_new  # backwards compatibility alias
             self.btn_new_subfolder = None
             self.btn_new_experiment = self.btn_new
 
@@ -485,12 +491,7 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         self.btn_save = None
 
         # Two-row header widget with draggable, reorderable button groups
-        self.header_widget = TreeHeaderWidget(self)
-        groups = self._load_toolbar_groups()
-        self.header_widget.set_groups(groups)
-        self.header_widget.layout_changed.connect(self._save_toolbar_layout)
-        self.header_layout = self.header_widget.header_layout
-        layout.addWidget(self.header_widget)
+        self._init_tree_toolbar(layout)
 
         # Search filter (hidden by default, toggled via magnifying glass button)
         self.search = QLineEdit()
@@ -507,7 +508,6 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
 
         # Tree widget
         self.tree = ComponentConfigTree()
-        self.tree.delete_handler = self._delete_selection
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tree.setItemDelegate(GroupItemDelegate(self.tree))
         self.tree.setStyleSheet(
@@ -518,8 +518,10 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         self.tree.itemClicked.connect(self._on_item_clicked)
         self.tree.itemDoubleClicked.connect(self._on_item_double_clicked)
         self.tree.currentItemChanged.connect(self._on_tree_current_changed)
-        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.tree.customContextMenuRequested.connect(self._show_context_menu)
+        self.tree.itemExpanded.connect(self._expand_directory)
+        self.tree.itemCollapsed.connect(self._collapse_directory)
+        self._connect_file_tree(self.tree)
+        self.tree.itemExpanded.connect(self._sort_expanded_directory)
         if self.mode in ("components", "experiments", "experiment"):
             if self.mode == "components":
                 self.tree.move_handler = self._handle_component_tree_drop
@@ -542,16 +544,18 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         groups = [item for item in selected
                   if (item.data(0, Qt.ItemDataRole.UserRole) or {}).get("is_group")]
         if not groups:
-            (self.tree.expandAll if expanded else self.tree.collapseAll)()
-            return
+            groups = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
 
         def visit(item):
+            item.setExpanded(expanded)
             for index in range(item.childCount()):
                 visit(item.child(index))
-            item.setExpanded(expanded)
 
-        for group in groups:
-            visit(group)
+        with self._without_folder_following():
+            for group in groups:
+                visit(group)
+        if self._unsorted_directories:
+            self._sort_file_items(self.tree)
 
     def expand_all(self):
         self._set_group_expansion(True)
@@ -559,23 +563,78 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
     def collapse_all(self):
         self._set_group_expansion(False)
 
-    def _delete_selection(self):
-        selected = self.tree.selectedItems()
-        entries = [item.data(0, Qt.ItemDataRole.UserRole) for item in selected]
-        if not entries or any(not entry for entry in entries):
-            return
+    def deletion_targets(self, items):
+        entries = [item.data(0, Qt.ItemDataRole.UserRole) for item in items]
+        # A group being named inline has no path yet, so there is nothing to delete.
+        if not entries or any(not entry or not entry.get("rel_path") for entry in entries):
+            return []
         if all(entry.get("type") == "file" for entry in entries):
-            paths = [entry["rel_path"] for entry in entries]
-            if len(paths) == 1:
-                self.prompt_delete(paths[0])
-            else:
-                self.prompt_delete_files(paths)
-        elif len(entries) == 1 and entries[0].get("type") == "dir":
+            return [("file", entry["rel_path"]) for entry in entries]
+        if len(entries) == 1 and entries[0].get("type") == "dir":
             entry = entries[0]
-            # Component headings are category roots, not removable folders.
             if self.mode == "components" and entry.get("is_group"):
-                return
-            self.prompt_delete_dir(entry["rel_path"])
+                return []
+            if entry["rel_path"] != "system" or self.mode in ("experiments", "experiment"):
+                return [("dir", entry["rel_path"])]
+        return []
+
+    def _prompt_delete_targets(self, targets):
+        kind, path = targets[0]
+        if kind == "dir":
+            self.prompt_delete_dir(path)
+        elif len(targets) == 1:
+            self.prompt_delete(path)
+        else:
+            self.prompt_delete_files([path for _, path in targets])
+
+    def archive_entries(self, items):
+        paths = []
+        for item in items:
+            data = item.data(0, Qt.ItemDataRole.UserRole) or {}
+            relative = data.get("rel_path")
+            if not relative:
+                continue
+            path = self._config_file(relative) if data["type"] == "file" else self.root_dir / relative
+            if path.exists():
+                paths.append(path)
+        selected = set(paths)
+        entries = []
+        for path in dict.fromkeys(paths):
+            if not selected.isdisjoint(path.parents):
+                continue
+            workspace_file = path.resolve().is_relative_to(self.root_dir.resolve())
+            if workspace_file and self.mode == "components":
+                installer = self._get_installer()
+                workspace_file = not path.is_dir() and installer is not None and not installer.is_installed_file(path)
+            if workspace_file and not deletion_blocked_reason(path):
+                entries.append(move_entry(path))
+            else:
+                entries.append(copy_entry(path))
+        return entries
+
+    def _prepare_archive(self, entries):
+        from .config_viewer import ConfigViewer
+
+        sources = tuple(path.resolve() for entry in entries if isinstance(entry, ArchiveMove) for path in entry.sources)
+        for editor in self.window().findChildren(ConfigViewer):
+            if editor.current_path is not None and any(editor.current_path.resolve().is_relative_to(path) for path in sources):
+                editor.flush_pending_save()
+                if editor.is_dirty and not editor.save_to_disk(show_error=True):
+                    return []
+        return entries
+
+    def _archive_sources_removed(self, sources):
+        from .config_panel.catalogs import invalidate_config_tree
+
+        invalidate_config_tree()
+        root = self.root_dir.resolve()
+        for path in sources:
+            relative = self._config_relative_path(self.root_dir / path.relative_to(root))
+            if self.current_rel_path and Path(self.current_rel_path).is_relative_to(relative):
+                self.current_rel_path = None
+            signal = self.file_deleted if path.suffix.lower() in (".yaml", ".yml") else self.dir_deleted
+            signal.emit(relative)
+        self.populate()
 
     def get_expanded_paths(self) -> set[str]:
         """Return the set of relative directory paths that are currently expanded."""
@@ -596,12 +655,22 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         _collect(self.tree)
         return expanded
 
+    @provider_discovery_snapshot()
     def populate(self, ensure_expanded: str | None = None):
-        """Recursively scan root_dir and populate the tree based on mode."""
+        """Populate the configuration tree, restoring the previously opened folders."""
+        with self._without_folder_following():
+            self._populate(ensure_expanded)
+
+    def _populate(self, ensure_expanded):
         if self.mode == "components":
             from src.app.services.local_components import LocalComponents
-            self._hidden_component_paths = LocalComponents(self.root_dir.parent.parent).hidden_config_paths()
-        expanded_paths = self.get_expanded_paths()
+            self._hidden_component_paths = LocalComponents(self._workspace_paths()).hidden_config_paths()
+        self._package_profiles = self._collect_package_profiles()
+        self._profile_selectors = {path: selector for selector, path in self._package_profiles.items()}
+        self._search_index = None
+        self._activity_cache.clear()
+        self._profile_activity = None
+        expanded_paths = self._expanded_dirs | self.get_expanded_paths()
         if ensure_expanded:
             clean_exp = str(Path(ensure_expanded)).replace("\\", "/").strip("/")
             if clean_exp and clean_exp != ".":
@@ -612,13 +681,14 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
                 for i in range(1, len(parts)):
                     expanded_paths.add("/".join(parts[:i]))
 
-        has_previous_state = len(expanded_paths) > 0
+        has_previous_state = self._populated or bool(expanded_paths)
+        self._populated = True
 
         if self._active_inline_item is not None:
             self._cancel_inline_group(self._active_inline_item)
         self.tree.clear()
         if not self.root_dir.exists():
-            item = QTreeWidgetItem(self.tree, ["in/config (not found)"])
+            item = QTreeWidgetItem(self.tree, ["src/usr/config (not found)"])
             item.setToolTip(0, f"Directory not found: {self.root_dir}")
             return
 
@@ -626,14 +696,13 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         top_files = sorted([p for p in self.root_dir.iterdir() if p.is_file() and p.suffix in (".yaml", ".yml")])
 
         if self.mode in ("experiments", "experiment"):
-            # The tree directory is in/config/experiment/ - show groups and files directly
+            # The tree directory is the experiment group - show groups and files directly
             if self.root_dir.name in ("experiment", "experiments"):
                 exp_dir = self.root_dir
             else:
                 exp_dir = existing_dirs.get("experiment") or existing_dirs.get("experiments") or (self.root_dir / "experiment")
-            if exp_dir.exists():
-                subdirs = sorted([p for p in exp_dir.iterdir() if p.is_dir() and not p.name.startswith(".")])
-                files = sorted([p for p in exp_dir.iterdir() if p.is_file() and p.suffix in (".yaml", ".yml")])
+            if exp_dir.exists() or self._has_package_profiles(exp_dir):
+                subdirs, files = self._dir_entries(exp_dir)
                 base_files = [p for p in files if p.stem == "_base"]
                 other_files = [p for p in files if p.stem != "_base"]
                 for f in base_files:
@@ -684,7 +753,7 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
 
             # 2. System Header at the end
             # "Put a System header at the end, and have the paradigm, site, hydra, and workflow config "groups" stay as they are under this system header."
-            system_node = QTreeWidgetItem(self.tree, ["System"])
+            system_node = FileTreeItem(self.tree, ["System"], folder=True)
             f = group_heading_font(self.tree.font())
             system_node.setFont(0, f)
             system_node.setData(0, Qt.ItemDataRole.FontRole, f)
@@ -765,9 +834,54 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
             for f in top_files:
                 self._add_file_node(self.tree, f)
 
+        self._sort_file_items(self.tree)
+
         # Re-apply current selection if possible without triggering external selection signals
         if self.current_rel_path:
             self.select_file(self.current_rel_path, emit_signal=False)
+        if self.search.text().strip():
+            self.filter_tree(self.search.text())
+
+    def _apply_file_sort(self):
+        if self.sort_mode in ("created", "updated"):
+            self._activity_cache.clear()
+            self._profile_activity = None
+        super()._apply_file_sort()
+
+    def _sort_file_items(self, tree, *, restore_default=False):
+        self._unsorted_directories = False
+        super()._sort_file_items(tree, restore_default=restore_default)
+
+    @staticmethod
+    def _activity_entry(path, folder):
+        return not path.name.startswith(".") if folder else path.suffix in (".yaml", ".yml")
+
+    def _item_activity(self, item):
+        path = item.sort_path
+        if path is None:
+            return NO_ACTIVITY
+        if not item.sort_folder:
+            if path not in self._activity_cache:
+                self._activity_cache[path] = path_activity(path)
+            return self._activity_cache[path]
+        if self._profile_activity is None:
+            self._profile_activity = {}
+            for selector, profile in self._package_profiles.items():
+                dates = path_activity(profile)
+                self._activity_cache[profile] = dates
+                for parent in Path(selector).parents:
+                    key = parent.as_posix()
+                    self._profile_activity[key] = latest(self._profile_activity.get(key, NO_ACTIVITY), dates)
+        dates = directory_activity(path, self._activity_entry, self._activity_cache)
+        return latest(dates, self._profile_activity.get(self._config_dir_selector(path), NO_ACTIVITY))
+
+    def file_saved(self, path):
+        if self.sort_mode in ("created", "updated"):
+            path = Path(path)
+            invalidate_activity(self._activity_cache, (path,), descendants=False)
+            if path in self._profile_selectors:
+                self._profile_activity = None
+            self._sort_file_items(self.tree)
 
     def _tool_button(self, icon_name, text=None, button_id=None):
         """Square header button with a themed SVG icon; text, if any, becomes its accessible name."""
@@ -819,10 +933,8 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         is_group: bool | None = None,
         custom_display_name: str | None = None,
     ):
-        if self.mode == "components" and not is_group:
-            profiles = {path.resolve() for path in dir_path.rglob("*") if path.is_file() and path.suffix in (".yaml", ".yml")}
-            if profiles and profiles <= getattr(self, "_hidden_component_paths", set()):
-                return
+        if not dir_path.exists() and not self._has_package_profiles(dir_path):
+            return
         name = dir_path.name
         rel_path = str(dir_path.relative_to(self.root_dir)).replace("\\", "/").strip("/")
 
@@ -830,7 +942,7 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         if rel_path == "hydra/sweeper" or (name == "sweeper" and "hydra" in rel_path):
             display_name = "Hyperparameter Sweepers"
 
-        node = QTreeWidgetItem(parent_widget, [display_name])
+        node = FileTreeItem(parent_widget, [display_name], folder=True, path=dir_path)
 
         if is_group is None:
             config_parts = Path(self._config_relative_path(dir_path)).parts
@@ -860,60 +972,270 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         })
         node.setToolTip(0, rel_path)
 
-        # Only the group's own defaults are pinned above its folders and files.
-        subdirs = sorted([p for p in dir_path.iterdir() if p.is_dir() and not p.name.startswith(".")])
-        files = sorted([p for p in dir_path.iterdir() if p.is_file() and p.suffix in (".yaml", ".yml")])
-
-        base_files = [p for p in files if is_group_defaults_path(self._config_relative_path(p))]
-        other_files = [p for p in files if p not in base_files]
-
-        for f in base_files:
-            self._add_file_node(node, f)
-
-        for sub in subdirs:
-            # Under experiment, expand dataset or benchmark group folders.
-            sub_expand = (name == "experiment")
-            self._add_dir_node(node, sub, expand=sub_expand, expanded_set=expanded_set, has_previous_state=has_previous_state)
-
-        for f in other_files:
-            self._add_file_node(node, f)
-
-        if has_previous_state:
-            should_expand = (expanded_set is not None and rel_path in expanded_set)
-        else:
-            should_expand = (expanded_set is not None and rel_path in expanded_set) or expand
-
+        should_expand = rel_path in (expanded_set or ())
+        entries = None
+        if expand and not has_previous_state and not should_expand:
+            entries = self._dir_entries(dir_path)
+            # Large folders remain available on demand without creating hundreds
+            # of rows just to open or refresh the pane.
+            should_expand = sum(map(len, entries)) <= 250
         if should_expand:
+            self._load_directory(node, expanded_set or set(), has_previous_state, entries=entries)
             node.setExpanded(True)
-
+        else:
+            node.setChildIndicatorPolicy(QTreeWidgetItem.ChildIndicatorPolicy.ShowIndicator)
         return node
+
+    def _expand_directory(self, node):
+        data = node.data(0, Qt.ItemDataRole.UserRole) or {}
+        if data.get("type") == "dir":
+            self._expanded_dirs.add(data["rel_path"])
+            self._load_directory(node, self._expanded_dirs, True)
+
+    def _sort_expanded_directory(self, _node):
+        if self._unsorted_directories and not self._following_folders:
+            self._sort_file_items(self.tree)
+
+    def _collapse_directory(self, node):
+        data = node.data(0, Qt.ItemDataRole.UserRole) or {}
+        self._expanded_dirs.discard(data.get("rel_path"))
+
+    def _load_directory(self, node, expanded_set, has_previous_state, *, entries=None):
+        data = node.data(0, Qt.ItemDataRole.UserRole) or {}
+        if data.get("dir_loaded") or data.get("rel_path") == "system" and data.get("is_group"):
+            return
+        data["dir_loaded"] = True
+        node.setData(0, Qt.ItemDataRole.UserRole, data)
+        dir_path = Path(data["path"])
+        node.setChildIndicatorPolicy(QTreeWidgetItem.ChildIndicatorPolicy.DontShowIndicatorWhenChildless)
+        self._sync_directory(node, dir_path, expanded_set, has_previous_state, entries=entries)
+        self._unsorted_directories = self.sort_mode != "default"
+
+    def _sync_directory(self, node, dir_path, expanded_set, has_previous_state, *, entries=None):
+        # Only the group's own defaults are pinned above its folders and files.
+        subdirs, files = self._dir_entries(dir_path) if entries is None else entries
+        base_files = [p for p in files if is_group_defaults_path(self._config_relative_path(p))]
+        base_set = set(base_files)
+        wanted = [("file", path) for path in base_files]
+        wanted.extend(("dir", path) for path in subdirs)
+        wanted.extend(("file", path) for path in files if path not in base_set)
+        keys = {(kind, str(path)) for kind, path in wanted}
+        existing = {}
+        for i in range(node.childCount() - 1, -1, -1):
+            child = node.child(i)
+            data = child.data(0, Qt.ItemDataRole.UserRole) or {}
+            key = (data.get("type"), data.get("path"))
+            if key in keys:
+                existing[key] = child
+            elif data:
+                node.takeChild(i)
+        index = 0
+        for kind, path in wanted:
+            child = existing.get((kind, str(path)))
+            if child is None:
+                if kind == "dir":
+                    child = self._add_dir_node(node, path, expand=dir_path.name == "experiment",
+                                               expanded_set=expanded_set, has_previous_state=has_previous_state)
+                else:
+                    child = self._add_file_node(node, path)
+                if child is not None and index != node.childCount() - 1:
+                    node.insertChild(index, node.takeChild(node.childCount() - 1))
+            if child is not None:
+                child.default_order = index
+                index += 1
+
+    def _refresh_changed_dirs(self, *directories, ensure_expanded=None, changed_files=()):
+        """Refresh the affected branches of an in-app file operation."""
+        self._search_index = None
+        if changed_files:
+            invalidate_activity(self._activity_cache, changed_files, descendants=False)
+        else:
+            invalidate_activity(self._activity_cache, directories)
+        if self.mode == "components":
+            self._profile_activity = None
+            self._package_profiles = self._collect_package_profiles()
+            self._profile_selectors = {path: selector for selector, path in self._package_profiles.items()}
+        for directory in dict.fromkeys(directories):
+            try:
+                rel_path = directory.relative_to(self.root_dir).as_posix()
+            except ValueError:
+                self.populate(ensure_expanded=ensure_expanded)
+                return
+            node = self._directory_item(rel_path, load=not changed_files)
+            # Top-level entries have pane-specific grouping and ordering.
+            if node is None:
+                self.populate(ensure_expanded=ensure_expanded)
+                return
+            data = node.data(0, Qt.ItemDataRole.UserRole)
+            if data.get("dir_loaded") and data["rel_path"] == rel_path:
+                self._sync_directory(node, directory, self._expanded_dirs, True)
+        self._sort_file_items(self.tree)
+        if ensure_expanded:
+            node = self._directory_item(ensure_expanded)
+            while node is not None:
+                node.setExpanded(True)
+                node = node.parent()
+        if self.search.text().strip():
+            self.filter_tree(self.search.text())
+
+    @staticmethod
+    def _file_slot(folder, name, base):
+        """Find a YAML row or its insertion point in a directory's ordered children."""
+        key = (0 if base else 2, name)
+        lo, hi = 0, folder.childCount()
+        while lo < hi:
+            mid = (lo + hi) // 2
+            data = folder.child(mid).data(0, Qt.ItemDataRole.UserRole) or {}
+            order = {"dir": 1, "file": 2}.get(data.get("type"), 3)
+            if data.get("is_base"):
+                order = 0
+            child_key = (order, Path(data.get("rel_path", "")).name)
+            if child_key < key:
+                lo = mid + 1
+            else:
+                hi = mid
+        return lo
+
+    def _refresh_changed_files(self, *, removed=(), added=()):
+        paths = [*removed, *added]
+        parents = {}
+        if self.sort_mode == "default" and self.mode in ("experiments", "experiment") and not self.search.text().strip():
+            for path in paths:
+                try:
+                    relative = path.parent.relative_to(self.root_dir).as_posix()
+                except ValueError:
+                    break
+                parent = self._directory_item(relative)
+                if parent is None:
+                    break
+                parents[path.parent] = parent
+            else:
+                self._search_index = None
+                for path in paths:
+                    folder = parents[path.parent]
+                    if not folder.data(0, Qt.ItemDataRole.UserRole).get("dir_loaded"):
+                        continue
+                    relative = self._config_relative_path(path)
+                    index = self._file_slot(folder, path.name, is_group_defaults_path(relative))
+                    child = folder.child(index)
+                    data = child.data(0, Qt.ItemDataRole.UserRole) if child is not None else None
+                    if path in removed and data and data.get("path") == str(path):
+                        folder.takeChild(index)
+                    if path in added:
+                        if data and data.get("path") == str(path) and path not in removed:
+                            continue
+                        self._add_file_node(folder, path)
+                        folder.insertChild(index, folder.takeChild(folder.childCount() - 1))
+                return
+        self._refresh_changed_dirs(*(path.parent for path in paths), changed_files=paths)
 
     def _add_site_components(self, parent, expanded=()):
         from src.app.sites.catalog import all_profiles, normalize
         from src.app.workspace import WorkspacePaths
-        paths = WorkspacePaths(self.root_dir.parent.parent)
+        paths = self._workspace_paths()
         available = all_profiles(paths)
-        heading = QTreeWidgetItem(parent, ['Sites'])
-        heading.setData(0, Qt.ItemDataRole.UserRole, {'type': 'dir', 'path': str(self.root_dir / 'site'), 'rel_path': 'site', 'is_group': True})
+        heading = FileTreeItem(parent, ["Sites"], folder=True)
+        heading.setData(0, Qt.ItemDataRole.UserRole, {'type': 'dir', 'path': str(self.root_dir / 'site'), 'rel_path': 'site', 'is_group': True, 'dir_loaded': True})
         heading.setExpanded('site' in expanded)
         groups = {}
         for selector, path in available.items():
             if normalize(selector, available) != selector: continue
             component = selector.split('/')[0]
             if component not in groups:
-                node = QTreeWidgetItem(heading, [component])
-                node.setData(0, Qt.ItemDataRole.UserRole, {'type': 'dir', 'path': str(paths.root / 'src/usr/sites' / component), 'rel_path': 'site/' + component, 'is_group': True})
+                node = FileTreeItem(heading, [component], folder=True)
+                node.setData(0, Qt.ItemDataRole.UserRole, {'type': 'dir', 'path': str(paths.root / 'src/usr/sites' / component), 'rel_path': 'site/' + component, 'is_group': True, 'dir_loaded': True})
                 node.setExpanded('site/' + component in expanded)
                 groups[component] = node
             self._add_file_node(groups[component], path, custom_display_name='Defaults' if Path(selector).name == '_defaults' else Path(selector).name)
+
+    def _workspace_paths(self):
+        from src.app.workspace import WorkspacePaths
+        config_root = self.root_dir.parent if self.root_dir.name in ("experiment", "experiments") else self.root_dir
+        return WorkspacePaths.from_config_root(config_root)
+
+    def _config_file(self, rel_path) -> Path:
+        """The file a tree path stands for: a user file, else the package profile it lists."""
+        path = self.root_dir / rel_path
+        if path.exists() or Path(rel_path).suffix not in (".yaml", ".yml"):
+            return path
+        from src.app.core.provider_catalog import DuplicateProvider
+        try:
+            resolved = self._workspace_paths().config_resolver().resolve(self._config_dir_selector(path))
+        except (DuplicateProvider, ValueError):
+            return path
+        return resolved.file if resolved is not None else path
+
+    def _collect_package_profiles(self) -> dict:
+        """Package-owned profiles without a user file, keyed by config selector.
+
+        Package defaults stay inside their package; the tree lists them next to
+        user files so they can be opened (read-only when managed) or overridden.
+        """
+        from src.app.core.provider_catalog import DuplicateProvider
+        try:
+            resolver = self._workspace_paths().config_resolver()
+            hidden = {p.resolve() for p in getattr(self, "_hidden_component_paths", set())}
+            result = {}
+            for selector in resolver.profiles:
+                if selector.startswith("site/"):
+                    continue
+                try:
+                    resolved = resolver.resolve(selector)
+                except DuplicateProvider:
+                    continue
+                if resolved is None or resolved.origin in ("workspace", "framework"):
+                    continue
+                if self.mode == "components" and resolved.file.resolve() in hidden:
+                    continue
+                result[selector] = resolved.file
+            return result
+        except (OSError, ValueError):
+            return {}
+
+    def _config_dir_selector(self, dir_path: Path) -> str:
+        rel = dir_path.relative_to(self.root_dir).as_posix().strip("/")
+        if self.root_dir.name in ("experiment", "experiments"):
+            rel = f"{self.root_dir.name}/{rel}".rstrip("/").removesuffix("/.")
+        return "" if rel == "." else rel
+
+    def _all_package_profiles_under(self, dir_path: Path):
+        prefix = self._config_dir_selector(dir_path)
+        return [file for selector, file in getattr(self, "_package_profiles", {}).items()
+                if not prefix or selector.startswith(prefix + "/")]
+
+    def _has_package_profiles(self, dir_path: Path) -> bool:
+        return bool(self._all_package_profiles_under(dir_path))
+
+    def _dir_entries(self, dir_path: Path):
+        """Subdirectories and YAML files of a config folder, including package profiles."""
+        subdirs, files = {}, {}
+        if dir_path.is_dir():
+            for path in dir_path.iterdir():
+                if path.suffix in (".yaml", ".yml") and path.is_file():
+                    files[path.name] = path
+                elif not path.name.startswith(".") and path.is_dir():
+                    subdirs[path.name] = path
+        prefix = self._config_dir_selector(dir_path)
+        for selector, file in getattr(self, "_package_profiles", {}).items():
+            if prefix and not selector.startswith(prefix + "/"):
+                continue
+            parts = Path(selector).relative_to(prefix).parts if prefix else Path(selector).parts
+            if len(parts) > 1:
+                subdirs.setdefault(parts[0], dir_path / parts[0])
+            else:
+                files.setdefault(parts[0], file)
+        return [subdirs[k] for k in sorted(subdirs)], [files[k] for k in sorted(files)]
 
     def _config_relative_path(self, path: Path) -> str:
         try:
             rel_path = path.relative_to(self.root_dir).as_posix()
         except ValueError:
+            selector = getattr(self, "_profile_selectors", {}).get(path)
+            if selector is not None:
+                return selector
             from src.app.sites.catalog import all_profiles
             from src.app.workspace import WorkspacePaths
-            for selector, candidate in all_profiles(WorkspacePaths(self.root_dir.parent.parent)).items():
+            for selector, candidate in all_profiles(self._workspace_paths()).items():
                 if candidate == path: return 'site/' + selector + '.yaml'
             raise
         if self.root_dir.name in ("experiment", "experiments"):
@@ -927,7 +1249,7 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         name = file_path.name
         rel_path = self._config_relative_path(file_path)
         is_exp = rel_path.startswith("experiment/") and not name.startswith("_")
-        is_base = is_group_defaults_path(self._config_relative_path(file_path))
+        is_base = is_group_defaults_path(rel_path)
 
         display_name = custom_display_name or name
         if not custom_display_name:
@@ -939,7 +1261,7 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
             if is_base:
                 display_name = "group defaults"
 
-        node = QTreeWidgetItem(parent_node, [display_name])
+        node = FileTreeItem(parent_node, [display_name], path=file_path)
         if is_base:
             node.setIcon(0, svg_icon("gear", TREE_GEAR_COLORS))
         elif is_global_config:
@@ -970,14 +1292,29 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
             if grp:
                 self.last_focused_group = grp
         if data.get("type") == "file":
-            # Modified clicks belong to the selection model. Opening a preview here
-            # synchronizes its tab back to the tree and collapses the selection.
             modifiers = QApplication.keyboardModifiers()
+            alt = bool(modifiers & Qt.KeyboardModifier.AltModifier)
+            if alt or self.tree.last_click_button == Qt.MouseButton.MiddleButton:
+                # Option-click or middle-click: a new tab; Option-Shift-click: a new pane to the right.
+                self.tree.last_click_button = Qt.MouseButton.LeftButton
+                self.tree.setCurrentItem(item)  # Shift extended the selection; this click is not a range
+                split = alt and bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+                self.open_item(item, "split" if split else "tab")
+                return
+            # Cmd/Ctrl- and Shift-clicks belong to the selection model. Opening a tab here
+            # synchronizes it back to the tree and collapses the selection.
             if (modifiers & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
                     or len(self.tree.selectedItems()) > 1 or not item.isSelected()):
                 return
             self.current_rel_path = data["rel_path"]
             self.file_selected.emit(Path(data["path"]), data["rel_path"])
+
+    def open_item(self, item, target):
+        """Open a file item in a new tab ("tab") or in a new pane to the right ("split")."""
+        data = item.data(0, Qt.ItemDataRole.UserRole)
+        if data and data.get("type") == "file":
+            self.current_rel_path = data["rel_path"]
+            self.file_open_requested.emit(Path(data["path"]), data["rel_path"], target)
 
     def _on_tree_current_changed(self, current, previous):
         if not current:
@@ -992,6 +1329,7 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
                     self.last_focused_group = grp
 
     def _on_item_double_clicked(self, item, column):
+        # The first click already opened the file; a double-click does nothing more.
         data = item.data(0, Qt.ItemDataRole.UserRole)
         if not data:
             return
@@ -1001,12 +1339,17 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
             grp, _ = self._split_group_and_subpath(data["rel_path"])
             if grp:
                 self.last_focused_group = grp
-        if data.get("type") == "file":
-            self.current_rel_path = data["rel_path"]
-            self.file_opened.emit(Path(data["path"]), data["rel_path"])
 
     def filter_tree(self, text):
         query = text.strip().lower()
+        if query:
+            for rel_path, (entries, _) in self._indexed_directories().items():
+                if any(query in entry for entry in entries):
+                    folder = self._directory_item(rel_path)
+                    if folder is not None:
+                        self._load_directory(folder, self._expanded_dirs, True)
+        if self._unsorted_directories:
+            self._sort_file_items(self.tree)
 
         def match_and_filter(item):
             data = item.data(0, Qt.ItemDataRole.UserRole)
@@ -1027,10 +1370,101 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
 
         for i in range(self.tree.topLevelItemCount()):
             match_and_filter(self.tree.topLevelItem(i))
+        self._update_delete_action()
+
+    def _directory_item(self, rel_path, *, load=True):
+        """Find a directory, optionally stopping at an unloaded ancestor."""
+        parent = self.tree.invisibleRootItem()
+        while True:
+            for i in range(parent.childCount()):
+                child = parent.child(i)
+                data = child.data(0, Qt.ItemDataRole.UserRole) or {}
+                if data.get("type") != "dir":
+                    continue
+                path = data.get("rel_path")
+                if path == rel_path:
+                    return child
+                if path == "system" and data.get("is_group"):
+                    parent = child
+                    break
+                if path and rel_path.startswith(path + "/"):
+                    if load:
+                        self._load_directory(child, self._expanded_dirs, True)
+                    elif not data.get("dir_loaded"):
+                        return child
+                    parent = child
+                    break
+            else:
+                return None
+
+    def _indexed_directories(self):
+        """Index names and paths without creating Qt items for unopened folders."""
+        if self._search_index is not None:
+            return self._search_index
+        index = {}
+        stack = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
+        while stack:
+            node = stack.pop()
+            data = node.data(0, Qt.ItemDataRole.UserRole) or {}
+            if data.get("type") != "dir":
+                continue
+            if data["rel_path"] == "system" and data.get("is_group"):
+                stack.extend(node.child(i) for i in range(node.childCount()))
+                continue
+            if self.mode == "components" and data["rel_path"] == "site":
+                continue  # Site profiles are supplied by the site catalog and already materialized.
+            self._index_directory(Path(data["path"]), index, set())
+        self._search_index = index
+        return index
+
+    def _index_directory(self, directory, index, ancestors):
+        identity = directory.resolve()
+        if identity in ancestors:
+            return
+        folders, files = self._dir_entries(directory)
+        entries = [path.relative_to(self.root_dir).as_posix().lower() for path in folders]
+        if directory.name == "hydra" and any(path.name == "sweeper" for path in folders):
+            entries.append("hyperparameter sweepers")
+        file_paths = [self._config_relative_path(path) for path in files]
+        for relative in file_paths:
+            entries.append(relative.lower())
+            if is_group_defaults_path(relative):
+                entries.append("group defaults")
+        index[directory.relative_to(self.root_dir).as_posix()] = (entries, file_paths)
+        for folder in folders:
+            self._index_directory(folder, index, ancestors | {identity})
 
     def find_file_item(self, target_rel_path: str):
         """Find the QTreeWidgetItem corresponding to a relative path."""
+        item = self._find_file_item(target_rel_path)
+        if self._unsorted_directories:
+            self._sort_file_items(self.tree)
+        return item
+
+    def _find_file_item(self, target_rel_path):
         target_norm = str(Path(target_rel_path)).replace("\\", "/")
+        relative = target_norm
+        if self.root_dir.name in ("experiment", "experiments"):
+            relative = relative.removeprefix(self.root_dir.name + "/")
+        parent_rel = Path(relative).parent.as_posix()
+        folder = self._directory_item(parent_rel)
+        if folder is not None:
+            self._load_directory(folder, self._expanded_dirs, True)
+            if Path(relative).suffix in (".yaml", ".yml"):
+                canonical = self._config_relative_path(self.root_dir / relative)
+                if self.sort_mode == "default":
+                    indices = (self._file_slot(folder, Path(relative).name, is_group_defaults_path(canonical)),)
+                else:
+                    indices = range(folder.childCount())
+                for index in indices:
+                    child = folder.child(index)
+                    if child is not None:
+                        data = child.data(0, Qt.ItemDataRole.UserRole) or {}
+                        if data.get("type") == "file" and data.get("rel_path") == canonical:
+                            return child
+
+        def matches(item_rel):
+            return item_rel.endswith(target_norm) or item_rel.removesuffix(".yaml").endswith(target_norm)
 
         def find_item(parent):
             count = parent.topLevelItemCount() if isinstance(parent, QTreeWidget) else parent.childCount()
@@ -1039,19 +1473,25 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
                 data = item.data(0, Qt.ItemDataRole.UserRole)
                 if data and data.get("type") == "file":
                     item_rel = str(Path(data.get("rel_path", ""))).replace("\\", "/")
-                    if (
-                        item_rel == target_norm
-                        or item_rel.endswith(target_norm)
-                        or item_rel.removesuffix(".yaml") == target_norm
-                        or item_rel.removesuffix(".yaml").endswith(target_norm)
-                    ):
+                    if matches(item_rel):
                         return item
                 found = find_item(item)
                 if found:
                     return found
             return None
 
-        return find_item(self.tree)
+        found = (find_item(folder) if folder is not None else None) or find_item(self.tree)
+        if found is not None:
+            return found
+        for rel_path, (_, files) in self._indexed_directories().items():
+            if any(map(matches, files)):
+                folder = self._directory_item(rel_path)
+                if folder is not None:
+                    self._load_directory(folder, self._expanded_dirs, True)
+                    found = find_item(folder)
+                    if found is not None:
+                        return found
+        return None
 
     def set_file_dirty(self, rel_path: str, is_dirty: bool = False):
         """Keep file names clean; state is auto-saved directly to disk."""
@@ -1089,7 +1529,7 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         return False
 
     def _model(self):
-        """The parsed in/config tree, or None when it cannot be read."""
+        """The parsed config tree, or None when it cannot be read."""
         try:
             return ConfigTree(self.root_dir)
         except (OSError, ValueError):
@@ -1160,7 +1600,7 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         return f"experiment/{group_name}/{filename}"
 
     def get_available_groups(self):
-        """Return sorted list of experiment groups in in/config/experiment/."""
+        """Return sorted list of experiment groups."""
         exp_dir = self.root_dir if self.root_dir.name in ("experiment", "experiments") else (self.root_dir / "experiment")
         if not exp_dir.exists():
             return []
@@ -1199,7 +1639,7 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         if getattr(self, "_active_inline_item", None):
             self._cancel_inline_group(self._active_inline_item)
 
-        item = QTreeWidgetItem([""])
+        item = FileTreeItem([""], folder=True)
         item.setData(0, Qt.ItemDataRole.UserRole, {"type": "dir", "is_group": True})
 
         f = group_heading_font(self.tree.font())
@@ -1298,22 +1738,11 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         if self._active_inline_item:
             self._cancel_inline_group(self._active_inline_item)
 
-        def find_item(parent):
-            for index in range(parent.childCount()):
-                child = parent.child(index)
-                data = child.data(0, Qt.ItemDataRole.UserRole) or {}
-                if data.get("rel_path") == parent_rel:
-                    return child
-                found = find_item(child)
-                if found:
-                    return found
-            return None
-
-        parent = find_item(self.tree.invisibleRootItem())
+        parent = self._directory_item(parent_rel)
         if parent is None:
             return
         parent.setExpanded(True)
-        item = QTreeWidgetItem(parent, [""])
+        item = FileTreeItem(parent, [""], folder=kind == "folder")
         item.setIcon(0, folder_icon() if kind == "folder" else svg_icon("new_file", TOOL_ICON_COLORS))
         self.tree.setCurrentItem(item)
         self.tree.scrollToItem(item)
@@ -1370,7 +1799,11 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
                 error_label.show()
                 item.setSizeHint(0, row.sizeHint())
                 accepted = False
-            if not accepted:
+            if accepted:
+                from PyQt6 import sip
+                if not sip.isdeleted(item):
+                    self._cancel_inline_group(item)
+            else:
                 self._active_inline_item = item
                 committing = False
                 editor.setFocus()
@@ -1428,7 +1861,7 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
             rel_path = self._write_experiment_from_defaults(group_name, filename, filename[:-5], subpath=subpath)
             if not rel_path:
                 return False
-            self.populate(ensure_expanded=parent_rel)
+            self._refresh_changed_files(added=[self.root_dir / parent_rel / filename])
             self.select_file(rel_path)
             return True
 
@@ -1511,7 +1944,7 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
             QMessageBox.information(self, "No File Selected", "Please select an experiment YAML file first.")
             return
 
-        source_file = self.root_dir / self.current_rel_path
+        source_file = self._config_file(self.current_rel_path)
         if not source_file.exists() or not source_file.is_file():
             QMessageBox.warning(self, "Invalid Selection", "Selected item is not a valid file.")
             return
@@ -1547,7 +1980,7 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
                 new_text = raw_text
 
             target_file.write_text(new_text, encoding="utf-8")
-            self.populate()
+            self._refresh_changed_files(added=[target_file])
             new_rel = target_file.relative_to(self.root_dir).as_posix()
             self.select_file(new_rel)
         except OSError as exc:
@@ -1559,7 +1992,7 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         if not source_rel:
             QMessageBox.information(self, "No File Selected", "Please select a component YAML file first.")
             return
-        source_file = self.root_dir / source_rel
+        source_file = self._config_file(source_rel)
         if not source_file.is_file():
             QMessageBox.warning(self, "Invalid Selection", "Selected item is not a valid component YAML file.")
             return
@@ -1593,7 +2026,7 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         if not source_rel:
             QMessageBox.information(self, "No File Selected", "Please select a component YAML file first.")
             return
-        source_file = self.root_dir / source_rel
+        source_file = self._config_file(source_rel)
         if not source_file.is_file():
             QMessageBox.warning(self, "Invalid Selection", "Selected item is not a valid component YAML file.")
             return
@@ -1601,10 +2034,13 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
 
     def begin_deep_copy_component(self, source_file):
         """Add a blank pending component row; install only when its name is committed."""
-        from .component_actions import ComponentDevelopmentActions, find_workspace_root
+        from .component_actions import ComponentDevelopmentActions
+        from src.app.services.component_exporter import find_workspace_root
         source_file = Path(source_file)
-        parent = source_file.parent if source_file.is_relative_to(self.root_dir) else self.root_dir / "model"
-        parent_rel = parent.relative_to(self.root_dir).as_posix()
+        try:
+            parent_rel = Path(self._config_relative_path(source_file)).parent.as_posix()
+        except ValueError:
+            parent_rel = "model"
         actions = ComponentDevelopmentActions(find_workspace_root(source_file), self)
         def commit(name):
             copied = actions.deep_copy(source_file, name)
@@ -1615,8 +2051,8 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         self._create_inline_child(parent_rel, "component", commit)
 
     def _select_created_component_file(self, target_file: Path):
-        self.populate()
-        self.select_file(target_file.relative_to(self.root_dir).as_posix())
+        self._refresh_changed_dirs(Path(target_file).parent)
+        self.select_file(self._config_relative_path(Path(target_file)))
 
     def delete_config(self, rel_path):
         """Delete a config file. Returns (removed, error).
@@ -1624,7 +2060,7 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         Opens no dialogs: a modal message box blocks forever when nobody is
         there to dismiss it, so the caller reports the error instead.
         """
-        path = self.root_dir / rel_path
+        path = self._config_file(rel_path)
         if self._get_installer().is_installed_file(path):
             return False, "Hub component files are read-only. Make a component copy to edit them."
         blocked = deletion_blocked_reason(path)
@@ -1636,15 +2072,15 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
             return False, str(exc)
         if self.current_rel_path == rel_path:
             self.current_rel_path = None
-        from .config_viewer import invalidate_config_tree
+        from .config_panel.catalogs import invalidate_config_tree
         invalidate_config_tree()
         self.file_deleted.emit(rel_path)
-        self.populate()
+        self._refresh_changed_files(removed=[path])
         return True, None
 
     def rename_config(self, rel_path, new_name):
         """Rename a config, keeping experiment_id in step. Returns (new_rel, error)."""
-        path = self.root_dir / rel_path
+        path = self._config_file(rel_path)
         if self._get_installer().is_installed_file(path):
             return None, "Hub component files are read-only. Make a component copy to edit them."
         new_name = (new_name or "").strip()
@@ -1663,11 +2099,10 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
             target.write_text(rename_experiment_text(text, target.stem), encoding="utf-8")
         except OSError as exc:
             return None, str(exc)
-        self._remap_component_tracking(rel_path, str(Path(rel_path).parent / new_name).replace("\\", "/"))
-        from .config_viewer import invalidate_config_tree
+        from .config_panel.catalogs import invalidate_config_tree
         invalidate_config_tree()
         new_rel = str(Path(rel_path).parent / new_name)
-        self.populate()
+        self._refresh_changed_files(removed=[path], added=[target])
         self.select_file(new_rel)
         return new_rel, None
 
@@ -1687,7 +2122,7 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         except OSError as exc:
             return None, str(exc)
         new_rel = str(target_dir.relative_to(self.root_dir)).replace("\\", "/")
-        self.populate(ensure_expanded=new_rel)
+        self._refresh_changed_dirs(target_dir.parent, ensure_expanded=new_rel)
         return new_rel, None
 
     def rename_dir(self, rel_path: str, new_name: str) -> tuple[str | None, str | None]:
@@ -1712,9 +2147,8 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         except OSError as exc:
             return None, str(exc)
         new_rel = str(new_dir.relative_to(self.root_dir)).replace("\\", "/")
-        self._remap_component_tracking(rel_path, new_rel)
         self.dir_renamed.emit(rel_path, new_rel)
-        self.populate(ensure_expanded=new_rel)
+        self._refresh_changed_dirs(new_dir.parent, ensure_expanded=new_rel)
         return new_rel, None
 
     def move_experiment_yamls(self, rel_paths, target_dir_rel):
@@ -1756,9 +2190,10 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
             for source, target in reversed(moved):
                 target.rename(source)
             return None, str(exc)
-        from .config_viewer import invalidate_config_tree
+        from .config_panel.catalogs import invalidate_config_tree
         invalidate_config_tree()
-        self.populate(ensure_expanded=target_dir_rel)
+        self._refresh_changed_files(removed=[source for source, _ in moves],
+                                    added=[target for _, target in moves])
         paths = [target.relative_to(root).as_posix() for _, target in moves]
         if paths:
             self.select_file(paths[0])
@@ -1772,7 +2207,7 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
 
     def move_component_yaml(self, rel_path: str, target_dir_rel: str) -> tuple[str | None, str | None]:
         """Move a YAML within its component category and update install tracking."""
-        source = self.root_dir / rel_path
+        source = self._config_file(rel_path)
         target_dir = self.root_dir / target_dir_rel
         if self._get_installer().is_installed_file(source):
             return None, "Hub component files are read-only. Make a component copy to edit them."
@@ -1798,26 +2233,11 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
             return None, str(exc)
 
         new_rel = target.relative_to(self.root_dir).as_posix()
-        self._remap_component_tracking(rel_path, new_rel)
-        from .config_viewer import invalidate_config_tree
+        from .config_panel.catalogs import invalidate_config_tree
         invalidate_config_tree()
-        self.populate(ensure_expanded=target_dir_rel)
+        self._refresh_changed_dirs(source.parent, target.parent, ensure_expanded=target_dir_rel)
         self.select_file(new_rel)
         return new_rel, None
-
-    def _remap_component_tracking(self, old_rel: str, new_rel: str) -> None:
-        """Keep Hub manifests aligned with config tree rename/move operations."""
-        if self.mode != "components":
-            return
-        try:
-            workspace = self.root_dir.parent.parent
-            old_workspace_rel = (self.root_dir / old_rel).resolve().relative_to(workspace.resolve()).as_posix()
-            new_workspace_rel = (self.root_dir / new_rel).resolve().relative_to(workspace.resolve()).as_posix()
-            installer = self._get_installer()
-            if installer:
-                installer.remap_tracked_paths(old_workspace_rel, new_workspace_rel)
-        except (OSError, ValueError):
-            return
 
     def _handle_component_tree_drop(self, source_rel: str, destination_rel: str):
         """Apply a drag-and-drop move and report any filesystem conflict."""
@@ -1841,7 +2261,7 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         if self.current_rel_path and (self.current_rel_path == rel_path or self.current_rel_path.startswith(rel_path + "/")):
             self.current_rel_path = None
         self.dir_deleted.emit(rel_path)
-        self.populate()
+        self._refresh_changed_dirs(target.parent)
         return True, None
 
     def prompt_new_folder(self, parent_rel_path: str):
@@ -1869,7 +2289,7 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
                 QMessageBox.warning(self, "Rename Failed", err)
 
     def prompt_delete(self, rel_path):
-        blocked = deletion_blocked_reason(self.root_dir / rel_path)
+        blocked = deletion_blocked_reason(self._config_file(rel_path))
         if blocked:
             QMessageBox.warning(self, "Cannot delete", blocked)
             return
@@ -1888,7 +2308,7 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
 
     def prompt_delete_files(self, rel_paths):
         """Confirm and delete selected files, reporting any failures together."""
-        blocked = [(rel, deletion_blocked_reason(self.root_dir / rel)) for rel in rel_paths]
+        blocked = [(rel, deletion_blocked_reason(self._config_file(rel))) for rel in rel_paths]
         blocked = [(rel, reason) for rel, reason in blocked if reason]
         if blocked:
             QMessageBox.warning(self, "Cannot delete", "\n".join(f"{rel}: {reason}" for rel, reason in blocked))
@@ -1911,10 +2331,9 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
 
     def _get_installer(self):
         try:
-            from frontend.hub.installer import HubInstaller
-            workspace_dir = self.root_dir.parent.parent
-            data_dir = workspace_dir / ".thetaide"
-            return HubInstaller(workspace_dir=workspace_dir, data_dir=data_dir)
+            from src.app.components.installer import HubInstaller
+            paths = self._workspace_paths()
+            return HubInstaller(workspace_dir=paths.root, data_dir=paths.data_dir)
         except Exception:
             return None
 
@@ -1929,7 +2348,7 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
 
         if comp_meta and comp_meta.get("kind") == "model":
             from .component_actions import ComponentDevelopmentActions
-            from .hub.models import HubComponent
+            from src.app.components.models import HubComponent
             actions = ComponentDevelopmentActions(installer.workspace_dir, self)
             component = HubComponent.from_dict(comp_meta)
             record = actions.service.state()["records"].get(component.id, {})
@@ -1945,7 +2364,7 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
                 return
             if dlg.choice == "uninstall":
                 if comp_meta.get("kind") == "model":
-                    from .hub.models import HubComponent
+                    from src.app.components.models import HubComponent
                     try:
                         installer.uninstall(HubComponent.from_dict(comp_meta))
                     except Exception as exc:
@@ -1994,30 +2413,31 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
             if error:
                 QMessageBox.warning(self, "Rename failed", error)
 
-    def _show_context_menu(self, position):
-        item = self.tree.itemAt(position)
-        if not item:
-            return
+    def _add_context_actions(self, menu, item, items):
         data = item.data(0, Qt.ItemDataRole.UserRole)
         if not data:
             return
 
-        menu = QMenu(self)
-        selected = self.tree.selectedItems()
-        selected_data = [selected_item.data(0, Qt.ItemDataRole.UserRole) for selected_item in selected]
-        if item in selected and len(selected_data) > 1 and all(
+        if data["type"] == "file" and self.mode in ("experiments", "experiment"):
+            experiment_path = Path(data["rel_path"]).with_suffix("")
+            if experiment_path.parts[0] in ("experiment", "experiments"):
+                experiment_path = Path(*experiment_path.parts[1:])
+            action_copy_name = menu.addAction("Copy Full Experiment Name")
+            action_copy_name.triggered.connect(
+                lambda: QApplication.clipboard().setText(experiment_path.as_posix())
+            )
+        selected_data = [selected_item.data(0, Qt.ItemDataRole.UserRole) for selected_item in items]
+        if len(selected_data) > 1 and all(
             entry and entry.get("type") == "file" for entry in selected_data
         ):
-            paths = [entry["rel_path"] for entry in selected_data]
-            action_delete = menu.addAction(f"Delete {len(paths)} Files…")
-            action_delete.triggered.connect(lambda: self.prompt_delete_files(paths))
-            menu.exec(self.tree.viewport().mapToGlobal(position))
             return
         if data["type"] == "file":
-            action_select = menu.addAction("Load in Config Viewer")
+            action_select = menu.addAction("Open")
             action_select.triggered.connect(lambda: self._on_item_clicked(item, 0))
             action_new_tab = menu.addAction("Open in New Tab")
-            action_new_tab.triggered.connect(lambda: self._on_item_double_clicked(item, 0))
+            action_new_tab.triggered.connect(lambda: self.open_item(item, "tab"))
+            action_split = menu.addAction("Open to the Right")
+            action_split.triggered.connect(lambda: self.open_item(item, "split"))
             label_dup = (
                 "Copy YAML…" if self.mode == "components"
                 else "Duplicate Experiment…" if self.mode in ("experiments", "experiment")
@@ -2030,13 +2450,15 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
             if self.mode == "components":
                 from src.app.services.local_components import LocalComponents
 
-                from .component_actions import find_component_assets, find_workspace_root
-                config = self.root_dir / data["rel_path"]
-                assets = find_component_assets(config, data["rel_path"])
+                from src.app.services.component_exporter import find_component_assets
+                config = Path(data.get("path") or self.root_dir / data["rel_path"])
+                from src.app.workspace import WorkspacePaths
+                paths = WorkspacePaths.from_config_root(self.root_dir)
+                assets = find_component_assets(config, data["rel_path"], workspace_dir=paths)
                 if assets.get("meta"):
                     def hide_component():
-                        LocalComponents(find_workspace_root(config)).set_hidden(assets["comp_id"])
-                        from .config_viewer import invalidate_config_tree
+                        LocalComponents(paths.root).set_hidden(assets["comp_id"])
+                        from .config_panel.catalogs import invalidate_config_tree
                         invalidate_config_tree()
                         client = getattr(self.window(), "hub_client", None)
                         if client:
@@ -2049,8 +2471,6 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
             rel = data["rel_path"]
             action_rename = menu.addAction("Rename…")
             action_rename.triggered.connect(lambda: self.prompt_rename(rel))
-            action_delete = menu.addAction("Delete…")
-            action_delete.triggered.connect(lambda: self.prompt_delete(rel))
         elif data["type"] == "dir":
             rel = data["rel_path"]
             dir_path = Path(data["path"])
@@ -2062,12 +2482,8 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
                 action_new.triggered.connect(lambda: self._create_in_specific_group(group_name))
                 action_new_folder = menu.addAction("New Subfolder…")
                 action_new_folder.triggered.connect(lambda: self.prompt_new_folder(rel))
-                action_export_plugin = menu.addAction("Export Experiment Plugin…")
-                action_export_plugin.triggered.connect(lambda: self.prompt_export_experiment_group(group_name))
                 action_refresh = menu.addAction("Refresh Group")
                 action_refresh.triggered.connect(self.populate)
-                action_delete_dir = menu.addAction("Delete Group…")
-                action_delete_dir.triggered.connect(lambda: self.prompt_delete_dir(rel))
             elif is_exp:
                 action_new = menu.addAction("New Experiment…")
                 action_new.triggered.connect(lambda: self.prompt_new_in_folder(rel))
@@ -2075,8 +2491,6 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
                 action_new_folder.triggered.connect(lambda: self.prompt_new_folder(rel))
                 action_rename_dir = menu.addAction("Rename Folder…")
                 action_rename_dir.triggered.connect(lambda: self.prompt_rename_dir(rel))
-                action_delete_dir = menu.addAction("Delete Folder…")
-                action_delete_dir.triggered.connect(lambda: self.prompt_delete_dir(rel))
             else:
                 if rel == "system":
                     action_new_folder = menu.addAction("New Subfolder…")
@@ -2090,8 +2504,6 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
                     if not data.get("is_group"):
                         action_rename_dir = menu.addAction("Rename Folder…")
                         action_rename_dir.triggered.connect(lambda: self.prompt_rename_dir(rel))
-                        action_delete_dir = menu.addAction("Delete Folder…")
-                        action_delete_dir.triggered.connect(lambda: self.prompt_delete_dir(rel))
 
         menu.addSeparator()
         action_collapse = menu.addAction("Collapse All")
@@ -2099,24 +2511,8 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         action_expand = menu.addAction("Expand All")
         action_expand.triggered.connect(self.expand_all)
 
-        menu.exec(self.tree.viewport().mapToGlobal(position))
-
     def _create_in_specific_group(self, group_name):
         self.prompt_new_in_group(group=group_name)
-
-    def prompt_export_experiment_group(self, group_name: str):
-        """Prompt to export an entire experiment group as an installable Experiment Plugin."""
-        try:
-            from .export_dialog import ExportExperimentDialog
-            dlg = ExportExperimentDialog(
-                experiment_id=group_name,
-                workspace_root=self.root_dir.parent.parent,
-                group=group_name,
-                parent=self,
-            )
-            dlg.exec()
-        except Exception as exc:
-            QMessageBox.critical(self, "Export Failed", f"Could not launch export dialog:\n{exc}")
 
     def prompt_new_component(self):
         """Prompt to create a new component configuration (agent, env, model, etc.)."""
@@ -2202,13 +2598,13 @@ class ConfigTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
             workspace_root = WorkspacePaths.from_config_root(self.root_dir).root
             dialog = ScaffoldPluginDialog(workspace_root=workspace_root, parent=self)
             if dialog.exec() and dialog.scaffold_result and dialog.scaffold_result.success:
-                from .config_viewer import invalidate_config_tree
+                from .config_panel.catalogs import invalidate_config_tree
                 invalidate_config_tree()
                 self.populate()
 
     def refresh(self):
         """Refresh disk-backed choices and notify the open editors as well."""
-        from .config_viewer import invalidate_config_tree
+        from .config_panel.catalogs import invalidate_config_tree
         invalidate_config_tree()
         self.populate()
         self.refresh_requested.emit()

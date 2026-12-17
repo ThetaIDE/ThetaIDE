@@ -193,30 +193,12 @@ def test_managed_method_pool_ignores_old_count_limit(tmp_path, monkeypatch):
     assert sizes == [5] and sorted(calls) == [[str(i)] for i in range(5)]
 
 
-def test_managed_optuna_batches_are_single_trials(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-    from omegaconf import OmegaConf
-    optuna = pytest.importorskip('optuna')
-    from src.app.tuners.optuna.sweeper import ThetaOptunaSweeper
-    batches = []
-    def launch(jobs, initial_job_idx):
-        batches.append(len(jobs))
-        return [SimpleNamespace(return_value=.5) for job in jobs]
-    sweeper = ThetaOptunaSweeper(optuna.samplers.RandomSampler(), 'minimize',
-                                 f'sqlite:///{tmp_path}/study.db', 'managed', 3, 8, None)
-    sweeper.impl.config = OmegaConf.create({'hydra': {'sweep': {'dir': str(tmp_path)}}})
-    sweeper.impl.launcher = SimpleNamespace(launch=launch)
-    monkeypatch.setenv('THETA_MANAGED_SERIAL', '1')
-    sweeper.sweep(['+x=interval(1.0,2.0)'])
-    assert batches == [1, 1, 1]
-
-
 def test_local_distributed_launch_is_rejected_before_process_start(monkeypatch):
     from types import SimpleNamespace
     from omegaconf import OmegaConf
     from src.app.services import config_service
     composed = SimpleNamespace(cfg=OmegaConf.create({'trainer': {'devices': 2}}))
-    monkeypatch.setattr(config_service, 'compose_experiment', lambda *a: composed)
+    monkeypatch.setattr(config_service, 'compose_experiment', lambda *a, **kwargs: composed)
     monkeypatch.setattr(config_service, 'validate_composed', lambda c: None)
     monkeypatch.setattr(config_service, 'method_plans', lambda c: {})
     with pytest.raises(config_service.LaunchError, match='one training device'):
@@ -305,6 +287,40 @@ def test_small_tasks_respect_workspace_worker_limit(tmp_path, monkeypatch):
             tokens.append(token)
         else:
             assert token is None and 'worker limit' in reason
+    for token in tokens:
+        pool.release(token)
+
+
+def test_fixed_worker_cpu_fills_cores_despite_inflated_learned_cpu(tmp_path, monkeypatch):
+    import psutil
+    from src.app.services.resource_budget import ResourcePool
+    monkeypatch.setattr(psutil.Process, 'children', lambda *a, **kw: [])
+    settings = tmp_path / 'settings.toml'
+    settings.write_text('[training]\ncpu_percent=100\nthreads_per_job=1\nmax_parallel=16\nfixed_worker_cpu=true\n')
+    pool = ResourcePool(tmp_path / 'resources.db', settings)
+    spec = {'key': 'seed', 'memory': .1*GIB, 'cpu': 1}
+    with pool.connect() as db:
+        # A profile learned from an over-counted process tree.
+        db.execute('INSERT INTO profiles VALUES(?,?,?,?)', (spec['key'], .1*GIB, 1.7, 10))
+    tokens = []
+    for _ in range(16):
+        token, reason = pool.acquire(spec, capacity=(16, 64*GIB, 60*GIB))
+        assert token and not reason
+        tokens.append(token)
+    token, reason = pool.acquire(spec, capacity=(16, 64*GIB, 60*GIB))
+    assert token is None and 'worker limit' in reason
+    for token in tokens:
+        pool.release(token)
+    # Without it, the learned 1.7-core estimate fills 16 cores at 8 workers.
+    learned = tmp_path / 'learned.toml'
+    learned.write_text('[training]\ncpu_percent=100\nthreads_per_job=1\nmax_parallel=16\n')
+    pool = ResourcePool(tmp_path / 'learned.db', learned)
+    with pool.connect() as db:
+        db.execute('INSERT INTO profiles VALUES(?,?,?,?)', (spec['key'], .1*GIB, 1.7, 10))
+    tokens = []
+    while (token := pool.acquire(spec, capacity=(16, 64*GIB, 60*GIB))[0]):
+        tokens.append(token)
+    assert len(tokens) == 8
     for token in tokens:
         pool.release(token)
 

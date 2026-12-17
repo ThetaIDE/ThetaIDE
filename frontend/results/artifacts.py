@@ -1,6 +1,6 @@
 """Artifact browser: every file a run produced, with a preview for each kind.
 
-One ArtifactBrowser backs the Reports, Config and Files tabs; each tab only
+One ArtifactBrowser backs the Config and Files tabs; each tab only
 chooses which kinds it lists. Previews reuse the Plot viewer's canvases (frontend/plots.py).
 """
 
@@ -8,18 +8,19 @@ from __future__ import annotations
 
 import json
 import time
+from functools import partial
 from pathlib import PurePosixPath
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QComboBox,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
-    QMenu,
     QMessageBox,
     QPushButton,
     QSizePolicy,
@@ -28,15 +29,26 @@ from PyQt6.QtWidgets import (
     QTableWidget,
     QTextBrowser,
     QTreeWidget,
-    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
+from src.app.pipeline.result_paths import format_run_path
+from src.app.services.catalog import readable_run_file
+from src.app.services.file_activity import timestamp
+from src.app.services.knowledge_archive import copy_entry
+
 from ..plots import ImageCanvas, PlotCanvas, read_metrics_csv_text
-from ..tree_tools import folder_icon
+from ..tree_tools import FileTreeItem, FileTreeWidget, folder_icon
 from ..widgets import SortableItem, YamlHighlighter, label
 from .data import Manifest, decode_text, read_csv_rows, to_float
+
+
+def _results_label() -> str:
+    """The workspace-relative results folder, as shown in tooltips."""
+    from src.app.workspace import WorkspacePaths
+
+    return WorkspacePaths.for_process().results_relative
 
 PREVIEW_LIMIT = 25 * 1024 * 1024  # larger files are listed with Save a copy, not previewed
 TABLE_ROW_LIMIT = 5000
@@ -57,10 +69,12 @@ def human_size(size: int | None) -> str:
 
 def run_relative(artifact: dict, run_key: str) -> str:
     """'plots/group/experiment/category/file.png' -> the path inside this run's folders."""
-    parts = PurePosixPath(artifact["path"]).parts
-    group, experiment_id = run_key.split("/", 1)
-    if len(parts) > 3 and parts[1:3] == (group, experiment_id):
-        return "/".join((parts[0], *parts[3:]))
+    path = PurePosixPath(artifact["path"])
+    parts = path.parts
+    if parts:
+        prefix = PurePosixPath(parts[0]) / run_key
+        if path.is_relative_to(prefix):
+            return (PurePosixPath(parts[0]) / path.relative_to(prefix)).as_posix()
     return artifact["path"]
 
 
@@ -142,14 +156,44 @@ class TableViewer(QWidget):
 
 
 class FigureViewer(QWidget):
+    """An image, or a saved figure spec (``*.vl.json``) drawn with the Discussion view's Vega builds."""
+
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.pages = QStackedWidget()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.pages)
         self.canvas = ImageCanvas()
-        layout.addWidget(self.canvas)
+        self.pages.addWidget(self.canvas)
+        self.web = None  # created on the first spec
+
+    def show_spec(self, data: bytes) -> str:
+        from src.app.pipeline.result_paths import FIGURE_SPEC_SUFFIX
+        try:
+            spec = json.loads(decode_text(data))
+        except ValueError as exc:
+            raise ValueError(f"This {FIGURE_SPEC_SUFFIX} file is not valid JSON: {exc}") from exc
+        if not isinstance(spec, dict) or "vega-lite" not in str(spec.get("$schema", "")):
+            raise ValueError("This file is not a Vega-Lite figure.")
+        try:
+            from PyQt6.QtWebEngineWidgets import QWebEngineView
+
+            from ..discussion.vega_page import VENDOR_URL, figure_page
+        except ImportError as exc:
+            raise ValueError(f"Drawing figures needs PyQt6-WebEngine ({exc}).") from exc
+        if self.web is None:
+            self.web = QWebEngineView()
+            self.pages.addWidget(self.web)
+        self.web.setHtml(figure_page(spec), VENDOR_URL)
+        self.pages.setCurrentWidget(self.web)
+        return str(spec.get("title") or "figure") if not isinstance(spec.get("title"), dict) else "figure"
 
     def show_data(self, name: str, data: bytes) -> str:
+        from src.app.pipeline.result_paths import FIGURE_SPEC_SUFFIX
+        if name.endswith(FIGURE_SPEC_SUFFIX):
+            return self.show_spec(data)
+        self.pages.setCurrentWidget(self.canvas)
         pixmap = QPixmap()
         if not pixmap.loadFromData(data):
             raise ValueError("This image format cannot be previewed here. Use Save a copy to open it.")
@@ -204,7 +248,7 @@ class InfoViewer(QWidget):
             return
         modified = time.strftime("%Y-%m-%d %H:%M", time.localtime(artifact.get("modified") or 0))
         details = [
-            f"results/{artifact['path']}",
+            f"{_results_label()}/{artifact['path']}",
             f"Kind: {artifact.get('kind')}",
             f"Size: {human_size(artifact.get('size'))}",
             f"Modified: {modified}",
@@ -230,12 +274,16 @@ VIEWER_FOR_KIND = {
 # ── Browser ──────────────────────────────────────────────────────────────────
 
 
-class ArtifactBrowser(QWidget):
+class ArtifactBrowser(FileTreeWidget):
     """Files of the ticked runs (optionally only some kinds) on the left, a preview on the right."""
 
-    def __init__(self, loader, kinds: tuple[str, ...] | None = None, empty_text: str = "", parent=None):
+    mode = "result_files"
+
+    def __init__(self, loader, kinds: tuple[str, ...] | None = None, empty_text: str = "", parent=None,
+                 *, settings_manager=None):
         super().__init__(parent)
         self.loader = loader
+        self.settings_manager = settings_manager
         self.kinds = kinds
         self.empty_text = empty_text or "The ticked runs have no files of this kind."
         self.current: tuple[str, dict] | None = None
@@ -246,15 +294,19 @@ class ArtifactBrowser(QWidget):
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setHandleWidth(8)
         splitter.setChildrenCollapsible(False)
+        self.file_pane = QWidget()
+        files_layout = QVBoxLayout(self.file_pane)
+        files_layout.setContentsMargins(0, 0, 0, 0)
+        self._init_tree_toolbar(files_layout)
         self.tree = QTreeWidget()
         self.tree.setColumnCount(1)
         self.tree.setHeaderHidden(True)
         self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.tree.setMinimumWidth(160)
         self.tree.currentItemChanged.connect(self._current_changed)
-        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.tree.customContextMenuRequested.connect(self._context_menu)
-        splitter.addWidget(self.tree)
+        self._connect_file_tree(self.tree)
+        files_layout.addWidget(self.tree, 1)
+        splitter.addWidget(self.file_pane)
 
         right = QWidget()
         # File paths and hidden preview widgets must not raise the splitter's
@@ -288,6 +340,7 @@ class ArtifactBrowser(QWidget):
         splitter.setSizes([480, 700])
         layout.addWidget(splitter)
         loader.file_loaded.connect(self._file_loaded)
+        loader.file_failed.connect(self._file_failed)
         loader.file_renamed.connect(self._file_renamed)
         self.set_manifests([])
 
@@ -303,7 +356,8 @@ class ArtifactBrowser(QWidget):
             artifacts = [a for a in manifest.artifacts if self.kinds is None or a.get("kind") in self.kinds]
             if not artifacts:
                 continue
-            run_item = QTreeWidgetItem(self.tree, [manifest.run_key])
+            run_item = (self.tree.invisibleRootItem() if len(manifests) == 1
+                        else FileTreeItem(self.tree, [format_run_path(manifest.run_key)], folder=True))
             run_item.setData(0, _FOLDER, (manifest.run_key, ""))
             run_item.setIcon(0, folder_icon())
             run_item.setFirstColumnSpanned(False)
@@ -314,23 +368,23 @@ class ArtifactBrowser(QWidget):
                 for i, part in enumerate(parts[:-1]):
                     path = "/".join(parts[:i + 1])
                     if path not in folders:
-                        folder = QTreeWidgetItem(parent, [part])
+                        folder = FileTreeItem(parent, [part], folder=True)
                         folder.setData(0, _FOLDER, (manifest.run_key, path))
                         folder.setIcon(0, folder_icon())
                         folders[path] = folder
                     parent = folders[path]
-                item = QTreeWidgetItem(
-                    parent,
-                    [parts[-1]],
-                )
+                modified = timestamp(artifact.get("modified"))
+                created = timestamp(artifact.get("created", artifact.get("modified")))
+                item = FileTreeItem(parent, [parts[-1]], activity=(created, max(created, modified)))
                 item.setData(0, _ARTIFACT, (manifest.run_key, artifact))
-                item.setToolTip(0, f"results/{artifact['path']}")
+                item.setToolTip(0, f"{_results_label()}/{artifact['path']}")
                 if keep == (manifest.run_key, artifact["path"]):
                     restore = item
             run_item.setExpanded(not had_items or (manifest.run_key, "") in expanded)
             for path, folder in folders.items():
                 if path and (manifest.run_key, path) in expanded:
                     folder.setExpanded(True)
+        self._sort_file_items(self.tree)
         self.tree.blockSignals(False)
         if restore is not None:
             self.tree.setCurrentItem(restore)
@@ -341,6 +395,7 @@ class ArtifactBrowser(QWidget):
             self.save_button.setEnabled(False)
             self.info.show_info(None, self.empty_text if self.tree.topLevelItemCount() == 0 else "")
             self.stack.setCurrentWidget(self.info)
+        self._update_delete_action()
 
     def artifacts(self) -> list[tuple[str, dict]]:
         return [data for item in self._items() if (data := item.data(0, _ARTIFACT))]
@@ -411,16 +466,77 @@ class ArtifactBrowser(QWidget):
         self.stack.setCurrentWidget(viewer)
         self.detail.setText(f"{artifact.get('kind')} · {human_size(artifact.get('size'))} · {summary}")
 
-    def _context_menu(self, position):
-        item = self.tree.itemAt(position)
-        data = item.data(0, _ARTIFACT) if item is not None else None
-        if not data:
+    def _add_context_actions(self, menu, item, _items):
+        data = item.data(0, _ARTIFACT)
+        if data:
+            menu.addAction("Rename…", lambda: self._ask_rename(*data))
+            menu.addAction("Save a copy…", self._ask_save)
+            workspace = getattr(self.loader.backend, "paths", None)
+            if workspace is not None:
+                from src.app.artifact_links import ViewerLink
+
+                try:
+                    link = ViewerLink("artifact", workspace.identity, data[1]["path"], data[0])
+                except (KeyError, OSError, ValueError):
+                    return
+                menu.addAction("Copy Theta Link", lambda: QApplication.clipboard().setText(link.url()))
+
+    def _file_failed(self, run_key, path, error):
+        self._save_to.pop((run_key, path), None)
+        if self.current and (self.current[0], self.current[1]["path"]) == (run_key, path):
+            self.info.show_info(self.current[1], error)
+            self.stack.setCurrentWidget(self.info)
+            self.detail.setText("Could not load file")
+
+    def deletion_targets(self, items):
+        targets = []
+        for item in items:
+            data = item.data(0, _ARTIFACT)
+            if data and not data[1]["path"].startswith("sites/"):
+                targets.append((data[0], data[1]["path"]))
+        return targets
+
+    def archive_entries(self, items):
+        workspace = self.window().workspace_paths
+        entries = []
+        seen = set()
+
+        def visit(item):
+            data = item.data(0, _ARTIFACT)
+            if data:
+                run_key, artifact = data
+                group, run = run_key.split("/", 1)
+                path = artifact["path"]
+                if (run_key, path) not in seen:
+                    seen.add((run_key, path))
+                    source = partial(readable_run_file, group, run, path, workspace=workspace)
+                    entries.append((PurePosixPath(path).name, partial(self._archive_artifact, source)))
+            for index in range(item.childCount()):
+                visit(item.child(index))
+
+        for item in items:
+            visit(item)
+        return entries
+
+    @staticmethod
+    def _archive_artifact(source, target):
+        _, write = copy_entry(source())
+        write(target)
+
+    def _prompt_delete_targets(self, targets):
+        run_key, path = targets[0]
+        answer = QMessageBox.question(
+            self, "Delete result file", f"Permanently delete {_results_label()}/{path}?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
             return
-        self.tree.setCurrentItem(item)
-        menu = QMenu(self.tree)
-        menu.addAction("Rename…", lambda: self._ask_rename(*data))
-        menu.addAction("Save a copy…", self._ask_save)
-        menu.exec(self.tree.viewport().mapToGlobal(position))
+
+        def finished(error):
+            if error:
+                QMessageBox.warning(self, "Delete failed", str(error))
+
+        self.loader.delete_file(run_key, path, finished)
 
     def _ask_rename(self, run_key, artifact):
         path = artifact["path"]

@@ -11,10 +11,18 @@ from torch import nn
 from src.app.core.provider_catalog import get_catalog
 from src.app.monitoring.api import Context, ModelAccess, ProbeSet, load_snapshot, write_snapshot
 from src.app.monitoring.runtime import MonitorManager
-from src.app.monitoring.topology import NetworkStructure
 from src.app.telemetry.monitors import available_monitors, validate_monitoring_metadata
 from src.app.telemetry.run import Run
 from src.app.telemetry.sinks import MemorySink
+
+
+def _network_structure():
+    """The network-structure package's provider class, loaded as the host loads providers."""
+    from src.app.core.provider_loader import load_capability
+    return load_capability(*get_catalog().resolve("monitor", "network-structure"))
+
+
+NetworkStructure = _network_structure()
 
 
 class SmallNetwork(nn.Module):
@@ -256,7 +264,7 @@ def test_network_provider_exports_and_installs_with_visual_catalog(tmp_path):
     assert outputs[0]['kind'] == 'network_graph' and outputs[0]['name'] == 'interp/installed/network'
 
 
-def test_legacy_scalar_namespace_catalog_keeps_dynamic_metrics(tmp_path, monkeypatch):
+def test_prefix_namespace_catalog_keeps_dynamic_metrics(tmp_path, monkeypatch):
     from src.app.monitoring.api import Result
     catalog = get_catalog()
     _, capability = catalog.resolve('monitor', 'activation-evolution')

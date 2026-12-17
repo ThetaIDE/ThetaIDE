@@ -73,6 +73,13 @@ CSV fallback readers honor the same monitor exclusions.
 Outputs excluded by Recorded Metrics appear unchecked and unavailable in the
 Monitors box; stream choices cannot re-enable an output excluded from telemetry.
 
+An eval frequency of 0 (`eval_freq_steps: 0`, shown as **Off** in the Experiment
+box) turns evaluation off. `selection_from_config` then leaves the `eval/`
+section out of every selection, whatever `telemetry.metrics` lists: runners that
+check `keeps_section("eval")` run no evaluation episodes, and no `eval/` metric
+is recorded or streamed. A sweep or objective that needs an `eval/` metric is
+refused while evaluation is off.
+
 Built-in stream sinks declare `live = True`; custom live sinks must do the
 same. Archival sinks receive the original records. CSV declares
 `records_system = False`; custom sinks default to consuming resource records.
@@ -120,7 +127,7 @@ states that the component has not supplied a description. Discovery is cached
 until the displayed run configurations change.
 
 Live chart sections follow the complete metric namespace: for example,
-`blend/train/logic_0/weight_mean` appears under **blend → train → logic_0**.
+`blend/train/logic/weight_mean` appears under **blend → train → logic**.
 Each section can be collapsed independently. Folding a parent preserves child
 collapse choices, and new metrics respect those choices. Counts include all
 descendant plots. Collapsing only changes display; collection and recording
@@ -150,8 +157,12 @@ file in `payload.implementations`. The IDE validates its imports and executes
 only this file, bypassing the component's `__init__`, model, runner and ML
 dependencies. Catalogs must describe outputs without allocating models, probing
 training processes or mutating inputs. They must enumerate individual scalars,
-including every configuration-dependent expert and pair. The BlendRL copy
-shares its expert-name function with its runtime summaries so the two agree.
+including every configuration-dependent expert and pair, each with a readable
+`label` and a `description`. The BlendRL copy shares its expert-name function
+with its runtime summaries so the two agree: an expert is named by its type
+(`logic`, `neural`) and numbered from 1 within that type only when the type
+repeats (`logic_1`, `logic_2`). Per-type totals such as `logic/weight_mean` are
+emitted separately only for repeated types.
 
 Every ordinary configuration box retains the shared `ConfigBox` card identity.
 Section identity lives in `configSection`; shared theme selectors also use the
@@ -203,22 +214,13 @@ The editable SB3 development copy gates model observation diagnostics this way
 and checks recorded metrics before invoking them. Model sampling remains
 controlled by `monitoring_interval` and `monitoring_max_samples`.
 
-## Editable components in this workspace
+## Declarations in the published packages
 
-Installed sources are unchanged. Deep copies live at:
-
-- `src/usr/algorithms/sb3-dev` — agent profiles `sb3-dev/ppo`, `sb3-dev/dqn`,
-  `sb3-dev/a2c`, `sb3-dev/sac`; runner hook/output declarations and optional
-  model-collection gating.
-- `src/usr/models/blendrl-dev` — model profile `blendrl-dev`; routing/phase/
-  agreement monitor declarations, independent model and plotter identities.
-
-Select those profiles in an experiment to exercise the new declarations.
-Their manifests and config payloads are independent of Hub-managed storage,
-and can be exported/repackaged later. Existing experiments keep their selected
-components; no provider override redirects them to development copies. The
-`Belndrl Bench/Cartpole/singleSpecced` recipe explicitly selects the two dev
-profiles; all its other parameters are preserved.
+`sb3-suite` (agent profiles `sb3/ppo`, `sb3/dqn`, `sb3/a2c`, `sb3/sac`) declares its
+runner hooks, outputs and optional model-collection gating. `blendrl` declares its
+routing, phase and agreement monitors and the model-owned `blendrl/reliance`. The
+test suite exercises the same declarations through fixture copies in
+`tests/fixtures/base_usr`.
 
 Run targeted checks with:
 

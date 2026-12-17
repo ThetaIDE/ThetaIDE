@@ -22,8 +22,17 @@ from ..look import LOOK
 from ..widgets import LegibleHighlight
 from .keys import DetailScroll
 
-# Workspace configs live in in/config; list_configs names them relative to that.
-CONFIG_DIR = "in/config"
+# list_configs names the workspace's configs relative to its config folder, and read_file takes those names as
+# they are (a path that starts with a config group is inside the config folder).
+
+
+def config_dir(workspace: Path) -> Path:
+    """The workspace's config folder on this machine, as ThetaIDE resolves it."""
+    try:
+        from src.app.workspace import WorkspacePaths
+        return Path(WorkspacePaths(workspace).config)
+    except Exception:  # the TUI running outside a ThetaIDE checkout
+        return workspace / "src/usr/config"
 
 
 def is_experiment(path: str) -> bool:
@@ -118,7 +127,7 @@ class ConfigsView(Vertical):
             options.highlighted = visible.index(current) if current in visible else 0
         total = len(self.files or [])
         self._status(f"{len(visible)} of {total} match /{self.filter_text}" if self.filter_text
-                     else f"{total} config files in {CONFIG_DIR}")
+                     else f"{total} config files")
 
     @property
     def current(self) -> str | None:
@@ -149,7 +158,7 @@ class ConfigsView(Vertical):
         self.shown = ("file", path)
         self._show(path, Text("Loading…", "dim"))
         try:
-            outcome = await self.client.call_tool("read_file", {"path": f"{CONFIG_DIR}/{path}"})
+            outcome = await self.client.call_tool("read_file", {"path": path})
         except McpError as error:
             self._show(path, str(error), error=True)
             return
@@ -221,9 +230,10 @@ class ConfigsView(Vertical):
         path = self.current
         if not path:
             return
-        file = self.workspace / CONFIG_DIR / path
+        folder = config_dir(self.workspace)
+        file = folder / path
         if not file.exists():
-            self.app.say(f"Cannot find {path} on this machine under {self.workspace / CONFIG_DIR}.", "red")
+            self.app.say(f"Cannot find {path} on this machine under {folder}.", "red")
             return
         editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
         # The editor takes the terminal until it exits; Textual redraws after.

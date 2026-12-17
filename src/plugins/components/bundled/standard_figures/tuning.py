@@ -7,16 +7,16 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 
-from plot.base import BasePlotter
+from src.app.api.plotting import BasePlotter
 
 
 class TuningPlotter(BasePlotter):
-    def __init__(self):
-        super().__init__("tuning")
+    def __init__(self, *, paths):
+        super().__init__("tuning", paths=paths)
 
     def run(self, exp_id: str, cli_overrides: dict | None = None):
         cfg, group, output_dir = self.get_effective_config(exp_id, cli_overrides)
-        root = Path("results/checkpoints") / group / Path(exp_id).stem
+        root = self.workspace.results / "checkpoints" / group / Path(exp_id).stem
         summaries = sorted(root.glob("*/tuning_summary.json")) + sorted(root.glob("*/sweeps/*/tuning_summary.json"))
         for summary_path in summaries:
             summary = json.loads(summary_path.read_text(encoding="utf-8"))

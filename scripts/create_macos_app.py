@@ -37,6 +37,10 @@ def main() -> None:
     plist = {
         "CFBundleExecutable": "ThetaIDE",
         "CFBundleIdentifier": "org.thetaide.ide.local",
+        "CFBundleURLTypes": [{
+            "CFBundleURLName": "org.thetaide.ide.local.viewer",
+            "CFBundleURLSchemes": ["thetaide"],
+        }],
         "CFBundleName": "ThetaIDE",
         "CFBundleDisplayName": "ThetaIDE",
         "CFBundlePackageType": "APPL",

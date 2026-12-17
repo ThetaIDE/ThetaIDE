@@ -3,8 +3,7 @@ from pathlib import Path, PurePosixPath
 import json
 import numpy as np
 import pandas as pd
-from plot.base import BasePlotter, PanelSpec
-from src.app.workspace import WorkspacePaths
+from src.app.api.plotting import BasePlotter, PanelSpec
 
 
 class ThemesPlotter(BasePlotter):
@@ -26,14 +25,14 @@ class ThemesPlotter(BasePlotter):
         'reward_feedback': 'Reward feedback across rounds',
     }
 
-    def __init__(self):
-        super().__init__(self.name)
+    def __init__(self, *, paths):
+        super().__init__(self.name, paths=paths)
 
     def _bundles(self, exp_id):
         parts = PurePosixPath(str(exp_id))
         if parts.is_absolute() or '..' in parts.parts or not parts.parts:
             raise ValueError('Experiment must be a relative result selector')
-        root = WorkspacePaths.for_process().results / 'checkpoints'
+        root = self.workspace.results / 'checkpoints'
         roots = [root.joinpath(*parts.parts)] if len(parts.parts) > 1 else sorted(root.glob('*/' + parts.name))
         for base in roots:
             for path in sorted(base.glob('**/bundle/manifest.json')):
@@ -161,12 +160,11 @@ class ThemesPlotter(BasePlotter):
             trace = meta.get('em_edm_history', [])
             series = {}
             for t in trace:
-                ids = t.get('component_ids', list(range(len(t['training_losses']))))
-                for identity, losses in zip(ids, t['training_losses']):
+                for identity, losses in zip(t['component_ids'], t['training_losses']):
                     if losses: series.setdefault(identity, []).append((t['iteration']+1, losses[-1]['cross_entropy']))
             if not series: return False
             for identity, points in series.items():
-                x, y = zip(*points); ax.plot(x, y, 'o-', label=f'Policy {identity}' + ('' if all('component_ids' in t for t in trace) else ' (legacy slot)'))
+                x, y = zip(*points); ax.plot(x, y, 'o-', label=f'Policy {identity}')
             ax.set(xlabel='EM round', ylabel='Last sampled training cross-entropy'); ax.legend()
         else:
             raise ValueError(f'Unknown THEMES panel: {kind}')
@@ -177,7 +175,7 @@ class ThemesPlotter(BasePlotter):
     def run(self, exp_id, cli_overrides=None):
         import matplotlib.pyplot as plt
         config = {**self.default_cfg, **(cli_overrides or {})}
-        paths = WorkspacePaths.for_process()
+        paths = self.workspace
         selector = PurePosixPath(str(exp_id))
         if selector.is_absolute() or '..' in selector.parts: raise ValueError('Invalid experiment selector')
         directory = paths.results / 'plots' / str(selector) / 'themes'
@@ -198,7 +196,7 @@ class ThemesPlotter(BasePlotter):
 
 
 class ThemesFullPlotter(ThemesPlotter):
-    """Full-loop PlotMan entry, with its own defaults and no legacy result mixing."""
+    """Full-loop PlotMan entry, with its own defaults; it reads only this run's results."""
     name='themes-dev/themes_full'
 
     def _bundles(self,exp_id):

@@ -6,6 +6,9 @@ from omegaconf import OmegaConf
 from src.app.pipeline.exceptions import ConfigurationError
 from src.app.pipeline.variability import make_plan, run_execution
 
+# Plans resolve each method's runner from the fixture workspace's packages.
+pytestmark = pytest.mark.usefixtures("fixture_workspace")
+
 
 def config():
     return OmegaConf.create({"group": "g", "experiment_id": "e", "paradigm": "online_rl",
@@ -14,8 +17,8 @@ def config():
 
 
 def context():
-    return {"methods": {"first": {"agent": "ppo", "model": "dnn"},
-                        "second": {"agent": "ppo", "model": "dnn"}},
+    return {"methods": {"first": {"agent": "sb3-dev/ppo", "model": "basics/dnn"},
+                        "second": {"agent": "sb3-dev/ppo", "model": "basics/dnn"}},
             "is_interactive": True, "sanitized_extra_args": []}
 
 
@@ -31,14 +34,13 @@ def test_plan_is_opt_in_and_validates():
 
 def test_plan_rejects_unsupported_combinations():
     cfg = config()
-    with pytest.raises(ConfigurationError, match="Slurm"):
+    with pytest.raises(ConfigurationError, match="scheduler-site"):
         make_plan(cfg, {**context(), "is_interactive": False})
-    cfg.tuning = {"enabled": True}
+    cfg.tuning = {"component": "search"}
     assert make_plan(cfg, context())["training_seeds"] == [1, 2]
 
 
 def test_execution_isolated_and_failures_retained(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
     calls = []
     def run(cfg, ctx):
         calls.append(ctx["sanitized_extra_args"])
@@ -49,13 +51,43 @@ def test_execution_isolated_and_failures_retained(tmp_path, monkeypatch):
     for _ in range(2):
         with pytest.raises(RuntimeError, match="replicates failed"):
             run_execution(cfg, ctx, make_plan(cfg, ctx))
-    manifests = list(tmp_path.glob("results/executions/g/e/*/manifest.json"))
+    manifests = list(tmp_path.glob("src/usr/results/executions/g/e/*/manifest.json"))
     assert len(manifests) == 2
     runs = [run for path in manifests for run in json.loads(path.read_text())["runs"]]
     assert len({run["run_id"] for run in runs}) == 8
     assert len({(run["logs"], run["agent"], run["version"]) for run in runs}) == 8
     assert sum(run["status"] == "failed" for run in runs) == 4
     assert all(any(arg.startswith("++experiment_id=") for arg in call) for call in calls)
+
+
+def test_allocation_seed_workers_require_scheduler_grant(monkeypatch):
+    from threading import Barrier, Lock
+
+    cfg, ctx = config(), context()
+    ctx["methods"].pop("second")
+    plan = make_plan(cfg, ctx)
+    monkeypatch.setenv("THETA_IN_ALLOCATION", "1")
+    monkeypatch.delenv("THETA_ALLOCATION_SEED_WORKERS", raising=False)
+    lock, barrier = Lock(), Barrier(2, timeout=5)
+    active = peak = 0
+
+    def dispatch(child, run, on_start, on_wait):
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        if peak_check:
+            barrier.wait()
+        with lock:
+            active -= 1
+
+    peak_check = False
+    run_execution(cfg, ctx, plan, dispatch=dispatch)
+    assert peak == 1
+    peak_check = True
+    monkeypatch.setenv("THETA_ALLOCATION_SEED_WORKERS", "2")
+    run_execution(cfg, ctx, plan, dispatch=dispatch)
+    assert peak == 2
 
 
 def test_evaluation_event_records_episode_outcomes(tmp_path, monkeypatch):
@@ -74,7 +106,7 @@ def test_evaluation_event_records_episode_outcomes(tmp_path, monkeypatch):
     trainer = SimpleNamespace(loggers=[], global_step=10)
     module = SimpleNamespace(cfg={"paradigm": "online_rl"}, log=lambda *a, **kw: None)
     callback.evaluate_and_log(trainer, module, 10)
-    event = json.loads((tmp_path / "results/logs/g/e/m/version_0/evaluation_events.jsonl").read_text())
+    event = json.loads((tmp_path / "src/usr/results/logs/g/e/m/version_0/evaluation_events.jsonl").read_text())
     assert event["episode_outcomes"] == [1.0, 3.0]
     assert event["training_step"] == 10
     assert event["deterministic_actions"] is None
@@ -85,7 +117,7 @@ def test_repetition_is_independent_of_paradigm_and_runner():
     cfg.paradigm = "supervised"
     cfg.eval_episodes = 0
     del cfg.variability.evaluation_seed
-    ctx = {"methods": {"custom": {"model": "dnn", "entrypoint": "custom.py"}},
+    ctx = {"methods": {"custom": {"model": "basics/dnn"}},
            "is_interactive": True, "sanitized_extra_args": []}
     plan = make_plan(cfg, ctx)
     assert plan["capabilities"]["custom"]["episode_events"] is False
@@ -95,12 +127,25 @@ def test_repetition_is_independent_of_paradigm_and_runner():
         make_plan(cfg, ctx)
 
 
-def test_default_seed_and_disabled_tuning():
+def test_plan_needs_the_launch_to_settle_training_seeds():
     cfg = config()
     del cfg.variability.training_seeds
+    cfg.variability.training_runs = 2
     cfg.seed = 17
-    cfg.tuning = {"enabled": False}
-    assert make_plan(cfg, context())["training_seeds"] == [17]
+    with pytest.raises(ConfigurationError, match="launch draws them"):
+        make_plan(cfg, context())
+    cfg.variability.starting_seed = 1
+    with pytest.raises(ConfigurationError, match=r"Unknown variability settings \['starting_seed'\]"):
+        make_plan(cfg, context())
+    del cfg.variability.starting_seed
+    cfg.variability.training_seeds = [5, 6, 7]
+    with pytest.raises(ConfigurationError, match="training_runs is 2"):
+        make_plan(cfg, context())
+    cfg.variability.training_seeds = [5, 6]
+    cfg.theta_drawn_seeds = ["variability.training_seeds"]
+    plan = make_plan(cfg, context())
+    assert plan["training_seeds"] == [5, 6]
+    assert plan["drawn_seeds"] == ["variability.training_seeds"]
 
 
 def test_aggregate_uses_run_means_without_extrapolation(tmp_path, monkeypatch):
@@ -125,16 +170,19 @@ def test_aggregate_uses_run_means_without_extrapolation(tmp_path, monkeypatch):
     assert ExecutionData(path).aggregate("m", [-1, 20]) == []
 
 
-def test_cancel_only_matching_execution(tmp_path, monkeypatch):
+@pytest.mark.parametrize("experiment", ["e", "Task/sweep"])
+def test_cancel_only_matching_execution(tmp_path, monkeypatch, experiment):
     from src.app.pipeline.variability import mark_cancelled
-    monkeypatch.chdir(tmp_path)
+    from src.app.workspace import WorkspacePaths
+    monkeypatch.chdir(tmp_path.parent)  # the desktop's working directory is not the workspace
+    root = tmp_path / "src/usr/results/executions/g" / experiment
     for name, pid in [("first", 123), ("second", 456)]:
-        path = tmp_path / "results/executions/g/e" / name / "manifest.json"
+        path = root / name / "manifest.json"
         path.parent.mkdir(parents=True)
         path.write_text(json.dumps({"owner_pid": pid, "runs": [{"status": "completed"},
                                                                  {"status": "running"}, {"status": "queued"}]}))
-    mark_cancelled("g", "e", 123)
-    first = json.loads((tmp_path / "results/executions/g/e/first/manifest.json").read_text())
-    second = json.loads((tmp_path / "results/executions/g/e/second/manifest.json").read_text())
+    mark_cancelled("g", experiment, 123, paths=WorkspacePaths(tmp_path))
+    first = json.loads((root / "first/manifest.json").read_text())
+    second = json.loads((root / "second/manifest.json").read_text())
     assert [r["status"] for r in first["runs"]] == ["completed", "cancelled", "cancelled"]
     assert second["runs"][1]["status"] == "running"

@@ -1,23 +1,17 @@
 {
-  "storage_version": 2,
+  "storage_version": 3,
   "packages": [
     {
       "id": "final_metric",
       "root": "src/plugins/components/bundled/final_metric",
       "kind": "objective",
-      "version": "1.0.0"
+      "version": "1.1.0"
     },
     {
       "id": "learning_curve",
       "root": "src/plugins/components/bundled/learning_curve",
       "kind": "objective",
-      "version": "1.0.0"
-    },
-    {
-      "id": "optuna",
-      "root": "src/plugins/components/bundled/optuna",
-      "kind": "tuner",
-      "version": "1.0.0"
+      "version": "1.1.0"
     },
     {
       "id": "sequential_spec",
@@ -29,7 +23,7 @@
       "id": "standard_figures",
       "root": "src/plugins/components/bundled/standard_figures",
       "kind": "plotter",
-      "version": "1.0.0"
+      "version": "1.1.0"
     },
     {
       "id": "arxiv_papers",
@@ -44,12 +38,6 @@
       "version": "1.0.0"
     },
     {
-      "id": "model_builder",
-      "root": "src/plugins/app/bundled/model_builder",
-      "kind": "plugin",
-      "version": "1.0.0"
-    },
-    {
       "id": "tensorboard",
       "root": "src/plugins/app/bundled/tensorboard",
       "kind": "plugin",
@@ -58,6 +46,12 @@
     {
       "id": "text_editor",
       "root": "src/plugins/app/bundled/text_editor",
+      "kind": "plugin",
+      "version": "1.0.0"
+    },
+    {
+      "id": "zotero",
+      "root": "src/plugins/app/bundled/zotero",
       "kind": "plugin",
       "version": "1.0.0"
     },

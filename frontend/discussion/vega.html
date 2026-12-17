@@ -1,0 +1,179 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <!-- The Discussion figure: vendored, pinned Vega builds (see vendor/), driven over QWebChannel. -->
+  <script src="vendor/vega.min.js"></script>
+  <script src="vendor/vega-lite.min.js"></script>
+  <script src="vendor/vega-embed.min.js"></script>
+  <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
+                 font-family: -apple-system, "Segoe UI", sans-serif; }
+    #figure { position: absolute; inset: 12px; }
+    /* vega-embed styles its target as an inline block; the layer must fill the figure for "container" sizes.
+       Faceted figures have fixed panel sizes and scroll when larger than the card. */
+    #figure > .layer { position: absolute !important; inset: 0; display: block !important; overflow: auto; }
+    #figure > .layer[hidden] { display: none !important; }
+    #message { position: absolute; inset: 12px; display: flex; align-items: center; justify-content: center;
+               text-align: center; white-space: pre-wrap; font-size: 13px; }
+    #busy { position: absolute; top: 8px; right: 12px; font-size: 12px; padding: 3px 8px; border-radius: 4px; }
+    [hidden] { display: none !important; }
+  </style>
+  <style id="tooltip-theme"></style>
+</head>
+<body>
+  <div id="figure"></div>
+  <div id="message" hidden></div>
+  <div id="busy" hidden>Regenerating…</div>
+  <script>
+    let bridge = null;
+    let theme = {};
+    let selected = "";
+    const displays = new Map();
+    const pending = new Map();
+    const figure = document.getElementById("figure");
+    const message = document.getElementById("message");
+    const busy = document.getElementById("busy");
+
+    function showMessage(text) {
+      message.textContent = text;
+      message.hidden = !text;
+    }
+
+    function showSelected() {
+      for (const [key, entry] of displays) entry.layer.hidden = key !== selected;
+      const entry = displays.get(selected);
+      if (entry && (entry.width !== figure.clientWidth || entry.height !== figure.clientHeight)) {
+        entry.width = figure.clientWidth;
+        entry.height = figure.clientHeight;
+        entry.view.resize().runAsync().catch(() => {});
+      }
+    }
+
+    function select(key) {
+      selected = key;
+      showMessage("");
+      showSelected();
+    }
+
+    function discard(key) {
+      pending.delete(key);
+      const entry = displays.get(key);
+      if (!entry) return;
+      displays.delete(key);
+      entry.finalize();
+      entry.layer.remove();
+    }
+
+    async function render(key, specJson, replay) {
+      const params = new Map(replay || []);
+      const request = {params};
+      pending.set(key, request);
+      const layer = document.createElement("div");
+      layer.className = "layer";
+      layer.style.visibility = "hidden";
+      figure.appendChild(layer);
+      let embedded;
+      try {
+        embedded = await vegaEmbed(layer, JSON.parse(specJson),
+                                   {actions: false, renderer: "svg", config: theme.config || {},
+                                    tooltip: {theme: "custom", offsetX: 12, offsetY: 12}});
+        if (pending.get(key) !== request) return;
+        const view = embedded.view;
+        let applied;
+        do {
+          applied = new Map(params);
+          for (const [name, value] of applied) view.signal(name, value);
+          await view.resize().runAsync();
+          if (pending.get(key) !== request) return;
+        } while ([...params].some(([name, value]) => applied.get(name) !== value));
+        discard(key);
+        displays.set(key, {view, layer, params, specJson, finalize: embedded.finalize,
+                           width: figure.clientWidth, height: figure.clientHeight});
+        layer.style.visibility = "";
+        showSelected();
+        if (key === selected) {
+          showMessage("");
+          bridge.rendered();
+        }
+      } catch (err) {
+        if (pending.get(key) === request && key === selected) {
+          discard(key);
+          showMessage(String(err && err.message || err));
+          bridge.reportError(String(err && err.message || err));
+        }
+      } finally {
+        if (pending.get(key) === request) pending.delete(key);
+        if (displays.get(key)?.layer !== layer) {
+          if (embedded) embedded.finalize();
+          layer.remove();
+        }
+      }
+    }
+
+    async function setParam(name, valueJson) {
+      const key = selected;
+      const value = JSON.parse(valueJson);
+      const request = pending.get(key);
+      if (request) request.params.set(name, value);
+      const entry = displays.get(key);
+      if (!entry || request) return;
+      entry.params.set(name, value);
+      try {
+        await entry.view.signal(name, value).resize().runAsync();
+      } catch (err) {
+        if (key === selected && displays.get(key) === entry) {
+          showMessage(String(err && err.message || err));
+          bridge.reportError(String(err && err.message || err));
+        }
+      }
+    }
+
+    function applyTheme(themeJson) {
+      theme = JSON.parse(themeJson);
+      message.style.color = theme.muted;
+      busy.style.color = theme.text;
+      busy.style.background = theme.surface;
+      document.getElementById("tooltip-theme").textContent =
+        `#vg-tooltip-element.custom-theme { background: ${theme.panel}; color: ${theme.text};
+           border: 1px solid ${theme.border}; border-radius: 4px; font-size: 12px; padding: 6px 8px;
+           box-shadow: none; }
+         #vg-tooltip-element.custom-theme td.key { color: ${theme.muted}; }`;
+    }
+
+    function resetView() {
+      const entry = displays.get(selected);
+      if (entry) render(selected, entry.specJson, entry.params);
+    }
+
+    async function requestImage(scale) {
+      const key = selected;
+      const entry = displays.get(key);
+      if (!entry) { bridge.imageReady(""); return; }
+      try {
+        const url = await entry.view.toImageURL("png", scale);
+        if (key === selected && displays.get(key) === entry) bridge.imageReady(url);
+      } catch (err) {
+        if (key === selected) bridge.imageReady("");
+      }
+    }
+
+    window.addEventListener("resize", showSelected);
+
+    new QWebChannel(qt.webChannelTransport, channel => {
+      bridge = channel.objects.bridge;
+      bridge.themeRequested.connect(applyTheme);
+      bridge.selectRequested.connect(select);
+      bridge.discardRequested.connect(discard);
+      bridge.renderRequested.connect(spec => render(selected, spec));
+      bridge.paramRequested.connect(setParam);
+      bridge.errorRequested.connect(showMessage);
+      bridge.busyRequested.connect(on => { busy.hidden = !on; });
+      bridge.resetRequested.connect(resetView);
+      bridge.imageRequested.connect(requestImage);
+      bridge.ready();
+    });
+  </script>
+</body>
+</html>

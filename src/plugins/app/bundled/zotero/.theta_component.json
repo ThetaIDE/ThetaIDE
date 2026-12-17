@@ -1,0 +1,21 @@
+{
+  "id": "zotero",
+  "name": "Zotero",
+  "kind": "plugin",
+  "version": "1.0.0",
+  "storage_version": 3,
+  "api_version": 1,
+  "capabilities": [
+    {
+      "id": "zotero",
+      "kind": "plugin",
+      "entry_point": "panel.py:ZoteroPlugin"
+    }
+  ],
+  "payload": {
+    "implementations": ["__init__.py", "library.py", "panel.py", "mcp_server.py"],
+    "resources": [],
+    "configs": {}
+  },
+  "config_paths": []
+}

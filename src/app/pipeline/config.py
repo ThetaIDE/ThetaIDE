@@ -13,6 +13,22 @@ def normalize_agent_name(agent_config: str) -> str:
     return agent_config.replace("/", "_").replace("(", "_").replace(")", "").replace("__", "_").rstrip("_")
 
 
+def method_result_dir(method_name: str, settings) -> str:
+    """The folder a method's results use inside its experiment folder."""
+    return str(settings.get("name") or normalize_agent_name(method_name)).replace("/", "_")
+
+
+def site_method_dir(cfg, *, paths=None) -> str | None:
+    """The method folder a one-job-per-method launch's job owns in the launch's shared result folder.
+
+    None for any other run, which owns its whole result folder.
+    """
+    name = cfg.get("theta_site_method")
+    if name is None:
+        return None
+    return method_result_dir(name, parse_methods_dict(cfg, paths=paths)[name])
+
+
 def parse_method_list(val):
     """Parse a method list from Hydra config.
     Hydra/YAML returns a Python list for `[a, b]` syntax but a string for `"a, b"` syntax.
@@ -54,7 +70,7 @@ def _declared_selectors(kind, group, paths=None):
     from src.app.core.provider_catalog import get_catalog
     catalog = get_catalog(paths)
     values = {selector for p in catalog.packages for c in p.capabilities if c.kind==kind for selector in (c.id,*c.aliases)}
-    prefix='in/config/'+group+'/'
+    prefix=group+'/'
     values.update(dest.removeprefix(prefix).rsplit('.',1)[0] for p in catalog.packages
                   for dest in p.manifest.get('payload',{}).get('configs',{}) if dest.startswith(prefix))
     return values
@@ -75,46 +91,28 @@ _MODEL_KEYS = {
 }
 
 
-def resolve_study_best_params(from_study: str, method_name: str, group: str | None = None) -> dict:
-    """Resolve and load best_params.yaml produced by an Optuna study.
+def recorded_best_params(reference: str, method_name: str, group: str | None = None, *, paths=None) -> dict:
+    """The winning parameters a previous experiment recorded in the workspace results.
 
-    Searches:
-      1. Explicit path: from_study
-      2. results/checkpoints/<from_study>/<normalized_agent>/best_params.yaml
-      3. results/checkpoints/<from_study>/<method_name>/best_params.yaml
-      4. results/checkpoints/<from_study>/best_params.yaml
-      5. results/checkpoints/<group>/<from_study>/<normalized_agent>/best_params.yaml
+    ``reference`` names an experiment's results, ``<group>/<experiment>`` or, within the
+    current group, ``<experiment>``; it may end with the method. The parameters are the
+    ``best_params.yaml`` a tuning run records in that method's checkpoint folder.
     """
-    clean_agent = normalize_agent_name(method_name)
-    candidates = [
-        Path(from_study),
-        Path("results/checkpoints") / from_study / clean_agent / "best_params.yaml",
-        Path("results/checkpoints") / from_study / method_name / "best_params.yaml",
-        Path("results/checkpoints") / from_study / "best_params.yaml",
-    ]
-    if group and "/" not in from_study:
-        candidates.append(Path("results/checkpoints") / group / from_study / clean_agent / "best_params.yaml")
-        candidates.append(Path("results/checkpoints") / group / from_study / method_name / "best_params.yaml")
-        candidates.append(Path("results/checkpoints") / group / from_study / "best_params.yaml")
-
-    for cand in candidates:
-        if cand.is_file() and cand.suffix in (".yaml", ".yml"):
-            try:
-                with open(cand, encoding="utf-8") as f:
-                    data = yaml.safe_load(f)
-                    if isinstance(data, dict):
-                        return data
-            except Exception:
-                pass
-        elif cand.is_dir() and (cand / "best_params.yaml").is_file():
-            try:
-                with open(cand / "best_params.yaml", encoding="utf-8") as f:
-                    data = yaml.safe_load(f)
-                    if isinstance(data, dict):
-                        return data
-            except Exception:
-                pass
-    return {}
+    from src.app.workspace import WorkspacePaths
+    paths = paths or WorkspacePaths.for_process()
+    root = paths.results / "checkpoints"
+    prefixes = [reference] + ([f"{group}/{reference}"] if group and "/" not in reference else [])
+    candidates = [root / prefix / method / "best_params.yaml"
+                  for prefix in prefixes for method in dict.fromkeys((method_name, normalize_agent_name(method_name)))]
+    candidates += [root / prefix / "best_params.yaml" for prefix in prefixes]
+    for candidate in candidates:
+        if candidate.resolve().is_relative_to(root.resolve()) and candidate.is_file():
+            data = yaml.safe_load(candidate.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError(f"Method {method_name!r}: {candidate} does not hold a parameter mapping")
+            return data
+    raise ValueError(f"Method {method_name!r}: from_study {reference!r} names no recorded parameters "
+                     f"(looked for best_params.yaml under {root})")
 
 
 def deep_merge(base: dict, override: dict) -> dict:
@@ -125,7 +123,7 @@ def deep_merge(base: dict, override: dict) -> dict:
         return base
     result = dict(base)
     for k, v in override.items():
-        if k in ("data_module", "symbolic_state_loader") and k in result:
+        if k == "data_module" and k in result:
             from src.app.core.data_loaders import merge_loader_selection
             result[k] = merge_loader_selection(result[k], v)
         elif k in result and isinstance(result[k], dict) and isinstance(v, dict):
@@ -139,7 +137,7 @@ def find_group_method_config(method_name: str, group: str | None = None, *, path
     """Find and load a group-level method config YAML file.
 
     Location:
-        in/config/experiment/<group>/methods/<method_name>.yaml
+        the effective experiment/<group>/methods/<method_name>.yaml profile
     """
     if not group or group == "ungrouped":
         return {}
@@ -147,10 +145,10 @@ def find_group_method_config(method_name: str, group: str | None = None, *, path
     clean_name = normalize_agent_name(method_name)
     paths = paths or WorkspacePaths.for_process()
     candidates = [
-        paths.config / "experiment" / group / "methods" / f"{clean_name}.yaml",
+        paths.resolve_config(f"experiment/{group}/methods/{clean_name}.yaml"),
     ]
     if method_name != clean_name:
-        candidates.append(paths.config / "experiment" / group / "methods" / f"{method_name}.yaml")
+        candidates.append(paths.resolve_config(f"experiment/{group}/methods/{method_name}.yaml"))
 
     for path in candidates:
         if path.is_file():
@@ -170,6 +168,7 @@ def _extract_name_and_subparams(
     val,
     name_keys=("name", "algorithm", "type", "algo", "architecture", "base"),
     known_names=None,
+    paths=None,
 ):
     """Extract string identifier and subparameters from a string or dict value.
 
@@ -186,7 +185,7 @@ def _extract_name_and_subparams(
                 subparams = {k: v for k, v in val.items() if k not in name_keys}
                 return ident, subparams
 
-        all_known = get_known_algorithms() | get_known_models()
+        all_known = get_known_algorithms(paths) | get_known_models(paths)
         if known_names:
             all_known.update(known_names)
 
@@ -216,9 +215,9 @@ def _extract_name_and_subparams(
     return None, {}
 
 
-def load_model_base_config(model_name: str, config_dir=None) -> dict:
-    """Load the base YAML configuration for a model architecture from in/config/model/<model_name>.yaml
-    or from installed component manifests in src/usr/models/<model_name>.
+def load_model_base_config(model_name: str, config_dir=None, *, paths=None) -> dict:
+    """Load the base YAML configuration for a model architecture from its effective
+    model/<model_name>.yaml profile or from the providing package's manifest.
     """
     if not model_name:
         return {}
@@ -228,14 +227,17 @@ def load_model_base_config(model_name: str, config_dir=None) -> dict:
     import yaml
 
     from src.app.workspace import WorkspacePaths
-    paths = WorkspacePaths.for_process() if config_dir is None else WorkspacePaths.from_config_root(Path(config_dir).parent)
-    if config_dir is None:
-        config_dir = paths.config / "model"
-    target = Path(config_dir) / f"{model_name}.yaml"
-    if not target.exists():
-        found = list(Path(config_dir).rglob(f"{model_name}.yaml"))
-        if found:
-            target = found[0]
+    paths = paths or (WorkspacePaths.for_process() if config_dir is None else WorkspacePaths.from_config_root(Path(config_dir).parent))
+    from src.app.config_resolution import ConfigResolver
+    resolver = ConfigResolver(paths, config_root=Path(config_dir).parent if config_dir else None)
+    resolved = resolver.resolve(f"model/{model_name}.yaml")
+    if resolved is None:
+        matches = [selector for selector in resolver.selectors("model") if Path(selector).stem == model_name]
+        if len(matches) > 1:
+            raise ValueError(f"Ambiguous model profile {model_name}: {matches}")
+        if matches:
+            resolved = resolver.resolve(matches[0])
+    target = resolved.file if resolved else paths.config / "model" / f"{model_name}.yaml"
 
     if target.exists():
         try:
@@ -271,6 +273,20 @@ def method_is_enabled(method_cfg: Any) -> bool:
         return method_cfg.get("enabled", True) is not False
     except Exception:
         return True
+
+
+def select_site_method(cfg, name: str) -> None:
+    """Keep shared settings and limit a scheduler child configuration to one method."""
+    from omegaconf import open_dict
+    from src.app.pipeline.exceptions import ConfigurationError
+
+    methods = cfg.get("methods")
+    if not hasattr(methods, "keys") or name in _RESERVED_METHOD_KEYS or name not in methods:
+        raise ConfigurationError(f"Unknown scheduler method {name!r}.")
+    with open_dict(methods):
+        for key in list(methods):
+            if key != name and key not in _RESERVED_METHOD_KEYS:
+                del methods[key]
 
 
 def parse_methods_dict(cfg, *, paths=None) -> dict[str, dict]:
@@ -343,16 +359,15 @@ def parse_methods_dict(cfg, *, paths=None) -> dict[str, dict]:
 
     # Extract shared tuning search space
     shared_tune: dict[str, Any] = {}
-    for tune_key in ("tune", "search_space"):
-        if tune_key in shared_params and isinstance(shared_params[tune_key], dict):
-            shared_tune = deep_merge(shared_tune, shared_params[tune_key])
+    if isinstance(shared_params.get("tune"), dict):
+        shared_tune = deep_merge(shared_tune, shared_params["tune"])
 
     # Extract universal global parameters (excluding agent, model, tune, and standalone algo/arch blocks)
     universal_global = {}
     known_algos = get_known_algorithms(paths) if paths is not None else get_known_algorithms()
     known_models = get_known_models(paths) if paths is not None else get_known_models()
     for k, v in shared_params.items():
-        if k in ("agent", "model", "tune", "search_space"):
+        if k in ("agent", "model", "tune"):
             continue
         if k in known_algos or k in known_models:
             continue
@@ -364,7 +379,7 @@ def parse_methods_dict(cfg, *, paths=None) -> dict[str, dict]:
         default_agent_algo = shared_agent
     elif isinstance(shared_agent, dict):
         if any(nk in shared_agent for nk in ("name", "algorithm", "type", "algo")):
-            default_agent_algo, default_agent_sub = _extract_name_and_subparams(shared_agent)
+            default_agent_algo, default_agent_sub = _extract_name_and_subparams(shared_agent, paths=paths)
         else:
             known_in_agent = [k for k in shared_agent if k in known_algos]
             if len(known_in_agent) == 1:
@@ -375,7 +390,7 @@ def parse_methods_dict(cfg, *, paths=None) -> dict[str, dict]:
         default_model_arch = shared_model
     elif isinstance(shared_model, dict):
         if any(nk in shared_model for nk in ("name", "architecture", "type", "base")):
-            default_model_arch, default_model_sub = _extract_name_and_subparams(shared_model)
+            default_model_arch, default_model_sub = _extract_name_and_subparams(shared_model, paths=paths)
 
     # Infer group for group-level method loading
     group = getattr(cfg, "group", None) if not isinstance(cfg, dict) else cfg.get("group")
@@ -421,13 +436,13 @@ def parse_methods_dict(cfg, *, paths=None) -> dict[str, dict]:
 
         # Resolve method's agent algo and subparams
         raw_m_agent = m_dict.get("agent", default_agent_algo)
-        m_agent_algo, m_agent_sub = _extract_name_and_subparams(raw_m_agent)
+        m_agent_algo, m_agent_sub = _extract_name_and_subparams(raw_m_agent, paths=paths)
         if not m_agent_algo and default_agent_algo:
             m_agent_algo = default_agent_algo
 
         # Resolve method's model arch and subparams
         raw_m_model = m_dict.get("model", default_model_arch)
-        m_model_arch, m_model_sub = _extract_name_and_subparams(raw_m_model)
+        m_model_arch, m_model_sub = _extract_name_and_subparams(raw_m_model, paths=paths)
         if not m_model_arch and default_model_arch:
             m_model_arch = default_model_arch
 
@@ -465,30 +480,21 @@ def parse_methods_dict(cfg, *, paths=None) -> dict[str, dict]:
         agent_params = deep_merge(agent_params, m_agent_sub)
         model_params = deep_merge(model_params, m_model_sub)
 
-        # Support inheriting tuned parameters from a previous Optuna sweep via from_study
+        # Inherit the parameters an earlier experiment recorded in the results.
         study_ref = m_dict.get("from_study")
         if study_ref:
             resolved_mcfg["from_study"] = study_ref
-            tuned_params = resolve_study_best_params(study_ref, method_name, group=group)
-            if tuned_params:
-                print(f"  [Loaded Tuned Params] {method_name} from study '{study_ref}': {tuned_params}")
-                for pk, pv in tuned_params.items():
-                    if pk.startswith("agent."):
-                        agent_params[pk[len("agent.") :]] = pv
-                    elif pk.startswith("model."):
-                        model_params[pk[len("model.") :]] = pv
-                    elif pk in _MODEL_KEYS:
-                        model_params[pk] = pv
-                    else:
-                        agent_params[pk] = pv
-            else:
-                import logging
-
-                logging.getLogger("theta.pipeline").warning(
-                    "Method '%s' specified from_study='%s', but best_params.yaml was not found.",
-                    method_name,
-                    study_ref,
-                )
+            tuned_params = recorded_best_params(str(study_ref), method_name, group=group, paths=paths)
+            print(f"  [Loaded Tuned Params] {method_name} from '{study_ref}': {tuned_params}")
+            for pk, pv in tuned_params.items():
+                if pk.startswith("agent."):
+                    agent_params[pk[len("agent.") :]] = pv
+                elif pk.startswith("model."):
+                    model_params[pk[len("model.") :]] = pv
+                elif pk in _MODEL_KEYS:
+                    model_params[pk] = pv
+                else:
+                    agent_params[pk] = pv
 
         # Shared ranges follow the same component and parameter inheritance as
         # shared values. Component-qualified targets are stored by the editor
@@ -525,7 +531,7 @@ def parse_methods_dict(cfg, *, paths=None) -> dict[str, dict]:
                 continue
             inherited_tune[target] = dimension
 
-        raw_tune = m_dict.get("tune") or m_dict.get("search_space") or {}
+        raw_tune = m_dict.get("tune") or {}
         combined_tune = dict(inherited_tune)
         if isinstance(raw_tune, dict):
             # A method's range replaces the shared dimension as a whole.
@@ -538,7 +544,7 @@ def parse_methods_dict(cfg, *, paths=None) -> dict[str, dict]:
 
         # Copy non-agent, non-model keys from m_dict (deep-merging if both are dicts)
         for k, v in m_dict.items():
-            if k in ("agent", "model", "tune", "search_space", "from_study"):
+            if k in ("agent", "model", "tune", "from_study"):
                 continue
             if k in agent_params:
                 agent_params[k] = (
@@ -587,26 +593,24 @@ def parse_methods_dict(cfg, *, paths=None) -> dict[str, dict]:
     return result
 
 
-def resolve_experiment_config_name(exp_input: str) -> str:
+def resolve_experiment_config_name(exp_input: str, *, paths=None, config_dir=None) -> str:
     """Resolve an experiment name (e.g. 'group_run' or 'group/run')
-    to its relative Hydra config path inside in/config/experiment/."""
-    exp_dir = WorkspacePaths.for_process().config / "experiment"
-    if not exp_dir.exists():
-        return exp_input
-
+    to its experiment selector relative to the experiment config group."""
+    paths = paths or WorkspacePaths.for_process()
+    from src.app.config_resolution import ConfigResolver
+    resolver = ConfigResolver(paths, config_root=config_dir)
     clean_input = exp_input[:-5] if exp_input.endswith(".yaml") else exp_input
-    direct_path = exp_dir / f"{clean_input}.yaml"
-    if direct_path.exists():
+    if resolver.resolve(f"experiment/{clean_input}.yaml"):
         return clean_input
 
     # Search recursively in group subdirectories
-    matches = list(exp_dir.glob(f"**/{clean_input}.yaml"))
+    matches = [Path(name).relative_to("experiment") for name in resolver.selectors("experiment")
+               if name.endswith("/" + clean_input + ".yaml")]
     if not matches:
-        raise ValueError(f"Experiment config '{clean_input}.yaml' not found in {exp_dir}")
+        raise ValueError(f"Experiment config '{clean_input}.yaml' not found in workspace {paths.root}")
     if len(matches) > 1:
         raise ValueError(
             f"Ambiguous experiment name '{clean_input}'. Found multiple matches: {[str(m) for m in matches]}. Please specify the exact group/experiment path."
         )
 
-    rel = matches[0].relative_to(exp_dir)
-    return str(rel.with_suffix(""))
+    return matches[0].with_suffix("").as_posix()

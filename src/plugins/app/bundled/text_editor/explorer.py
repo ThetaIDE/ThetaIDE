@@ -5,11 +5,12 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from PyQt6.QtCore import QDir, QSize, QSortFilterProxyModel, Qt, pyqtSignal
+from PyQt6.QtCore import QDir, QFile, QObject, QSize, QSortFilterProxyModel, QThreadPool, QTimer, Qt, pyqtSignal
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QLabel,
+    QMessageBox,
     QSizePolicy,
     QSplitter,
     QTreeView,
@@ -22,17 +23,44 @@ try:  # QFileSystemModel moved to QtGui in newer Qt 6 releases.
 except ImportError:
     from PyQt6.QtWidgets import QFileSystemModel
 
-from frontend.sidetabs import svg_icon
-from frontend.theme import current_theme
-from frontend.tree_tools import (
+from src.app.api.desktop import (
     DraggableToolButton,
-    TreeHeaderWidget,
-    TreeToolbarPersistence,
+    FileTreeWidget,
+    current_theme,
     refresh_tool_icons,
     style_tool_button,
+    svg_icon,
 )
+from src.app.services.file_activity import NO_ACTIVITY, directory_activity, invalidate_activity, latest, path_activity
 
 _GENERATED_DIRECTORIES = {"__pycache__", ".git", ".venv", "venv", "node_modules", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+
+
+class _ActivityScan(QObject):
+    finished = pyqtSignal(object, object, object, object)
+
+
+def _editor_activity(root, related, cache):
+    def include(path, folder):
+        return not folder or path.name not in _GENERATED_DIRECTORIES
+
+    directory_activity(root, include, cache)
+    related_activity = {}
+    for path in related:
+        try:
+            folder = path.is_dir()
+        except OSError:
+            continue
+        if folder:
+            dates = directory_activity(path, include, cache)
+            related_activity.update((child, activity) for child, activity in cache.items()
+                                    if child.is_relative_to(path))
+        else:
+            dates = cache[path] if path in cache else path_activity(path)
+            cache[path] = dates
+        for ancestor in (path, *path.parents):
+            related_activity[ancestor] = latest(related_activity.get(ancestor, NO_ACTIVITY), dates)
+    return cache, related_activity
 
 
 class _ScopeFilter(QSortFilterProxyModel):
@@ -43,6 +71,8 @@ class _ScopeFilter(QSortFilterProxyModel):
         self.setSourceModel(source)
         self.owned: tuple[Path, ...] | None = None
         self.anchor: Path | None = None
+        self.date_index = None
+        self.activity = {}
         self.refresh_icons()
         self.sort(0)
 
@@ -62,7 +92,17 @@ class _ScopeFilter(QSortFilterProxyModel):
         left_dir, right_dir = model.isDir(left), model.isDir(right)
         if left_dir != right_dir:
             return left_dir
+        if self.date_index is not None:
+            left_date = self.activity.get(model.filePath(left), NO_ACTIVITY)[self.date_index]
+            right_date = self.activity.get(model.filePath(right), NO_ACTIVITY)[self.date_index]
+            if left_date != right_date:
+                return left_date > right_date
         return model.fileName(left).casefold() < model.fileName(right).casefold()
+
+    def set_activity(self, date_index, activity):
+        self.date_index = date_index
+        self.activity = activity
+        self.invalidate()
 
     def set_owned_paths(self, paths):
         self.owned = tuple(paths)
@@ -80,15 +120,19 @@ class _ScopeFilter(QSortFilterProxyModel):
         return any(path == owned or path.is_relative_to(owned) or owned.is_relative_to(path) for owned in self.owned)
 
 
-class FileExplorer(TreeToolbarPersistence, QWidget):
+class FileExplorer(FileTreeWidget):
     fileActivated = pyqtSignal(object)
+    pathTrashed = pyqtSignal(object)
     openFolderRequested = pyqtSignal()
     actionRequested = pyqtSignal(str)
     toggleRequested = pyqtSignal()
+    delete_toolbar_group = "row2_right"
+    archive_toolbar_group = "row2_right"
 
-    def __init__(self, parent=None, settings_manager=None):
+    def __init__(self, parent=None, settings_manager=None, *, is_managed=None):
         super().__init__(parent)
         self.settings_manager = settings_manager
+        self.is_managed = is_managed
         self.mode = "text_editor"
         self._expanded_toolbar_groups = None
         self.setObjectName("editorFileExplorer")
@@ -102,7 +146,22 @@ class FileExplorer(TreeToolbarPersistence, QWidget):
         self.file_model.setOption(QFileSystemModel.Option.DontUseCustomDirectoryIcons, True)
         self.file_model.setFilter(QDir.Filter.AllDirs | QDir.Filter.Files | QDir.Filter.Hidden | QDir.Filter.NoDotAndDotDot)
         self.file_model.sort(0, Qt.SortOrder.AscendingOrder)
+        self._loaded_directories = set()
         self.file_model.directoryLoaded.connect(self._directory_loaded)
+        self._activity_cache = {}
+        self._related_activity = {}
+        self._activity_dirty = set()
+        self._activity_reset = False
+        self._activity_running = False
+        self._activity_relay = _ActivityScan()
+        self._activity_relay.finished.connect(self._activity_finished)
+        self._activity_timer = QTimer(self)
+        self._activity_timer.setSingleShot(True)
+        self._activity_timer.setInterval(80)
+        self._activity_timer.timeout.connect(self._scan_activity)
+        self.file_model.rowsInserted.connect(self._changed_rows)
+        self.file_model.rowsAboutToBeRemoved.connect(self._removing_rows)
+        self.file_model.dataChanged.connect(self._changed_entry)
         self.source_filter = _ScopeFilter(self.file_model, self)
         self.related_filter = _ScopeFilter(self.file_model, self)
         self.related_filter.set_owned_paths(())
@@ -140,11 +199,8 @@ class FileExplorer(TreeToolbarPersistence, QWidget):
         self.toggle_button = self.action_buttons["toggle"]
         self.toggle_button.clicked.connect(self.toggleRequested.emit)
         self.action_buttons["wrap"].setCheckable(True)
-        self.header_widget = TreeHeaderWidget(self)
-        self.header_widget.set_groups(self._load_toolbar_groups())
-        self.header_widget.layout_changed.connect(self._save_toolbar_layout)
+        self._init_tree_toolbar(layout)
         self.action_buttons["recover"].hide()
-        layout.addWidget(self.header_widget)
         title = QLabel("EXPLORER")
         title.setObjectName("explorerHeading")
         layout.addWidget(title)
@@ -182,7 +238,7 @@ class FileExplorer(TreeToolbarPersistence, QWidget):
         self.related_section.hide()
         self.apply_theme()
 
-    def _default_toolbar_groups(self):
+    def _toolbar_groups(self):
         buttons = self.action_buttons
         return {
             "row1_left": [buttons[action] for action in ("new", "open", "open_folder", "up", "save", "save_as")],
@@ -219,13 +275,68 @@ class FileExplorer(TreeToolbarPersistence, QWidget):
         tree.setAnimated(False)
         tree.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         tree.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         for column in (1, 2, 3):
             tree.hideColumn(column)
+        tree.expanded.connect(lambda index: self._follow_loaded_folders(tree, index))
         tree.clicked.connect(lambda index: self._click(tree, index))
         tree.activated.connect(lambda index: self._activate(tree, index))
         tree.doubleClicked.connect(lambda index: self._enter_directory(tree, index))
+        self._connect_file_tree(tree)
         return tree
+
+    def _add_context_actions(self, menu, index, _items):
+        source = index.model().mapToSource(index)
+        if source.isValid() and not self.file_model.isDir(source):
+            path = Path(self.file_model.filePath(source))
+            menu.addAction("Open", lambda: self.fileActivated.emit(path))
+
+    def deletion_targets(self, items):
+        for index in items:
+            proxy = index.model()
+            source = proxy.mapToSource(index)
+            if not source.isValid() or self.root is None:
+                continue
+            path = Path(self.file_model.filePath(source))
+            if proxy is self.source_filter:
+                scopes = (self.root,) if path != self.root else ()
+            else:
+                scopes = self._related_paths
+            # A link can be trashed itself. Its children may resolve beyond the explorer's scope.
+            location = path.parent.resolve() / path.name
+            if any(path.is_relative_to(scope) and location.is_relative_to(scope) for scope in scopes):
+                return [path]
+        return []
+
+    def _prompt_delete_targets(self, targets):
+        path = targets[0]
+        if self.is_managed is not None and self.is_managed(path, include_descendants=path.is_dir()):
+            QMessageBox.warning(self, "Cannot delete", "This item belongs to or contains an installed component.")
+            return
+        answer = QMessageBox.question(
+            self, "Delete file or folder", f"Move this item to the system Trash?\n\n{path}",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            moved, _ = QFile.moveToTrash(str(path))
+            if moved:
+                self.path_changed(path)
+                self.pathTrashed.emit(path)
+            else:
+                QMessageBox.warning(self, "Delete failed", f"Could not move {path} to the system Trash.")
+
+    def archive_entries(self, items):
+        entries = []
+        for path in self.deletion_targets(items):
+            managed = self.is_managed is not None and self.is_managed(path, include_descendants=path.is_dir())
+            entries.append(self.archive_file_entry(path, move=not managed))
+        return entries
+
+    def _archive_sources_removed(self, sources):
+        for path in sources:
+            self.path_changed(path)
+            self.pathTrashed.emit(path)
 
     def _click(self, tree, index):
         source = tree.model().mapToSource(index)
@@ -273,12 +384,86 @@ class FileExplorer(TreeToolbarPersistence, QWidget):
         common = Path(os.path.commonpath([str(root), *(str(path.parent) for path in related)]))
         self.file_model.setRootPath(str(common))
         self.source_tree.setRootIndex(self.source_filter.mapFromSource(self.file_model.index(str(root))))
+        self.source_tree.clearSelection()
         self.source_tree.collapseAll()
         self.related_filter.set_owned_paths(related)
         self.related_tree.setRootIndex(self.related_filter.mapFromSource(self.file_model.index(str(common))))
+        self.related_tree.clearSelection()
         self.related_tree.collapseAll()
         self.related_section.setVisible(bool(related))
+        self._update_delete_action()
         self.setToolTip(str(root))
+        self._apply_file_sort()
+
+    def _apply_file_sort(self):
+        self._activity_reset = True
+        self._activity_cache = {}
+        self._related_activity = {}
+        self._activity_dirty.clear()
+        self._update_sort_proxies()
+        if self.root and self.sort_mode in ("created", "updated"):
+            self._activity_timer.start()
+
+    def _update_sort_proxies(self):
+        index = {"created": 0, "updated": 1}.get(self.sort_mode)
+        for proxy, activity in ((self.source_filter, self._activity_cache),
+                                (self.related_filter, self._related_activity)):
+            proxy.set_activity(index, {str(path): dates for path, dates in activity.items()} if index is not None else {})
+
+    def path_changed(self, path):
+        path = Path(path)
+        if self.root and self.sort_mode in ("created", "updated") and (
+                path.is_relative_to(self.root) or any(path.is_relative_to(owned) for owned in self._related_paths)):
+            self._activity_dirty.add(path)
+            self._activity_timer.start()
+
+    def _changed_rows(self, parent, first, last):
+        if self.sort_mode in ("created", "updated"):
+            for row in range(first, last + 1):
+                index = self.file_model.index(row, 0, parent)
+                if index.isValid():
+                    self.path_changed(self.file_model.filePath(index))
+
+    def _removing_rows(self, parent, first, last):
+        self._changed_rows(parent, first, last)
+        indexes = (self.file_model.index(row, 0, parent) for row in range(first, last + 1))
+        removed = tuple(self.file_model.filePath(index).rstrip("/") + "/" for index in indexes
+                        if self.file_model.isDir(index))
+        if removed:
+            self._loaded_directories = {path for path in self._loaded_directories
+                                        if not (path.rstrip("/") + "/").startswith(removed)}
+
+    def _changed_entry(self, first, last, _roles):
+        self._changed_rows(first.parent(), first.row(), last.row())
+
+    def _scan_activity(self):
+        if self._activity_running or not self.root or self.sort_mode not in ("created", "updated"):
+            return
+        self._activity_running = True
+        self._activity_reset = False
+        root, related = self.root, self._related_paths
+        dirty, self._activity_dirty = self._activity_dirty, set()
+        previous = self._activity_cache
+        relay = self._activity_relay
+
+        def scan():
+            cache = previous.copy()
+            invalidate_activity(cache, dirty)
+            cache, related_dates = _editor_activity(root, related, cache)
+            relay.finished.emit(root, related, cache, related_dates)
+
+        QThreadPool.globalInstance().start(scan)
+
+    def _activity_finished(self, root, related, cache, related_dates):
+        self._activity_running = False
+        if self.sort_mode not in ("created", "updated"):
+            return
+        if not self._activity_reset and (root, related) == (self.root, self._related_paths):
+            self._activity_cache = cache
+            self._related_activity = related_dates
+            self._update_sort_proxies()
+        if self._activity_reset or self._activity_dirty:
+            self._activity_timer.start()
 
     def collapse_all(self):
         self.source_tree.collapseAll()
@@ -291,8 +476,38 @@ class FileExplorer(TreeToolbarPersistence, QWidget):
         self._pending_path = Path(path).resolve() if path else None
         self._reveal_pending()
 
-    def _directory_loaded(self, _directory):
+    def _directory_loaded(self, directory):
+        self._loaded_directories.add(directory)
         self._reveal_pending()
+        source = self.file_model.index(directory)
+        for tree in (self.source_tree, self.related_tree):
+            self._follow_loaded_folders(tree, tree.model().mapFromSource(source))
+
+    def _follow_loaded_folders(self, tree, index):
+        if self._following_folders or not index.isValid() or not tree.isExpanded(index):
+            return
+        root = tree.rootIndex()
+        if index == root:
+            return
+        ancestor = index.parent()
+        while ancestor.isValid() and ancestor != root:
+            if not tree.isExpanded(ancestor):
+                return
+            ancestor = ancestor.parent()
+        if ancestor != root:
+            return
+
+        model = tree.model()
+        with self._without_folder_following():
+            while self.file_model.filePath(model.mapToSource(index)) in self._loaded_directories:
+                children = (model.index(row, 0, index) for row in range(model.rowCount(index)))
+                folder = self._only_folder(
+                    child for child in children if self.file_model.isDir(model.mapToSource(child))
+                )
+                if folder is None or self.file_model.fileInfo(model.mapToSource(folder)).isSymLink():
+                    break
+                tree.expand(folder)
+                index = folder
 
     def _reveal_pending(self):
         path = self._pending_path

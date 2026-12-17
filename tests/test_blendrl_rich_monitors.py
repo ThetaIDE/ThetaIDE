@@ -59,7 +59,7 @@ def test_routing_probabilities_and_signed_intervention_effects_have_named_axes()
     assert set(result.visuals) == {'routing', 'intervention_effects', 'interventions'}
     np.testing.assert_allclose(result.arrays['routing_weights'].sum(1), 1.)
     np.testing.assert_allclose(result.arrays['policy_probabilities'].sum(1), 1.)
-    assert result.visuals['routing']['layers'][0]['feature_ids'] == ['logic_0', 'neural_1']
+    assert result.visuals['routing']['layers'][0]['feature_ids'] == ['logic', 'neural']
     assert result.visuals['routing']['layers'][1]['feature_ids'] == ['left', 'noop', 'right']
     assert all(layer['value_range'] == [0., 1.] for layer in result.visuals['routing']['layers'])
     reference = ctx.access.scores(ctx.observations)
@@ -83,7 +83,7 @@ def test_scalar_only_collection_skips_extra_expert_capture_and_visual_arrays():
     assert result.metrics['mean_absolute_effect'] > 0
 
 
-def test_recipe_preserves_dnn_and_scopes_blend_monitors_to_its_worker():
+def test_recipe_preserves_dnn_and_scopes_blend_monitors_to_its_worker(fixture_workspace):
     from src.app.monitoring.config import instances, plain, validate_monitors
     from src.app.pipeline.commands import build_method_overrides
     from src.app.pipeline.compose import compose_experiment
@@ -101,7 +101,7 @@ def test_recipe_preserves_dnn_and_scopes_blend_monitors_to_its_worker():
     worker = compose_experiment('newMonitors/onlineRL', [a for a in args if not a.startswith('+experiment=')]).cfg
     active = instances(worker)
     assert set(active) == {'blend_reliance', 'gate_activations', 'gate_network', 'neural_activations', 'neural_network'}
-    assert worker.symbolic_state_loader.params.feature_count == 2
+    assert worker.model.symbolic_state.feature_count == 2
     dnn = instances(deep_merge(plain(cfg), methods['PPO']))
     assert 'blend_reliance' not in dnn and 'network' in dnn
     declared = {s.name: s.kind for s in available_monitors(plain(cfg))}
@@ -130,7 +130,7 @@ def test_rich_blend_snapshots_render_and_export_with_probability_units(tmp_path)
     view.output.setCurrentIndex(view.output.findData('interp/blend/routing'))
     text = '\n'.join(getattr(item, 'toPlainText', lambda: '')() for item in view.canvas.scene().items())
     assert 'probability' in text and 'fixed scale' in text
-    assert 'logic_0' in text and 'neural_1' in text
+    assert 'logic' in text and 'neural' in text and 'logic_0' not in text
     view.output.setCurrentIndex(view.output.findData('interp/blend/interventions'))
     assert 'unavailable' not in view.caption.text().lower()
     view.close()
@@ -139,37 +139,43 @@ def test_rich_blend_snapshots_render_and_export_with_probability_units(tmp_path)
     assert 'no held-out split' in report and 'unmodified policy' in report
 
 
-def test_mountaincar_rules_own_their_valuation_and_use_two_observation_objects():
-    from src.app.services.rulesets import resolve_ruleset
+def test_mountaincar_rules_own_their_valuation_and_use_two_observation_objects(fixture_workspace):
     from src.app.workspace import WorkspacePaths
     import runpy
-    resource = resolve_ruleset(WorkspacePaths.for_process().root, 'mountaincar', 'mountaincar/monitoring_default')
-    functions = runpy.run_path(str(resource.valuation_path))
+    resource = WorkspacePaths.for_process().resource('rules') / 'mountaincar/monitoring_default'
+    functions = runpy.run_path(str(resource / 'valuation.py'))
     states = torch.tensor([[-.5, -.02], [-.5, 0.], [-.5, .02]])
     torch.testing.assert_close(functions['moving_left'](states), torch.tensor([.99, .01, .01]))
     torch.testing.assert_close(functions['moving_right'](states), torch.tensor([.01, .01, .99]))
     torch.testing.assert_close(functions['not_moving'](states), torch.tensor([.01, .99, .01]))
-    from src.app.core.data_loaders import create_state_loader
-    loader = create_state_loader({'symbolic_state_loader': {'name': 'blendrl-dev/symbolic_state',
-                                 'params': {'object_count': 2, 'feature_count': 2}}})
+    from src.app.core.requirements import load_selected
+    loader = load_selected('datamodule', {'name': 'blendrl-dev/symbolic_state', 'object_count': 2, 'feature_count': 2})
     symbolic = loader(states)
     assert symbolic.shape == (3, 2, 2)
     torch.testing.assert_close(symbolic[:, 0], states)
     torch.testing.assert_close(symbolic[:, 1], states)
 
 
-def test_actual_blendrl_training_is_identical_with_and_without_rich_monitors(tmp_path):
+def test_actual_blendrl_training_is_identical_with_and_without_rich_monitors(tmp_path, fixture_workspace):
+    """BlendRL's symbolic expert needs the real nsfr reasoner, installed from THETA_HUB_ROOT."""
+    from component_fixtures import LocalHub
+    from src.app.components.installer import HubInstaller
+    from src.app.workspace import WorkspacePaths
+    paths = WorkspacePaths(fixture_workspace)
+    installer, hub = HubInstaller(paths.root, paths.data_dir), LocalHub()
+    for package in ('nsfr', 'neumann', 'gym_classic_control'):
+        hub.install(installer, package)
     import copy
     import gymnasium as gym
     from src.app.core.provider_loader import load_module
     from src.app.monitoring.runtime import MonitorManager
-    from src.app.monitoring.sb3 import monitored_learn
     from src.app.pipeline.compose import compose_experiment
     from src.app.pipeline.config import parse_methods_dict
     from src.app.telemetry.run import Run
     method = parse_methods_dict(compose_experiment('newMonitors/onlineRL').cfg)['BlendRL']
-    configuration = {'model': method['model'], 'symbolic_state_loader': method['symbolic_state_loader']}
+    configuration = {'model': method['model']}
     module = load_module(get_catalog().package('sb3-dev'), 'theta_sb3_policy.py')
+    monitored_learn = load_module(get_catalog().package('sb3-dev'), 'sb3_monitoring.py').monitored_learn
     results = []
     previous_threads = torch.get_num_threads()
     torch.set_num_threads(1)

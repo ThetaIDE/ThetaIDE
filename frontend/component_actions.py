@@ -20,7 +20,6 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-# Re-export headless asset discovery functions from core services
 from src.app.services.component_exporter import find_component_assets, find_workspace_root
 
 
@@ -229,7 +228,7 @@ class ComponentDevelopmentActions:
         self.editor = component_host_attribute(parent, "editor_service")
 
     def changed(self, component_id, action):
-        from .config_viewer import invalidate_config_tree
+        from .config_panel.catalogs import invalidate_config_tree
         invalidate_config_tree()
         if self.client:
             self.client.refresh_local_components()

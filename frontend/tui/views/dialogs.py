@@ -154,7 +154,7 @@ shows a bar on its left. Lists and panes share vi's motions.
   f              to the newest call (the feed follows from the last row)
   a              show this TUI's own calls too
 
-[b]Configs[/b] (in/config, experiments first)
+[b]Configs[/b] (the workspace's config files, experiments first)
   /              filter
   enter, l       read the file (esc, h back)
   v              validate an experiment as the pipeline would

@@ -33,18 +33,18 @@ pytestmark = [pytest.mark.slow, pytest.mark.skipif(not PLUGIN.exists(), reason="
 
 def seed_run(root: Path, run_id: str, label: str, rewards: tuple[int, int]) -> None:
     """A finished two-seed PPO job, laid out as the pipeline and the IDE leave it."""
-    experiment_id = f"cartpole-{label}/20261115-000000"
-    logs = f"results/logs/g/{experiment_id}"
+    experiment_id = f"cartpole-{label}/0000-1115"
+    logs = f"src/usr/results/logs/g/{experiment_id}"  # workspace-relative, as the execution manifest records it
     for i, reward in enumerate(rewards):
-        version = root / logs / "ppo" / f"version_{i}"
+        version = root / logs / "ppo" / f"seed_{i + 1}"
         version.mkdir(parents=True)
         rows = [f"{s * 1000},{reward * s / 3},{1 - s / 10}" for s in range(4)]
         (version / "metrics.csv").write_text("\n".join(["step,eval/reward,losses/value_loss", *rows]) + "\n")
-    execution = root / "results/executions/g" / experiment_id / "exec1"
+    execution = root / "src/usr/results/executions/g" / experiment_id / "exec1"
     execution.mkdir(parents=True)
     (execution / "manifest.json").write_text(json.dumps({"runs": [
         {"method": "ppo", "training_seed": i + 1, "status": "completed", "logs": logs, "agent": "ppo",
-         "version": f"version_{i}"} for i in range(len(rewards))]}))
+         "version": f"seed_{i + 1}"} for i in range(len(rewards))]}))
     record = {
         "id": run_id, "created": "2026-11-15T00:00:00+00:00", "status": "completed", "simulated": False, "notes": "",
         "label": label, "overrides": ["++variability.training_seeds=[1,2]"],

@@ -10,8 +10,8 @@ class ActionResult:
 
     Supports:
       - Attribute access: res.action, res.logprob, res.entropy, res.value, res.aux
-      - Backward-compatible 4-element unpacking: action, logprob, entropy, value = res
-      - Backward-compatible indexing: res[0]
+      - 4-element unpacking: action, logprob, entropy, value = res
+      - Indexing: res[0]
       - Dynamic auxiliary metric access: res.get_aux("metric_name")
     """
 
@@ -30,7 +30,7 @@ class ActionResult:
         self.aux: dict[str, Any] = aux if aux is not None else {}
 
     def __iter__(self):
-        """Yield the 4 standard Actor-Critic elements for backward-compatible unpacking."""
+        """Yield the 4 standard Actor-Critic elements for unpacking."""
         yield self.action
         yield self.logprob
         yield self.entropy
@@ -45,14 +45,6 @@ class ActionResult:
     def get_aux(self, key: str, default: Any = None) -> Any:
         """Retrieve an auxiliary metric or tensor by key."""
         return self.aux.get(key, default)
-
-    @property
-    def blend_entropy(self) -> torch.Tensor:
-        """Backward-compatibility accessor for legacy blend_entropy auxiliary tensor."""
-        if "blend_entropy" in self.aux:
-            return self.aux["blend_entropy"]
-        device = getattr(self.action, "device", None)
-        return torch.tensor(0.0, device=device)
 
     def __repr__(self):
         return (

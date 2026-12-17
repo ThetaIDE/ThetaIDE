@@ -1,24 +1,26 @@
 """Exercise project pushes with real local rsync, replacing only the SSH transport."""
 import json
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from src.app.sites import transfer
-from src.app.sites.snapshot import extract
-from src.app.sites.storage import read_json
+from src.app.sites.bundle import extract
+from bundle_fixtures import fake_bundles
 
 
-def test_push_transfers_only_changed_files_and_retains_pinned_archives(tmp_path, monkeypatch):
+def remote_project(tmp_path, monkeypatch):
+    """A local project, a remote directory, and push transport that uses real rsync without SSH."""
     local, remote = tmp_path / 'local', tmp_path / 'remote'
     local.mkdir()
     remote.mkdir()
-    (local / 'src').mkdir()
-    component = local / 'src/component.py'
+    (local / 'src/app').mkdir(parents=True)
+    component = local / 'src/app/component.py'
     component.write_text('version = 1\n')
-    yaml = local / 'in/config/group/run.yaml'
+    yaml = local / 'src/usr/config/group/run.yaml'
     yaml.parent.mkdir(parents=True)
     yaml.write_text('seed: 1\n')
     (local / 'run_pipeline.py').write_text('# launcher\n')
@@ -32,7 +34,7 @@ def test_push_transfers_only_changed_files_and_retains_pinned_archives(tmp_path,
 
     def ssh(_config, arguments, **kwargs):
         if arguments[:2] == ['bash', '-c']:
-            return json.dumps(read_json(remote / '.thetaide/workspace.json'))
+            return subprocess.run(arguments, cwd=remote, capture_output=True, text=True, check=True).stdout
         if arguments[:2] == ['mkdir', '-p']:
             Path(arguments[2]).mkdir(parents=True)
             return ''
@@ -61,28 +63,78 @@ def test_push_transfers_only_changed_files_and_retains_pinned_archives(tmp_path,
 
     monkeypatch.setattr(transfer, 'ssh', ssh)
     monkeypatch.setattr(transfer, 'run_transfer', rsync)
-    first = transfer.push(local, 'cluster')
-    original_inode = (remote / 'src/component.py').stat().st_ino
+    return local, remote, batches
+
+
+def test_push_transfers_only_changed_files_and_retains_pinned_archives(tmp_path, monkeypatch):
+    local, remote, batches = remote_project(tmp_path, monkeypatch)
+    component, yaml = local / 'src/app/component.py', local / 'src/usr/config/group/run.yaml'
+    from omegaconf import OmegaConf
+    fake_bundles(monkeypatch, OmegaConf.create({'site': {'name': 'cluster', 'scheduler': 'batch'}}))
+    push = lambda: transfer.push(local, 'cluster', 'group/run')
+    first = push()
+    original_inode = (remote / 'src/app/component.py').stat().st_ino
     # Even same-size edits with an unchanged mtime must upload.
     stamp = yaml.stat()
     yaml.write_text('seed: 2\n')
     os.utime(yaml, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
-    second = transfer.push(local, 'cluster')
+    second = push()
     payloads = lambda batch: [name for name in batch if not name.startswith('.theta')]
-    assert payloads(batches[1]) == ['in/config/group/run.yaml']
-    assert (remote / 'src/component.py').stat().st_ino == original_inode
-    assert (remote / 'in/config/group/run.yaml').read_text() == 'seed: 2\n'
-    transfer.push(local, 'cluster')
+    assert payloads(batches[1]) == ['src/usr/config/group/run.yaml']
+    assert (remote / 'src/app/component.py').stat().st_ino == original_inode
+    assert (remote / 'src/usr/config/group/run.yaml').read_text() == 'seed: 2\n'
+    push()
     assert payloads(batches[2]) == []
     component.write_text('version = 2\n')
-    transfer.push(local, 'cluster')
-    assert payloads(batches[3]) == ['src/component.py']
+    push()
+    assert payloads(batches[3]) == ['src/app/component.py']
     component.unlink()
-    transfer.push(local, 'cluster')
-    assert not (remote / 'src/component.py').exists()
-    # Source archives still reproduce old and new experiments independently.
+    push()
+    assert not (remote / 'src/app/component.py').exists()
+    # Bundle archives still reproduce old and new experiments independently.
     for result, seed in [(first, 'seed: 1\n'), (second, 'seed: 2\n')]:
-        destination = tmp_path / result['source_sha256']
-        extract(remote / '.thetaide/sources' / (result['source_sha256'] + '.zip'), destination)
-        assert (destination / 'in/config/group/run.yaml').read_text() == seed
-        assert (destination / 'src/component.py').read_text() == 'version = 1\n'
+        destination = tmp_path / result['bundle_sha256']
+        extract(remote / '.thetaide/bundles' / (result['bundle_sha256'] + '.zip'), destination)
+        assert (destination / 'src/usr/config/group/run.yaml').read_text() == seed
+        assert (destination / 'src/app/component.py').read_text() == 'version = 1\n'
+
+    yaml.write_text('seed: 3\n')
+    staged = transfer.push(local, 'cluster', 'group/run', defer_activation=True)
+    assert (remote / 'src/usr/config/group/run.yaml').read_text() == 'seed: 2\n'
+    assert payloads(batches[-1]) == ['src/usr/config/group/run.yaml']
+    staged = transfer.push(local, 'cluster', 'group/run', defer_activation=True)
+    assert (remote / 'src/usr/config/group/run.yaml').read_text() == 'seed: 2\n'
+    assert payloads(batches[-1]) == []
+    activation, experiment = staged['compute_command'].split(' && exec ')
+    executable, launcher, namespace, action, _, root, _, source, _, digest = shlex.split(activation)
+    assert (executable, namespace, action) == ('python3', 'site', '_activate')
+    assert Path(launcher) == Path(source) / 'run_pipeline.py'
+    assert shlex.split(experiment) == ['python3', 'run_pipeline.py', 'group/run']
+    assert digest == staged['bundle_sha256']
+    with pytest.raises(ValueError, match='Staged bundle changed'):
+        transfer.activate(root, source, bundle_sha256=first['bundle_sha256'])
+    assert (remote / 'src/usr/config/group/run.yaml').read_text() == 'seed: 2\n'
+    transfer.activate(root, source, bundle_sha256=digest)
+    assert (remote / 'src/usr/config/group/run.yaml').read_text() == 'seed: 3\n'
+
+
+def test_push_uploads_the_inputs_the_site_declares_and_no_other_dataset(tmp_path, monkeypatch):
+    local, remote, _ = remote_project(tmp_path, monkeypatch)
+    pool = local / 'src/usr/datasets/pool'
+    (pool / 'chunks').mkdir(parents=True)
+    (pool / 'manifest.json').write_text('{}')
+    (pool / 'chunks/chunk_0.npz').write_bytes(b'rows')
+    (local / 'src/usr/datasets/other.npz').write_bytes(b'unrelated')
+    from omegaconf import OmegaConf
+    inputs = [{'source': 'src/usr/datasets/pool', 'target': 'src/usr/datasets/pool'}]
+    fake_bundles(monkeypatch, OmegaConf.create({'site': {'name': 'cluster', 'scheduler': 'batch',
+                                                         'execution': {'inputs': inputs}}}))
+    transfer.push(local, 'cluster', 'group/run')
+    assert (remote / 'src/usr/datasets/pool/chunks/chunk_0.npz').read_bytes() == b'rows'
+    assert (remote / 'src/usr/datasets/pool/manifest.json').is_file()
+    assert not (remote / 'src/usr/datasets/other.npz').exists()
+    inputs[0]['source'] = 'src/usr/datasets/missing'
+    fake_bundles(monkeypatch, OmegaConf.create({'site': {'name': 'cluster', 'scheduler': 'batch',
+                                                         'execution': {'inputs': inputs}}}))
+    with pytest.raises(ValueError, match='Declared site input src/usr/datasets/missing does not exist'):
+        transfer.push(local, 'cluster', 'group/run')

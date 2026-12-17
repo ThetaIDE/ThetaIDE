@@ -7,11 +7,11 @@ from pathlib import Path
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtCore import QFile, QPoint, Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QTreeView
+from PyQt6.QtWidgets import QApplication, QMenu, QMessageBox, QTreeView
 
-from frontend.plugins.core.text_editor.explorer import FileExplorer
+from src.plugins.app.bundled.text_editor.explorer import FileExplorer
 
 _app = None
 
@@ -77,12 +77,50 @@ def test_native_hierarchy_and_lazy_live_filesystem_updates(explorer, tmp_path, m
     wait_for(lambda: not index_for(explorer, added).isValid())
 
 
+def test_delete_targets_the_active_section_and_preserves_managed_items(explorer, tmp_path, monkeypatch):
+    root = tmp_path / "source"
+    root.mkdir()
+    normal = root / "normal.py"
+    normal.touch()
+    managed = root / "packages"
+    managed.mkdir()
+    related = tmp_path / "profiles" / "related.yaml"
+    related.parent.mkdir()
+    related.touch()
+    explorer.open_root(root, [related])
+    trashed, warnings = [], []
+
+    def move_to_trash(name):
+        trashed.append(Path(name))
+        return True, ""
+
+    monkeypatch.setattr(explorer, "is_managed", lambda path, *, include_descendants: path == managed and include_descendants)
+    monkeypatch.setattr(QFile, "moveToTrash", move_to_trash)
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[-1]))
+
+    explorer.reveal(normal)
+    wait_for(explorer.btn_delete.isEnabled)
+    explorer.btn_delete.click()
+    explorer.reveal(managed)
+    wait_for(lambda: explorer.source_tree.currentIndex() == index_for(explorer, managed))
+    QTest.keyClick(explorer.source_tree, Qt.Key.Key_Delete)
+    assert warnings and trashed == [normal]
+
+    explorer.reveal(related)
+    wait_for(lambda: explorer.related_tree.currentIndex().isValid())
+    monkeypatch.setattr(QMenu, "exec", lambda menu, _pos: menu.actions()[-1].trigger())
+    tree = explorer.related_tree
+    tree.customContextMenuRequested.emit(tree.visualRect(tree.currentIndex()).center())
+    assert trashed == [normal, related]
+
+
 def test_related_paths_are_scoped_and_activate_actual_files(explorer, tmp_path):
     root = tmp_path / "src/usr/models/fork"
     root.mkdir(parents=True)
     source = root / "model.py"
     source.write_text("value = 1")
-    config = tmp_path / "in/config/model/fork.yaml"
+    config = tmp_path / "src/usr/config/model/fork.yaml"
     config.parent.mkdir(parents=True)
     config.write_text("architecture: fork")
     unrelated = config.with_name("unrelated.yaml")
@@ -191,3 +229,53 @@ def test_double_click_folder_and_parent_navigation(explorer, tmp_path):
     explorer.up_button.click()
     assert explorer.root == tmp_path.parent
     assert explorer.related_section.isHidden()
+
+def test_date_sort_uses_unopened_descendants_and_updates_after_save(explorer, tmp_path):
+    first, second = tmp_path / "alpha", tmp_path / "zeta"
+    deep = second / "one" / "two"
+    first.mkdir()
+    deep.mkdir(parents=True)
+    old = first / "old.txt"
+    newer = deep / "newer.txt"
+    top_file = tmp_path / "top.txt"
+    for path in (old, newer, top_file):
+        path.touch()
+    stamp = time.time() + 60
+    for path in (first, second, deep.parent, deep, old):
+        os.utime(path, (stamp, stamp))
+    os.utime(newer, (stamp + 10, stamp + 10))
+    explorer.open_root(tmp_path)
+    tree = explorer.source_tree
+    wait_for(lambda: index_for(explorer, first).isValid())
+    menu = explorer.btn_sort.findChild(QMenu)
+    actions = {action.text(): action for action in menu.actions()}
+    actions["Last updated"].trigger()
+    wait_for(lambda: tree.model().index(0, 0, tree.rootIndex()).data() == "zeta")
+    assert not tree.isExpanded(index_for(explorer, second))
+    assert tree.model().index(2, 0, tree.rootIndex()).data() == "top.txt"
+
+    old.write_text("saved")
+    os.utime(old, (stamp + 20, stamp + 20))
+    explorer.path_changed(old)
+    wait_for(lambda: tree.model().index(0, 0, tree.rootIndex()).data() == "alpha")
+    actions["Default"].trigger()
+    assert tree.model().index(0, 0, tree.rootIndex()).data() == "alpha"
+
+def test_expansion_follows_lazy_single_folders_and_stops_at_a_fork(explorer, tmp_path):
+    first = tmp_path / "top"
+    second = first / "only"
+    fork = second / "fork"
+    for name in ("left", "right"):
+        leaf = fork / name
+        leaf.mkdir(parents=True)
+        (leaf / "file.txt").touch()
+    (first / "sibling.txt").touch()
+    explorer.open_root(tmp_path)
+    tree = explorer.source_tree
+    wait_for(lambda: index_for(explorer, first).isValid())
+    QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton,
+                     pos=tree.visualRect(index_for(explorer, first)).center())
+    wait_for(lambda: tree.isExpanded(index_for(explorer, fork)) and index_for(explorer, fork / "left").isValid())
+    assert tree.isExpanded(index_for(explorer, second))
+    assert not tree.isExpanded(index_for(explorer, fork / "left"))
+    assert not tree.isExpanded(index_for(explorer, fork / "right"))

@@ -10,8 +10,12 @@ from __future__ import annotations
 import csv
 import io
 import math
+from bisect import bisect_left
 from dataclasses import dataclass, field
-from statistics import fmean, stdev
+from statistics import fmean
+
+from src.app.core.plotting.thinning import MAX_DRAWN_POINTS, thin_by, thin_xy
+from src.app.pipeline.result_paths import format_run_path
 
 from .metrics_catalog import AXIS_COLUMNS, COUNTER_COLUMNS, describe, group_sort_key, metric_group
 
@@ -35,6 +39,8 @@ class MetricTable:
 
     columns: dict[str, list[float | None]] = field(default_factory=dict)
     row_count: int = 0
+    _axis_indexes: dict = field(default_factory=dict, init=False, repr=False, compare=False)
+    _drawn: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
     @classmethod
     def from_rows(cls, rows: list[dict], columns: list[str] | None = None) -> MetricTable:
@@ -59,6 +65,8 @@ class MetricTable:
             old_values = self.columns.get(name, [None] * self.row_count)
             self.columns[name] = old_values + new.columns.get(name, [None] * new.row_count)
         self.row_count += new.row_count
+        self._axis_indexes.clear()
+        self._drawn.clear()
 
     def truncate(self, row_count: int) -> None:
         """Keep only the first `row_count` rows (e.g. to re-read a row that may have been half-written)."""
@@ -68,6 +76,8 @@ class MetricTable:
             if all(v is None for v in self.columns[name]):
                 del self.columns[name]
         self.row_count = row_count
+        self._axis_indexes.clear()
+        self._drawn.clear()
 
     def row(self, index: int) -> dict[str, float]:
         """The values of one row, by column (missing values left out)."""
@@ -96,21 +106,39 @@ class MetricTable:
         xs = self.columns[x]
         return [(xv, yv) for xv, yv in zip(xs, ys) if xv is not None and yv is not None]
 
+    def axis_index(self, axis):
+        if axis not in self._axis_indexes:
+            by_value = {}
+            for row, value in enumerate(self.columns.get(axis, ())):
+                if value is not None:
+                    by_value.setdefault(value, []).append(row)
+            self._axis_indexes[axis] = sorted(by_value), by_value
+        return self._axis_indexes[axis]
+
+    def drawn_series(self, metric, axis):
+        key = metric, axis
+        if key not in self._drawn:
+            points = self.series(metric, axis)
+            self._drawn[key] = chart_points(thin_xy(points), metric)
+        return self._drawn[key]
+
     def nearest_x(self, x_axis: str, x_value: float) -> float | None:
-        """The logged x closest to `x_value` (runs rarely log at exactly the same steps)."""
-        xs = [x for x in self.columns.get(x_axis, []) if x is not None]
-        return min(xs, key=lambda x: abs(x - x_value)) if xs else None
+        """The logged x closest to `x_value`, breaking ties by original row order."""
+        xs, by_value = self.axis_index(x_axis)
+        if not xs:
+            return None
+        index = bisect_left(xs, x_value)
+        candidates = xs[max(0, index - 1):index + 1]
+        return min(candidates, key=lambda x: (abs(x - x_value), by_value[x][0]))
 
     def value_at(self, x_axis: str, x_value: float) -> dict[str, float]:
         """Every metric's value at one x: the inspector's 'all data at this point'.
 
         Lightning splits one step across several rows, so values from every row with this x merge.
         """
-        xs = self.columns.get(x_axis, [])
         found: dict[str, float] = {}
-        for i, xv in enumerate(xs):
-            if xv is None or xv != x_value:
-                continue
+        _, by_value = self.axis_index(x_axis)
+        for i in by_value.get(x_value, ()):
             for name, values in self.columns.items():
                 if values[i] is not None and name not in found:
                     found[name] = values[i]
@@ -123,44 +151,6 @@ def group_metrics(names: list[str]) -> dict[str, list[str]]:
     for name in sorted(names, key=lambda n: (group_sort_key(metric_group(n)), n)):
         groups.setdefault(metric_group(name), []).append(name)
     return groups
-
-
-def smooth(points: list[Point], factor: float) -> list[Point]:
-    """Exponential moving average, matching the Training monitor's chart (0 = raw)."""
-    if factor <= 0 or len(points) <= 1:
-        return list(points)
-    out, last = [], None
-    for x, y in points:
-        last = y if last is None else last * factor + y * (1.0 - factor)
-        out.append((x, last))
-    return out
-
-
-@dataclass(frozen=True)
-class AggregatePoint:
-    x: float
-    mean: float
-    std: float
-    sem: float
-    n: int
-
-
-def aggregate(series: list[list[Point]]) -> list[AggregatePoint]:
-    """Mean, std and standard error across runs (e.g. seeds) at each x they share.
-
-    Runs are matched on exact x values, which holds for seeds of one experiment (they
-    evaluate on the same schedule). An x reported by only some runs uses those runs.
-    """
-    by_x: dict[float, list[float]] = {}
-    for points in series:
-        for x, y in points:
-            by_x.setdefault(x, []).append(y)
-    result = []
-    for x in sorted(by_x):
-        ys = by_x[x]
-        sd = stdev(ys) if len(ys) > 1 else 0.0
-        result.append(AggregatePoint(x, fmean(ys), sd, sd / math.sqrt(len(ys)), len(ys)))
-    return result
 
 
 @dataclass(frozen=True)
@@ -205,10 +195,9 @@ ARTIFACT_KINDS = (
     "metadata",
     "checkpoint",
     "cache",
-    "tensorboard",
     "log",
     "other",
-)
+)  # A run logger's declared results category follows these.
 
 
 @dataclass
@@ -273,22 +262,14 @@ class Source:
     @property
     def label(self) -> str:
         """Legend text: experiment / agent, plus the version when one is pinned."""
-        text = f"{self.experiment_id} / {self.agent}"
+        text = f"{format_run_path(self.experiment_id)} / {self.agent}"
         return f"{text} ({self.display_version or self.version})" if self.version else text
-
-
-MAX_DRAWN_POINTS = 2000
 
 
 def thin(points: list[dict], metric: str, limit: int = MAX_DRAWN_POINTS) -> list[dict]:
     """At most about `limit` chart points, for drawing only: each bucket keeps its lowest and highest
     value (in x order), so spikes and dips survive. Shorter series come back unchanged."""
-    return _thin(points, lambda point: point[metric], limit)
-
-
-def thin_xy(points: list[Point], limit: int = MAX_DRAWN_POINTS) -> list[Point]:
-    """Thin before constructing chart dictionaries, retaining the same extrema and latest point."""
-    return _thin(points, lambda point: point[1], limit)
+    return thin_by(points, lambda point: point[metric], limit)
 
 
 class IncrementalXYThinner:
@@ -327,21 +308,6 @@ class IncrementalXYThinner:
         if kept[-1] is not points[-1]:
             kept.append(points[-1])
         return kept
-
-
-def _thin(points, value, limit):
-    if len(points) <= limit:
-        return points
-    size = math.ceil(len(points) / (limit // 2))
-    kept = []
-    for start in range(0, len(points), size):
-        bucket = points[start : start + size]
-        low = min(range(len(bucket)), key=lambda i: value(bucket[i]))
-        high = max(range(len(bucket)), key=lambda i: value(bucket[i]))
-        kept.extend(bucket[i] for i in sorted({low, high}))
-    if kept[-1] is not points[-1]:
-        kept.append(points[-1])  # the latest value is always drawn
-    return kept
 
 
 def chart_points(points: list[Point], metric: str) -> list[dict]:
@@ -415,38 +381,7 @@ def config_differences(configs: dict[str, dict]) -> list[tuple[str, list]]:
     return rows
 
 
-# ── Comparisons: combining versions, summaries, export ───────────────────────
-
-# Chart-point key holding the spread (std or SEM) of a combined series; the chart shades ± this.
-SPREAD = "__spread"
-COMBINE_MODES = {None: "Separate", "std": "Mean ± std", "sem": "Mean ± SEM"}
-
-
-def series_groups(sources: list[Source], combine: bool) -> list[tuple[str, list[Source]]]:
-    """How ticked sources become plotted series: (legend label, the sources it covers).
-
-    Combine repeated versions of each agent, keeping seeds of different tuning trials
-    in separate series.
-    """
-    if not combine:
-        return [(source.label, [source]) for source in sources]
-    groups: dict[tuple, list[Source]] = {}
-    for source in sources:
-        groups.setdefault((source.group, source.experiment_id, source.agent, source.trial_version), []).append(source)
-    result = []
-    for (_, experiment_id, agent, trial), members in groups.items():
-        trial_label = members[0].display_version.rsplit(" · seed ", 1)[0] if trial and members[0].display_version else None
-        suffix = f"{trial_label} · mean of {len(members)}" if trial_label else f"mean of {len(members)}"
-        label = members[0].label if len(members) == 1 else f"{experiment_id} / {agent} ({suffix})"
-        result.append((label, members))
-    return result
-
-
-def combined_points(series: list[list[Point]], metric: str, spread: str) -> list[dict]:
-    """Chart points for the mean of several series, with SPREAD holding the std or SEM at each x."""
-    return [
-        {"step": p.x, metric: p.mean, SPREAD: p.std if spread == "std" else p.sem, "n": p.n} for p in aggregate(series)
-    ]
+# ── Summaries ────────────────────────────────────────────────────────────────
 
 
 def first_reaching(points: list[Point], threshold: float, higher_is_better: bool | None = True) -> float | None:
@@ -488,11 +423,3 @@ def summary_rows(entries: list[tuple[str, str, list[Point]]], threshold: float |
         rows.append(row)
     return rows
 
-
-def to_csv(headers: list[str], rows: list[list]) -> str:
-    """CSV text; None becomes an empty cell. Line endings are left to the file the caller writes."""
-    out = io.StringIO()
-    writer = csv.writer(out, lineterminator=chr(10))
-    writer.writerow(headers)
-    writer.writerows([["" if v is None else v for v in row] for row in rows])
-    return out.getvalue()

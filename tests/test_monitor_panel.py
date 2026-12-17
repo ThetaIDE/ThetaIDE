@@ -50,6 +50,12 @@ def test_second_metric_choices_offer_every_logged_metric():
     assert second_metric_choices({"metrics": [{"step": 1, "reward": 1.0}]}) == ["loss"]  # fallback
 
 
+def test_monitor_breadcrumb_does_not_repeat_the_group_in_stamped_names():
+    from frontend.monitor.panel import run_display_name
+    assert run_display_name({"backend": {"group": "cartpole", "experiment_id": "cartpole/cartpole_stamp"}}) == "stamp"
+    assert run_display_name({"backend": {"group": "g", "experiment_id": "experiment/20261115-120000"}}) == "experiment/20261115-120000"
+
+
 def test_second_metric_text_uses_the_catalog_for_unknown_keys():
     assert second_metric_text("loss")[1] == "Total loss"
     card, chart, _, fmt = second_metric_text("losses/train/value_loss")
@@ -137,7 +143,7 @@ def test_config_preview_does_not_replace_missing_process_config_with_experiment(
     monitor.close()
 
 
-def test_config_preview_uses_process_from_focused_sweep():
+def test_config_preview_uses_process_from_focused_sweep(tuner_monitor_workspace):
     import yaml
     from frontend.live_run import LiveRun
 
@@ -145,9 +151,11 @@ def test_config_preview_uses_process_from_focused_sweep():
     first.add([{"type": "start", "config": {"model": "first"}}])
     second.add([{"type": "start", "config": {"model": "second"}}])
     lives = {"A · study-a · trial 1": first, "B · study-b · trial 2": second}
-    host = SimpleNamespace(selected={"id": "active", "status": "running"},
+    paths, config = tuner_monitor_workspace
+    host = SimpleNamespace(workspace_paths=paths, selected={"id": "active", "status": "running", "config": config},
                            live_for_run=lambda run, load=True: lives)
     monitor = MonitorPanel(host)
+    monitor.refresh_live()
     monitor.focused_agent = next(iter(lives))
     monitor._focus_run_id = "active"
     monitor._focused_sweep = "B:study-b"
@@ -283,26 +291,6 @@ class TestMonitorPanel(unittest.TestCase):
         self.assertNotIn("eval", monitor.charts_view.grid.collapsed)
 
 
-def test_last_finished_run_opens_results_only_after_all_jobs_finish():
-    from unittest.mock import Mock
-
-    run = {"backend": {"group": "group", "experiment_id": "last"}}
-    host = SimpleNamespace(active_runs=[{}], jobs=SimpleNamespace(is_busy=Mock(return_value=False)),
-                           _quitting=False, _set_monitor_active=Mock(), results_view=SimpleNamespace(open_run=Mock()),
-                           tabs=SimpleNamespace(setCurrentWidget=Mock()), results_panel=object())
-    Window._open_last_run_results(host, run)
-    host.results_view.open_run.assert_not_called()
-    host.active_runs.clear()
-    host.jobs.is_busy.return_value = True
-    Window._open_last_run_results(host, run)
-    host.results_view.open_run.assert_not_called()
-    host.jobs.is_busy.return_value = False
-    Window._open_last_run_results(host, run)
-    host._set_monitor_active.assert_called_once_with(False)
-    host.results_view.open_run.assert_called_once_with("group", "last")
-    host.tabs.setCurrentWidget.assert_called_once_with(host.results_panel)
-
-
 def test_monitor_header_and_legend_follow_run_and_method_colors(monkeypatch):
     from frontend.live_run import LiveRun
     from frontend.monitor.live_view import PALETTE
@@ -315,11 +303,14 @@ def test_monitor_header_and_legend_follow_run_and_method_colors(monkeypatch):
     dqn = LiveRun()
     dqn.rows = [{"step": 1, "eval/reward": 42.0}]
     lives = {"dqn": dqn}
-    host = SimpleNamespace(selected=run, queue_running=False,
+    host = SimpleNamespace(selected=run, queue_running=False, jobs=SimpleNamespace(store_path="jobs.db", queue_changed=__import__("unittest.mock").mock.Mock()),
                            live_for_run=lambda run, load=True: lives)
     monitor = MonitorPanel(host)
+    monitor.resize(960, 700)
+    monitor.show()
     monitor.render()
     monitor.refresh_live()
+    app.processEvents()
     assert monitor.run_title.text() == "sb3 / cartpole_sb3_ppo"
     assert "ppo" not in monitor.method_legend.text() and "dqn" in monitor.method_legend.text()
     assert theme_color(PALETTE[0]) in monitor.method_legend.text()
@@ -342,15 +333,15 @@ def test_monitor_header_and_legend_follow_run_and_method_colors(monkeypatch):
     monitor.close()
 
 
-def test_method_and_trial_dropdowns_route_multiple_sweeps(tmp_path, monkeypatch):
+def test_method_and_trial_dropdowns_route_multiple_sweeps(tmp_path, monkeypatch, tuner_monitor_workspace):
     from unittest.mock import Mock
     from frontend.live_run import LiveRun
-    from frontend.monitor import sweep_view
+    from src.app.pipeline import tuning_monitor as sweep_view
 
     study = {"study": "search", "trials": [{"id": 1, "state": "running"},
                                              {"id": 2, "state": "complete"}]}
     other = {"study": "other", "trials": [{"id": 0, "state": "running", "execution_started": 1}]}
-    monkeypatch.setattr(sweep_view, "study_summaries", lambda *_: [("ppo", study), ("dqn", other)])
+    monkeypatch.setattr(sweep_view, "study_summaries", lambda *_, **kw: [("ppo", study), ("dqn", other)])
     active = "ppo · search · trial 1"
     completed = "ppo · search · trial 2"
     lives = {name: LiveRun() for name in (active, completed)}
@@ -358,6 +349,7 @@ def test_method_and_trial_dropdowns_route_multiple_sweeps(tmp_path, monkeypatch)
     host = SimpleNamespace(selected=sb3_run(), live_for_run=lambda *a, **kw: lives,
                            jobs=SimpleNamespace(project_root=tmp_path, queue_changed=Mock()))
     host.selected["status"] = "running"
+    host.workspace_paths, host.selected['config'] = tuner_monitor_workspace
     monitor = MonitorPanel(host)
     monitor.refresh_live()
     assert "Sweep" not in monitor.view_buttons
@@ -385,7 +377,7 @@ def test_method_and_trial_dropdowns_route_multiple_sweeps(tmp_path, monkeypatch)
     trials = {a.text(): a for a in monitor.trial_button.menu().actions()}
     assert "Trial 2" not in trials
     trials["Trial 1"].trigger()
-    assert monitor.views.currentWidget() is monitor.charts_view
+    assert monitor.views.currentWidget() is monitor.overview_page
     assert monitor.focused_agent == active
     study["trials"][0]["state"] = "pruned"
     monitor.refresh_live()
@@ -441,6 +433,33 @@ def test_open_queue_job_switches_to_its_live_monitor(method, expected):
     host.tabs.setCurrentWidget.assert_called_once_with(host.monitor_panel)
 
 
+def test_terminal_job_gets_a_run_record_the_monitor_opens():
+    from unittest.mock import Mock
+
+    job = {"job_id": "terminal-1", "status": "running", "started": 1700000000.0,
+           "request": {"source": "terminal"}, "experiment": "BlendRL/MountainCar/sweep",
+           "group": "BlendRL", "experiment_id": "MountainCar/sweep", "agents": ["DNN"], "total_timesteps": 300000}
+    monitor = SimpleNamespace(focus_agent=Mock(), focus_sweep=Mock(), show_view=Mock())
+    host = SimpleNamespace(runs=[], active_runs=[], persist=Mock(return_value=True), log=Mock(),
+                           refresh_runs=Mock(), update_launch_state=Mock(), select_run=Mock(), monitor=monitor,
+                           jobs=SimpleNamespace(job=lambda job_id: job if job_id == "terminal-1" else None),
+                           _set_monitor_active=Mock(), tabs=SimpleNamespace(setCurrentWidget=Mock()),
+                           monitor_panel=object())
+    host.run_for_job = lambda job_id: Window.run_for_job(host, job_id)
+    host.adopt_terminal_job = lambda job: Window.adopt_terminal_job(host, job)
+
+    Window.on_job_changed(host, job)  # the runner announced a pipeline started from a terminal
+    [run] = host.runs
+    assert run["backend"]["job_id"] == "terminal-1" and run["status"] == "running" and run["origin"] == "cli"
+    assert host.active_runs == [run] and run["config"]["total_timesteps"] == 300000
+    Window.open_job(host, "terminal-1", "DNN")
+    host.select_run.assert_called_once_with(run)
+    assert len(host.runs) == 1
+
+    desktop_job = {**job, "job_id": "desktop-1", "request": {}}
+    assert Window.adopt_terminal_job(host, desktop_job) is None  # desktop launches create their own record
+
+
 def test_monitor_title_selects_groups_and_running_or_queued_experiments():
     from copy import deepcopy
 
@@ -485,22 +504,81 @@ def test_monitor_title_selects_groups_and_running_or_queued_experiments():
     monitor.close()
 
 
+def test_a_split_launch_is_one_title_with_a_short_stamp_and_its_methods_to_pick():
+    from frontend.live_run import LiveRun
+
+    stamp = "415f3895" * 4
+    run = sb3_run()
+    run.update(id="launch", status="running")
+    run["backend"].update(group="BlendRL", experiment_id=f"LunarLander/Gate Fixes Sweep/{stamp}",
+                          agents=["Defer", "GateLR"])
+    lives = {}
+    for name in ("Defer", "GateLR"):
+        lives[name] = LiveRun()
+        lives[name].rows = [{"step": 1, "eval/reward": 1.0}]
+    host = SimpleNamespace(selected=run, runs=[run], queue_running=False, live_for_run=lambda run, load=True: lives,
+                           jobs=SimpleNamespace(store_path="jobs.db", queue_changed=__import__("unittest.mock").mock.Mock()))
+    monitor = MonitorPanel(host)
+    monitor.render()
+    monitor.refresh_live()
+    assert monitor.experiment_button.text() == " / LunarLander/Gate Fixes Sweep/415…"
+    assert monitor.experiment_button.toolTip().endswith(stamp)
+    assert [action.text() for action in monitor.method_button.menu().actions()] == ["Defer", "GateLR"]
+    monitor.method_button.menu().actions()[1].trigger()
+    assert monitor.focused_agent == "GateLR"
+    assert monitor.method_button.text() == " / GateLR"
+    monitor.close()
+
+
 def test_play_queues_before_starting_and_opens_the_queued_monitor():
     from unittest.mock import Mock
 
     calls = []
     job = {"job_id": "new"}
+    plan = {"group": "g", "experiment_id": "new"}
+
+    def prepare_launch(experiment, overrides, overwrite, active_jobs, callback):
+        calls.append(("check", experiment, overwrite, active_jobs))
+        callback(plan, None)
+
     host = SimpleNamespace(
         check_missing_components=lambda: [], compose_valid=True,
         config=lambda: SimpleNamespace(name="new", overrides=lambda: []), current_experiment="g/new",
-        jobs=SimpleNamespace(launch=Mock(side_effect=lambda *a, **kw: calls.append(("launch", kw)) or job)),
+        unique_experiment_id=lambda name, is_recover=False: name + "/20261120-120000",
+        backend=SimpleNamespace(prepare_launch=prepare_launch),
+        jobs=SimpleNamespace(launch=Mock(side_effect=lambda *a, **kw: calls.append(("launch", kw)) or job),
+                             launch_claims=lambda: [{"job_id": "old"}]),
         log=lambda *a: None, queued=lambda *a: calls.append(("record",)) or {"id": "new"},
         open_job=lambda *a: calls.append(("monitor",)),
         set_queue_running=lambda value: calls.append(("start", value)),
+        statusBar=lambda: SimpleNamespace(showMessage=lambda *a: None),
         active_runs=[{"id": "already_running"}], launch_capacity=lambda: 1)
     host.add_to_queue = lambda **kw: Window.add_to_queue(host, **kw)
     Window.launch_training(host)
-    assert calls == [("launch", {"queue": True, "overwrite": True}), ("record",), ("monitor",), ("start", True)]
+    # The launch check runs in the validation process; the runner receives its plan instead of
+    # composing again on the GUI thread.
+    assert calls == [("check", "g/new", False, [{"job_id": "old"}]),
+                     ("launch", {"queue": True, "overwrite": False, "plan": plan}),
+                     ("record",), ("monitor",), ("start", True)]
+
+
+def test_a_refused_launch_check_is_reported_and_nothing_is_queued():
+    from unittest.mock import Mock
+
+    reported, outcomes = [], []
+    launch = Mock()
+    host = SimpleNamespace(
+        check_missing_components=lambda: [], compose_valid=True,
+        config=lambda: SimpleNamespace(name="new", overrides=lambda: []), current_experiment="g/new",
+        backend=SimpleNamespace(prepare_launch=lambda *a: a[-1](None, "Results already exist for g/new")),
+        jobs=SimpleNamespace(launch=launch, launch_claims=lambda: []),
+        log=lambda *a: None, queued=lambda config, job, error: reported.append((job, error)),
+        statusBar=lambda: SimpleNamespace(showMessage=lambda *a: None),
+        unique_experiment_id=lambda name, is_recover=False: name)
+    Window.queue_current(host, done=lambda run, error: outcomes.append((run, error)))
+    launch.assert_not_called()
+    assert reported == [(None, "Results already exist for g/new")]
+    assert outcomes == [(None, "Results already exist for g/new")]
 
 
 def test_agents_queue_labelled_variants_with_extra_overrides(monkeypatch):
@@ -509,21 +587,27 @@ def test_agents_queue_labelled_variants_with_extra_overrides(monkeypatch):
 
     from src.app.services.config_service import LaunchError
 
-    launches, persisted = [], []
+    launches, persisted, outcomes = [], [], []
     def host(valid=True):
         return SimpleNamespace(
             check_missing_components=lambda: [], compose_valid=valid, compose_error=None if valid else "[compose] bad key",
             config=lambda: SimpleNamespace(name="default_exp", overrides=lambda: []), current_experiment="g/cartpole",
-            jobs=SimpleNamespace(launch=Mock(side_effect=lambda *a, **kw: launches.append((a, kw)) or {"job_id": "j"})),
+            backend=SimpleNamespace(prepare_launch=lambda *a: a[-1]({"plan": True}, None)),
+            jobs=SimpleNamespace(launch=Mock(side_effect=lambda *a, **kw: launches.append((a, kw)) or {"job_id": "j"}),
+                                 launch_claims=lambda: []),
             log=lambda *a: None, queued=lambda *a: {"id": "r1"}, persist=lambda run: persisted.append(dict(run)) or True,
             open_job=lambda *a: None, set_queue_running=lambda value: None,
+            statusBar=lambda: SimpleNamespace(showMessage=lambda *a: None),
             unique_experiment_id=lambda name, is_recover=False: name)
 
-    run = Window.queue_current(host(), start=True, extra_overrides=["++model.use_edit=true"], label="edit on", strict=True)
+    Window.queue_current(host(), start=True, extra_overrides=["++model.use_edit=true"], label="edit on", strict=True,
+                         done=lambda run, error: outcomes.append((run, error)))
+    [(run, error)] = outcomes
+    assert error is None
     (experiment, overrides), options = launches[0]
     assert experiment == "g/cartpole"
     assert overrides == ["++model.use_edit=true", "++experiment_id='cartpole-edit-on'"]
-    assert options == {"queue": True, "overwrite": False}  # never replaces earlier results
+    assert options == {"queue": True, "overwrite": False, "plan": {"plan": True}}  # never replaces earlier results
     assert run["overrides"] == ["++model.use_edit=true"] and run["label"] == "edit on"
     assert persisted[-1]["label"] == "edit on"
 
@@ -547,34 +631,6 @@ def test_play_stays_enabled_when_training_capacity_is_full(monkeypatch):
     host.compose_valid = False
     Window.update_launch_state(host)
     assert not button.isEnabled()
-
-
-@pytest.mark.parametrize("capacity", [1, 2])
-def test_queued_experiments_wait_for_slots_and_start_in_order(tmp_path, monkeypatch, capacity):
-    from frontend.runner_manager import JobManager
-
-    manager = JobManager(store_path=tmp_path / "jobs.db", project_root=tmp_path,
-                         logs_dir=tmp_path / "logs")
-    started = []
-
-    def start(job):
-        job["status"] = "running"
-        started.append(job["experiment_id"])
-
-    monkeypatch.setattr(manager, "_start", start)
-    monkeypatch.setattr(manager, "_scan_metrics", lambda *_: None)
-    monkeypatch.setattr(manager, "_unwatch", lambda *_: None)
-    manager.max_parallel = capacity
-    jobs = []
-    for name in ("first", "second", "third"):
-        plan = {"experiment": f"g/{name}", "group": "g", "experiment_id": name,
-                "agents": [], "total_timesteps": 10, "effective_timesteps": 10, "run_in_parallel": False}
-        jobs.append(manager.launch(f"g/{name}", queue=True, _plan=plan))
-        manager.start_queue()
-    assert started == ["first", "second", "third"][:capacity]
-    assert len(manager.queue_order) == 3 - capacity
-    manager._finish(jobs[0]["job_id"], 0)
-    assert started == ["first", "second", "third"][:capacity + 1]
 
 
 @pytest.mark.parametrize("job_bucket", ["active", "queued"])

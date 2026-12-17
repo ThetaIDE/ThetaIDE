@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/usr/packages/themes-dev"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "fixtures/base_usr/packages/themes-dev"))
 
 import numpy as np
 
@@ -106,7 +106,8 @@ FIXTURES = Path(__file__).parent / 'fixtures'
 
 
 def parity_input(tmp_path):
-    with np.load(FIXTURES / 'themes_parity.npz', allow_pickle=False) as fixture:
+    from themes_fixtures import parity_fixture
+    with np.load(parity_fixture(), allow_pickle=False) as fixture:
         saved = {k: fixture[k] for k in fixture.files}
     path = tmp_path / 'synthetic.npz'
     np.savez_compressed(path, **{k: saved[k] for k in ('X', 'mask', 'y', 'vids', 'feature_names_x', 'synthetic')})
@@ -173,7 +174,7 @@ def test_reload_restores_frozen_preprocessing_and_likelihood(fitted_bundle):
 
 def test_fresh_process_reload_has_no_theta_dependency(fitted_bundle):
     output, _ = fitted_bundle
-    package = Path(__file__).resolve().parents[1] / 'src/usr/packages/themes-dev'
+    package = Path(__file__).resolve().parent / 'fixtures/base_usr/packages/themes-dev'
     result = subprocess.run([sys.executable, '-c',
         'import sys; from themes_al.artifacts import verify; '
         f'assert verify({str(output)!r})["status"] == "passed"; '

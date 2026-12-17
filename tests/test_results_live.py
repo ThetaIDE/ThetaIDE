@@ -92,14 +92,14 @@ def metrics_requests(backend):
 # ── Loader ───────────────────────────────────────────────────────────────────
 
 
-def test_results_loader_requests_completed_snapshots():
+def test_results_loader_lists_active_artifacts_but_reads_completed_metrics():
     class Backend(LiveBackend):
         def list_runs(self, callback, *, completed_only=False):
-            assert completed_only
+            assert not completed_only
             super().list_runs(callback)
 
         def run_manifest(self, group, experiment_id, callback, *, completed_only=False):
-            assert completed_only
+            assert not completed_only
             super().run_manifest(group, experiment_id, callback)
 
         def run_metrics(self, group, experiment_id, agent, callback, **kwargs):
@@ -111,7 +111,8 @@ def test_results_loader_requests_completed_snapshots():
     entries = []
     loader.runs_listed.connect(entries.extend)
     loader.list_runs()
-    assert entries == []
+    assert len(entries) == 1 and not entries[0]["finished"]
+    entries.clear()
     backend.finished = True
     loader.list_runs()
     assert len(entries) == 1
@@ -124,13 +125,16 @@ def test_results_loader_requests_completed_snapshots():
     assert loader.tables[SOURCE].row_count == 1
 
 
-def test_results_exclude_active_runs_and_only_refresh_on_request():
+def test_results_lists_active_runs_without_streaming_their_metrics():
     from PyQt6.QtCore import QTimer
     backend = LiveBackend()
     panel = ResultsPanel(backend)
     panel.refresh()
-    assert panel.explorer.tree.topLevelItemCount() == 0
-    assert not panel.findChildren(QTimer)
+    assert panel.explorer.tree.topLevelItemCount() == 1
+    assert panel.findChildren(QTimer)
+    panel.explorer.select_run("g", "live_run")
+    assert not metrics_requests(backend)
+    assert "In progress" in panel.grid.empty.text()
     backend.finished = True
     panel.refresh()
     assert panel.explorer.tree.topLevelItemCount() == 1
@@ -143,10 +147,22 @@ def test_results_exclude_active_runs_and_only_refresh_on_request():
     assert backend.requests == before
     assert panel.explorer.tree.topLevelItem(0) is tree_before
     assert panel.loader.tables[SOURCE].row_count == 1
+    names = [panel.tabs.tabText(i) for i in range(panel.tabs.count())]
+    assert "Monitors" in names and not {"Curves", "Summary"} & set(names)
+    assert not panel.tabs.isTabVisible(panel.tabs.indexOf(panel.diagnostics_page))
+    card = panel.grid.cards["eval/reward"]
+    assert card.chart.corner.isHidden() and card.value.text() == ""
+    assert not panel.tabs.isTabVisible(panel.tabs.indexOf(panel.sweeps_page))
     panel.refresh()
     assert panel.loader.tables[SOURCE].row_count == 2
     panel.close()
     panel.deleteLater()
+
+
+def test_nested_run_files_are_relative_to_the_experiment_contents():
+    from frontend.results.artifacts import run_relative
+    assert run_relative({"path": "logs/g/experiment/20261115-120000/m/version_0/metrics.csv"},
+                        "g/experiment/20261115-120000") == "logs/m/version_0/metrics.csv"
 
 
 def test_refresh_discards_old_requests_instead_of_repopulating_the_tree():
@@ -202,7 +218,6 @@ def test_long_series_are_thinned_for_drawing_only(tmp_path):
     drawn = panel.grid.cards["eval/reward"].chart.series[0][1]
     assert len(drawn) <= 2001
     assert panel.summary.rows[0][-1] == 6000  # Summary uses every point
-    assert len(panel.curves_csv().splitlines()) == 6001  # so does the export (header + every point)
 
 
 def test_metric_table_truncate_and_row():
@@ -212,11 +227,41 @@ def test_metric_table_truncate_and_row():
     assert table.row_count == 1 and "b" not in table.columns and table.row(0) == {"x": 1.0, "a": 2.0}
 
 
+def test_chart_and_hover_indexes_follow_metric_revisions():
+    table = MetricTable.from_rows([{"step": 3, "x": 2}, {"step": 1, "x": 4}, {"step": 3, "y": 8}])
+    assert table.nearest_x("step", 2) == 3  # ties keep the earlier logged step
+    assert table.value_at("step", 3) == {"step": 3, "x": 2, "y": 8}
+    warm = table.drawn_series("x", "step")
+    assert table.drawn_series("x", "step") is warm
+    table.extend([{"step": 2, "x": 9}])
+    assert table.nearest_x("step", 2) == 2
+    assert table.drawn_series("x", "step")[-1] == {"step": 2, "x": 9}
+
+
+def test_prepared_curves_do_not_update_the_hidden_monitors_tab():
+    class Backend(LiveBackend):
+        def prepare_view(self, prepare, callback, *, current):
+            if current():
+                callback(prepare(), None)
+
+    backend = Backend()
+    backend.finished = True
+    panel = ResultsPanel(backend)
+    panel.show()
+    panel.refresh()
+    panel.explorer.select_run("g", "live_run")
+    assert not panel.grid.cards
+    panel.tabs.setCurrentWidget(panel.curves_page)
+    app.processEvents()
+    assert panel.grid.cards["eval/reward"].chart.series
+    panel.close()
+
+
 def test_backend_run_summaries_are_cached_until_files_change(tmp_path, monkeypatch):
     from src.app.services import catalog
 
-    logs = tmp_path / "results" / "logs"
-    monkeypatch.setattr(catalog, "LOGS_DIR", logs)
+    logs = tmp_path / "src/usr/results" / "logs"
+    monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
     version = logs / "g" / "exp" / "ppo" / "version_0"
     version.mkdir(parents=True)
     metrics = version / "metrics.csv"

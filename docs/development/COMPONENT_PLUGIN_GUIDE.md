@@ -122,14 +122,13 @@ keeps profile-specific keys and choices attached to the profile the editor opens
 The editor reads this metadata from the installed component manifest; plugin
 code is not imported to build the form.
 
-Data-module, state-loader, evaluator, and plotter dropdowns also read declarations
-without importing their implementations. Declare public names and aliases in
-`capabilities`, loader `role` and `output_contracts` on each data capability, and
-`paradigms` (or `compatible_paradigms`) for compatibility filtering. Capability
-compatibility overrides package compatibility; profile compatibility takes
-precedence for that profile. Missing compatibility metadata leaves a choice
-unrestricted. Class methods such as `get_supported_paradigms` are runtime hooks
-and are not executed to populate dropdowns. Packaged YAML defaults are available
+Agent, model, environment, data-module, evaluator and plotter dropdowns also read
+declarations without importing their implementations. Declare public names and
+aliases in `capabilities`, and what each capability needs from the rest of an
+experiment as [compatibility requirements](../reference/COMPATIBILITY_REQUIREMENTS.md)
+(`requires`, `provides`, `preflight`). Pickers omit candidates with block findings
+and mark candidates with warn findings; a capability without requirements is
+compatible with everything. Packaged YAML defaults are available
 before installation materializes workspace copies; workspace profiles take
 precedence. An existing explicit selector remains visible if its provider is
 missing or incompatible. Runtime still resolves and validates the selected code.
@@ -253,14 +252,16 @@ class EnvironmentWrapperProtocol(Protocol):
 
 ### 2.2 Agent & RL Algorithm Plugins
 
-Agents implement RL algorithms (e.g., SAC, TD3, AWAC, Offline Multi-Agent) as PyTorch Lightning Modules:
+Agents implement RL algorithms (e.g., SAC, TD3, AWAC, Offline Multi-Agent) as PyTorch Lightning Modules.
+Import the base classes and registration from the SDK, and declare the class as an `algorithm` capability
+(`entry_point: "agent.py:MyCustomAgent"`) in the package manifest. The protocols in this section are
+structural: implement the methods, with no import of the protocol class.
 
 ```python
-from src.usr.algorithms.agent_registry import register_algorithm, register_agent
-from src.app.core.protocols import AgentPluginProtocol
+from src.app.api.agents import OnlineAgentBase, register_agent
 
-@register_algorithm("my_algorithm", "my_algo")
-class MyCustomAgent(L.LightningModule):
+@register_agent("my_algorithm", "my_algo")
+class MyCustomAgent(OnlineAgentBase):
     """Custom reinforcement learning agent."""
 
     def training_step(self, batch, batch_idx):
@@ -280,11 +281,9 @@ class MyCustomAgent(L.LightningModule):
 
 ### 2.3 Environment & Grounding Plugins
 
-Environment plugins package Gymnasium simulators, vectorization hooks, domain logic rules, and potential-based reward shaping:
+Environment plugins package Gymnasium simulators, vectorization hooks, domain logic rules, and potential-based reward shaping. Declare the class as an `env` capability:
 
 ```python
-from src.app.core.protocols import EnvironmentPluginProtocol
-
 class RoboticsSimulatorPlugin:
     @classmethod
     def make_env(cls, env_id: str, **kwargs):
@@ -308,13 +307,10 @@ class RoboticsSimulatorPlugin:
 
 ### 2.4 DataModule & Trajectory Sampler Plugins
 
-DataModules manage offline datasets, clinical cohorts, and sequence window sampling:
+DataModules manage offline datasets, clinical cohorts, and sequence window sampling. Declare the class as a
+`datamodule` capability, with `aliases` for each selector it answers to:
 
 ```python
-from src.app.core.paradigm_loader import register_component
-from src.app.core.protocols import DataModulePluginProtocol, TrajectorySamplerProtocol
-
-@register_component("DecisionTransformerDataModule", "TrajectoryDataModule")
 class TrajectorySequenceDataModule:
     def setup(self, stage=None):
         self.dataset = load_trajectory_npz(...)
@@ -331,11 +327,9 @@ class TrajectorySequenceDataModule:
 
 ### 2.5 Evaluator, Safety & Verification Plugins
 
-Evaluator plugins log formal safety bounds, barrier certificates, and explainability attributions without altering the training loop:
+Evaluator plugins log formal safety bounds, barrier certificates, and explainability attributions without altering the training loop. Declare the class as an `evaluator` capability:
 
 ```python
-from src.app.core.protocols import EvaluationHookProtocol
-
 class SafetyVerificationEvaluator:
     def on_eval_start(self, agent, env, stage="val"):
         self.violations = 0
@@ -402,75 +396,26 @@ Entry-point declarations alone do not guarantee GUI discovery or runtime availab
 | `theta.evaluators`, `theta.plugins` | Names are recognized by the discovery helper, but there is no automatic evaluator/GUI activation adapter for them |
 
 GUI plugins are discovered through `plugin.json` by `frontend/plugins/manager.py`.
-For the complete current install/config/discovery workflow, distribute a Hub package
-with the appropriate source, manifests, and YAML profiles; a `pip install` by itself
-does not create those workspace profiles.
+They import host code only from the [Theta SDK](../reference/SDK.md) (`src.app.api.desktop` for
+`Plugin`, `PluginContext` and shared widgets) and declare `"sdk": ">=2.0,<3"` in `plugin.json`.
+For the complete install/config/discovery workflow, distribute a Hub package with its
+source, manifest and YAML profiles; a `pip install` by itself provides no profiles.
 
 An environment entry point may be a class or factory. Theta-IDE calls it with the configured environment name and supported runtime options. It must return an object implementing `reset()` and `step()`; it does not need to inherit from an IDE environment class.
 
 ---
 
-## 4. 1-Click Experiment-to-Plugin Exporter
-
-Researchers can package any experiment into a self-contained, shareable, installable Theta Hub component archive (`.zip`) with one click.
-
-### 4.1 Exporting from the GUI
-
-1. Open Theta-IDE and select any experiment recipe in the Config Tree.
-2. Click the **Export** button on the Action Bar (or press `Ctrl+Shift+S`):
-   - **Theta Hub Component Archive (`.zip`)** (Recommended): Packages the recipe YAML, base templates, referenced environment definitions, valuation rules, custom model architectures, and optional checkpoint weights.
-   - **Standalone Recipe YAML (`.yaml`)**: Exports only the composed recipe YAML for manual reproduction.
-3. Configure packaging options (include rules, models, weights) and click **Export**.
-
-### 4.2 Exporting from the CLI
-
-Export any experiment directly from the command line:
-
-```bash
-# Export experiment with all dependencies
-python run_pipeline.py export cartpole/quick_test
-
-# Include trained model checkpoints & specify output archive
-python run_pipeline.py export cartpole/quick_test --include-weights --out results/exports/cartpole_release.zip
-
-# Or via Hydra override during execution
-python run_pipeline.py cartpole/quick_test export=true
-```
-
-### 4.3 What Gets Packaged
-
-The [`ExperimentExporter`](../../src/app/services/experiment_exporter.py) collects recognized recipe,
-profile, source and asset references. Declare additional resources and verify archive contents;
-arbitrary dynamically computed Python dependencies cannot be inferred reliably. A typical archive is:
-```
-cartpole_quick_test_v1.0.0.zip
-├── .theta_component.json                      # Hub component manifest
-├── README.md                                  # Auto-generated reproduction guide
-├── in/config/experiment/cartpole/
-│   ├── quick_test.yaml                        # Experiment recipe
-│   └── _base.yaml                             # Group base template
-├── in/config/env/cartpole.yaml                # Environment configuration
-├── in/envs/cartpole/                          # Custom environment code & hooks
-├── in/rules/cartpole/                         # Domain logic rules
-├── src/usr/models/blendrl/                    # Referenced model architecture
-└── results/checkpoints/cartpole/quick_test/   # Checkpoint weights (optional)
-```
-
-### 4.4 1-Click Roundtrip Installation via Theta Hub
+## 4. Installing a package archive
 
 Publish a release following [the production workflow](THETA_HUB_RELEASE_WORKFLOW.md),
 then install it from the Hub in the receiving checkout. The GUI currently does not
 provide an **Install Local Package** action or archive drag-and-drop import.
 
-For local integration scripts, use the headless
-[`HubInstaller`](../../src/app/components/installer.py) with a
-[`HubComponent` and `ReleaseInfo`](../../src/app/components/models.py) whose release URL
-is the archive's `file://` URI and whose SHA-256 matches the archive. The installer
-deploys recorded source/config/assets into the existing checkout layout. Dependency
-installation and suite-child lookup must be supplied/configured by the caller.
-`python run_pipeline.py component export` exports a component; there is no matching
-terminal archive-install subcommand yet. After installation and dependency setup,
-run the installed recipe using its actual `group/experiment` name.
+From a terminal, install a local archive with
+`python run_pipeline.py component --root WORKSPACE install ARCHIVE.zip`. It installs into
+`src/plugins/components/installed/<id>`, and its profiles resolve from there. Install the
+packages it depends on first. Then run the installed recipe using its actual
+`group/experiment` name.
 
 ---
 
@@ -487,18 +432,28 @@ run the installed recipe using its actual `group/experiment` name.
   "kind": "model",
   "version": "1.0.0",
   "description": "BlendRL hybrid neural-symbolic policy architecture",
-  "author": {"name": "Theta Research"},
-  "target_path": "src/usr/models/blendrl",
-  "compatibility": {"theta": ">=0.1.0"}
+  "storage_version": 3, "api_version": 1,
+  "capabilities": [
+    {"id": "blendrl", "kind": "model", "entry_point": "model.py:BlenderActorCritic", "aliases": ["blendrl", "blender"]}
+  ],
+  "exports": {"symbolic_state": "symbolic_state.py:SymbolicState"},
+  "payload": {
+    "implementations": ["__init__.py", "model.py", "symbolic_state.py"],
+    "resources": [],
+    "configs": {"model/blendrl.yaml": "configs/model/blendrl.yaml"}
+  },
+  "dependencies": {"components": [{"id": "nsfr", "version": ">=1.0,<2"}], "pip": []}
 }
 ```
 
-The manifest's `target_path` is an example install location chosen by the plugin author; this directory is not present in the base IDE checkout.
+The package installs into `src/plugins/components/installed/blendrl`. Its profile resolves as
+`model/blendrl` from the package, and other packages load `symbolic_state` with
+`provider_export('blendrl', 'symbolic_state')` after declaring the dependency.
 
 ### 5.2 Implementation Highlights
 
 ```python
-from src.app.core.model_registry import register_model
+from src.app.api.models import register_model
 
 @register_model("blendrl", "blender")
 class BlenderActorCritic(nn.Module):
@@ -530,14 +485,12 @@ class BlenderActorCritic(nn.Module):
 ## 6. Authoring Checklist
 
 1. **Choose your component archetype**: Model, Agent, Environment, DataModule, Evaluator, or Experiment.
-2. **Implement the matching runtime protocol** in [`src/app/core/protocols.py`](../../src/app/core/protocols.py).
-3. **Register your component**:
-   - Models: `@register_model("<name>")`
-   - Agents: `@register_agent("<name>")`
-   - DataModules: `@register_component("<Name>")`
+2. **Implement the matching runtime protocol** described in section 2. Protocols are structural; import host code only from the [SDK](../reference/SDK.md).
+3. **Declare your component** as a capability with an `entry_point` in `.theta_component.json`:
+   - Models also register with `@register_model("<name>")` from `src.app.api.models`
+   - Agents also register with `@register_agent("<name>")` from `src.app.api.agents`
 4. **Publishing options**:
    - **Component archive**: Include `.theta_component.json` and export with `python run_pipeline.py component export <id> --out package.zip`.
-   - **Experiment archive**: Use `python run_pipeline.py export <group>/<experiment>`.
    - **Python package**: Declare entry points for supported consumers; observe section 3's loading limitations.
    - **Hub publication**: Follow [the production release workflow](THETA_HUB_RELEASE_WORKFLOW.md). Export alone does not publish.
 5. **Verify**: Run the component's own tests and a fresh-process experiment. The framework's
@@ -574,7 +527,7 @@ The experiment YAML contains the configured values; component manifests describe
 
 Validation applies JSON Schema draft 2020-12 to the selected method's composed agent or model configuration. An opted-in field's sweep choices and numeric bounds are checked against the same field schema. The pipeline also composes a representative Optuna trial before launching; this detects missing Hydra paths, but does not exhaustively test combinations of sweep dimensions or guarantee that training will succeed. Components without a validation schema continue to work with the shared pipeline checks.
 
-On component update or reinstall, existing user YAML values are retained and missing block-mapping defaults from the new component are added. Explicit nulls are values and are retained. Flow-style mappings and incompatible structures are preserved rather than rewritten; they may need manual reconciliation. Check the config and validation output after upgrading a component.
+A component's profiles resolve from its package, so an update changes them in place. An override you created under `src/usr/config` is a complete copy: updates and uninstall never touch it, and new defaults added by an update do not flow into it. Check the config and validation output after upgrading a component you override.
 
 Learning providers must follow [execution contract v1](../reference/EXECUTION_CONTRACT.md).
 Author new integrations in explicit editable dev components before a separate Hub release.
