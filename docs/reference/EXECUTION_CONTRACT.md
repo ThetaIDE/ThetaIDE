@@ -23,7 +23,7 @@ The paradigm chooses the lifecycle runner. The selected algorithm capability own
 an explicit config `backend`, where supplied, must agree. Backend labels are provider-defined; core does not maintain an adapter allowlist.
 Lightning is the retained core executor. All other labels invoke the selected
 algorithm adapter. Current adapters are the packages `sb3-suite` 2.4 (`sb3/*`) and
-`d3rlpy-suite` 2.2 (`d3rlpy/*`, encoder model `d3rlpy/vector`), and the numerical THEMES adapter in `themes-dev`. Algorithm-free neural paradigms
+`d3rlpy-suite` 2.2 (`d3rlpy/*`, encoder model `d3rlpy/vector`). Algorithm-free neural paradigms
 use Lightning. Unknown algorithms, unresolved runners and incompatible selected
 algorithm capabilities fail before fitting. Unselected historical packages remain
 browsable. Capability `entry_point` is import metadata and remains supported.
@@ -109,7 +109,7 @@ They are not selectable normal training entrypoints. [Workflows](WORKFLOWS.md) c
 
 ## Numerical apprenticeship adapter
 
-`themes-dev` declares backend `numerical` and execution contract 1. The
+A package can declare backend `numerical` and execution contract 1. An
 `apprenticeship` paradigm selects its registered runner, which resolves the
 selected trajectory/model/evaluator capabilities and invokes the importable
 algorithm adapter. It schedules load, stages, segments, policies, evaluation,
@@ -166,8 +166,7 @@ execution features. Absent features default conservatively: configured evaluatio
 and no training resume, tuning/promotion or episode outcomes.
 Retained Lightning providers inherit the core Lightning features when no block
 is supplied. Other providers must declare supported operations explicitly;
-rejections identify the owning package and version. The editable SB3, d3rlpy and
-THEMES manifests now declare their existing behavior. Installed releases are not
+rejections identify the owning package and version. Installed releases are not
 rewritten and may need an updated release for newly requested operations.
 
 An optional `resource_hint_hook` names a package-relative `file.py:callable`

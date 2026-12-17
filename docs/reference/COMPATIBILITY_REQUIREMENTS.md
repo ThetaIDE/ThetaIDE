@@ -45,7 +45,7 @@ A rule's own `key.` paths describe the owning capability's settings. A picker do
 
 ### `provides`
 
-Contract IDs the capability satisfies. They are opaque strings agreed between packages (`themes.models/v1`, `symbolic_state/v1`); core only compares them.
+Contract IDs the capability satisfies. They are opaque strings agreed between packages (`symbolic_state/v1`); core only compares them.
 
 ### `preflight`
 

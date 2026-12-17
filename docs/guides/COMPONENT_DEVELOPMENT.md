@@ -2,9 +2,17 @@
 
 Theta keeps authored research code in `src/usr/`, managed packages in `src/plugins/components/installed/<package-id>`, bundled providers in `src/plugins/components/bundled`, and your configurations and profile overrides in `src/usr/config/`. Package profiles are read from their package and are not copied into the workspace. See [the native storage contract](../reference/PLUGIN_STORAGE.md) for ownership, explicit manifests and package-relative exports.
 
-Author component changes in the `../theta-plugins` source repository. Installed Hub payloads in this workspace are read-only runtime copies, not the component authoring source. Build and install a package to validate a component update; use an isolated workspace first.
+## Where to make a change
 
-The desktop and terminal share headless component services in `src/app/components/`, the path policy in `src/app/workspace.py`, and existing services in `src/app/services/`. Installer/model imports under `frontend.hub` remain compatibility aliases to the same classes.
+| You want to | Edit |
+| --- | --- |
+| Try an idea or build research code for this workspace | A package under `src/usr`: a scaffold, or a copy made with `component copy` |
+| Change a package published on the Hub | Its source in the sibling `theta-plugins` repository, then [release it](../development/THETA_HUB_RELEASE_WORKFLOW.md) |
+| Change only settings | A profile override under `src/usr/config` |
+
+Never edit `src/plugins/components/installed`. Those are read-only runtime copies that updates replace.
+
+The desktop and terminal share headless component services in `src/app/components/`, the path policy in `src/app/workspace.py`, and existing services in `src/app/services/`.
 
 ## Inspect and copy
 
@@ -66,20 +74,15 @@ python /path/to/Theta-IDE/run_pipeline.py component --root /path/to/existing-che
 
 ## Export and lifecycle
 
-To install the optional Optuna tuner, open **Components → Hub**, click **Refresh**,
-choose **All Components**, and install **Optuna tuner**. Version 1.1.1 is published
-for the current native storage-v3 IDE; the installer supplies its Python dependencies.
-See the [release verification](../reports/OPTUNA_HUB_RELEASE_20261116.md).
-
 ```bash
 python run_pipeline.py component export my_blendrl --out my_blendrl.zip
 ```
 
-Existing GUI uninstall/update and visibility operations continue using the shared installer and local collection. Copying, editing, and exporting do not publish anything. Production publication remains a separate operation following `docs/development/THETA_HUB_RELEASE_WORKFLOW.md`.
+Copying, editing, and exporting do not publish anything. Production publication remains a separate operation following [the release workflow](../development/THETA_HUB_RELEASE_WORKFLOW.md).
 
 Uninstalling a Hub component removes its installed source and any obsolete saved Hub-source snapshot. Installing it again downloads the published Hub archive. Hub package source is read-only and updates replace it; edited YAML profiles are preserved separately. Make an independent component copy to develop editable source.
 
-Private component copies retain their saved source for offline reinstall. A retained private snapshot is not an editable live source folder. Delete local component is a separate GUI action that moves owned local files to Trash. The terminal commands above do not currently expose remote Hub install/update/uninstall, Hide, or Delete actions; the shared Python services provide their core operations.
+Private component copies retain their saved source for offline reinstall. A retained private snapshot is not an editable live source folder. Delete local component is a separate GUI action that moves owned local files to Trash. From a terminal, `component install ARCHIVE.zip` installs or updates from a local archive and `component uninstall ID` removes a managed package. Browsing the Hub, Hide and Delete are GUI actions.
 
 ## Current storage map
 
@@ -108,12 +111,9 @@ Read-only file modes and IDE write guards protect Hub originals from ordinary ed
 
 ## Logic resources
 
-Dropdown discovery, editor actions and NSFR/NEUMANN use `src.app.services.rulesets`.
-The selected environment profile's `symbolic_name`, plus explicit experiment
-overrides, determine the rules namespace. A scoped dropdown shows names such as
-`default` and `anticipatory_v1`; unscoped component profiles use qualified names
-such as `cartpole/default`. The open button opens that ruleset folder. Without an
-environment or qualified selector, it opens the rules catalog once.
+Rules are a [workspace resource](../reference/COMPATIBILITY_REQUIREMENTS.md#workspace-resources) that the NSFR
+package declares. Rule pickers list the rulesets in `src/usr/rules` and in installed packages by their full ID, such
+as `cartpole/anticipatory_v1`. The open button opens the selected ruleset's folder.
 
 Each ruleset contains the usual `clauses.txt`, `preds.txt`, `neural_preds.txt`,
 `consts.txt`, `bk.txt` and optional `blender_clauses.txt`. A `ruleset.yaml` may set
@@ -122,12 +122,5 @@ from a file inside the ruleset; otherwise the environment's valuation module is
 used. Copy a ruleset directory under a new name to create editable user rules
 without modifying a Hub-owned resource.
 
-Authored rules use `src/usr/rules/`; installed rules remain assets of their owning package. The former `in/rules` location, including a
-symlink at that location, is rejected. Package archives and manifests referencing
-old rule paths are rejected before modifying the installation. There is no path
-translation, discovery fallback or migration alias. Update source packages and
-references explicitly before using them. Shared packaged files survive until
-their last owner is uninstalled; unrelated user rules are not component-owned
-or removed.
-
-Installed source is protected; **Create editable copy** creates a new user ID and provenance. Ordinary lifecycle operations never replace authored code. Environment and plotter authoring uses `src/usr/environments` and `src/usr/plotters`. Exports use `storage_version: 2`; importing an export creates a managed installation. Explicit development archival is separate from uninstall.
+Author rules under `src/usr/rules/`. Installed rules remain assets of their package: updates replace them, and
+uninstalling never removes your own.

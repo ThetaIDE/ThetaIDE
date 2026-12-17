@@ -481,7 +481,7 @@ def main(argv: list[str]) -> int:
         argv, stamp = argv[:1], argv[2]
     if len(argv) != 1 or argv[0] in ("-h", "--help"):
         print("Usage: python run_pipeline.py workflow <group>/<name> [--stamp <stamp>]")
-        print("Runs src/usr/config/workflow/<group>/<name>.yaml (for example 'Workflows Dev/Online vs Offline');")
+        print("Runs src/usr/config/workflow/<group>/<name>.yaml (for example 'Examples/Online vs Offline');")
         print("its nodes save below the workflow's results folder, one stamp folder per run. --stamp names that")
         print("folder (the queue chooses it when the job is created).")
         return 0 if argv and argv[0] in ("-h", "--help") else 2

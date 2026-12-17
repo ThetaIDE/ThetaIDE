@@ -5,53 +5,15 @@ architecture-owned monitors. Both use `MonitorManager` and the same provider
 lifecycle. The existing `collect_monitoring(obs)` model protocol and its
 train/evaluation routing diagnostics remain supported.
 
-## Try the working experiment
+## Try it
 
-`src/usr/config/experiment/NewMonitors/onlineRL.yaml` runs MountainCar with the existing
-DQN method (displayed as `PPO`) and an additional `BlendRL` method using PPO.
-The original method and shared training budget are preserved. Each method keeps
-its own architecture-compatible monitor instances.
-
-Run it normally:
+Add monitors to any experiment under `monitors:`, or with **+** in the Monitors box, then run it. To check a setup
+quickly, shorten the run and the sampling interval without changing the saved recipe:
 
 ```sh
-venv/bin/python run_pipeline.py newMonitors/onlineRL no_plot=true
+venv/bin/python run_pipeline.py GROUP/EXPERIMENT total_timesteps=256 no_plot=true \
+  ++monitors.MONITOR.interval_updates=10 ++experiment_id=monitor_example
 ```
-
-Or use a short integration run without changing the saved recipe:
-
-```sh
-venv/bin/python run_pipeline.py newMonitors/onlineRL total_timesteps=256 no_plot=true \
-  '++methods.PPO.agent={name:sb3/dqn,learning_starts:32,train_freq:4,gradient_steps:1,batch_size:16,buffer_size:1000}' \
-  ++monitors.activation-evolution.interval_updates=10 ++monitors.causal-circuit.interval_updates=10 \
-  ++monitors.network.interval_updates=10 \
-  ++experiment_id=monitor_example
-```
-
-In the experiment editor, **Add Overrides → Monitor Components** adds the
-component configuration. It uses the shared parameter forms, typed component
-selectors, nested adders, hover removal and `ToggleSlider` controls. Each instance
-has a unique name. **Monitors** continues to control output visibility through
-`telemetry.monitors`; **Recorded Metrics** controls recording destinations.
-
-```yaml
-monitors:
-  features:
-    component: activation-evolution
-    target: network
-    enabled: true
-    interval_updates: 100
-    max_snapshots: 16
-    failure_policy: raise
-    probes: {count: 128, steps: 512, seed: 1729}
-    params: {max_features: 128}
-```
-
-`enabled: false` on an instance disables its execution. This is distinct from
-`telemetry.monitors.enabled: false`, which bypasses stream exclusions. Explicit
-instances merge with model defaults by name, so `{enabled: false}` can disable
-an inherited/model-owned instance. Multiple instances of the same component are
-independent. Outputs live under `interp/<instance>/`.
 
 ## Components
 
@@ -295,52 +257,11 @@ zero activation with a large weight, topology changes, unsupported operations,
 model-owned and standalone providers, output gating, metadata completion, lazy
 array references, snapshot following/history, and comparison identity checks.
 
-## BlendRL method in newMonitors/onlineRL
+## Composite models and numerical trainers
 
-The `BlendRL` method selects `blendrl` with a neural expert, an NSFR expert,
-a neural gate and the `sb3/ppo` runner. It adds these saved rich diagnostics
-in both live **Diagnostics** and **Results → Diagnostics**:
+A composite model can publish diagnostics for each of its parts, such as gate weights, per-expert action
+probabilities and intervention effects. Give each monitor instance an explicit target, such as `blender.network`.
+A method's `monitors` settings apply to that method only.
 
-- `blend_reliance` / **Expert routing and action probabilities**: fixed-probe
-  heatmaps of gate weights, each expert's action probabilities and the blended
-  policy probabilities. Columns identify experts/actions. Probability scales stay
-  fixed at 0–1 across snapshots.
-- `blend_reliance` / **Expert/gate intervention effects**: a probe × intervention
-  heatmap of signed changes in `log P(left) − log P(right)`, relative to the
-  unmodified policy. The companion **Expert/gate reliance map** summarizes mean
-  absolute effects and exposes signed effects, action-flip rates and test names
-  on hover. These use all fixed probes, without a discovery/held-out split; they
-  do not estimate rollout reward or validate a complete circuit.
-- `neural_activations` and `gate_activations`: layer activation heatmaps and
-  representation summaries for the neural expert and gate separately.
-- `neural_network` and `gate_network`: bounded network views with weights,
-  activations and local linear contributions for each explicit target.
-
-All five instances use the same 128-probe bank, seed 0, an interval of 1,000 real
-optimizer updates, and at most 32 snapshots including a reserved final snapshot.
-The existing DNN monitor instances are disabled only inside the BlendRL method,
-whose targets are `policy_modules.1.network` and `blender.network`. Method-level
-`monitors` settings are forwarded to the worker's root configuration, not
-`agent.monitors`. Input-provider selection is also method-specific.
-
-MountainCar action names are explicitly `[left, noop, right]`. The BlendRL method
-selects `mountaincar/monitoring_default`, a local copy of the NSFR default rule
-text with its own explicit valuation. The converter duplicates raw position and
-velocity into the agent and environment objects, preserving both required object
-IDs. Negative velocity selects the left predicate, positive velocity selects
-right, and zero selects noop; truth values are 0.99/0.01. This local ruleset
-supplies the valuation missing from the installed environment package and leaves
-managed packages unchanged. See `src/usr/rules/mountaincar/monitoring_default`.
-
-
-## Numerical AL diagnostics
-
-The editable THEMES suite also publishes provider-owned TICC, EM and EDM training
-signals and bounded policy-response, feature-replacement and membership snapshots
-through the same telemetry/Diagnostics formats. These are not arbitrary standalone
-monitor plugins attached to an SB3-style adapter: the numerical schedule exposes
-explicit observation boundaries. Fixed probes come from training rows only;
-feature replacement is model sensitivity, not a causal treatment intervention.
-See [THEMES/AL](THEMES_AL.md#plotman-figures-and-live-diagnostics) for controls and
-composable PlotMan panels. Broader architecture support and engine-wide resume
-or reproducibility are separate work.
+A trainer that does not run a standard update loop publishes the same telemetry and diagnostics formats from its own
+observation points. Feature replacement measures model sensitivity, not a causal effect.

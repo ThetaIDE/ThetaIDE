@@ -1,8 +1,7 @@
 """Packages reach the host only through the Theta SDK, other packages only through declared exports,
 and libraries only through declared requirements; core and the desktop name no package.
 
-Covered: optional components, bundled component packages and app plugins, the tracked authored
-packages under src/usr and the fixture packages. Installed packages are checked when installed
+Covered: optional components, bundled component packages and app plugins, and the fixture packages. Installed packages are checked when installed
 (the installer refuses private imports) and when built (the package builder runs these checks).
 """
 import ast
@@ -27,7 +26,7 @@ def guarded_files():
 
 
 def package_roots():
-    """Every package this repository tracks: bundled, authored (src/usr) and fixtures."""
+    """Every package this repository tracks: bundled and fixtures."""
     listed = subprocess.run(["git", "ls-files", "*.theta_component.json"], cwd=ROOT, capture_output=True,
                             text=True, check=True).stdout.split()
     return sorted((ROOT / name).parent for name in listed)
@@ -53,9 +52,7 @@ def test_imports_only_the_supported_sdk(path):
 
 
 def test_tracked_packages_cover_every_origin():
-    roots = {root.relative_to(ROOT).parts[0] if root.parts[-3:-1] != ("src", "usr") else "" for root in package_roots()}
-    assert {"src", "tests"} <= roots
-    assert any(root.is_relative_to(ROOT / "src/usr") for root in package_roots())
+    assert {"src", "tests"} <= {root.relative_to(ROOT).parts[0] for root in package_roots()}
 
 
 @pytest.mark.parametrize("root", package_roots(), ids=lambda p: str(p.relative_to(ROOT)))

@@ -3,9 +3,8 @@
 In **Hyperparameter Sweep**, use the **Objective** selector to choose
 `final_metric`, `learning_curve`, or a workspace objective. Open its source with the pencil action, or
 edit the selected workspace component's Python code in Theta's configured text editor. Its
-parameters appear directly beneath the selector in the sweep box. There is no
-separate Objective box. Existing metric-based sweeps show **Reported metric**;
-their metric remains editable underneath, without changing their execution mode.
+parameters appear directly beneath the selector in the sweep box. Metric-based sweeps show **Reported metric**;
+their metric is editable underneath.
 When variability is configured for a reported-metric sweep, each trial uses the
 same shared seed executor and returns the mean final metric across its seeds.
 
@@ -34,9 +33,9 @@ eval_freq_steps: 1000
 tuning:
   component: optuna
   direction: maximize
-  n_trials: 40
   options:
     optuna:
+      n_trials: 40
       pruner: median
       pruner_startup_trials: 8
       pruner_warmup_steps: 6
@@ -47,17 +46,15 @@ Optuna trial now means one configuration evaluated across the whole seed
 panel. Without tuning, the same objective runner scores an ordinary experiment
 with the same sampling protocol. With no variability block, it uses one seed.
 
-This implementation supports the local launcher, including desktop resource
-management. Both ordinary repeated experiments and resolved tuning trials use
-the variance executor. Unmanaged runs honor `parallel_runs`; managed seed
-workers acquire their own resource permits. Trial coordinators do not reserve
-training capacity. Recovery, workflow and Slurm launches are rejected.
+Ordinary repeated experiments and tuning trials use the same variance executor. Local runs honor `parallel_runs`
+within the [workstation's resource limits](TRAINING_RESOURCES.md). [Slurm](CLUSTER_JOBS.md#submission-and-concurrency)
+runs one seed at a time unless the site's scheduler allows more. Recovery (`recover=true`) is rejected.
 
 ## Component files
 
-Workspace components live in `src/usr/objectives/<name>.py` with a neighboring
-`<name>.json` descriptor. Built-ins live in `src/app/objectives/builtins`.
-Descriptors are read without importing Python source into the GUI.
+An objective is a package under `src/usr/objectives/<name>/` holding the scoring code (`<name>.py`), a descriptor
+(`<name>.json`) and a manifest. The bundled `final_metric` and `learning_curve` in `src/plugins/components/bundled`
+are working examples. The GUI reads descriptors without importing the Python source.
 
 Minimal descriptor:
 
@@ -80,6 +77,17 @@ Optional descriptor fields:
 Schema and defaults are optional. A component without them can still accept
 arbitrary nested parameters added through the GUI or YAML. JSON Schema's
 `required` declarations protect required fields from GUI removal.
+
+The package manifest (`.theta_component.json`) declares the descriptor as an `objective` capability:
+
+```json
+{
+  "id": "my_score", "name": "My score", "kind": "objective",
+  "version": "0.1.0", "storage_version": 3, "api_version": 1,
+  "capabilities": [{"id": "my_score", "kind": "objective", "entry_point": "my_score.json"}],
+  "payload": {"implementations": ["my_score.py"], "resources": ["my_score.json"], "configs": {}}
+}
+```
 
 ```python
 from src.app.api.tuning import ObjectiveResult
@@ -141,10 +149,11 @@ in Monitor/Results as `objective/<component>`. Tuning summaries link to the
 objective artifact. A winning seed panel retains all checkpoints and selects
 the configuration; it does not choose or promote an arbitrary sample model.
 
-Source freezing is intentionally deferred. Source is loaded fresh when a
-configuration is scored, so finish an edit before launching a study and avoid
-editing it during a running or resumed study. The stored parameters are a
-record, not a frozen source snapshot. `evaluate` receives the complete sample
+A launch [copies its components when it starts](../reference/LAUNCHES.md#configuration-snapshot), so every trial of
+that launch is scored by the same source. An edit applies from the next launch. Don't edit an objective between
+launches that resume one study: its scores would no longer be comparable.
+
+`evaluate` receives the complete sample
 panel once training finishes. Scoring code never starts workers, reserves
 resources, or publishes training status. Existing experiments without an
 objective retain their scalar-metric behavior.
@@ -192,5 +201,3 @@ intermediate function is rejected before training. The bundled `final_metric`
 (the mean of the latest common observation, used for metric tuning with repeated
 runs) and `learning_curve` declare one, as do the workspace objectives in
 `src/usr/objectives`.
-
-Bundled objectives now live in `src/plugins/components/bundled/{final_metric,learning_curve}`; the API stays in `src/app/objectives`. Package objectives are discoverable through the shared catalog and standalone authored descriptors remain under `src/usr/objectives`. Colliding IDs require an explicit user override; see [provider storage](../reference/PLUGIN_STORAGE.md). New-format metadata listings do not execute objective code.

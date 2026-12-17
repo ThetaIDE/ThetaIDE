@@ -1,4 +1,4 @@
-# Scheduler component contract v2
+# Scheduler component contract v3
 
 Batch schedulers are native components installed from Theta Hub. Slurm is one such component; its source lives in the theta-plugins repository under `schedulers/slurm`. Core never selects a scheduler by name. It owns receipts, [bundles](#bundles), publication, artifact ownership, continuation lineage and transport primitives (`src/app/sites/transport.py`). The selected scheduler owns submission, allocation validation, polling, cancellation, scheduler-specific headers/environment and setup commands. Schedulers ship no site profiles: each site is a package the user authors under `src/usr/sites/SITE`.
 

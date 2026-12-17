@@ -4,27 +4,10 @@ import subprocess
 from pathlib import Path
 
 
-def test_checkout_does_not_track_component_or_experiment_configs():
+def test_checkout_tracks_nothing_from_the_user_workspace():
+    """src/usr holds private research, sites and data; only its empty folders ship."""
     root = Path(__file__).resolve().parents[1]
-    result = subprocess.run(
-        [
-            "git",
-            "ls-files",
-            "-z",
-            "--",
-            "src/usr/config/agent",
-            "src/usr/config/env",
-            "src/usr/config/model",
-            "src/usr/config/experiment",
-        ],
-        cwd=root,
-        check=True,
-        capture_output=True,
-    )
-    tracked = {Path(path.decode()) for path in result.stdout.split(b"\0") if path}
-    assert tracked == {
-        Path("src/usr/config/agent/.gitkeep"),
-        Path("src/usr/config/env/.gitkeep"),
-        Path("src/usr/config/model/.gitkeep"),
-        Path("src/usr/config/experiment/.gitkeep"),
-    }
+    listed = subprocess.run(["git", "ls-files", "-z", "--", "src/usr"], cwd=root, check=True, capture_output=True)
+    tracked = {path.decode() for path in listed.stdout.split(b"\0") if path}
+    assert {path for path in tracked if not path.endswith("/.gitkeep")} == set()
+    assert {f"src/usr/config/{kind}/.gitkeep" for kind in ("agent", "env", "model", "experiment")} <= tracked

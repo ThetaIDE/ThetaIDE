@@ -176,7 +176,6 @@ python -m src.app.core.plotting.manager '<group>/<experiment>/<run>' --experimen
 - [Native provider storage](docs/reference/PLUGIN_STORAGE.md) covers ownership, package format v3, workers and rollback.
 - [Component development](docs/guides/COMPONENT_DEVELOPMENT.md): GUI/terminal copying, editing, validation and storage.
 - [Pipeline interface](docs/reference/API.md): shared services and desktop execution.
-- [Archived workflow notes](docs/archive/WORKFLOW_GUIDE.md): historical BlendRL commands; use the CLI section above for current commands.
 
 ## License
 

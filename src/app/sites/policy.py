@@ -87,7 +87,7 @@ def work_usage(work_root, *, max_age=60):
 def check_work_budget(policy):
     """Refuse a new execution while the shared work root is over its budget.
 
-    Every execution's published results share one quota (ARC: 40 GB of /home). A launch into a
+    Every execution's published results share one quota. A launch into a
     full quota fails every running job at once when it next publishes.
     """
     used = work_usage(policy['work_root'])

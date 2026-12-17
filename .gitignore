@@ -20,8 +20,6 @@ venv/
 /prompt_notes_sonnet5.md
 
 # Large Data & Logs
-# Run output (WorkspacePaths.results). Anchored: an unanchored "results/" also hid frontend/results/ (source code).
-/src/usr/results/
 out/
 logs/
 plots/
@@ -95,46 +93,16 @@ coverage.xml
 temp/
 .src/
 
-# Component and plugin runtime directories (managed via Hub / local authoring)
-/src/usr/rules/*
-!/src/usr/rules/.gitkeep
-# Personal profiles and recipes in the workspace config root stay local.
-/src/usr/discussion/
-/src/usr/config/agent/*
-!/src/usr/config/agent/.gitkeep
-/src/usr/config/experiment/*
-!/src/usr/config/experiment/.gitkeep
-/src/usr/config/model/*
-!/src/usr/config/model/.gitkeep
-/src/usr/config/env/*
-!/src/usr/config/env/.gitkeep
-/src/usr/config/site/*
-!/src/usr/config/site/.gitkeep
-/src/usr/config/data/*
-!/src/usr/config/data/.gitkeep
-/src/usr/config/plot/*
-!/src/usr/config/plot/.gitkeep
-!/src/usr/config/plot/thetalib/
-/src/usr/config/plot/thetalib/*
-!/src/usr/config/plot/thetalib/tuning.yaml
-/src/usr/methods/*
-!/src/usr/methods/.gitkeep
-/src/usr/models/*
-!/src/usr/models/__init__.py
-!/src/usr/models/.gitkeep
-# The interpreter the visual model builder targets: infrastructure for a
-# built-in feature, not a research model, so it ships rather than installs.
-!/src/usr/models/sequential_spec/
-!/src/usr/models/blendrl-dev/
-
-# Generated site shortcuts contain local interpreter and workspace paths.
-/src/usr/sites/*/bin/
+# src/usr is each user's private workspace: components, recipes, sites, data, results and notes.
+# Only the .gitkeep placeholders ship (tests/test_workspace_defaults.py checks this).
+/src/usr/*
+/src/usr/**/*
+!.gitkeep
 
 # Managed extensions are per-workspace payloads; bundled source and assets ship.
 /src/plugins/components/installed/
 /src/plugins/app/installed/
 !/src/plugins/app/bundled/**/assets/
-# User implementations can be versioned independently; preserve existing per-kind ignore policy.
 
 # Documentation is versioned; allow its media directory despite the general assets/ rule.
 !/docs/assets/

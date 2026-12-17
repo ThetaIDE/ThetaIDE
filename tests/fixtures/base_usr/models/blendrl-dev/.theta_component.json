@@ -5,10 +5,10 @@
   "version": "0.1.0",
   "description": "Modular actor-critic architecture combining neural networks and symbolic reasoners with adaptive blending.",
   "author": {
-    "name": "NeSyRL Contributors",
-    "github": "CameronEgb"
+    "name": "Example",
+    "github": "example"
   },
-  "repository": "https://github.com/CameronEgb/Offline-BlendRL",
+  "repository": "https://github.com/example/blendrl",
   "license": "MIT",
   "tags": [
     "blendrl",

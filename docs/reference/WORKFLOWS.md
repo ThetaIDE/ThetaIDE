@@ -3,7 +3,7 @@
 A workflow runs experiments from the Experiments panel as nodes and passes artifacts between them. It never names a component: what a node can produce and accept comes from its components' declarations. The design and remaining steps are in the [workflows plan](../plans/development/WORKFLOWS_PLAN.md).
 
 ```bash
-python run_pipeline.py workflow "Workflows Dev/Online vs Offline"
+python run_pipeline.py workflow "Examples/Online vs Offline"
 ```
 
 ## The document
@@ -17,8 +17,8 @@ params:                         # applied to every experiment node
   eval_episodes: 10
   eval_freq_steps: 5000
 nodes:
-  online:  {experiment: Workflows Dev/Online}
-  offline: {experiment: Workflows Dev/Offline, overrides: ["methods.CQL.agent.n_steps=5000"]}
+  online:  {experiment: Examples/Online}
+  offline: {experiment: Examples/Offline, overrides: ["methods.CQL.agent.n_steps=5000"]}
   compare:
     label: Online vs Offline    # the figure's name
     plot: convergence

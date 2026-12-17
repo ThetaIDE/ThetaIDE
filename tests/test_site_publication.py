@@ -260,7 +260,7 @@ def test_append_segments_reuse_prefix_but_detect_csv_header_rewrite(tmp_path):
 
 
 def test_a_failed_object_write_leaves_the_entry_consistent(tmp_path, monkeypatch):
-    # A full disk failed one chunk's write; the entry kept the bytes but not the chunk (ARC, 2026-12-14).
+    # A full disk failed one chunk's write; the entry kept the bytes but not the chunk.
     runtime, work, record, logs = publisher_fixture(tmp_path)
     publisher = Publisher(runtime, work, record, {**DEFAULTS, 'chunk_bytes': 16, 'tick_bytes': 4096})
     path = logs / 'metrics.csv'

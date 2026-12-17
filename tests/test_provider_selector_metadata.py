@@ -166,7 +166,7 @@ def test_duplicate_selectors_respect_explicit_overrides(selector_workspace):
         assert selector_metadata("datamodule", paths)["TrainAlias"]["requires"] == [ONLINE]
 
 
-def test_cold_themes_form_never_attempts_training_or_plot_imports(tmp_path):
+def test_cold_form_never_attempts_training_or_plot_imports(tmp_path, fixture_workspace):
     script = r'''
 import importlib.abc
 import sys
@@ -182,20 +182,17 @@ from PyQt6.QtWidgets import QApplication
 from frontend.config_viewer import ConfigViewer
 app = QApplication([])
 widget = ConfigViewer()
-widget.load_file(Path(sys.argv[1]) / 'src/usr/packages/themes-dev/configs/experiment/AL/codex/themes_synthetic.yaml', 'experiment/AL/codex/themes_synthetic.yaml')
-assert 'ticc_em_edm' in widget.raw_data.get('methods', {}), widget.raw_data
-assert widget._inherited_paradigm() == 'apprenticeship'
+widget.load_file(Path(sys.argv[1]) / 'src/usr/config/experiment/theta_validation/online_smoke.yaml', 'experiment/theta_validation/online_smoke.yaml')
+assert widget.raw_data.get('methods'), widget.raw_data
+assert widget._inherited_paradigm() == 'online_rl'
 assert widget.field_widgets, 'form failed to render'
 for kind in ('data_module', 'evaluator', 'plots'):
     widget._component_choices(kind)
 assert not attempted, attempted
 assert not any(name.split('.')[0] in {'torch', 'lightning', 'matplotlib'} for name in sys.modules)
 '''
-    from themes_fixtures import themes_package
-    workspace = tmp_path / "workspace"
-    themes_package(workspace)
-    result = subprocess.run([sys.executable, "-c", script, str(workspace)], cwd=Path(__file__).resolve().parents[1],
+    result = subprocess.run([sys.executable, "-c", script, str(fixture_workspace)], cwd=Path(__file__).resolve().parents[1],
                             env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "MPLCONFIGDIR": str(tmp_path),
-                                 "THETA_WORKSPACE": str(workspace)},
+                                 "THETA_WORKSPACE": str(fixture_workspace)},
                             capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr

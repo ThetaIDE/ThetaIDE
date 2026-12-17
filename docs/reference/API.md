@@ -6,28 +6,9 @@ These are host-internal service interfaces for the desktop and CLI. Components a
 
 ---
 
-## 1. Quick Start for Team Members
+## 1. Checking an existing experiment
 
-### 1.1 Development Setup
-
-```bash
-# 1. Clone repository
-git clone https://github.com/ThetaIDE/ThetaIDE.git Theta-IDE
-cd Theta-IDE
-
-# 2. Virtual environment setup
-python3 -m venv venv
-source venv/bin/activate
-
-# 3. Install core dependencies + dev tools + the desktop app
-pip install -e ".[dev,gui]"
-
-# 4. Verify test suite
-pytest tests/ -v
-```
-
-### 1.2 Checking an existing experiment
-
+Set up the checkout with the [install guide](../guides/INSTALL.md).
 Install the experiment's components from the Hub and choose an actual recipe under `src/usr/config/experiment/`.
 The following names are placeholders for a recipe already installed in your checkout:
 
@@ -37,8 +18,7 @@ python run_pipeline.py component validate-experiment group/experiment
 ```
 
 Simulator recipes and offline-data recipes have different inputs. Obtain datasets required by the selected
-recipe and configure their paths; historical MIMIC/Pyrenees groups and private preprocessing scripts are
-not guaranteed to exist in a clean checkout. `src/usr/results/` and local datasets are generally gitignored.
+recipe and configure their paths. Everything under `src/usr` is gitignored, so a clean checkout has no recipes or datasets.
 
 ---
 
@@ -142,7 +122,7 @@ runs that started or finished while it was closed. Pipelines the runner itself s
 announce either. `WorkspacePaths.jobs` is the one definition of this folder for the desktop, the runner and
 the terminal.
 
-### 3.4 TensorBoard (`frontend/tensorboard.py`)
+### 3.4 TensorBoard (`src/plugins/app/bundled/tensorboard/server.py`)
 
 `TensorBoardServer` runs `python -m tensorboard.main --logdir src/usr/results/tensorboard` on a free local port. It
 emits `ready(url)` when TensorBoard prints that it is serving and `stopped(error)` when it exits (`""` after
@@ -194,7 +174,7 @@ diagnostics and the [portable contract](TUNER_EXECUTION_CONTRACT.md) for receipt
 
 The optional remote extension of the local tuner API is
 `PortableTuner.remote_api_version = 1`. Supported types and publication helpers
-are exported by `src.app.pipeline.tuner_execution`; see the
+are exported by `src.app.api.tuning`; see the
 [portable tuner execution contract](TUNER_EXECUTION_CONTRACT.md) for plan, binding,
 state snapshot, continuation and monitor interfaces. Core transports and verifies
 artifacts while the selected provider owns state formats and trial repair.
