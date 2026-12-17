@@ -354,6 +354,24 @@ def test_waiting_for_a_peer_publisher_turn_is_not_publication_lag(tmp_path):
     publisher.close()
 
 
+def test_a_quiet_run_is_not_publication_lag(tmp_path):
+    """A run that writes nothing for longer than max_lag_seconds publishes its next file normally."""
+    runtime, work, record, logs = publisher_fixture(tmp_path)
+    clock = [0]
+    publisher = Publisher(runtime, work, record, {**DEFAULTS, 'max_lag_seconds': 600, 'metrics_seconds': 1},
+                          clock=lambda: clock[0])
+    (logs / 'metrics.csv').write_text('step,reward\n1,2\n')
+    publisher.tick()
+    for clock[0] in (300, 700, 1200):  # nothing new to publish
+        publisher.tick()
+    with (logs / 'metrics.csv').open('a') as output:
+        output.write('2,3\n')
+    clock[0] = 1300
+    publisher.tick()
+    assert publisher.entries[(logs / 'metrics.csv').relative_to(runtime).as_posix()]['size'] == len('step,reward\n1,2\n2,3\n')
+    publisher.close()
+
+
 def test_a_transfer_lease_keeps_only_the_objects_it_offered_from_collection(tmp_path):
     """A sync that died holding its lease no longer stops a running job from collecting stale objects."""
     runtime, work, record, logs = publisher_fixture(tmp_path)
