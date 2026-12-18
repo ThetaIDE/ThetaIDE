@@ -1834,12 +1834,8 @@ class Window(QMainWindow):
             methods = d.get("methods", {})
             method_name, method = next(iter(methods.items()), ("method", {})) if isinstance(methods, dict) else ("method", {})
             method = method if isinstance(method, dict) else {}
-            lr = float(method.get("lr") or 0.0003)
-            batch = int(method.get("batch_size") or 64)
-            gamma = float(method.get("gamma") or 0.99)
             return Config(name=str(exp_id), method_name=str(method_name), agent=str(method.get("agent") or ""),
-                          model=str(method.get("model") or ""), seed=seed, total_timesteps=steps, lr=lr,
-                          batch_size=batch, gamma=gamma)
+                          model=str(method.get("model") or ""), seed=seed, total_timesteps=steps)
         return Config()
 
     def _invalidate_compose(self):
@@ -2019,7 +2015,7 @@ class Window(QMainWindow):
                     if not methods:
                         method = methods.setdefault(method_name, {})
                     if isinstance(method, dict):
-                        for field in ("agent", "model", "lr", "batch_size", "gamma"):
+                        for field in ("agent", "model"):
                             value = getattr(config, field, None)
                             if value not in (None, ""):
                                 method[field] = value

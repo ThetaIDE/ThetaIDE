@@ -21,6 +21,7 @@ from src.app.pipeline.config import (
     parse_methods_dict,
 )
 from src.app.pipeline.exceptions import ConfigurationError
+from src.app.verifier.problems import Problem
 from src.app.telemetry.selection import selection_errors
 
 # ---------------------------------------------------------------------------
@@ -155,8 +156,8 @@ def _algorithm_requirement(paradigm_def: dict[str, Any]) -> str:
 def check_experiment(
     cfg: Any, experiment_name: str, is_sweep: bool = False,
     config_dir: Path | None = None, workspace: WorkspacePaths | None = None, bound: frozenset[str] = frozenset(),
-) -> tuple[list[str], list[str]]:
-    """The rules between settings: (every problem found, non-fatal notices).
+) -> tuple[list[Problem], list[str]]:
+    """The rules between settings: (every problem found, at the setting it is about; non-fatal notices).
 
     The verifier (``src/app/verifier``) calls this after checking each setting on its own.
     ``bound`` names keys a workflow connection sets once its upstream node has run: their
@@ -169,57 +170,60 @@ def check_experiment(
     from src.app.core.paradigm_loader import load_paradigm_definition
 
     paths = workspace or (WorkspacePaths.from_config_root(config_dir) if config_dir else WorkspacePaths.for_process())
-    problems: list[str] = []
+    problems: list[Problem] = []
     notices: list[str] = []
 
     @contextmanager
-    def checking(label=""):
-        """Record the first failure of one rule and go on to the next."""
+    def checking(path=(), label=""):
+        """Record the first failure of one rule, at the setting it is about, and go on to the next."""
         try:
             yield
         except (ConfigurationError, ValueError, TypeError, KeyError) as exc:
-            problems.append(label + str(exc).strip())
+            problems.append(Problem(label + str(exc).strip(), path))
 
     paradigm_name = cfg.get("paradigm", None)
     if not paradigm_name:
-        return [f"Experiment '{experiment_name}' has no 'paradigm' declared. Add 'paradigm: <name>' to its group "
-                f"_base.yaml. Available paradigms: {list_paradigms(paths=paths)}."], notices
-    with checking():
+        return [Problem(f"Experiment '{experiment_name}' has no 'paradigm' declared. Add 'paradigm: <name>' to its "
+                        f"group _base.yaml. Available paradigms: {list_paradigms(paths=paths)}.", ("paradigm",))], notices
+    with checking(("paradigm",)):
         paradigm_def = load_paradigm(paradigm_name, paths=paths)
         load_paradigm_definition(paradigm_name, paths=paths)
     if problems:
         return problems, notices  # the other rules depend on the paradigm
     methods = parse_methods_dict(cfg, paths=paths)
     if not methods:
-        problems.append(f"Experiment '{experiment_name}' declares no enabled methods.")
+        problems.append(Problem(f"Experiment '{experiment_name}' declares no enabled methods.", ("methods",)))
 
-    with checking():
+    with checking(("tuning",)):
         require_runnable_tuning(cfg, methods)
     with checking():
         reject_selectors(cfg, "experiment")
     for method_name, method in methods.items():
-        with checking():
+        with checking(("methods", str(method_name))):
             reject_selectors(method, f"method {method_name}")
             execution_backend({**dict(cfg.items()), **method}, paths=paths)
 
     if not paradigm_def.get("allows_eval_episodes", False) and (cfg.get("eval_episodes") or 0) > 0:
-        problems.append(f"Paradigm '{paradigm_name}' has no simulator to evaluate in, because actions cannot change "
-                        "recorded data. Remove 'eval_episodes' from the experiment config.")
-    problems += checkpoint_errors(cfg)
+        problems.append(Problem(f"Paradigm '{paradigm_name}' has no simulator to evaluate in, because actions cannot "
+                                "change recorded data. Remove 'eval_episodes' from the experiment config.",
+                                ("eval_episodes",)))
+    from src.app.core.checkpoints import KEYS as CHECKPOINT_KEYS, SAVE_KEY
+    checkpoint_key = next((key for key in CHECKPOINT_KEYS if cfg.get(key) is not None), SAVE_KEY)
+    problems += [Problem(text, (checkpoint_key,)) for text in checkpoint_errors(cfg)]
 
     tuning = cfg.get("tuning")
     tuning_metric = None
     if cfg.get("objective") is not None:
         from src.app.objectives.api import validate_objective
-        with checking("Invalid objective: "):
+        with checking(("objective",), "Invalid objective: "):
             validate_objective(cfg, paths=paths)  # The component validates its own input metrics.
     elif is_sweep and hasattr(tuning, "get"):
         tuning_metric = tuning.get("metric")
-    problems += selection_errors(cfg, tuning_metric)
+    problems += [Problem(text, ("telemetry", "metrics")) for text in selection_errors(cfg, tuning_metric)]
     from src.app.telemetry.monitors import monitor_errors
-    problems += monitor_errors(cfg)
+    problems += [Problem(text, ("telemetry", "monitors")) for text in monitor_errors(cfg)]
     from src.app.monitoring.config import validate_monitors
-    with checking("Invalid monitoring configuration: "):
+    with checking(("monitors",), "Invalid monitoring configuration: "):
         validate_monitors(cfg)
 
     problems += method_requirement_errors(methods, paradigm_name, paradigm_def)
@@ -230,19 +234,19 @@ def check_experiment(
         missing = find_missing_components(cfg, paths=paths)
         selections = [entry for entry in missing if not entry.startswith("dataset:")]
         if selections:
-            problems.append(_missing_components(experiment_name, selections))
+            problems.append(Problem(_missing_components(experiment_name, selections)))
         else:
             with checking():
                 notices.extend(compatibility_notices(cfg, paths=paths))
             if "dataset_path" not in bound:
                 _validate_offline_dataset_paths(cfg, notices, paths=paths)
     if tuning_enabled(cfg):
-        with checking():
+        with checking(("tuning",)):
             notices.extend(_validate_tuning(cfg, paths=paths))
-    return list(dict.fromkeys(filter(None, problems))), notices
+    return list(dict.fromkeys(problem for problem in problems if problem.message)), notices
 
 
-def check_launch(composed: Any, *, resuming: bool = False) -> tuple[list[str], list[str]]:
+def check_launch(composed: Any, *, resuming: bool = False) -> tuple[list[Problem], list[str]]:
     """Compose each method as its training process will, and check the site and seed plan."""
     from src.app.pipeline.compose import composition_workspace
     from src.app.sites import scheduler
@@ -253,10 +257,13 @@ def check_launch(composed: Any, *, resuming: bool = False) -> tuple[list[str], l
             from src.app.sites.execution import methods_for_split, validate_allocation
             methods_for_split(composed.cfg, paths=composed.workspace)
             validate_allocation(composed.cfg, paths=composed.workspace)
+    except (ConfigurationError, ValueError, TypeError, KeyError) as exc:
+        problems.append(Problem(str(exc).strip(), ("resources",)))
+    try:
         if composed.cfg.get("variability") is not None:
             notices += _check_seed_plan(composed, resuming)
     except (ConfigurationError, ValueError, TypeError, KeyError) as exc:
-        problems.append(str(exc).strip())
+        problems.append(Problem(str(exc).strip(), ("variability",)))
     return problems, notices
 
 
@@ -324,7 +331,8 @@ def _method_composition_errors(composed, paths) -> list[str]:
             if callable(validator):
                 validator(trial.cfg, paths=paths)
         except Exception as exc:  # noqa: BLE001 - a component's own validator may raise anything
-            problems.append(f"Method '{name}' trial configuration cannot be composed: {exc}")
+            problems.append(Problem(f"Method '{name}' trial configuration cannot be composed: {exc}",
+                                    ("methods", str(name))))
     return problems
 
 
@@ -401,21 +409,23 @@ def _validate_tuning(cfg: Any, *, paths=None) -> list[str]:
     return [notice] if notice else []
 
 
-def method_requirement_errors(methods: dict, paradigm_name: str, paradigm_def: dict) -> list[str]:
+def method_requirement_errors(methods: dict, paradigm_name: str, paradigm_def: dict) -> list[Problem]:
     """Each method selects the algorithm and model its paradigm asks for."""
-    from src.app.core.requirements import selection_name
+    from src.app.verifier.language import selection_name
     errors = []
     algorithm = _algorithm_requirement(paradigm_def)
     for name, method in methods.items():
+        here = ("methods", str(name))
         agent = selection_name(method.get("agent"))
         if not selection_name(method.get("model")):
-            errors.append(f"Method '{name}' is missing required key 'model'. Every method must specify a model "
-                          "architecture (for example, 'model: package/model').")
+            errors.append(Problem(f"Method '{name}' is missing required key 'model'. Every method must specify a "
+                                  "model architecture (for example, 'model: package/model').", (*here, "model")))
         if algorithm == "forbidden" and agent:
-            errors.append(f"Paradigm '{paradigm_name}' does not use RL agent harnesses, but method '{name}' "
-                          f"declared 'agent: {agent}'.")
+            errors.append(Problem(f"Paradigm '{paradigm_name}' does not use RL agent harnesses, but method '{name}' "
+                                  f"declared 'agent: {agent}'.", (*here, "agent")))
         if algorithm == "required" and not agent:
-            errors.append(f"Paradigm '{paradigm_name}' requires an agent harness, but method '{name}' has no 'agent' declared.")
+            errors.append(Problem(f"Paradigm '{paradigm_name}' requires an agent harness, but method '{name}' has no "
+                                  "'agent' declared.", (*here, "agent")))
     return errors
 
 

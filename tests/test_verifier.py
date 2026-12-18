@@ -7,7 +7,7 @@ from omegaconf import OmegaConf
 
 from src.app.pipeline.compose import compose_experiment, validate_composed
 from src.app.pipeline.exceptions import ConfigurationError
-from src.app.verifier import verify
+from src.app.verifier.verify import verify
 from src.app.verifier.language import EXPERIMENT, is_launcher_key
 from src.app.workspace import WorkspacePaths
 
@@ -74,6 +74,8 @@ def test_declared_settings_are_accepted(paths):
     ("seed: many\n", "seed", "whole number"),
     ("tuning: {n_trials: 5}\n", "tuning.n_trials", "unknown setting"),
     ("trainer: {accelerater: cpu}\n", "trainer.accelerater", "unknown setting"),
+    ("variability: {starting_seed: 1}\n", "variability.starting_seed", "unknown setting"),
+    ("variability: {training_seeds: [1, 1]}\n", "variability.training_seeds", "non-unique"),
     (method("cilp: 1"), "methods.a.agent.cilp", "learner/base does not declare it"),
     (method("clip: -1"), "methods.a.agent.clip", "minimum"),
     (method(model="hieght: 3"), "methods.a.model.hieght", "net/base does not declare it"),
@@ -81,9 +83,10 @@ def test_declared_settings_are_accepted(paths):
     (method(model="layers: {dept: 3}"), "methods.a.model.layers.dept", "unknown setting"),
 ])
 def test_each_fault_names_its_setting(paths, text, path, message):
-    found = problems(paths, "paradigm: online_rl\n" + text)
-    assert [p for p, _, _ in found] == [path]
-    assert message in found[0][1]
+    found = problems(paths, "paradigm: online_rl\n" + text + ("" if "methods:" in text else method()))
+    # An unknown setting is the first problem; a rule between settings may then add its own.
+    assert found[0][0] == path and message in found[0][1]
+    assert [p for p, _, _ in found].count(path) == 1
 
 
 def test_every_problem_is_reported_at_once(paths):
@@ -109,11 +112,14 @@ def test_a_component_adds_settings_only_where_it_is_selected(paths):
 
 def test_sweep_targets_are_settings(paths):
     sweep = "paradigm: online_rl\n" + method() + "    tune:\n      agent.cilp: {type: float, low: 0, high: 1}\n"
-    assert [p for p, _, _ in problems(paths, sweep)] == ["methods.a.tune.agent.cilp"]
-    assert problems(paths, sweep.replace("cilp", "clip")) == []
+
+    def targets(text):  # this workspace has no tuner, which the verifier reports at 'tuning'
+        return [found for found in problems(paths, text) if found[0] != "tuning"]
+    assert [p for p, _, _ in targets(sweep)] == ["methods.a.tune.agent.cilp"]
+    assert targets(sweep.replace("cilp", "clip")) == []
     out_of_range = sweep.replace("cilp", "clip").replace("low: 0", "low: -1")
-    assert [p for p, _, _ in problems(paths, out_of_range)] == ["methods.a.tune.agent.clip"]
-    assert "agent.learning_rate" in problems(paths, sweep.replace("cilp", "lr"))[0][1]
+    assert [p for p, _, _ in targets(out_of_range)] == ["methods.a.tune.agent.clip"]
+    assert "agent.learning_rate" in targets(sweep.replace("cilp", "lr"))[0][1]
 
 
 def test_a_command_line_override_is_checked_too(paths):
@@ -155,3 +161,51 @@ def test_the_maintained_reference_experiment_is_valid(fixture_workspace):
     report = verify(compose_experiment("thetaide/cartpole_ppo_reference", workspace=WorkspacePaths(fixture_workspace)))
     assert report.problems == []
 
+
+
+def composite(paths):
+    """A model that selects another model in its ``child`` setting."""
+    package(paths, "model", "composite", "name: composite/base\nchild: net/base\n",
+            schema={"child": {"type": ["string", "object"], "x-theta-domain": "model"}})
+
+
+@pytest.mark.parametrize("child, path, message", [
+    ("{name: net/base, width: 4}", None, None),
+    ("{name: net/base, hieght: 4}", "methods.a.model.child.hieght", "net/base does not declare it"),
+    ("{width: 4}", "methods.a.model.child", "names no model"),
+    ("{type: net/base, width: 4}", "methods.a.model.child", "names no model"),
+])
+def test_a_selection_is_named_by_name_alone(paths, child, path, message):
+    composite(paths)
+    text = "paradigm: online_rl\n" + method().replace("net/base", "composite/base") + f"      child: {child}\n"
+    text = text.replace("model: {name: composite/base}\n      child:", "model:\n      name: composite/base\n      child:")
+    found = problems(paths, text)
+    assert [p for p, _, _ in found] == ([path] if path else [])
+    if message:
+        assert message in found[0][1]
+
+
+def test_type_is_a_setting_not_a_name(paths):
+    found = problems(paths, "paradigm: online_rl\n" + method(model="type: other"))
+    assert [p for p, _, _ in found] == ["methods.a.model.type"]
+
+
+def test_a_rule_between_settings_names_the_setting(paths):
+    found = problems(paths, "paradigm: online_rl\ncheckpoint_every_steps: 5\nnum_checkpoints: 2\n" + method())
+    assert ("checkpoint_every_steps", "Set either 'checkpoint_every_steps' or 'num_checkpoints', not both.") in [
+        (p, m) for p, m, _ in found]
+
+
+@pytest.mark.parametrize("path, value, message", [
+    (("seed",), "many", "whole number"),
+    (("seed",), 4, None),
+    (("variability", "training_seeds"), [1, 1], "non-unique"),
+    (("methods", "a", "agent", "clip"), -1, "minimum"),
+    (("methods", "a", "agent", "clip"), 2, None),
+    (("methods", "a", "agent", "cilp"), 2, None),  # unknown: the whole config's check reports it
+])
+def test_one_setting_is_checked_as_the_whole_config_would_be(paths, path, value, message):
+    from src.app.verifier.verify import setting_problem
+    config = {"paradigm": "online_rl", "methods": {"a": {"agent": {"name": "learner/base"}, "model": "net/base"}}}
+    found = setting_problem(config, path, value, paths)
+    assert (found is None) if message is None else message in found

@@ -16,14 +16,12 @@ from jsonschema.exceptions import SchemaError
 
 from src.app.config_resolution import GROUP_KINDS
 from src.app.core.provider_discovery import discovery_cached
-from src.app.core.requirements import resolve, selection_name
+from src.app.core.requirements import resolve
+from src.app.verifier.language import COMPONENT_KEYS, selection_name, settings_of
 
 from .problems import Problem, schema_errors
 
 GROUPS = {kind: group for group, kind in GROUP_KINDS.items()}
-SELECTORS = ("name", "algorithm", "architecture", "type", "base", "algo")
-"""Keys that each name the selected component."""
-NAME_KEYS = ("name", "class", "type", "algorithm", "architecture", "data_module", "base", "algo", "params")
 
 
 @dataclass(frozen=True)
@@ -116,7 +114,7 @@ def component(kind: str, name: str, paths) -> Component | None:
         packaged = _default_profile(package, group)  # a capability named directly, without a profile
     defaults = load_profile(packaged) if packaged is not None and packaged.is_file() else values
     schema = described_by({"type": "object", **declared}, defaults)
-    for key in NAME_KEYS:
+    for key in COMPONENT_KEYS:
         schema.setdefault("properties", {}).setdefault(key, {})
     schema.setdefault("additionalProperties", False)
     misdeclared = frozenset((path, rule) for path, rule, _ in schema_errors(defaults, schema) if rule != "required")
@@ -157,12 +155,19 @@ def component_problems(kind, name, settings, path, paths, notices=None) -> list[
     for key, kind_below in references(selected.schema):
         value, chosen = effective.get(key), (settings or {}).get(key)
         below = selection_name(value)
+        if isinstance(value, dict) and not below:
+            message = f"names no {kind_below}: give it a 'name'."
+            if isinstance(chosen, dict):
+                problems.append(Problem(message, (*path, key)))
+            elif notices is not None:
+                notice = f"Component {selected.package or name} declares '{key}' wrongly: its default {message}"
+                if notice not in notices:
+                    notices.append(notice)
+            continue
         if below != selection_name(selected.values.get(key)):
             value = chosen  # another component: the default one's settings do not apply to it
         if below and isinstance(value, dict):
-            given = {k: v for k, v in value.items() if k not in NAME_KEYS}
-            given = deep_merge(given, value.get("params") or {})
-            problems += component_problems(kind_below, below, given, (*path, key), paths, notices)
+            problems += component_problems(kind_below, below, settings_of(value), (*path, key), paths, notices)
     return problems
 
 

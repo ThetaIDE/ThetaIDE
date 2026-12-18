@@ -5,6 +5,7 @@ from pathlib import Path
 import yaml
 
 from src.app.core.provider_discovery import discovery_cached
+from src.app.verifier.language import COMPONENT_KEYS, TRAINING
 
 from ..config_model import ConfigTree
 
@@ -43,15 +44,7 @@ def _get_component_kind(rel_path: str) -> tuple[str, str]:
     return (parts[0].capitalize() if parts else "Component", "secondary")
 
 
-TRAINING_HYPERPARAMETERS = (
-    "lr",
-    "batch_size",
-    "gamma",
-    "epochs",
-    "eval_every_n_epochs",
-    "weight_decay",
-    "from_study",
-)
+TRAINING_HYPERPARAMETERS = (*TRAINING, "from_study")
 """Method settings the panel groups as training settings. The verifier decides which a method takes."""
 
 
@@ -73,7 +66,7 @@ def get_agent_candidate_hyperparameters(
             if key not in agent_keys:
                 agent_keys.append(key)
         for k in agent_keys:
-            if k not in ("algorithm", "name", "type", "enabled") and k not in TRAINING_HYPERPARAMETERS:
+            if k not in COMPONENT_KEYS and k != "enabled" and k not in TRAINING_HYPERPARAMETERS:
                 if k not in current_keys and k not in candidates:
                     candidates.append(k)
     return candidates
@@ -91,7 +84,7 @@ def get_model_candidate_hyperparameters(
     candidates: list[str] = []
     if tree:
         for k in tree.model_parameter_keys(model_name):
-            if k not in ("architecture", "type", "lightning_module", "name", "enabled"):
+            if k not in COMPONENT_KEYS and k not in ("lightning_module", "enabled"):
                 if k not in current_keys and k not in candidates:
                     candidates.append(k)
     return candidates
@@ -203,38 +196,16 @@ def run_logger_switch(backend_id: str) -> tuple[str, ...]:
 DEFAULT_CHECKPOINTS = 10
 
 
-FIXED_BOX_KEYS = frozenset(
-    {
-        "defaults",
-        "paradigm",
-        "experiment_id",
-        "seed",
-        "total_timesteps",
-        "eval_episodes",
-        "epochs",
-        "eval_every_n_epochs",
-        "methods",
-        "data_module",
-        "env",
-        "site",
-        "trainer",
-        "resources",
-        "no_plot",
-        "save_dataset",
-        "recover",
-        # Dataset values are rendered in the inputs card; Hydra settings are not
-        # experiment parameters.
-        "hydra",
-        "dataset_path",
-        "description",
-        "eval_freq_steps",
-        "checkpoint_every_steps",
-        "num_checkpoints",
-        "save_models",
-        "checkpoint",  # the Checkpoint Settings box
-        "experiment_id",
-    }
-)
+# Top-level experiment settings the experiment card draws with its own controls. Every other
+# setting an experiment sets is drawn as a generic row or section, so no set value is hidden.
+DEDICATED_KEYS = frozenset({
+    "paradigm", "description", "env", "site", "trainer", "resources", "dataset_path", "data_module",
+    "seed", "total_timesteps", "eval_episodes", "epochs", "eval_every_n_epochs", "eval_freq_steps",
+    *CHECKPOINT_KEYS, "checkpoint", "save_models", "save_dataset", "recover", "no_plot", "run_in_parallel",
+    "parallel_eval", "one_job_per_method", "timestamp_experiment", "methods", "plots", "tuning",
+})
+FIXED_BOX_KEYS = DEDICATED_KEYS | {"defaults", "hydra"}
+"""Keys the generic sections skip: drawn by their own card, or Hydra's rather than settings."""
 
 
 _CONFIG_TREE = None

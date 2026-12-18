@@ -3,6 +3,8 @@
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QVBoxLayout
 
+from src.app.verifier.language import COMPONENT_KEYS
+
 from ...config_model import component_selection
 from ...widgets import ToggleSlider, label
 from ..catalogs import (
@@ -359,7 +361,7 @@ def build(self, data, resolved, tree, paradigm, is_base):
                     agent_param_keys = (
                         set(agent_defaults.keys())
                         - set(TRAINING_HYPERPARAMETERS)
-                        - {"algorithm", "name", "type", "enabled"}
+                        - COMPONENT_KEYS - {"enabled"}
                     )
 
                     # 1. Overridden keys in m_spec
@@ -528,7 +530,7 @@ def build(self, data, resolved, tree, paradigm, is_base):
                 model_defs = dict(tree.model_parameters(model_name)) if tree else {}
                 model_keys = set(tree.model_parameter_keys(model_name)) if tree else set(model_defs)
                 model_keys.update(model_inner.keys() if isinstance(model_inner, dict) else ())
-                model_keys -= {"architecture", "type", "lightning_module", "name"}
+                model_keys -= COMPONENT_KEYS | {"lightning_module"}
 
                 model_values = {}
                 for key in model_keys:

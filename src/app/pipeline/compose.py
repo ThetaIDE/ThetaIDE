@@ -135,7 +135,7 @@ def compose_experiment(raw_experiment: str, extra_args: list[str] | tuple[str, .
 def validate_composed(composed: ComposedExperiment, *, resuming: bool = False,
                       bound: frozenset[str] = frozenset()) -> list[str]:
     """Verify the experiment (``src/app/verifier``). Returns notices; raises ConfigurationError."""
-    from src.app.verifier import verify
+    from src.app.verifier.verify import verify
     return verify(composed, resuming=resuming, bound=bound).require()
 
 

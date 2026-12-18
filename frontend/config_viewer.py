@@ -38,7 +38,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from .config_model import COMPONENT_ID_KEYS, ConfigTree, component_selection, default_method_model, is_group_defaults_path
+from .config_model import ConfigTree, component_selection, default_method_model, is_group_defaults_path
 from .config_model import add_method as add_method_to
 from .config_model import remove_method as remove_method_from
 from .sidetabs import svg_icon
@@ -557,19 +557,9 @@ class ConfigViewer(QWidget):
                 or "methods" in self.raw_data
                 or any("_base" in str(d) for d in self.raw_data.get("defaults", []))
             )
-            for key in ("algorithm", "name", "architecture", "id"):
-                if key in self.raw_data:
-                    self.raw_data[key] = new_title
-
-            if is_experiment:
-                if self.raw_data.get("experiment_id") == old_title:  # a custom ID stays
-                    self.raw_data.pop("experiment_id")
-            elif old_rel and old_rel.startswith("agent/"):
-                self.raw_data["algorithm"] = new_title
-            elif old_rel and old_rel.startswith("env/"):
-                self.raw_data["name"] = new_title
-            elif old_rel and old_rel.startswith("model/"):
-                self.raw_data["architecture"] = new_title
+            # A profile's file is its selector; the keys inside name the implementation it runs.
+            if is_experiment and self.raw_data.get("experiment_id") == old_title:  # a custom ID stays
+                self.raw_data.pop("experiment_id")
 
 
             # Check if methods dict has a method named after old_title
@@ -662,6 +652,7 @@ class ConfigViewer(QWidget):
         self._render_timer.stop()
         self._sweep_refresh_timer.stop()
         self._show_empty_shared_params = False
+        self._drafting_training_seeds = False
         self._monitor_group_expanded = {}
         self.current_path = Path(file_path)
         self.current_rel_path = rel_path
@@ -1358,6 +1349,7 @@ class ConfigViewer(QWidget):
             self.combo_dataset_path.addItem(dataset_path)
         current_path = str(data.get("dataset_path") or resolved.get("dataset_path") or "")
         self.combo_dataset_path.setEditText(current_path)
+        self.field_widgets["dataset_path"] = self.combo_dataset_path
 
         status = QLabel("")
 
@@ -1442,7 +1434,7 @@ class ConfigViewer(QWidget):
         current = [value]
         def update(edited):
             current[0] = edited
-            write(edited)
+            return write(edited)
         field = self._schema_value_widget(value, schema, update)
         if not actions:
             return field
@@ -1531,7 +1523,7 @@ class ConfigViewer(QWidget):
                     pass
             return json.dumps(item)
         text = ", ".join(display(item) for item in items)
-        return draft_field(text, {"type": "array"}, write, parse,
+        return draft_field(text, write, parse,
                            help_text="Comma-separated list; quote strings to preserve their type.")
 
     def _render_remaining_sections(self):
@@ -1601,6 +1593,11 @@ class ConfigViewer(QWidget):
         else:
             widget = self._schema_widget(value, schema, write)
         widget.setProperty("parameterPath", ".".join(path))
+        if not str(self.current_rel_path or "").startswith("experiment/"):
+            # A component's profile has no Problems list: mark a loaded value its declaration rejects.
+            from src.app.verifier.verify import value_problem
+            from .config_panel.editors import set_error
+            set_error(widget, value_problem(value, schema))
         return widget
 
     def _render_generic_dict_contents(self, parent_layout, d: dict, path: tuple[str, ...], level: int = 1, defaults: dict | None = None):
@@ -1681,7 +1678,24 @@ class ConfigViewer(QWidget):
             on_change=lambda result: self._mark_dirty(),
             selector_identity=self._selector_identity,
             source=self._source_text,
+            check=lambda path, value: self._setting_problem(resolved, path, value),
         )
+
+    def _setting_problem(self, resolved, path, value):
+        """The verifier's problem with an edit: in an experiment, judged against the file's effective
+        settings; in a component's profile, against that component's declaration."""
+        from src.app.pipeline.config import deep_merge
+        from src.app.verifier.verify import setting_problem, value_problem
+        tree = self.tree
+        if tree is None:
+            return None
+        rel = str(self.current_rel_path or "")
+        if not rel.startswith("experiment/"):
+            return value_problem(value, self._component_parameter_schema(tuple(path)))
+        if "/methods/" in rel:
+            return None  # a method fragment: only the experiment that includes it tells
+        own = {key: item for key, item in self.raw_data.items() if key != "defaults"}
+        return setting_problem(deep_merge(resolved, own), path, value, tree.workspace)
 
     def _selector_identity(self, path, value):
         if tuple(path) == ("env",) and isinstance(self.raw_data.get("env"), str):

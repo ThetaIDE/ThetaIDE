@@ -17,6 +17,7 @@ import copy
 from dataclasses import dataclass, field
 from typing import Any
 
+from src.app.verifier.language import IDENTITY, SELECTOR, selection_name, settings_of
 from src.app.workspace import WorkspacePaths
 
 LEVELS = ("block", "warn")
@@ -110,16 +111,6 @@ def _plain(value):
     return copy.deepcopy(value)
 
 
-def selection_name(value) -> str:
-    if isinstance(value, str):
-        return value
-    if hasattr(value, "get"):
-        for key in ("name", "algorithm", "architecture", "type", "class"):
-            if isinstance(value.get(key), str) and value.get(key):
-                return value[key]
-    return ""
-
-
 def _profile(kind, name, paths):
     from src.app.config_resolution import GROUP_KINDS
     from src.app.core.data_loaders import _profile
@@ -137,9 +128,8 @@ def resolve(kind, name, profile, paths):
     from src.app.config_resolution import GROUP_KINDS
     if not name:
         return None
-    declared = {"algorithm": profile.get("algorithm"), "model": profile.get("architecture"),
-                "datamodule": profile.get("data_module")}.get(kind)
-    for selector in dict.fromkeys(s for s in (declared, profile.get("name"), name) if isinstance(s, str) and s):
+    declared = profile.get(IDENTITY[kind]) if kind in IDENTITY else None
+    for selector in dict.fromkeys(s for s in (declared, profile.get(SELECTOR), name) if isinstance(s, str) and s):
         try:
             found = find_provider(kind, selector, paths)
         except DuplicateProvider:
@@ -503,9 +493,6 @@ def warnings_record(cfg, *, paths=None) -> list[dict]:
     return [f.as_dict() for f in compatibility(cfg, paths=paths) if f.level == "warn"]
 
 
-IDENTITY_KEYS = frozenset({"name", "class", "type", "algorithm", "architecture", "data_module"})
-
-
 def load_selected(kind, selection, *, paths=None):
     """Load the component a configuration selects and call it with its parameters.
 
@@ -527,6 +514,4 @@ def load_selected(kind, selection, *, paths=None):
     if found is None:
         raise ValueError(f"No installed {kind} provides {name!r}")
     config = deep_merge(copy.deepcopy(profile), _plain(selection) if hasattr(selection, "items") else {})
-    params = {k: v for k, v in config.items() if k not in IDENTITY_KEYS and k != "params"}
-    params = deep_merge(params, config.get("params") or {})
-    return load_capability(*found, paths=paths)(**params)
+    return load_capability(*found, paths=paths)(**settings_of(config))

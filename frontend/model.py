@@ -17,15 +17,6 @@ BASE_EXPERIMENT = "thetaide/_base"
 METHOD = "method"
 
 
-def _num(value):
-    """Format a float so both the Hydra override grammar and YAML read it back as a float."""
-    text = repr(float(value))
-    if "e" in text and "." not in text.split("e")[0]:
-        mantissa, exponent = text.split("e")
-        text = f"{mantissa}.0e{exponent}"
-    return text
-
-
 @dataclass
 class Config:
     name: str = "experiment"
@@ -35,9 +26,6 @@ class Config:
     model: str = ""
     seed: int = 42
     total_timesteps: int = 10000
-    lr: float = 0.0003
-    batch_size: int = 64
-    gamma: float = 0.99
 
     def overrides(self):
         """Hydra overrides applied to BASE_EXPERIMENT, exactly as typed after `run_pipeline.py`."""
@@ -47,7 +35,6 @@ class Config:
             overrides.append(f"{method}.agent={self.agent}")
         if self.model:
             overrides.append(f"{method}.model={self.model}")
-        overrides.extend([f"{method}.batch_size={self.batch_size}", f"{method}.gamma={_num(self.gamma)}"])
         return overrides
 
     def command(self):
@@ -65,7 +52,6 @@ class Config:
             f"methods:\n  {self.method_name}:\n"
             + (f"    agent: {self.agent}\n" if self.agent else "")
             + (f"    model: {self.model}\n" if self.model else "")
-            + f"    batch_size: {self.batch_size}\n    gamma: {_num(self.gamma)}\n"
         )
 
 
@@ -292,10 +278,7 @@ def disk_run(entry):
                     method_name=str(method_name), agent=str(method.get("agent") or ""),
                     model=str(method.get("model") or ""),
                     seed=_value(cfg.get("seed"), int, default.seed),
-                    total_timesteps=_value(cfg.get("total_timesteps"), int, default.total_timesteps),
-                    lr=_value(method.get("lr"), float, default.lr),
-                    batch_size=_value(method.get("batch_size"), int, default.batch_size),
-                    gamma=_value(method.get("gamma"), float, default.gamma))
+                    total_timesteps=_value(cfg.get("total_timesteps"), int, default.total_timesteps))
     agents = entry.get("agents") or []
     return {
         "id": disk_run_id(entry["group"], entry["experiment_id"]),

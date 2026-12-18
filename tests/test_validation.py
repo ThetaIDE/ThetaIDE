@@ -8,7 +8,7 @@ def check(cfg):
     """The notices of a valid experiment; its problems raised together otherwise."""
     problems, notices = check_experiment(cfg, "test_exp")
     if problems:
-        raise ConfigurationError("\n".join(problems))
+        raise ConfigurationError("\n".join(map(str, problems)))
     return notices
 
 

@@ -292,7 +292,7 @@ def test_figures_box_adds_and_removes_cards(qapp, tmp_path, monkeypatch):
     path.write_text("experiment_id: example\nplots: []\n", encoding="utf-8")
     viewer = ConfigViewer()
     monkeypatch.setattr(viewer, "_component_choices", lambda kind: {
-        "sample": {"plotter": "sample", "dpi": 120}
+        "sample": {"name": "sample", "dpi": 120}
     } if kind == "plots" else {})
     viewer.load_file(path, "experiment/example.yaml")
     buttons = viewer.findChildren(QToolButton)

@@ -15,10 +15,8 @@ REFERENCE = "thetaide/cartpole_ppo_reference"
 TEST_COMPONENT_CONFIG = {"method_name": "ppo", "agent": "sb3-dev/ppo", "model": "dnn"}
 CASES = [
     Config(name="cartpole_ppo_baseline", **TEST_COMPONENT_CONFIG),
-    Config(name="seed_study-7", seed=7, total_timesteps=25000, batch_size=256, gamma=0.9,
-           **TEST_COMPONENT_CONFIG),
-    Config(name="123", seed=0, total_timesteps=1000, batch_size=32, gamma=1.0,
-           **TEST_COMPONENT_CONFIG),
+    Config(name="seed_study-7", seed=7, total_timesteps=25000, **TEST_COMPONENT_CONFIG),
+    Config(name="123", seed=0, total_timesteps=1000, **TEST_COMPONENT_CONFIG),
 ]
 
 
@@ -110,8 +108,8 @@ def test_builder_values_reach_the_method_config(config):
     assert (cfg.seed, cfg.total_timesteps) == (config.seed, config.total_timesteps)
     method = cfg.methods.ppo
     assert (method.agent, method.model) == ("sb3-dev/ppo", "dnn")
-    assert (method.batch_size, method.gamma) == (config.batch_size, config.gamma)
-    assert isinstance(method.gamma, float)
+    # The builder records only what it selects; the method's other settings stay the base recipe's.
+    assert (method.batch_size, method.gamma) == (64, 0.99)
 
 
 def test_sweep_preflight_checks_actual_trial_hydra_paths(fixture_workspace, tmp_path_factory, monkeypatch):
@@ -130,7 +128,7 @@ def test_sweep_preflight_checks_actual_trial_hydra_paths(fixture_workspace, tmp_
                 "train_overrides": ["model=dnn", "model.missing=choice(1,2)"]},
     })
     problems = _method_composition_errors(composed, composed.workspace)
-    assert len(problems) == 1 and "model.missing" in problems[0]
+    assert len(problems) == 1 and "model.missing" in problems[0].message
     monkeypatch.setattr(pipeline, "method_plans", lambda _: {
         "ppo": {"settings": {"tune": {"model.hidden_sizes.0": {"type": "choice", "values": [32, 64]}}},
                 "train_overrides": ["model=dnn", "model.hidden_sizes.0=choice(32,64)"]},

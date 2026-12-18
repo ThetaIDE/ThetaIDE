@@ -11,6 +11,9 @@ from src.app.core.execution import REMOVED_SELECTORS
 from src.app.pipeline.result_paths import EXPERIMENT_STAMP_FORMAT, LEGACY_EXPERIMENT_STAMP_FORMAT
 
 
+MAX_SEED = 2**32 - 1
+
+
 def _setting(kind, description="", **rules):
     return {"type": kind, "description": description, **rules}
 
@@ -41,8 +44,46 @@ def items(description="", **item):
     return _setting(["array", "null"], description, **({"items": item} if item else {}))
 
 
-# A selection names a component, or is a mapping with the name and settings for it.
-# The component's own declaration checks the settings.
+# Naming components. A selection is a component's name, or a mapping whose `name` is the
+# component and whose other keys are its settings; `params` may hold them too. A profile
+# names the implementation it runs with its kind's identity key, else with its own `name`.
+# Nothing else names a component.
+SELECTOR = "name"
+IDENTITY = {"algorithm": "algorithm", "model": "architecture", "datamodule": "data_module"}
+COMPONENT_KEYS = frozenset({SELECTOR, *IDENTITY.values()})
+"""The keys that name a component, in a selection or a profile. They are never settings."""
+PARAMS = "params"
+
+
+def selection_name(value) -> str:
+    """The component a selection names, or ''."""
+    if isinstance(value, str):
+        return value
+    name = value.get(SELECTOR) if hasattr(value, "get") else None
+    return name if isinstance(name, str) else ""
+
+
+def profile_identity(kind, profile) -> str:
+    """The implementation a profile of this kind runs, or ''."""
+    if not hasattr(profile, "get"):
+        return ""
+    for key in (IDENTITY.get(kind), SELECTOR):
+        if key and isinstance(profile.get(key), str) and profile.get(key):
+            return profile[key]
+    return ""
+
+
+def settings_of(value) -> dict:
+    """A selection's settings: its keys but those that name components, with `params` merged in."""
+    if not hasattr(value, "items"):
+        return {}
+    from src.app.pipeline.config import deep_merge
+    settings = {key: item for key, item in value.items() if key not in COMPONENT_KEYS and key != PARAMS}
+    params = value.get(PARAMS)
+    return deep_merge(settings, dict(params.items())) if hasattr(params, "items") else settings
+
+
+# The component's own declaration checks a selection's settings.
 SELECTION = {"type": ["string", "object", "null"]}
 OPEN = {"type": ["object", "null"]}
 
@@ -110,7 +151,11 @@ EXPERIMENT = {
     "eval_episodes": count(), "eval_freq_steps": count("0 turns evaluation off."),
     "parallel_eval": flag(),
     "variability": _block("Repeated training runs.", training_runs=count(minimum=1),
-                          training_seeds=items(type="integer"), evaluation_seed=count(), parallel_runs=count(minimum=1)),
+                          training_seeds=_setting(["array", "null"], "Seeds to reproduce a run; launches draw them.",
+                                                  items={"type": "integer", "minimum": 0, "maximum": MAX_SEED},
+                                                  minItems=1, uniqueItems=True),
+                          evaluation_seed=_setting(["integer", "null"], minimum=0, maximum=MAX_SEED),
+                          parallel_runs=count(minimum=1)),
     # What it saves
     "save_models": _setting(["boolean", "null"]), "save_dataset": flag(),
     "checkpoint": CHECKPOINT, "checkpoint_every_steps": count(), "num_checkpoints": count(),
@@ -151,12 +196,11 @@ METHOD = {
     "marker": text(), "linestyle": text(),
 }
 
-# Training settings the core's own (Lightning) runner reads. Other runners take only what
-# their algorithm and model declare.
+# Training settings a method sets for the core's own (Lightning) runner, which reads them at
+# the top of a run's config. Other runners take only what their algorithm and model declare.
 TRAINING = {
-    "epochs": count(minimum=1), "eval_every_n_epochs": count(), "lr": number(exclusiveMinimum=0),
-    "batch_size": count(minimum=1), "weight_decay": number(minimum=0), "gamma": number(minimum=0, maximum=1),
-    "reward_scale": number(), "pos_action_weight": number(), "bellman_loss": text(),
+    "lr": number(exclusiveMinimum=0), "batch_size": count(minimum=1), "epochs": count(minimum=1),
+    "eval_every_n_epochs": count(), "weight_decay": number(minimum=0),
 }
 
 # Why a setting that looks plausible is not in the language, and what to write instead.

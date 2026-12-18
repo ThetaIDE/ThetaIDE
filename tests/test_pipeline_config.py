@@ -245,10 +245,9 @@ class TestParseMethodsDict:
                 "custom_method": {
                     "agent": "test_agent",
                     "model": {
-                        "custom_composite": {
-                            "encoder": "dense_encoder",
-                            "reasoner": {"rule_engine": {"threshold": 0.9}},
-                        }
+                        "name": "custom_composite",
+                        "encoder": "dense_encoder",
+                        "reasoner": {"rule_engine": {"threshold": 0.9}},
                     },
                 },
             }
@@ -272,11 +271,11 @@ class TestParseMethodsDict:
                 },
                 "first": {
                     "agent": "runner_a",
-                    "model": {"custom_composite": {"encoder": {"encoder": {}}}},
+                    "model": {"name": "custom_composite", "encoder": {"encoder": {}}},
                 },
                 "second": {
                     "agent": "runner_b",
-                    "model": {"custom_composite": {"encoder": {"encoder": {"widths": [32]}}}},
+                    "model": {"name": "custom_composite", "encoder": {"encoder": {"widths": [32]}}},
                 },
             }
         }
@@ -294,10 +293,9 @@ class TestParseMethodsDict:
             "cql_blendrl_cew_dueling_resnet": {
                 "agent": "cql",
                 "model": {
-                    "blendrl": {
-                        "neural": "dueling_resnet",
-                        "symbolic": {"cew": {"ecm_dthr": 0.03}},
-                    }
+                    "name": "blendrl",
+                    "neural": "dueling_resnet",
+                    "symbolic": {"cew": {"ecm_dthr": 0.03}},
                 },
                 "style": {"label": "BlendRL CEW+ResNet"},
             },
@@ -343,10 +341,9 @@ class TestParseMethodsDict:
             "cql_blendrl_cew_dueling_resnet": {
                 "agent": "cql",
                 "model": {
-                    "blendrl": {
-                        "neural": "dueling_resnet",
-                        "symbolic": {"cew": {"ecm_dthr": 0.03}},
-                    }
+                    "name": "blendrl",
+                    "neural": "dueling_resnet",
+                    "symbolic": {"cew": {"ecm_dthr": 0.03}},
                 },
                 "style": {"label": "BlendRL CEW+ResNet"},
             },
@@ -361,11 +358,9 @@ class TestParseMethodsDict:
             "methods": {
                 "cql_blendrl_cew_dueling_resnet": {
                     "model": {
-                        "blendrl": {
-                            "symbolic": {
-                                "cew": {
-                                    "ecm_dthr": 0.09
-                                }
+                        "symbolic": {
+                            "cew": {
+                                "ecm_dthr": 0.09
                             }
                         }
                     }

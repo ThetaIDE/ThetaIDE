@@ -17,6 +17,8 @@ from ...widgets import (
     label,
 )
 from ..catalogs import (
+    CHECKPOINT_KEYS,
+    DEDICATED_KEYS,
     _recorded_metrics,
     config_tree,
 )
@@ -92,70 +94,43 @@ def runtime(host, data, resolved, tree, paradigm, show_resolved):
             field.setToolTip(rules.disabled_reason(key))
             if hasattr(field, "setSuffix"):
                 field.setSuffix(f"   (fixed by {paradigm})")
-        visible = key in data or show_resolved and shown
-        if key in ("total_timesteps", "eval_episodes"):
-            visible &= timesteps
-        if key in ("epochs", "eval_every_n_epochs"):
-            visible &= not timesteps
-        if visible:
+        # A budget the paradigm does not train by is shown only when the experiment sets it,
+        # so the verifier's problem with it has a field to mark.
+        applies = timesteps if key in ("total_timesteps", "eval_episodes") else (
+            not timesteps if key in ("epochs", "eval_every_n_epochs") else True)
+        if key in data or show_resolved and shown and applies:
             form.add_parameter((key,), title, _parameter_row(field, remove=host._parameter_remove((key,))))
-    if timesteps:
-        freq_key = "eval_freq_steps"
-        if freq_key in data or show_resolved and freq_key in resolved:
-            field = value_editor(
-                data.get(freq_key, resolved.get(freq_key)),
-                {"type": "integer", "minimum": 0},
-                lambda value: host._on_field_edited(freq_key, value),
-            )
-            # 0 turns evaluation off (src/app/telemetry/selection.py: evaluation_off).
-            field.setToolTip("Steps between evaluations. 0 turns evaluation off: no evaluation episodes run "
-                             "and no eval/ metrics are recorded or streamed.")
-            if hasattr(field, "setSpecialValueText"):
-                field.setSpecialValueText("Off")
-            host.field_widgets[freq_key] = field
-            form.add_parameter(
-                (freq_key,), "Eval Frequency", _parameter_row(field, remove=host._parameter_remove((freq_key,)))
-            )
+    freq_key = "eval_freq_steps"
+    if freq_key in data or timesteps and show_resolved and freq_key in resolved:
+        field = value_editor(
+            data.get(freq_key, resolved.get(freq_key)),
+            {"type": "integer", "minimum": 0},
+            lambda value: host._on_field_edited(freq_key, value),
+        )
+        # 0 turns evaluation off (src/app/telemetry/selection.py: evaluation_off).
+        field.setToolTip("Steps between evaluations. 0 turns evaluation off: no evaluation episodes run "
+                         "and no eval/ metrics are recorded or streamed.")
+        if hasattr(field, "setSpecialValueText"):
+            field.setSpecialValueText("Off")
+        host.field_widgets[freq_key] = field
+        form.add_parameter(
+            (freq_key,), "Eval Frequency", _parameter_row(field, remove=host._parameter_remove((freq_key,)))
+        )
+    if all(key in data for key in CHECKPOINT_KEYS):
+        # The schedule takes one of the two; show both so the one to remove can be removed.
+        for key in CHECKPOINT_KEYS:
+            field = value_editor(data[key], {"type": "integer", "minimum": 1},
+                                 lambda value, k=key: host._on_field_edited(k, value))
+            host.field_widgets[key] = field
+            form.add_parameter((key,), key, _parameter_row(field, remove=host._parameter_remove((key,))))
+    elif timesteps or any(key in data for key in CHECKPOINT_KEYS):
         row = host._checkpoint_row(data, resolved)
         if row is not None:
             form.add_parameter(("checkpoint_schedule",), "Checkpoints", row, children=row._parameter_block)
 
-    standard = {
-        "defaults",
-        "paradigm",
-        "experiment_id",
-        "description",
-        "seed",
-        "total_timesteps",
-        "eval_episodes",
-        "parallel_eval",
-        "one_job_per_method",
-        "eval_freq_steps",
-        "epochs",
-        "eval_every_n_epochs",
-        "checkpoint_every_steps",
-        "num_checkpoints",
-        "save_models",
-        "run_in_parallel",
-        "timestamp_experiment",
-        "experiment_stamp_format",
-        "methods",
-        "env",
-        "site",
-        "trainer",
-        "resources",
-        "dataset",
-        "dataset_path",
-        "no_plot",
-        "save_dataset",
-        "recover",
-        "hydra",
-        "plots",
-        "tuning",
-    }
     booleans = []
     for key, value in data.items():
-        if key in standard or not isinstance(value, (int, float, str, bool)) and value is not None:
+        if key in DEDICATED_KEYS or not isinstance(value, (int, float, str, bool)) and value is not None:
             continue
         field = host._parameter_editor(key, value, (key,))
         row = _parameter_row(field, remove=host._parameter_remove((key,)))
@@ -342,14 +317,9 @@ def build(self):
         box_inputs = context(self, data, resolved)
 
         rules = tree.paradigms.get(paradigm) if tree else None
-        if rules and rules.uses_static_dataset and ("dataset_path" in data or show_resolved):
-            self._add_dataset_source_fields(
-                box_inputs,
-                data,
-                resolved,
-                required=rules.uses_static_dataset,
-                paradigm=paradigm,
-            )
+        static = bool(rules and rules.uses_static_dataset)
+        if "dataset_path" in data or static and show_resolved:
+            self._add_dataset_source_fields(box_inputs, data, resolved, required=static, paradigm=paradigm)
 
         top_box = box_inputs
 

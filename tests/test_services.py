@@ -83,8 +83,7 @@ def test_list_runs_summarizes_each_run(logs):
     (data,) = catalog.list_runs()
     assert (data["group"], data["experiment_id"], data["metadata"]) == ("sweeps", "cli_run", {})
     assert data["config"]["env"] == "cartpole" and data["config"]["seed"] == 7
-    assert data["config"]["methods"] == {"ppo": {"agent": "ppo", "model": "dnn", "lr": 0.0003, "batch_size": 64,
-                                                 "gamma": 0.99}}
+    assert data["config"]["methods"] == {"ppo": {"agent": "ppo", "model": "dnn"}}
     (agent,) = data["agents"]
     assert agent["name"] == "ppo" and agent["training_time_seconds"] == 75.0
     # Rows without a step count (Lightning's duplicate epoch rows) are ignored, as in the GUI's charts.
@@ -129,7 +128,7 @@ def gui_compose(config):
 
 
 def test_compose_report_matches_direct_composition(fixture_workspace):
-    config = Config(name="seed_study-7", method_name="ppo", seed=7, total_timesteps=25000, lr=1e-6, batch_size=256, gamma=0.9)
+    config = Config(name="seed_study-7", method_name="ppo", seed=7, total_timesteps=25000)
     body = config_service.compose_report(BASE_EXPERIMENT, config.overrides())
     assert body["valid"], body["errors"]
     assert body["argv"] == ["python", "run_pipeline.py", BASE_EXPERIMENT, *config.overrides()]
@@ -138,8 +137,7 @@ def test_compose_report_matches_direct_composition(fixture_workspace):
     # The report names the selected site for the panel; composition leaves that to the selector.
     assert body["config"]["site"].pop("name") == "local/default"
     assert body["config"] == expected
-    train_overrides = body["methods"]["ppo"]["train_overrides"]
-    assert f"++agent.batch_size={config.batch_size}" in train_overrides
+    assert "seed=7" in body["methods"]["ppo"]["train_overrides"]
 
 
 def test_compose_report_flags_an_invalid_override():

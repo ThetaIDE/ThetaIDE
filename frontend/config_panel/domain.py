@@ -15,13 +15,15 @@ from PyQt6.QtCore import QTimer
 
 from src.app.workspace import PROJECT_ROOT
 from src.app.telemetry.selection import SECTIONS as METRIC_SECTIONS
+from src.app.verifier.language import selection_name, settings_of
 
-from ..config_model import COMPONENT_ID_KEYS, ConfigTree, component_selection, is_group_defaults_path
+from ..config_model import ConfigTree, component_selection, is_group_defaults_path
 from ..config_model import remove_method as remove_method_from
 from .bindings import component_identity
 from .document import MISSING, lookup
 from .catalogs import (
     CHECKPOINT_KEYS,
+    DEDICATED_KEYS,
     DEFAULT_CHECKPOINTS,
     _monitor_settings,
     config_tree,
@@ -195,18 +197,11 @@ def add_component_override(self, kind: str, resolved: dict | None = None) -> Non
 
 
 def _component_name(value: Any) -> str:
-    if isinstance(value, Mapping):
-        return str(value.get("name") or value.get("class") or value.get("type") or "")
-    return str(value or "")
+    return selection_name(value)
 
 
 def _component_default_params(self, kind: str, name: str) -> dict:
-    profile = self._component_choices(kind).get(name, {})
-    reserved = {
-        "data_module": {"name", "class", "type", "data_module"},
-        "evaluator": {"name", "class", "type", "evaluator"},
-    }.get(kind, {"name", "class", "type", "plotter"})
-    return {key: copy.deepcopy(value) for key, value in profile.items() if key not in reserved}
+    return copy.deepcopy(settings_of(self._component_choices(kind).get(name, {})))
 
 
 def _inherited_component(self, kind: str, resolved: dict) -> Any:
@@ -426,7 +421,7 @@ def _has_experiment_lower_params(self, data: dict, resolved: dict) -> bool:
     tree = self.tree
     paradigm = data.get("paradigm") or self._inherited_paradigm()
     rules = tree.paradigms.get(paradigm) if tree and paradigm else None
-    if rules and rules.uses_static_dataset and ("dataset_path" in data or self.view_mode == "resolved"):
+    if "dataset_path" in data or rules and rules.uses_static_dataset and self.view_mode == "resolved":
         return True
     lower_keys = {
         "total_timesteps",
@@ -449,23 +444,7 @@ def _has_experiment_lower_params(self, data: dict, resolved: dict) -> bool:
         return True
     if any(lookup(data, path) is not MISSING for path, _label in self._run_logger_toggles()):
         return True
-    standard_keys = lower_keys | {
-        "defaults",
-        "paradigm",
-        "experiment_id",
-        "description",
-        "methods",
-        "env",
-        "site",
-        "trainer",
-        "resources",
-        "dataset",
-        "dataset_path",
-        "hydra",
-        "plots",
-        "tuning",
-    }
-    return any(key not in standard_keys and isinstance(value, (int, float, str, bool)) for key, value in data.items())
+    return any(key not in DEDICATED_KEYS and isinstance(value, (int, float, str, bool)) for key, value in data.items())
 
 
 def _add_experiment_context_param(self, path: str) -> None:
@@ -914,15 +893,8 @@ def _method_component_parameter_root(self, method_name: str, kind: str, create: 
     m_spec = methods.setdefault(method_name, {}) if create else methods.get(method_name, {})
     model_spec = m_spec.get(kind)
     if isinstance(model_spec, dict):
-        if any(isinstance(model_spec.get(key), str) for key in COMPONENT_ID_KEYS):
+        if selection_name(model_spec):
             return model_spec
-        model_name, _ = component_selection(model_spec)
-        value = model_spec.get(model_name)
-        if isinstance(value, dict):
-            return value
-        if create and model_name:
-            model_spec[model_name] = {}
-            return model_spec[model_name]
     return m_spec
 
 
@@ -941,13 +913,7 @@ def _on_method_model_parameter_edited(
 ):
     if self._block_updates or not path:
         return
-    tree = self.tree
     schema_owner = schema_model_name or model_name
-    schema = tree.model_parameter_schema(schema_owner, schema_path if schema_path is not None else path) if tree else {}
-    from .document import validation_error
-
-    if validation_error(value, schema):
-        return
     from .bindings import method_parameter_path
 
     storage = method_parameter_path(self.raw_data, method_name, "model", path)
@@ -962,7 +928,7 @@ def _on_method_model_parameter_edited(
         return None
 
     document.selector_identity = identity
-    return document.set(storage, value, schema=schema)
+    return document.set(storage, value)
 
 
 def _remove_method_model_parameter(

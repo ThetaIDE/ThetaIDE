@@ -119,9 +119,8 @@ def configured_evaluator_callbacks(cfg) -> list[Callback]:
     if isinstance(spec, str):
         name, params = spec, {}
     elif isinstance(spec, (dict, DictConfig)):
-        name = spec.get("name") or spec.get("class") or spec.get("type")
-        params = dict(spec.get("params") or {})
-        params.update({key: value for key, value in spec.items() if key not in ("name", "class", "type", "params")})
+        from src.app.verifier.language import selection_name, settings_of
+        name, params = selection_name(spec), settings_of(spec)
     else:
         raise ValueError("evaluator must be a registered name or a name/params mapping")
     if not name:

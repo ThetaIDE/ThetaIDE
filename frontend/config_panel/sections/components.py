@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
 )
 
 from src.app.workspace import PROJECT_ROOT
+from src.app.verifier.language import COMPONENT_KEYS, PARAMS
 
 from ...widgets import (
     label,
@@ -264,7 +265,7 @@ def _render_component_overrides(self, data: dict, resolved: dict) -> None:
                 component_form.add_children((kind,), block)
             if isinstance(explicit, dict):
                 extra = {
-                    key: value for key, value in explicit.items() if key not in ("name", "class", "type", "params")
+                    key: value for key, value in explicit.items() if key not in COMPONENT_KEYS and key != PARAMS
                 }
                 if extra:
                     extra_form = ParameterForm()

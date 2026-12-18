@@ -589,7 +589,7 @@ def test_copy_model_with_owned_plot_package_and_plot_profile(model_workspace):
     (auxiliary/'__init__.py').write_text('from .routing import render\n')
     (auxiliary/'routing.py').write_text('def render(): return "routing"\n')
     code=source/'model.py';code.write_text(code.read_text()+'\ndef plot_module():\n    from .plotters import routing\n    return routing\n')
-    flat=source/'configs/model/parent.yaml';flat.write_text('architecture: parent\nneural: {type: dnn}\nsymbolic: {type: nsfr}\n')
+    flat=source/'configs/model/parent.yaml';flat.write_text('architecture: parent\nneural: {name: dnn}\nsymbolic: {name: nsfr}\n')
     plot=source/'configs/plot/parent/routing.yaml';plot.parent.mkdir(parents=True);plot.write_text('figsize: [8, 5]\n')
     manifest=source/'.theta_component.json';meta=json.loads(manifest.read_text())
     paths=[v.relative_to(source/'configs').as_posix() for v in (flat,plot)]
@@ -601,7 +601,7 @@ def test_copy_model_with_owned_plot_package_and_plot_profile(model_workspace):
     meta['parameter_schema']['x-theta-config-schemas']={paths[1]:schema};manifest.write_text(json.dumps(meta))
     copied=LocalComponents(ws).deep_copy(flat,'fork')
     assert copied==ws/'src/usr/models/fork/configs/model/fork.yaml'
-    data=yaml.safe_load(copied.read_text());assert data['architecture']=='fork' and data['neural']['type']=='dnn' and data['symbolic']['type']=='nsfr'
+    data=yaml.safe_load(copied.read_text());assert data['architecture']=='fork' and data['neural']['name']=='dnn' and data['symbolic']['name']=='nsfr'
     new_plot=ws/'src/usr/models/fork/configs/plot/fork/routing.yaml';assert yaml.safe_load(new_plot.read_text())==yaml.safe_load(plot.read_text())
     assert 'from .routing import render' in (ws/'src/usr/models/fork/plotters/__init__.py').read_text()
     assert 'from .plotters import routing' in (ws/'src/usr/models/fork/model.py').read_text()

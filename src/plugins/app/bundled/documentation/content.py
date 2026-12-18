@@ -233,7 +233,8 @@ python -m frontend</code></pre>
   <li><b>Experiment editor:</b> a form over the YAML, in tabs.
     <ul>
       <li><b>Experiment</b>: description, paradigm, environment and the run budget (timesteps or epochs, seed, evaluation, checkpoints). The <b>+</b> beside the heading adds any other setting.</li>
-      <li><b>Problems</b> are listed above the form, each with the setting it is about, and that setting's label is coloured. Only settings that Theta or a selected component declares are accepted. You can save a file with problems, but you cannot run it.</li>
+      <li><b>Problems</b> are listed above the form, each with the setting it is about, and that setting's label is coloured. Only settings that Theta or a selected component declares are accepted. You can save a file with problems, but you cannot run it. A field refuses a value the verifier would reject, such as a negative budget, and says why.</li>
+      <li><b>Naming a component:</b> a selection is a name (<code>model: basics/dnn</code>) or a mapping whose <code>name</code> is the component; its other keys are that component's settings. Keys such as <code>type</code> do not name a component.</li>
       <li><b>Methods</b>: one card per method, each with its algorithm, model and their parameters, plus optional <b>Shared Parameters</b> for every method.</li>
       <li><b>Add Overrides</b> adds a <b>Data Loaders</b>, <b>Evaluators</b> or <b>Figures and Tables</b> box to choose those components and their parameters, or <b>Checkpoint Settings</b> (the metric the best checkpoint is chosen by, <code>save_top_k</code> and how often to check).</li>
       <li>Opening a group's <code>_base.yaml</code> edits the <b>Group Defaults</b> its experiments inherit.</li>

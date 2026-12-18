@@ -27,7 +27,7 @@ from src.app.pipeline.compose import (
     validate_composed,
 )
 from src.app.pipeline.config import normalize_agent_name
-from src.app.verifier import verify
+from src.app.verifier.verify import verify
 from src.app.workspace import WorkspacePaths
 
 

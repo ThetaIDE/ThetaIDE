@@ -5,7 +5,7 @@ import difflib
 from dataclasses import dataclass, field
 from typing import Any
 
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, validators
 
 from src.app.pipeline.exceptions import ConfigurationError
 
@@ -44,9 +44,19 @@ class Report:
         return self.notices
 
 
+def _whole_number(checker, instance):
+    """A whole number is an int as YAML reads one: ``3.0`` is a float and ``true`` a boolean."""
+    return isinstance(instance, int) and not isinstance(instance, bool)
+
+
+# The language's types: JSON Schema would also accept 3.0 as an integer.
+Validator = validators.extend(Draft202012Validator, type_checker=Draft202012Validator.TYPE_CHECKER.redefine(
+    "integer", _whole_number))
+
+
 def schema_errors(value: Any, schema: dict):
     """(path, rule, message) for every way `value` breaks `schema`, one per unknown setting."""
-    for error in Draft202012Validator(schema).iter_errors(value):
+    for error in Validator(schema).iter_errors(value):
         path = tuple(map(str, error.absolute_path))
         if error.validator == "additionalProperties" and error.schema.get("additionalProperties") is False:
             known = error.schema.get("properties", {})

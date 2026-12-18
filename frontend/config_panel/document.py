@@ -12,7 +12,6 @@ from enum import Enum
 from typing import Any, Callable, Mapping
 
 import yaml
-from jsonschema import Draft202012Validator
 
 from src.app.components.yaml_edit import edit_yaml
 
@@ -48,14 +47,6 @@ class EditResult:
     error: str | None = None
 
 
-def validation_error(value, schema):
-    """Validate drafts, while allowing already-loaded invalid values to be read."""
-    if (schema or {}).get("type") == "integer" and type(value) is not int:
-        return "Enter a whole number"
-    errors = list(Draft202012Validator(schema or {}).iter_errors(value))
-    return errors[0].message if errors else None
-
-
 def same_value(left, right):
     """Python equates False and 0, including inside containers; YAML must not."""
     if type(left) is not type(right):
@@ -77,6 +68,7 @@ class ConfigDocument:
         on_change: Callable[[EditResult], None] | None = None,
         selector_identity: Callable[[Path, Any], dict | None] | None = None,
         source: str = "",
+        check: Callable[[Path, Any], str | None] | None = None,
     ):
         self.explicit = explicit
         self.inherited = inherited or {}
@@ -84,6 +76,8 @@ class ConfigDocument:
         self.on_change = on_change
         self.selector_identity = selector_identity or (lambda path, value: None)
         self.source = source
+        self.check = check or (lambda path, value: None)
+        """The verifier's problem with a value at a path (``verifier.verify.setting_problem``)."""
 
     def get(self, path, *, effective=True):
         value = lookup(self.explicit, path)
@@ -101,12 +95,12 @@ class ConfigDocument:
             self.on_change(result)
         return result
 
-    def set(self, path: Path, value: Any, *, schema=None, kind=None):
+    def set(self, path: Path, value: Any, *, kind=None):
         if self.read_only:
             return EditResult(path, error="Document is read-only")
         if not path:
             return EditResult(path, error="A parameter path is required")
-        error = validation_error(value, schema)
+        error = self.check(tuple(path), value)
         if error:
             return EditResult(path, error=error)
         previous = self.get(path, effective=False)

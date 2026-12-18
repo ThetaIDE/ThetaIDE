@@ -7,10 +7,10 @@ from omegaconf import OmegaConf
 from omegaconf.errors import OmegaConfBaseException
 
 from src.app.core.provider_discovery import provider_discovery_snapshot
-from src.app.core.requirements import selection_name
+from src.app.verifier.language import COMPONENT_KEYS, selection_name, settings_of
 
 from . import language
-from .components import NAME_KEYS, SELECTORS, component, component_problems, described_by, infer, load_profile, loader_problems, setting_schema, uses_core_runner
+from .components import component, component_problems, described_by, infer, load_profile, loader_problems, setting_schema, uses_core_runner
 from .problems import Problem, Report, schema_errors
 
 
@@ -31,11 +31,11 @@ def verify(composed, *, resuming: bool = False, bound: frozenset[str] = frozense
             problems, notices = check_experiment(
                 composed.cfg, composed.experiment, is_sweep=composed.is_sweep, config_dir=composed.config_dir,
                 workspace=paths, bound=frozenset(bound))
-            report.add(Problem(text) for text in problems)
+            report.add(problems)
             report.notices += notices
         if report.valid:
             problems, notices = check_launch(composed, resuming=resuming)
-            report.add(Problem(text) for text in problems)
+            report.add(problems)
             report.notices += notices
         if report.problems:
             report.problems = with_sources(report.problems, composed, paths)
@@ -125,11 +125,7 @@ def _methods(cfg, config, paths):
 
 def _settings(selection, *excluded):
     """A selection's settings without its name."""
-    from src.app.pipeline.config import deep_merge
-    if not isinstance(selection, dict):
-        return {}
-    given = {k: v for k, v in selection.items() if k not in NAME_KEYS and k not in excluded}
-    return deep_merge(given, selection.get("params") or {})
+    return {k: v for k, v in settings_of(selection).items() if k not in excluded}
 
 
 def _component_settings(config, methods, paths):
@@ -187,7 +183,7 @@ def _method_problems(name, method, config, paths, notices):
         # Only one name takes effect, so a second one would be ignored.
         given = config["methods"].get(name) or {}
         blocks = [block for block in (given.get(key), given.get(key + "_params")) if isinstance(block, dict)]
-        names = {block[k] for block in blocks for k in SELECTORS if isinstance(block.get(k), str)} | {selected}
+        names = {block[k] for block in blocks for k in COMPONENT_KEYS if isinstance(block.get(k), str)} | {selected}
         if len(names) > 1:
             problems.append(Problem(f"names more than one component: {', '.join(sorted(names))}.", (*here, key)))
         chosen[key] = (kind, selected, settings)
@@ -239,3 +235,83 @@ def _sweep_problems(method, chosen, here, paths):
         for value in values if isinstance(values, (list, tuple)) else ():
             problems += [Problem(message, path) for _, _, message in schema_errors(value, node)][:1]
     return problems
+
+
+def setting_problem(config: dict, path, value, paths) -> str | None:
+    """What is wrong with ``value`` as the setting at ``path`` of an experiment whose effective
+    settings are ``config``; None when nothing is, or when only the whole config can tell.
+
+    The config panel asks this before it writes an edit, so an edit the verifier would reject
+    leaves the file unchanged. ``verify`` still checks the whole config afterwards.
+    """
+    path = tuple(map(str, path))
+    if not path:
+        return None
+    with provider_discovery_snapshot():
+        node = _setting_node(config, path, paths)
+    return value_problem(value, node)
+
+
+def value_problem(value, schema) -> str | None:
+    """What is wrong with ``value`` as the setting ``schema`` declares, in the verifier's words.
+
+    The config panel asks this of a component's own profile file, whose declaration is the
+    component's ``parameter_schema``. A component-valued setting is left to the whole config.
+    """
+    if not isinstance(schema, dict) or not schema or "x-theta-domain" in schema:
+        return None
+    return next((message for _, _, message in schema_errors(value, schema)), None)
+
+
+def _setting_node(config, path, paths):
+    from src.app.pipeline.config import parse_methods_dict
+    if path[0] in ("env", "site") or path[0] == "methods" and (len(path) < 3 or path[1] == "params"):
+        return None  # profile-dependent or shared: only the whole config tells
+    try:
+        methods = parse_methods_dict(config, paths=paths)
+    except (ValueError, TypeError, OmegaConfBaseException):
+        return None
+    if path[0] == "methods":
+        return _method_setting_node(methods.get(path[1]), path[2], path[3:], paths)
+    properties = {**language.EXPERIMENT, **_component_settings(config, methods, paths)}
+    return _descend(properties.get(path[0]), path[1:])
+
+
+def _method_setting_node(method, key, below, paths):
+    if not method:
+        return None
+    chosen = {slot: (kind, selection_name(method.get(slot)), method.get(slot + "_params") or {})
+              for slot, kind in (("agent", "algorithm"), ("model", "model")) if selection_name(method.get(slot))}
+    if key in chosen:
+        return _component_node(*chosen[key][:2], below, chosen[key][2], paths) if below else None
+    if key in language.METHOD:
+        return _descend(language.METHOD[key], below)
+    if key in language.TRAINING and uses_core_runner(selection_name(method.get("agent")), paths):
+        return _descend(language.TRAINING[key], below)
+    for slot in ("model", "agent"):
+        if slot in chosen:
+            kind, selected, settings = chosen[slot]
+            node = _component_node(kind, selected, (key, *below), settings, paths)
+            if node is not None:
+                return node
+    return None
+
+
+def _component_node(kind, selected, where, settings, paths):
+    node, misdeclared = setting_schema(kind, selected, tuple(where), settings, paths)
+    return None if misdeclared or not node else node
+
+
+def _descend(node, parts):
+    """The schema of the setting ``parts`` below ``node``; None when a component or nothing describes it."""
+    for part in parts:
+        if not isinstance(node, dict) or "x-theta-domain" in node:
+            return None
+        properties = node.get("properties") or {}
+        if part in properties:
+            node = properties[part]
+        elif part.isdigit() and isinstance(node.get("items"), dict):
+            node = node["items"]
+        else:
+            return None
+    return node if isinstance(node, dict) else None

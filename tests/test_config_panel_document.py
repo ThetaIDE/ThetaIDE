@@ -41,8 +41,9 @@ def test_inherited_presence_null_mask_and_remove_override():
 def test_invalid_set_is_atomic(value, schema):
     raw = {}
     changes = []
-    doc = ConfigDocument(raw, on_change=changes.append)
-    assert doc.set(("missing", "value"), value, schema=schema).error
+    from src.app.verifier.verify import value_problem
+    doc = ConfigDocument(raw, on_change=changes.append, check=lambda path, edited: value_problem(edited, schema))
+    assert doc.set(("missing", "value"), value).error
     assert raw == {} and changes == []
 
 

@@ -365,18 +365,15 @@ def test_model_schema_fixture_uses_shared_groups_and_preserves_child_identity(vi
     tree.models["root"] = Model("root", "root", parameter_schema=schema)
     tree.models["leaf"] = Model("leaf", "leaf", parameters={"depth": 2}, parameter_schema={
         "type": "object", "properties": {"depth": {"type": "integer", "minimum": 1}}})
-    data = {"paradigm": "online_rl", "methods": {"m": {"model": {"root": {
-        "options": {"kind": "a", "child": "leaf"}}}}}}
+    data = {"paradigm": "online_rl", "methods": {"m": {"model": {
+        "name": "root", "options": {"kind": "a", "child": "leaf"}}}}}
     widget = load(viewer, data)
     rows = parameter_controller(widget, "kind", "child").rows
     assert len([g for g in rows.groups if g.caption is not None]) == 2
     assert not any(b.property("parameterRemove") and b.property("parameterPath") == "methods.m.model.options.kind"
                    for b in widget.findChildren(QToolButton))
     widget._on_method_model_parameter_edited("m", "root", ("options", "child", "depth"), 4, "leaf", ("depth",))
-    assert widget.raw_data["methods"]["m"]["model"]["root"]["options"]["child"] == {"name": "leaf", "depth": 4}
-    before = yaml.safe_dump(widget.raw_data)
-    widget._on_method_model_parameter_edited("m", "root", ("options", "child", "other"), "invalid", "leaf", ("depth",))
-    assert yaml.safe_dump(widget.raw_data) == before
+    assert widget.raw_data["methods"]["m"]["model"]["options"]["child"] == {"name": "leaf", "depth": 4}
 
 
 @pytest.mark.parametrize("mode", ["neural", "symbolic"])
@@ -1075,7 +1072,7 @@ def title(box):
     return next(w.text() for w in box.findChildren(QLabel) if w.objectName() in ("heading", "cardTitle"))
 
 
-@pytest.mark.parametrize("shape", ["named", "keyed", "scalar"])
+@pytest.mark.parametrize("shape", ["named", "scalar"])
 def test_method_component_identity_and_nested_edits_round_trip(viewer, shape):
     widget, tree, root = viewer
     for folder in ["agent", "model"]:
@@ -1087,8 +1084,6 @@ def test_method_component_identity_and_nested_edits_round_trip(viewer, shape):
     model_params = {"width": 32, "backbone": {"dim": 128}}
     if shape == "named":
         method = {"agent": {"name": "ppo", **agent_params}, "model": {"name": "example", **model_params}}
-    elif shape == "keyed":
-        method = {"agent": {"ppo": agent_params}, "model": {"example": model_params}}
     else:
         method = {"agent": "ppo", "model": "example", **agent_params, **model_params}
     widget = load(viewer, {"paradigm": "online_rl", "methods": {"demo": method}})
@@ -1887,7 +1882,7 @@ def test_real_component_monitors_show_individual_toggles_before_a_run(tmp_path):
     set_config_tree(tree)
     data = {"telemetry": {"monitors": {"enabled": True, "disabled": []}},
             "methods": {"demo": {"agent": "sb3-dev/ppo", "model": {
-        "name": "blendrl-dev", "neural": {"name": "dnn"}, "symbolic": {"type": "nsfr"}}}}}
+        "name": "blendrl-dev", "neural": {"name": "dnn"}, "symbolic": {"name": "nsfr"}}}}}
     widget = ConfigViewer()
     widget.current_path = tmp_path / "unrun.yaml"
     widget.current_rel_path = "experiment/new/unrun.yaml"
@@ -2207,7 +2202,7 @@ def test_removing_invalid_monitor_instance_clears_warning_and_preserves_componen
     set_config_tree(ConfigTree(base_workspace() / "src/usr/config"))
     data = {"telemetry": {"monitors": {"enabled": True, "disabled": []}},
             "methods": {"demo": {"agent": "sb3-dev/ppo", "model": {
-                "name": "blendrl-dev", "neural": {"name": "dnn"}, "symbolic": {"type": "nsfr"}}}}}
+                "name": "blendrl-dev", "neural": {"name": "dnn"}, "symbolic": {"name": "nsfr"}}}}}
     expected = {"telemetry.monitors." + spec.name for spec in available_monitors(data, include_shared=False)}
     assert len(expected) > 40
     data["monitors"] = {"broken": {"component": "missing-provider"}}

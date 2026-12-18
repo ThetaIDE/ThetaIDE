@@ -8,7 +8,7 @@ Some boxes keep their own overall layout and still use the shared controls insid
 
 - Booleans use the shared `ToggleSlider`, never a checkbox.
 - Numbers use the shared `SpinBox`, `DoubleSpinBox` or `integer_field`, without arrow buttons. `integer_field` also handles values above Qt's 32-bit range. Never clamp a loaded value or convert it through floating point.
-- An invalid edit leaves the stored YAML unchanged.
+- An invalid edit leaves the stored YAML unchanged. The document asks the verifier (`setting_problem`) and shows its message on the field; a control's schema chooses only the control, never whether a value is valid.
 - Descriptions use `ExpandingTextEdit`, fill their row and keep typed line breaks.
 - A list of strings with known choices uses `ChoiceListEditor`; every change writes the whole list.
 - The seed parameter has no Random action.
@@ -25,6 +25,7 @@ Some boxes keep their own overall layout and still use the shared controls insid
 
 ## Values and overrides
 
+- A value the file sets is always shown, as a dedicated control or a generic row, even when its section would otherwise hide it.
 - Take inherited values from `ConfigViewer.inheritance`, which the launch composer produces, and name the file each comes from. The Inherited Settings box (`sections/inherited.py`) lists all of them, so a setting without its own control is still visible.
 - Never judge a config in the panel. Show the problems the [verifier](CONFIG_LANGUAGE.md) reports (`sections/problems.py`), and take the settings a menu offers from its language and the component's declaration.
 - Keep inherited defaults distinct from explicit overrides. Rendering an inherited value never writes an override or marks the document dirty.

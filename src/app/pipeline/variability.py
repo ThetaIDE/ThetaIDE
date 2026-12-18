@@ -29,39 +29,21 @@ def _executions(paths, group, experiment_id):
     return (paths or WorkspacePaths.for_process()).results / "executions" / str(group) / str(experiment_id)
 
 
-VARIABILITY_KEYS = frozenset({"training_runs", "training_seeds", "evaluation_seed", "parallel_runs"})
-
-
 def make_plan(cfg, context):
     variability = cfg.get("variability")
     if variability is None:
         return None
-    if not hasattr(variability, "get"):
-        raise ConfigurationError("variability must be a mapping")
-    unknown = sorted(set(variability) - VARIABILITY_KEYS)
-    if unknown:
-        raise ConfigurationError(f"Unknown variability settings {unknown}; expected {sorted(VARIABILITY_KEYS)}. "
-                                 "Seeds are drawn per launch; list training_seeds only to reproduce a run.")
+    # The verifier checks each setting's type and range (verifier/language.py); these are the rules between them.
     count = variability.get("training_runs")
-    if count is not None and (isinstance(count, bool) or not isinstance(count, int) or count < 1):
-        raise ConfigurationError("variability.training_runs must be a positive integer")
     seeds = variability.get("training_seeds")
     if seeds is None:
         # Launches draw open seeds (src/app/pipeline/seeds.py) before planning.
         raise ConfigurationError("variability.training_seeds is unset; the launch draws them from training_runs")
-    if not isinstance(seeds, (list, tuple)) and not OmegaConf.is_list(seeds):
-        raise ConfigurationError("variability.training_seeds must be a nonempty list of unique integer seeds")
     seeds = list(seeds)
-    if not seeds or any(isinstance(s, bool) or not isinstance(s, int) or not 0 <= s <= 2**32 - 1 for s in seeds) or len(set(seeds)) != len(seeds):
-        raise ConfigurationError("variability.training_seeds must contain unique integers between 0 and 4294967295")
     if count is not None and count != len(seeds):
         raise ConfigurationError(f"variability.training_runs is {count} but training_seeds lists {len(seeds)} seeds")
-    parallel = variability.get("parallel_runs", 1)
-    if isinstance(parallel, bool) or not isinstance(parallel, int) or parallel < 1:
-        raise ConfigurationError("variability.parallel_runs must be a positive integer")
+    parallel = variability.get("parallel_runs") or 1
     evaluation_seed = variability.get("evaluation_seed")
-    if evaluation_seed is not None and (isinstance(evaluation_seed, bool) or not isinstance(evaluation_seed, int) or not 0 <= evaluation_seed <= 2**32 - 1):
-        raise ConfigurationError("variability.evaluation_seed must be an integer between 0 and 4294967295")
     episodes = cfg.get("eval_episodes", 0)
     if not context.get("is_interactive", True):
         raise ConfigurationError("variability is not yet supported for scheduler-site launches")

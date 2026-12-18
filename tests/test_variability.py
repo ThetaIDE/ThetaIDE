@@ -25,9 +25,6 @@ def context():
 def test_plan_is_opt_in_and_validates():
     cfg = config()
     assert make_plan(cfg, context())["training_seeds"] == [1, 2]
-    cfg.variability.training_seeds = [1, 1]
-    with pytest.raises(ConfigurationError, match="unique"):
-        make_plan(cfg, context())
     cfg.variability = None
     assert make_plan(cfg, context()) is None
 
@@ -134,10 +131,6 @@ def test_plan_needs_the_launch_to_settle_training_seeds():
     cfg.seed = 17
     with pytest.raises(ConfigurationError, match="launch draws them"):
         make_plan(cfg, context())
-    cfg.variability.starting_seed = 1
-    with pytest.raises(ConfigurationError, match=r"Unknown variability settings \['starting_seed'\]"):
-        make_plan(cfg, context())
-    del cfg.variability.starting_seed
     cfg.variability.training_seeds = [5, 6, 7]
     with pytest.raises(ConfigurationError, match="training_runs is 2"):
         make_plan(cfg, context())
