@@ -140,6 +140,9 @@ def test_scoped_candidate_hyperparameters(qapp):
     assert "clip_range" not in blend
 
     assert {"lr", "batch_size", "gamma", "epochs"} <= set(get_training_candidate_hyperparameters())
+    # A menu offers only what the selected algorithm takes: SB3 names its rate learning_rate.
+    sb3 = get_training_candidate_hyperparameters(set(), "sb3-dev/ppo", tree)
+    assert "lr" not in sb3 and {"batch_size", "gamma"} <= set(sb3)
 
 
 def test_indented_hierarchy_blocks_in_gui(qapp, tmp_path):

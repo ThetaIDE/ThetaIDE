@@ -9,6 +9,7 @@ Theta-IDE is a general-purpose research IDE and experiment pipeline. The core ow
 - **Where to edit components.** Author under `src/usr`. Change Hub packages in the sibling `theta-plugins` repository. Never edit `src/plugins/components/installed`. See [the component guide](docs/guides/COMPONENT_DEVELOPMENT.md#where-to-make-a-change).
 - **Tests.** Run the test files for the code you changed, one file per pytest process. Tests read only `tests/fixtures`, never the user's workspace. See [running tests](CONTRIBUTING.md#running-tests).
 - **No one-off scripts** in the repository. Run experiments with `python run_pipeline.py <experiment>`. `scripts/` holds only tools for maintaining Theta; scripts that analyze the user's research go in `src/usr/scripts/`.
+- **One config language.** `src/app/verifier` alone decides whether an experiment is valid. Add a core setting to `src/app/verifier/language.py` and read it in the core; a component declares its settings in its manifest. The GUI shows the verifier's problems and never judges a config itself. See [the config language](docs/reference/CONFIG_LANGUAGE.md).
 - **Config UI** changes follow [the shared form conventions](docs/reference/CONFIG_PARAMETER_FORMS.md).
 - **Hub releases** follow [the release workflow](docs/development/THETA_HUB_RELEASE_WORKFLOW.md).
 - **Nothing personal in Git.** `src/usr` is the user's private workspace and is gitignored. Never force-add it, and keep personal research, data, usernames, hosts and paths out of code, tests and `docs/`.

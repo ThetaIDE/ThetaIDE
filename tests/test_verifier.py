@@ -148,3 +148,10 @@ def test_an_env_set_directly_is_checked_against_its_component(paths):
                     "configs": {"env/world/small.yaml": "configs/env/world/small.yaml"}}}))
     text = "paradigm: online_rl\nenv: {name: world, size: 4, sise: 1}\n" + method()
     assert [p for p, _, _ in problems(paths, text)] == ["env.sise"]
+
+
+def test_the_maintained_reference_experiment_is_valid(fixture_workspace):
+    """The builder's reference recipe uses only declared settings; keep it that way."""
+    report = verify(compose_experiment("thetaide/cartpole_ppo_reference", workspace=WorkspacePaths(fixture_workspace)))
+    assert report.problems == []
+
