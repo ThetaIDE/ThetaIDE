@@ -12,6 +12,7 @@ import uuid
 from src.app.workspace import WorkspacePaths
 from . import bundle, transfer
 from .storage import digest, read_json, record_lock, safe_path, transfer_lock, workspace_id, write_json
+from src.app.workspace import workspace_layout
 
 REMOTE = '.thetaide/site-launch'
 
@@ -48,7 +49,7 @@ def freeze(root, directory, site, experiment, overrides=()):
     workspace_id(root)
     shadow = directory / 'workspace'
     packages = get_catalog(paths).packages
-    trees = [(paths.config, 'src/usr/config'), (paths.framework_config, 'src/app/config_defaults')]
+    trees = [(paths.config, workspace_layout('config')), (paths.framework_config, 'src/app/config_defaults')]
     sources = {}
     for package in packages:
         if package.origin == 'python_distribution':
@@ -167,6 +168,7 @@ def stage_batch(root, directories):
         batch_dir = upload / batch
         batch_dir.mkdir()
         write_json(batch_dir / 'batch.json', items)
+        write_json(batch_dir / 'layout.json', {'site_records': workspace_layout('results', 'sites')})
         shutil.copyfile(Path(__file__).with_name('submission_batch.py'), batch_dir / 'submit.py')
         script = batch_dir / 'submit.sh'
         script.write_text('#!/bin/bash\ncd ' + shlex.quote(config['remote_root']) + ' || exit 1\nexec ' +

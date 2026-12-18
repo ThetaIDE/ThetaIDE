@@ -56,6 +56,7 @@ from .tree_tools import (
     style_tool_button,
 )
 from .widgets import label
+from src.app.workspace import workspace_layout
 
 TREE_GEAR_COLORS = {
     (QIcon.Mode.Normal, QIcon.State.Off): "secondary",
@@ -325,7 +326,7 @@ def find_config_root():
 
 
 class ConfigTreeWidget(FileTreeWidget):
-    """File tree over src/usr/config and package profiles that allows selecting, duplicating,
+    """File tree over the workspace config tree and package profiles that allows selecting, duplicating,
 
     and creating experiments in groups.
     """
@@ -689,7 +690,7 @@ class ConfigTreeWidget(FileTreeWidget):
             self._cancel_inline_group(self._active_inline_item)
         self.tree.clear()
         if not self.root_dir.exists():
-            item = QTreeWidgetItem(self.tree, ["src/usr/config (not found)"])
+            item = QTreeWidgetItem(self.tree, [f"{workspace_layout('config')} (not found)"])
             item.setToolTip(0, f"Directory not found: {self.root_dir}")
             return
 
@@ -1144,7 +1145,7 @@ class ConfigTreeWidget(FileTreeWidget):
             component = selector.split('/')[0]
             if component not in groups:
                 node = FileTreeItem(heading, [component], folder=True)
-                node.setData(0, Qt.ItemDataRole.UserRole, {'type': 'dir', 'path': str(paths.root / 'src/usr/sites' / component), 'rel_path': 'site/' + component, 'is_group': True, 'dir_loaded': True})
+                node.setData(0, Qt.ItemDataRole.UserRole, {'type': 'dir', 'path': str(paths.user('site') / component), 'rel_path': 'site/' + component, 'is_group': True, 'dir_loaded': True})
                 node.setExpanded('site/' + component in expanded)
                 groups[component] = node
             self._add_file_node(groups[component], path, custom_display_name='Defaults' if Path(selector).name == '_defaults' else Path(selector).name)

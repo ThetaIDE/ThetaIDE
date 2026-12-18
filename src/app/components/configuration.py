@@ -12,6 +12,7 @@ import yaml
 from src.app.workspace import WorkspacePaths
 
 from .installer import HubInstaller
+from src.app.workspace import workspace_layout
 
 
 class ConfigurationFiles:
@@ -30,7 +31,7 @@ class ConfigurationFiles:
                     raise ValueError(f"Not an effective workspace profile: {candidate}")
                 path = candidate
         else:
-            value = candidate.as_posix().removeprefix("src/usr/config/")
+            value = candidate.as_posix().removeprefix(workspace_layout("config") + "/")
             path = self.paths.resolve_config(value)
         text = path.read_text(encoding="utf-8")
         data = yaml.safe_load(text)

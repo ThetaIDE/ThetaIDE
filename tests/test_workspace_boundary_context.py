@@ -5,6 +5,7 @@ import pytest
 from src.app.workspace import WorkspacePaths
 from src.app.pipeline.datasets import resolve_dataset_for_method
 from src.app.workspace_inventory import inventory
+from src.app.workspace import workspace_layout
 
 
 def test_a_relative_dataset_path_is_anchored_to_its_workspace(tmp_path, monkeypatch):
@@ -12,7 +13,7 @@ def test_a_relative_dataset_path_is_anchored_to_its_workspace(tmp_path, monkeypa
     unrelated = tmp_path / "cwd"
     unrelated.mkdir()
     monkeypatch.chdir(unrelated)
-    cfg = {"dataset_path": "src/usr/datasets/iris.npz"}
+    cfg = {"dataset_path": workspace_layout("datasets", "iris.npz")}
     for paths in (first, second):
         with pytest.raises(FileNotFoundError, match="Check dataset_path"):
             resolve_dataset_for_method("method", {}, cfg, paths=paths)
@@ -48,11 +49,11 @@ def test_inventory_preserves_ignored_bytes_modes_and_external_references(tmp_pat
     recipe.write_text("dataset_path: /external/data.npz\n")
     first = inventory(paths)
     assert inventory(paths) == first
-    record = next(item for item in first["files"] if item["path"] == "src/usr/datasets/ignored.npz")
+    record = next(item for item in first["files"] if item["path"] == workspace_layout("datasets", "ignored.npz"))
     assert record["mode"] == 0o640
     assert record["tracked"] is False
-    assert next(item for item in first["files"] if item["path"] == "src/usr/config/experiment/ignored.yaml")["selector"] == "experiment/ignored.yaml"
-    assert first["dataset_references"] == [{"file": "src/usr/config/experiment/ignored.yaml", "field": "dataset_path",
+    assert next(item for item in first["files"] if item["path"] == workspace_layout("config", "experiment/ignored.yaml"))["selector"] == "experiment/ignored.yaml"
+    assert first["dataset_references"] == [{"file": workspace_layout("config", "experiment/ignored.yaml"), "field": "dataset_path",
                                                "value": "/external/data.npz", "external": True}]
     assert dataset.read_bytes() == b"ignored local input"
 

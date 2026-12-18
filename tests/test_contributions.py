@@ -11,12 +11,13 @@ from src.app.core.provider_loader import load_capability
 from src.app.core.provider_catalog import get_catalog
 from src.app.pipeline.exceptions import ConfigurationError
 from src.app.workspace import WorkspacePaths
+from src.app.workspace import workspace_layout
 
 FIXTURE = Path(__file__).parent / 'fixtures/contribution_provider'
 
 
 def fixture(tmp_path, *, origin='user', executable=False):
-    root = tmp_path / ('src/usr/packages/tools' if origin == 'user' else 'src/plugins/components/installed/tools')
+    root = tmp_path / (workspace_layout('packages', 'tools') if origin == 'user' else workspace_layout('installed_components', 'tools'))
     shutil.copytree(FIXTURE, root)
     if not executable:
         (root / 'provider.py').write_text('raise AssertionError("discovery executed provider code")')
@@ -164,7 +165,7 @@ def test_tuner_runtime_requires_readiness_but_setup_fields_remain_available(tmp_
     from src.app.pipeline.tuners import get_tuner, available_tuners
     from src.app.pipeline.tuner_execution import prepare_plan
     paths = WorkspacePaths(tmp_path, application=tmp_path / 'empty-application')
-    shutil.copytree(Path(__file__).parent / 'fixtures/contribution_tuner', tmp_path / 'src/usr/tuners/lattice')
+    shutil.copytree(Path(__file__).parent / 'fixtures/contribution_tuner', tmp_path / workspace_layout('tuners', 'lattice'))
     assert get_tuner(name='lattice', paths=paths).settings()
     assert 'lattice' in available_tuners(paths=paths)
     cfg = {'tuning': {'component': 'lattice'}}

@@ -161,8 +161,8 @@ class ObjectiveComponent:
 def objective_root(workspace=None):
     from src.app.workspace import WorkspacePaths
     # Desktop launchers and workers need not start in the workspace directory.
-    root = Path(workspace) if workspace is not None else WorkspacePaths.for_process().root
-    return root / "src" / "usr" / "objectives"
+    paths = WorkspacePaths(Path(workspace)) if workspace is not None else WorkspacePaths.for_process()
+    return paths.user("objective")
 
 
 def available_objectives(workspace=None):
@@ -180,7 +180,8 @@ def available_objectives(workspace=None):
 def load_objective(name: str, workspace=None) -> ObjectiveComponent:
     paths = available_objectives(workspace)
     if name not in paths:
-        raise ValueError(f"Unknown objective {name!r}; create it in src/usr/objectives")
+        from src.app.workspace import workspace_layout
+        raise ValueError(f"Unknown objective {name!r}; create it in {workspace_layout('objective')}")
     path = paths[name]
     metadata = json.loads(path.read_text(encoding="utf-8"))
     if metadata.get("api_version") != 1:

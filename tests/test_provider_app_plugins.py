@@ -12,13 +12,14 @@ from frontend.plugins.slots import ExtensionSlotRegistry
 from frontend.settings import SettingsManager
 from src.app.components.installer import HubInstaller
 from src.app.components.models import HubComponent, ReleaseInfo
+from src.app.workspace import workspace_layout
 
 
 def test_config_tree_fallback_uses_selected_workspace(tmp_path, monkeypatch):
     from frontend.config_tree import find_config_root
     selected = tmp_path / 'selected'
     monkeypatch.setenv('THETA_WORKSPACE', str(selected))
-    assert find_config_root() == selected / 'src/usr/config'
+    assert find_config_root() == selected / workspace_layout('config')
 
 
 def test_managed_app_plugin_uses_catalog_identity_and_releases_contributions(tmp_path):

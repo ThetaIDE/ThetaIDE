@@ -13,7 +13,7 @@ from typing import Any, Mapping
 import yaml
 from PyQt6.QtCore import QTimer
 
-from src.app.workspace import PROJECT_ROOT
+from src.app.workspace import PROJECT_ROOT, workspace_layout
 from src.app.telemetry.selection import SECTIONS as METRIC_SECTIONS
 from src.app.verifier.language import selection_name, settings_of
 
@@ -482,7 +482,7 @@ def _set_experiment_dataset_override(self) -> None:
     env_name = (
         self.env_selection() or self._get_explicit_env() or self._inherited_env() or self._group_name() or "dataset"
     )
-    self.raw_data["dataset_path"] = self._get_resolved_defaults().get("dataset_path") or f"src/usr/datasets/{env_name}"
+    self.raw_data["dataset_path"] = self._get_resolved_defaults().get("dataset_path") or workspace_layout("datasets", env_name)
     self._mark_dirty()
     QTimer.singleShot(0, self._render_boxes)
 
@@ -1309,7 +1309,7 @@ def add_block(self, block_name: str):
         env_name = (
             self.env_selection() or self._get_explicit_env() or self._inherited_env() or self._group_name() or "dataset"
         )
-        self.raw_data["dataset_path"] = self._get_resolved_defaults().get("dataset_path") or f"src/usr/datasets/{env_name}"
+        self.raw_data["dataset_path"] = self._get_resolved_defaults().get("dataset_path") or workspace_layout("datasets", env_name)
     elif block_name == "params":
         self._show_empty_shared_params = True
         self.raw_data.setdefault("methods", {})["params"] = {}

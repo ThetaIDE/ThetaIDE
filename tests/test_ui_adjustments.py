@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import yaml
+from src.app.workspace import workspace_layout
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
@@ -40,7 +41,7 @@ class TestUIAdjustments(unittest.TestCase):
         self.tmp_root = Path(self.temp_dir.name)
 
         # A real workspace layout: the config tree resolves profiles through the workspace.
-        config_dir = self.tmp_root / "src/usr/config"
+        config_dir = self.tmp_root / workspace_layout("config")
         agent_dir = config_dir / "agent"
         agent_dir.mkdir(parents=True, exist_ok=True)
         (agent_dir / "ppo.yaml").write_text("algorithm: ppo\nlr: 0.0003\nclip_range: 0.2\n", encoding="utf-8")
@@ -322,7 +323,7 @@ class TestUIAdjustments(unittest.TestCase):
         from frontend.config_panel.controls import IndentedHierarchyBlock
         from frontend.config_panel.catalogs import set_config_tree
 
-        config_dir = self.tmp_root / "src/usr/config"
+        config_dir = self.tmp_root / workspace_layout("config")
         model_dir = config_dir / "model"
         model_dir.mkdir(parents=True, exist_ok=True)
         (model_dir / "blendrl.yaml").write_text(

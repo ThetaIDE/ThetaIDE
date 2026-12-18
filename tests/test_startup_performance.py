@@ -14,6 +14,7 @@ from frontend.config_viewer import ConfigViewer
 from src.app.pipeline.exceptions import ConfigurationError
 from src.app.pipeline.validation import find_missing_components, find_unavailable_components
 from src.app.workspace import WorkspacePaths
+from src.app.workspace import workspace_layout
 
 
 @pytest.mark.parametrize("hide_before_activation", [False, True])
@@ -24,7 +25,7 @@ def test_components_first_open_waits_for_page_visibility(tmp_path, monkeypatch, 
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
-    config = tmp_path / "src/usr/config/model/demo.yaml"
+    config = tmp_path / workspace_layout("config", "model/demo.yaml")
     config.parent.mkdir(parents=True)
     config.write_text("hidden_sizes: [64, 32]\nactivation: relu\n")
     host = QWidget()
@@ -138,7 +139,7 @@ def _saved_layout(rels, current):
 
 def test_restore_loads_only_active_and_reads_latest_inactive_file(tmp_path):
     app = QApplication.instance() or QApplication([])
-    config = tmp_path / "src/usr/config"
+    config = tmp_path / workspace_layout("config")
     folder = config / "experiment/g"
     folder.mkdir(parents=True)
     for name in ("one", "two", "three"):
@@ -189,7 +190,7 @@ def test_restore_loads_only_active_and_reads_latest_inactive_file(tmp_path):
 
 def test_missing_saved_active_falls_back_to_first_tab(tmp_path):
     app = QApplication.instance() or QApplication([])
-    root = tmp_path / "src/usr/config"
+    root = tmp_path / workspace_layout("config")
     root.mkdir(parents=True)
     (root / "one.yaml").write_text("seed: 7\n")
     manager = ConfigWorkspace()
@@ -239,11 +240,12 @@ module.TerminalPanel = Terminal
 module.JobManager = Jobs
 module.LocalBackend = Backend
 root = Path(sys.argv[1])
-folder = root / 'src/usr/config/experiment/g'
+from src.app.workspace import workspace_layout
+folder = root / workspace_layout('config', 'experiment/g')
 folder.mkdir(parents=True)
 for name in ('one', 'two'):
     (folder / (name + '.yaml')).write_text('experiment_id: ' + name + '\nmethods: {m: {agent: startup/agent, model: startup/model}}\n')
-provider = root / 'src/usr/models/startup'
+provider = root / workspace_layout('model', 'startup')
 provider.mkdir(parents=True)
 (provider / 'provider.py').write_text('import torch\nraise AssertionError("provider executed")\n')
 (provider / '.theta_component.json').write_text(json.dumps({

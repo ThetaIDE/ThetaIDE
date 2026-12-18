@@ -1,4 +1,4 @@
-"""Package format v3 and the src/usr workspace layout, end to end."""
+"""Package format v3 and the workspace layout, end to end."""
 import json
 import zipfile
 
@@ -9,10 +9,11 @@ from src.app.components.installer import HubInstaller
 from src.app.components.models import HubComponent, ReleaseInfo
 from src.app.pipeline.compose import compose_experiment
 from src.app.workspace import WorkspacePaths
+from src.app.workspace import workspace_layout
 
 
 def authored_model(workspace):
-    root = workspace / "src/usr/models/roundtrip"
+    root = workspace / workspace_layout("models", "roundtrip")
     (root / "configs/model/roundtrip").mkdir(parents=True)
     (root / "model.py").write_text("class Model:\n    value = 5\n")
     (root / "configs/model/roundtrip/default.yaml").write_text("architecture: roundtrip\nwidth: 8\n")
@@ -101,4 +102,4 @@ def test_composition_from_src_usr_config(tmp_path):
 
 def test_datasets_live_in_src_usr_datasets(tmp_path):
     paths = WorkspacePaths(tmp_path)
-    assert paths.datasets == tmp_path / "src/usr/datasets"
+    assert paths.datasets == tmp_path / workspace_layout("datasets")

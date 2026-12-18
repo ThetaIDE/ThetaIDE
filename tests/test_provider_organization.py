@@ -15,6 +15,7 @@ from src.app.components.transactions import FileTransaction, provider_lease, wor
 from src.app.core.provider_catalog import ProviderCatalog, DuplicateProvider, content_hash, file_hash
 from src.app.core.provider_loader import resolve_provider
 from src.app.workspace import PROJECT_ROOT, WorkspacePaths
+from src.app.workspace import workspace_layout
 
 
 def archive(tmp_path, package_id="toy-suite", kind="model", version="1.0.0", files=None, **extra):
@@ -117,7 +118,7 @@ def test_dead_lease_is_stale_after_host_rename_but_foreign_machine_lease_is_live
     assert (leases / "foreign.json").exists()
 
 
-@pytest.mark.parametrize("payload", [{"src/app/evil.py": "x=1"}, {"frontend/evil.py": "x=1"}, {"../escape": "bad"}, {"src/usr/results/x.csv": "data"}])
+@pytest.mark.parametrize("payload", [{"src/app/evil.py": "x=1"}, {"frontend/evil.py": "x=1"}, {"../escape": "bad"}, {workspace_layout("results", "x.csv"): "data"}])
 def test_archive_escape_and_protected_payload_rejected(tmp_path, payload):
     installer = HubInstaller(tmp_path / "ws", tmp_path / "state")
     with pytest.raises(ValueError): installer.install(archive(tmp_path, files=payload), install_dependencies=False)
@@ -140,7 +141,7 @@ def test_bundled_and_cross_kind_dependency_ownership(tmp_path):
 
 def test_duplicate_owners_and_explicit_user_override(tmp_path):
     paths = WorkspacePaths(tmp_path)
-    for relative in ("src/usr/models/a", "src/usr/models/b"):
+    for relative in (workspace_layout("models", "a"), workspace_layout("models", "b")):
         root = tmp_path / relative; root.mkdir(parents=True)
         (root / ".theta_component.json").write_text(json.dumps({"id": root.name, "name":root.name, "kind":"model", "version": "1.0.0", "storage_version":3, "api_version":1, "payload":{"implementations":["model.py"],"resources":[],"configs":{}}, "capabilities": [{"id": "same", "kind": "model", "entry_point": "model.py:Model"}]}))
         (root / "model.py").write_text("class Model: pass")
@@ -159,7 +160,7 @@ def legacy_workspace(tmp_path):
     code.write_text("from src.app.core.model_registry import register_model\n@register_model('toy')\nclass Toy: pass\n")
     (source / "__init__.py").write_text("from .model import Toy\n")
     meta = {"id": "toy", "name": "Toy", "kind": "model", "version": "1.2.3", "installed_from": "https://example.test/toy.zip",
-            "source_hashes": {"model.py": file_hash(code)}, "target_path": "src/usr/models/toy", "config_paths": []}
+            "source_hashes": {"model.py": file_hash(code)}, "target_path": workspace_layout("models", "toy"), "config_paths": []}
     (source / ".theta_component.json").write_text(json.dumps(meta))
     return paths, source
 
@@ -175,7 +176,7 @@ def test_legacy_sources_are_diagnosed_without_discovery_or_mutation(tmp_path):
 
 def test_abandoned_transaction_restores_config(tmp_path):
     paths = WorkspacePaths(tmp_path)
-    target = paths.root / 'src/usr/config/edited.yaml'
+    target = paths.root / workspace_layout('config', 'edited.yaml')
     target.parent.mkdir(parents=True); target.write_text('value: before')
     transaction = FileTransaction(paths, 'install', 'toy')
     transaction.protect([target]); target.write_text('value: interrupted')
@@ -258,7 +259,7 @@ def test_core_import_boundaries_and_installer_policy():
             if isinstance(node,ast.ImportFrom) and node.module and node.module.startswith('src.plugins.'):
                 raise AssertionError(f'Framework imports provider directly: {relative}:{node.lineno}')
     paths=WorkspacePaths(PROJECT_ROOT)
-    for relative in ('src/app/x','frontend/x','src/plugins/components/bundled/x','src/usr/models/x','src/usr/datasets/x'):
+    for relative in ('src/app/x','frontend/x','src/plugins/components/bundled/x',workspace_layout('models', 'x'),workspace_layout('datasets', 'x')):
         with pytest.raises(ValueError): paths.require_managed(PROJECT_ROOT/relative)
 
 
@@ -384,18 +385,18 @@ def test_cli_install_update_inspect_and_uninstall_roundtrip(tmp_path):
         assert result.returncode==0,result.stderr
         return json.loads(result.stdout)
     installed=run('install',archive_path,'--no-dependencies')
-    assert installed['origin']=='local_archive' and 'src/plugins/components/installed' in installed['root']
+    assert installed['origin']=='local_archive' and workspace_layout('installed_components') in installed['root']
     assert run('inspect',component.id)['read_only']
     run('update',archive_path,'--no-dependencies')
     assert run('uninstall',component.id)['removed']
-    assert not (workspace/'src/usr').exists()
+    assert not (workspace/workspace_layout('research')).exists()
 
 
 def test_workspace_switch_keeps_base_paradigms_and_selected_overrides(tmp_path, monkeypatch):
     from src.app.pipeline.validation import list_paradigms, load_paradigm
     for label in ('first', 'second'):
         workspace = tmp_path / label
-        directory = workspace / 'src/usr/config/paradigms'
+        directory = workspace / workspace_layout('config', 'paradigms')
         directory.mkdir(parents=True)
         base = (Path(__file__).resolve().parents[1] / 'src/app/config_defaults/paradigms/online_rl.yaml').read_text()
         (directory / 'online_rl.yaml').write_text(base + 'description: ' + label + '\n')

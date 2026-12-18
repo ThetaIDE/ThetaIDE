@@ -140,7 +140,7 @@ def validate_native_package(meta, source):
     from src.app.workspace import RESERVED_RESEARCH_DIRECTORIES
     for name, declaration in (meta.get('workspace_resources') or {}).items():
         if name in RESERVED_RESEARCH_DIRECTORIES:
-            raise ValueError(f'Workspace resource {name!r} is a reserved src/usr directory')
+            raise ValueError(f'Workspace resource {name!r} is a reserved workspace directory')
         if 'path' in declaration and not resource(declaration['path']).is_dir():
             raise ValueError(f'workspace_resources.{name}.path must name a package directory')
     for cap in meta['capabilities']:

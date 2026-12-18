@@ -45,7 +45,7 @@ def get_evaluator_class(name):
 
 
 def auto_discover_evaluators() -> None:
-    """Auto-discover evaluator modules in src/usr/eval/ and plugin entrypoints."""
+    """Auto-discover evaluator modules in the workspace's eval/ and plugin entrypoints."""
     from src.app.core.provider_loader import discover_kind
     discover_kind("evaluator")
     _register_builtins()

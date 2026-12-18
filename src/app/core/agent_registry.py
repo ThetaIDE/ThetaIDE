@@ -45,7 +45,7 @@ def get_agent_class(algo_name):
 
 
 def auto_discover():
-    """Import modules in src/usr/algorithms/ to trigger @register_agent decorators.
+    """Import modules in the workspace's algorithms/ to trigger @register_agent decorators.
 
     Called once at startup (e.g., in train.py) to ensure all agents are registered
     before get_agent_class() is used.

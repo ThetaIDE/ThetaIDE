@@ -20,6 +20,7 @@ from src.app.pipeline.workflow.executor import (
 )
 from src.app.pipeline.workflow.ports import MethodPorts, common
 from src.app.workspace import WorkspacePaths
+from src.app.workspace import workspace_layout
 
 STAMP = "20261129-180000_abcdef12"
 T = "theta.transitions/v1"
@@ -251,8 +252,7 @@ def test_a_connection_carries_the_one_matching_artifact(tmp_path):
     ((run, artifact),) = select_runs(connection(), launch_runs(paths, "G", "W/online"), (T,), random.Random(0))
     assert (run.seed, artifact.kind) == (1, "dataset")
     override = binding_override("dataset_path", artifact.path, paths)
-    assert override == f'dataset_path="src/usr/results/checkpoints/G/W/online/DQN/seed_1/dataset"'.replace(
-        "src/usr/results", paths.results.relative_to(tmp_path).as_posix())
+    assert override == f'dataset_path="{paths.results.relative_to(tmp_path).as_posix()}/checkpoints/G/W/online/DQN/seed_1/dataset"'
 
 
 def test_several_upstream_runs_are_paired_picked_at_random_or_ranked(tmp_path):

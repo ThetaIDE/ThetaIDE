@@ -13,12 +13,13 @@ from src.app.services.component_exporter import (
     ComponentExportOptions,
     ComponentExportResult,
 )
+from src.app.workspace import workspace_layout
 
 
 @pytest.fixture
 def sample_component_workspace(tmp_path):
     ws = tmp_path / "workspace"
-    cfg_dir = ws / "src/usr/config" / "model"
+    cfg_dir = ws / workspace_layout("config") / "model"
     cfg_dir.mkdir(parents=True)
     cfg_file = cfg_dir / "dueling_resnet.yaml"
     cfg_file.write_text("name: dueling_resnet\ntype: dueling_resnet\n", encoding="utf-8")
@@ -113,7 +114,7 @@ def test_export_component_folder(tmp_path, sample_component_workspace):
 def test_export_nonexistent_component(tmp_path, sample_component_workspace):
     ws, _ = sample_component_workspace
     exporter = ComponentExporter(workspace_root=ws)
-    res = exporter.export("src/usr/config/model/nonexistent_xyz.yaml", options=ComponentExportOptions(output_path=tmp_path / "dummy.zip"))
+    res = exporter.export(workspace_layout("config", "model/nonexistent_xyz.yaml"), options=ComponentExportOptions(output_path=tmp_path / "dummy.zip"))
     assert res.success is False
     assert "not found" in res.error.lower()
 
@@ -154,16 +155,16 @@ def test_hub_installer_can_install_exported_component(tmp_path, sample_component
 
     # Check installed assets
     profile = installer.paths.resolve_config("model/dueling_resnet.yaml")
-    assert profile == target_ws / "src/plugins/components/installed/dueling_resnet/configs/model/dueling_resnet.yaml"
-    assert (target_ws / "src/plugins/components/installed/dueling_resnet").is_dir()
-    assert (target_ws / "src/plugins/components/installed/dueling_resnet" / ".theta_component.json").is_file()
+    assert profile == target_ws / workspace_layout("installed_components", "dueling_resnet/configs/model/dueling_resnet.yaml")
+    assert (target_ws / workspace_layout("installed_components", "dueling_resnet")).is_dir()
+    assert (target_ws / workspace_layout("installed_components", "dueling_resnet") / ".theta_component.json").is_file()
 
 
 def test_export_plotter_component_zip(tmp_path):
     ws = tmp_path / "workspace"
-    plot_dir = ws / "src/usr/plotters/pareto"
+    plot_dir = ws / workspace_layout("plotters", "pareto")
     plot_dir.mkdir(parents=True)
-    cfg_dir = ws / "src/usr/config" / "plot"
+    cfg_dir = ws / workspace_layout("config") / "plot"
     cfg_dir.mkdir(parents=True)
     cfg_file = cfg_dir / "pareto.yaml"
     cfg_file.write_text("metrics: ['eval/reward']\n", encoding="utf-8")
@@ -210,7 +211,7 @@ def test_export_plotter_component_zip(tmp_path):
 
 def test_export_namespaced_component(tmp_path):
     ws = tmp_path / "workspace"
-    cfg_dir = ws / "src/usr/config" / "model" / "basics"
+    cfg_dir = ws / workspace_layout("config") / "model" / "basics"
     cfg_dir.mkdir(parents=True)
     cfg_file = cfg_dir / "mlp.yaml"
     cfg_file.write_text("name: mlp\ntype: mlp\n", encoding="utf-8")

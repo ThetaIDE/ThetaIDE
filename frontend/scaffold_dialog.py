@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
 )
 
 from src.app.services.plugin_scaffolder import PluginScaffolder, ScaffoldOptions, ScaffoldResult
+from src.app.workspace import workspace_layout
 from .theme import theme_color
 from .widgets import label
 
@@ -65,13 +66,13 @@ class ScaffoldPluginDialog(QDialog):
         # Kind Selector
         layout.addWidget(label("COMPONENT ARCHETYPE", "eyebrow"))
         self.combo_kind = QComboBox()
-        self.combo_kind.addItem("Execution Site (src/usr/sites/)", "site")
-        self.combo_kind.addItem("Model Architecture (src/usr/models/)", "model")
-        self.combo_kind.addItem("RL Algorithm / Agent (src/usr/algorithms/)", "algorithm")
-        self.combo_kind.addItem("Environment & Grounding (src/usr/environments/)", "env")
-        self.combo_kind.addItem("DataModule & Sampler (src/usr/data/)", "datamodule")
-        self.combo_kind.addItem("Evaluator & Verification Hook (src/usr/eval/)", "evaluator")
-        self.combo_kind.addItem("Experiment Monitor (src/usr/monitors/)", "monitor")
+        self.combo_kind.addItem(f"Execution Site ({workspace_layout('site')}/)", "site")
+        self.combo_kind.addItem(f"Model Architecture ({workspace_layout('model')}/)", "model")
+        self.combo_kind.addItem(f"RL Algorithm / Agent ({workspace_layout('algorithm')}/)", "algorithm")
+        self.combo_kind.addItem(f"Environment & Grounding ({workspace_layout('env')}/)", "env")
+        self.combo_kind.addItem(f"DataModule & Sampler ({workspace_layout('datamodule')}/)", "datamodule")
+        self.combo_kind.addItem(f"Evaluator & Verification Hook ({workspace_layout('evaluator')}/)", "evaluator")
+        self.combo_kind.addItem(f"Experiment Monitor ({workspace_layout('monitor')}/)", "monitor")
         self.combo_kind.addItem("Plotter & Visualization (plot/)", "plotter")
         self.combo_kind.currentIndexChanged.connect(self._on_kind_changed)
         layout.addWidget(self.combo_kind)
@@ -177,49 +178,49 @@ class ScaffoldPluginDialog(QDialog):
 
         if kind == "model":
             lines = [
-                f"• src/usr/models/{name}/{name}_model.py",
-                f"• src/usr/models/{name}/__init__.py",
-                f"• src/usr/models/{name}/.theta_component.json",
-                f"• src/usr/models/{name}/pyproject.toml",
-                f"• src/usr/config/model/{name}.yaml",
+                f"• {workspace_layout('model', f'{name}/{name}_model.py')}",
+                f"• {workspace_layout('model', f'{name}/__init__.py')}",
+                f"• {workspace_layout('model', f'{name}/.theta_component.json')}",
+                f"• {workspace_layout('model', f'{name}/pyproject.toml')}",
+                f"• {workspace_layout('config', f'model/{name}.yaml')}",
             ]
         elif kind in ("agent", "algorithm"):
             lines = [
-                f"• src/usr/algorithms/{name}/{name}_agent.py",
-                f"• src/usr/algorithms/{name}/__init__.py",
-                f"• src/usr/algorithms/{name}/.theta_component.json",
-                f"• src/usr/algorithms/{name}/pyproject.toml",
-                f"• src/usr/config/agent/{name}.yaml",
+                f"• {workspace_layout('algorithm', f'{name}/{name}_agent.py')}",
+                f"• {workspace_layout('algorithm', f'{name}/__init__.py')}",
+                f"• {workspace_layout('algorithm', f'{name}/.theta_component.json')}",
+                f"• {workspace_layout('algorithm', f'{name}/pyproject.toml')}",
+                f"• {workspace_layout('config', f'agent/{name}.yaml')}",
             ]
         elif kind == "env":
             lines = [
-                f"• src/usr/environments/{name}/env.py",
-                f"• src/usr/environments/{name}/__init__.py",
-                f"• src/usr/environments/{name}/.theta_component.json",
-                f"• src/usr/config/env/{name}.yaml",
-                f"• src/usr/rules/{name}/default.rules",
+                f"• {workspace_layout('env', f'{name}/env.py')}",
+                f"• {workspace_layout('env', f'{name}/__init__.py')}",
+                f"• {workspace_layout('env', f'{name}/.theta_component.json')}",
+                f"• {workspace_layout('config', f'env/{name}.yaml')}",
+                f"• {workspace_layout('rules', f'{name}/default.rules')}",
             ]
         elif kind == "datamodule":
             lines = [
-                f"• src/usr/data/{name}/{name}_data_module.py",
-                f"• src/usr/data/{name}/__init__.py",
-                f"• src/usr/data/{name}/.theta_component.json",
+                f"• {workspace_layout('datamodule', f'{name}/{name}_data_module.py')}",
+                f"• {workspace_layout('datamodule', f'{name}/__init__.py')}",
+                f"• {workspace_layout('datamodule', f'{name}/.theta_component.json')}",
             ]
         elif kind == "evaluator":
             lines = [
-                f"• src/usr/eval/{name}/{name}_evaluator.py",
-                f"• src/usr/eval/{name}/__init__.py",
-                f"• src/usr/eval/{name}/.theta_component.json",
+                f"• {workspace_layout('evaluator', f'{name}/{name}_evaluator.py')}",
+                f"• {workspace_layout('evaluator', f'{name}/__init__.py')}",
+                f"• {workspace_layout('evaluator', f'{name}/.theta_component.json')}",
             ]
         elif kind == "monitor":
-            lines = [f"• src/usr/monitors/{name}/monitor.py", f"• src/usr/monitors/{name}/catalog.py",
-                     f"• src/usr/monitors/{name}/.theta_component.json", f"• src/usr/config/monitor/{name}.yaml"]
+            lines = [f"• {workspace_layout('monitor', f'{name}/monitor.py')}", f"• {workspace_layout('monitor', f'{name}/catalog.py')}",
+                     f"• {workspace_layout('monitor', f'{name}/.theta_component.json')}", f"• {workspace_layout('config', f'monitor/{name}.yaml')}"]
         elif kind in ("plotter", "plot"):
             lines = [
-                f"• src/usr/plotters/{name}/{name}_plotter.py",
-                f"• src/usr/plotters/{name}/__init__.py",
-                f"• src/usr/plotters/{name}/.theta_component.json",
-                f"• src/usr/config/plot/{name}.yaml",
+                f"• {workspace_layout('plotter', f'{name}/{name}_plotter.py')}",
+                f"• {workspace_layout('plotter', f'{name}/__init__.py')}",
+                f"• {workspace_layout('plotter', f'{name}/.theta_component.json')}",
+                f"• {workspace_layout('config', f'plot/{name}.yaml')}",
             ]
         else:
             lines = []

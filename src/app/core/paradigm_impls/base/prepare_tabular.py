@@ -12,7 +12,7 @@ Writes <output>/<name>/<name>.npz, each holding:
     labels    int64    (n_samples,)                    held back from training;
                                                        for scoring a latent space
 
-<output> defaults to the selected workspace's dataset root (src/usr/datasets).
+<output> defaults to the selected workspace's dataset root (its datasets/ folder).
 
 Usage:
     python -m src.app.core.paradigm_impls.base.prepare_tabular                 # every dataset
@@ -68,7 +68,7 @@ def build(name: str, output: Path) -> Path:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Write example .npz datasets for the tabular data modules.")
     parser.add_argument("names", nargs="*", help=f"datasets to build (default: all of {', '.join(sorted(DATASETS))})")
-    parser.add_argument("--output", type=Path, help="dataset root to write into (default: the workspace's src/usr/datasets)")
+    parser.add_argument("--output", type=Path, help="dataset root to write into (default: the workspace's datasets/)")
     args = parser.parse_args(argv)
     requested = args.names or sorted(DATASETS)
     unknown = [n for n in requested if n not in DATASETS]

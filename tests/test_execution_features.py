@@ -11,10 +11,11 @@ from src.app.core.provider_catalog import get_catalog
 from src.app.pipeline.engine import runner_supports_episode_outcomes
 from src.app.services.resource_budget import GIB, ResourceBudget, workload_estimate, uses_accelerator
 from src.app.workspace import WorkspacePaths
+from src.app.workspace import workspace_layout
 
 
 def provider(tmp_path, *, features=None, hints=None, hooks=False):
-    root = tmp_path / 'src/usr/packages/independent'
+    root = tmp_path / workspace_layout('packages', 'independent')
     root.mkdir(parents=True)
     capability = {'id': 'probe/learn', 'kind': 'algorithm', 'entry_point': 'adapter.py:execute',
                   'execution_contract': 1, 'backend': 'unfamiliar-engine',
@@ -50,7 +51,7 @@ def test_independent_dispatch_and_selected_preflight(tmp_path, monkeypatch):
     assert [(f.level, f.method, f.message) for f in findings] == [
         ('block', 'm', 'independent constraint'), ('warn', 'm', 'checked m')]
     # Metadata browsing must not import either the adapter or its hooks.
-    (paths.root / 'src/usr/packages/independent/hooks.py').write_text('raise AssertionError("catalog executed code")')
+    (paths.root / workspace_layout('packages', 'independent/hooks.py')).write_text('raise AssertionError("catalog executed code")')
     assert get_catalog(paths).resolve('algorithm', 'probe/learn')
 
 
@@ -145,7 +146,7 @@ def test_migrated_adapters_declare_their_inputs(agent, extra):
 def test_hook_payload_validation_is_metadata_only(tmp_path, reference, declared, message):
     from src.app.components.archive import validate_native_package
     paths = provider(tmp_path, hooks=True)
-    root = paths.root / 'src/usr/packages/independent'
+    root = paths.root / workspace_layout('packages', 'independent')
     (root / 'hooks.py').write_text('raise AssertionError("validation executed provider code")')
     manifest = json.loads((root / '.theta_component.json').read_text())
     manifest['capabilities'][0]['preflight'] = reference
@@ -159,7 +160,7 @@ def test_hook_payload_validation_is_metadata_only(tmp_path, reference, declared,
                                     '{"accelerator": "no"}', '{"unknown": 1}'])
 def test_invalid_hook_resource_hints_fail_at_planning(tmp_path, result):
     paths = provider(tmp_path, hooks=True)
-    root = paths.root / 'src/usr/packages/independent'
+    root = paths.root / workspace_layout('packages', 'independent')
     (root / 'hooks.py').write_text(f'def resources(cfg, *, paths):\n return {result}\n')
     with pytest.raises(ValueError, match='resource_hint|resource hints'):
         workload_estimate({'agent': 'probe/learn'}, paths=paths)

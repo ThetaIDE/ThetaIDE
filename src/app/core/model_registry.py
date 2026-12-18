@@ -51,7 +51,7 @@ def register_model(*names: str):
 
 
 def auto_discover_models():
-    """Discover and import all model modules in src/usr/models to trigger @register_model."""
+    """Discover and import all model modules in the workspace's models/ to trigger @register_model."""
     from src.app.core.provider_loader import discover_kind
     discover_kind("model")
 

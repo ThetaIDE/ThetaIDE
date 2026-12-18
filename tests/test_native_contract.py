@@ -9,6 +9,7 @@ from src.app.components.installer import HubInstaller
 from src.app.components.models import HubComponent,ReleaseInfo
 from src.app.core.provider_catalog import ProviderCatalog,DuplicateProvider
 from src.app.workspace import WorkspacePaths
+from src.app.workspace import workspace_layout
 
 
 def package(root, name='native', **changes):
@@ -134,7 +135,7 @@ def test_episode_outcomes_require_a_declared_runner_contract(tmp_path,monkeypatc
     assert runner_supports_episode_outcomes({'paradigm':'online_rl','agent':'native'})
 
 
-@pytest.mark.parametrize('destination', ['src/usr/config/model/native.yaml', 'src/usr/config/model/native.yaml',
+@pytest.mark.parametrize('destination', [workspace_layout('config', 'model/native.yaml'), workspace_layout('config', 'model/native.yaml'),
                                          '/model/native.yaml', 'model/../native.yaml', 'native.yaml', 'model/native.txt'])
 def test_config_destinations_are_logical_selectors(tmp_path, destination):
     source = tmp_path / 'source'

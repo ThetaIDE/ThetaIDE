@@ -7,6 +7,7 @@ from src.app.core.provider_catalog import get_catalog
 from src.app.core.contributions import ContributionRegistry
 from src.app.sites.scheduler_api import get_scheduler
 from component_fixtures import install_fixture
+from src.app.workspace import workspace_layout
 
 
 def test_clean_distribution_has_no_tuner_or_scheduler_providers(tmp_path):
@@ -101,7 +102,7 @@ def test_new_site_records_only_an_explicit_scheduler(tmp_path):
     from src.app.sites.catalog import create, load
     root = tmp_path / 'workspace'
     create(root, 'unset')
-    defaults = (root / 'src/usr/sites/unset/configs/site/unset/_defaults.yaml').read_text()
+    defaults = (root / workspace_layout('sites', 'unset/configs/site/unset/_defaults.yaml')).read_text()
     assert 'installed scheduler component' in defaults and yaml.safe_load(defaults)['scheduler'] is None
     with pytest.raises(ValueError, match='must name a scheduler capability'):
         scheduler({'site': load(root, 'unset/default')})

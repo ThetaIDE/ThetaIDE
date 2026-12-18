@@ -30,6 +30,7 @@ from frontend.config_panel.controls import PARAM_FIELD_WIDTH, PARAM_LABEL_WIDTH
 from frontend.config_panel.catalogs import set_config_tree
 from frontend.theme import current_theme, stylesheet
 from frontend.widgets import DoubleSpinBox, ExpandingTextEdit, FlowLayout, HierarchicalComboBox, SpinBox, ToggleSlider
+from src.app.workspace import workspace_layout
 
 app = QApplication.instance() or QApplication([])
 
@@ -424,7 +425,7 @@ def test_required_model_selector_is_visible_without_an_explicit_override(viewer,
 
 @pytest.fixture
 def viewer(tmp_path):
-    root = tmp_path / "src/usr/config"
+    root = tmp_path / workspace_layout("config")
     from component_fixtures import install_fixture
     install_fixture(tmp_path, "search-tuner", tmp_path / "archives")
     install_fixture(tmp_path, "batch-scheduler", tmp_path / "archives")
@@ -1878,7 +1879,7 @@ def test_real_component_monitors_show_individual_toggles_before_a_run(tmp_path):
     from src.app.telemetry.monitors import available_monitors
 
     from conftest import base_workspace
-    tree = ConfigTree(base_workspace() / "src/usr/config")
+    tree = ConfigTree(base_workspace() / workspace_layout("config"))
     set_config_tree(tree)
     data = {"telemetry": {"monitors": {"enabled": True, "disabled": []}},
             "methods": {"demo": {"agent": "sb3-dev/ppo", "model": {
@@ -2199,7 +2200,7 @@ def test_removing_invalid_monitor_instance_clears_warning_and_preserves_componen
     from src.app.telemetry.monitors import available_monitors
 
     from conftest import base_workspace
-    set_config_tree(ConfigTree(base_workspace() / "src/usr/config"))
+    set_config_tree(ConfigTree(base_workspace() / workspace_layout("config")))
     data = {"telemetry": {"monitors": {"enabled": True, "disabled": []}},
             "methods": {"demo": {"agent": "sb3-dev/ppo", "model": {
                 "name": "blendrl-dev", "neural": {"name": "dnn"}, "symbolic": {"name": "nsfr"}}}}}
@@ -2649,7 +2650,7 @@ def test_unselected_saved_tuner_requires_explicit_choice_and_preserves_ranges(vi
     from src.app.workspace import WorkspacePaths
     widget, _, root = viewer
     paths = WorkspacePaths(root, application=root / 'empty-application')
-    shutil.copytree(Path(__file__).parent / 'fixtures/contribution_tuner', root / 'src/usr/tuners/lattice')
+    shutil.copytree(Path(__file__).parent / 'fixtures/contribution_tuner', root / workspace_layout('tuners', 'lattice'))
     widget._loader_paths = lambda: paths
     tuning = {'direction': 'maximize', 'options': {'lattice': {'token': 'configured'}}}
     if selector is not None:
@@ -2695,7 +2696,7 @@ def test_independent_tuner_setup_readiness_defaults_and_required_children(viewer
     from src.app.core.provider_catalog import get_catalog
     installed = get_catalog(paths).package('search-tuner')
     assert HubInstaller(paths.root, paths.data_dir).uninstall(HubComponent.from_dict(installed.manifest))
-    shutil.copytree(Path(__file__).parent / 'fixtures/contribution_tuner', root / 'src/usr/tuners/lattice')
+    shutil.copytree(Path(__file__).parent / 'fixtures/contribution_tuner', root / workspace_layout('tuners', 'lattice'))
     widget._loader_paths = lambda: paths
     dimension = {'type': 'int', 'low': 16, 'high': 64}
     widget = load(viewer, {'methods': {'params': {'batch_size': 32,

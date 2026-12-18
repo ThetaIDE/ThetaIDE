@@ -67,3 +67,21 @@ def test_tests_never_read_the_checkout_workspace():
                  for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
                  if CHECKOUT_USR.search(line)]
     assert not offenders, "build the workspace from tests/fixtures instead:\n" + "\n".join(offenders)
+
+
+# Code outside workspace.py asks WorkspacePaths (or workspace_layout) for workspace paths.
+LAYOUT_OWNER = "src/app/workspace.py"
+CORE = ("src/app/", "src/plugins/app/", "src/plugins/components/bundled/", "frontend/", "hydra_plugins/", "run_pipeline.py")
+# The built-in documentation describes the layout to users in prose.
+LAYOUT_PROSE = ("src/plugins/app/bundled/documentation/",)
+
+
+def test_workspace_paths_are_spelled_out_only_by_the_layout():
+    from src.app.workspace import WORKSPACE_LAYOUT
+    literal = re.compile("|".join(re.escape(value) for value in WORKSPACE_LAYOUT.values() if "/" in value))
+    offenders = [f"{name}:{number}: {line.strip()[:120]}"
+                 for name, text in tracked_text_files()
+                 if name.endswith(".py") and name.startswith(CORE) and name != LAYOUT_OWNER and not name.startswith(LAYOUT_PROSE)
+                 for number, line in enumerate(text.splitlines(), start=1)
+                 if literal.search(line)]
+    assert not offenders, "ask WorkspacePaths for workspace paths:\n" + "\n".join(offenders)

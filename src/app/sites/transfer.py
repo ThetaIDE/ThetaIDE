@@ -18,6 +18,7 @@ from . import bundle
 from .transport import rsync_shell
 from . import transfer_output
 from .storage import digest, read_json, results_relative, results_root, safe_path, transfer_lock, workspace_id, write_json
+from src.app.workspace import workspace_layout
 
 
 def configure(root, site, host, remote_root, python='venv/bin/python3', *, scheduler=None):
@@ -145,7 +146,7 @@ def check(root, site):
     return {'site': site, 'checks': output.strip(), 'python': python_version}
 
 
-DATASET_ROOT = 'src/usr/datasets'
+DATASET_ROOT = workspace_layout('datasets')
 ARCHIVES = '.thetaide/bundles'
 UPLOADS = '.thetaide/uploads'
 

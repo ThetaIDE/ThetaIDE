@@ -145,7 +145,7 @@ def _dataset_workspace():
 
 
 def discover_datasets(env_name: str | None = None, *, paths=None) -> list[str]:
-    """Discover available dataset files and folders in src/usr/datasets and results/datasets."""
+    """Discover available dataset files and folders in the workspace datasets/ and results/datasets."""
     found = []
     paths = paths or _dataset_workspace()
     base_dirs = [paths.datasets, paths.results / "datasets"]

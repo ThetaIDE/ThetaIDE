@@ -46,7 +46,7 @@ def main(argv=None):
     config_commands = config.add_subparsers(dest="config_command", required=True)
     for command in ("show", "validate"):
         config_commands.add_parser(command).add_argument("path")
-    config_commands.add_parser("override", help="Create an editable full profile under src/usr/config").add_argument("selector")
+    config_commands.add_parser("override", help="Create an editable full profile in the workspace config tree").add_argument("selector")
     profile_copy = config_commands.add_parser("copy", help="Copy a YAML profile; implementation remains shared")
     profile_copy.add_argument("source")
     profile_copy.add_argument("destination")

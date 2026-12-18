@@ -1,5 +1,5 @@
 """Unit tests for the overhauled Experiment Pane in Theta-IDE:
-- ConfigTreeWidget mirroring src/usr/config/
+- ConfigTreeWidget mirroring the workspace config tree
 - Boxed ConfigViewer with real-time updates and saving
 - On-demand Hydra YAML preview (hidden by default)
 - Experiment creation and duplication
@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import pytest
 import yaml
+from src.app.workspace import workspace_layout
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
@@ -35,8 +36,8 @@ except ImportError:
 class TestConfigTree(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp_dir.name) / "src/usr/config"
-        # Create mock src/usr/config structure
+        self.root = Path(self.temp_dir.name) / workspace_layout("config")
+        # Create a mock workspace config tree
         (self.root / "experiment" / "cartpole").mkdir(parents=True)
         (self.root / "agent").mkdir(parents=True)
         (self.root / "env").mkdir(parents=True)
@@ -119,8 +120,8 @@ class TestConfigTree(unittest.TestCase):
         from PyQt6.QtWidgets import QLabel
         labels_exp = tree_exp.findChildren(QLabel)
         labels_comp = tree_comp.findChildren(QLabel)
-        self.assertFalse(any("src/usr/config" in lbl.text() for lbl in labels_exp))
-        self.assertFalse(any("src/usr/config" in lbl.text() for lbl in labels_comp))
+        self.assertFalse(any(workspace_layout("config") in lbl.text() for lbl in labels_exp))
+        self.assertFalse(any(workspace_layout("config") in lbl.text() for lbl in labels_comp))
         tree_exp.close()
         tree_comp.close()
 
@@ -1083,9 +1084,9 @@ app.exec()
 class TestComponentsPanel(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        # The real layout, <workspace>/src/usr/config: the panel takes the workspace (and the Hub's
+        # The real layout, the workspace config tree: the panel takes the workspace (and the Hub's
         # .thetaide) from three levels up, which for a bare temp dir is "/" on Linux and unwritable
-        self.root = Path(self.temp_dir.name) / "src/usr/config"
+        self.root = Path(self.temp_dir.name) / workspace_layout("config")
         (self.root / "experiment" / "cartpole").mkdir(parents=True)
         (self.root / "agent").mkdir(parents=True)
         (self.root / "env").mkdir(parents=True)

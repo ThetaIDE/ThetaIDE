@@ -7,13 +7,14 @@ from PyQt6.QtWidgets import QApplication
 from frontend.model import remote_run_is_active
 from src.app.services import catalog
 from src.app.sites.result_state import results_complete
+from src.app.workspace import workspace_layout
 
 app = QApplication.instance() or QApplication([])
 
 
 @pytest.mark.parametrize('scheduler', ['completed', 'failed', 'cancelled', 'timeout', 'node_fail'])
 def test_terminal_snapshot_without_worker_end_marker_is_readable(tmp_path, monkeypatch, scheduler):
-    logs = tmp_path / 'src/usr/results/logs'
+    logs = tmp_path / workspace_layout('results', 'logs')
     monkeypatch.setenv('THETA_WORKSPACE', str(tmp_path))
     directory = logs / 'group/run/agent/version_0'
     directory.mkdir(parents=True)

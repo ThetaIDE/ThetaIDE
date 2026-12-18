@@ -112,6 +112,7 @@ def _yaml_files(directory: Path) -> list[Path]:
 
 from src.app.core.requirements import SELECTION_KINDS as _SELECTION_KINDS
 from src.app.pipeline.inheritance import inherited_config
+from src.app.workspace import workspace_layout
 
 
 @dataclass(frozen=True)
@@ -307,7 +308,7 @@ class Paradigm:
 
 
 class ConfigTree:
-    """The workspace config root (``src/usr/config``) with package profiles, parsed into queryable objects."""
+    """The workspace config root with package profiles, parsed into queryable objects."""
 
     def __init__(self, config_root: Path, *, workspace=None):
         self.config_root = Path(config_root)
@@ -637,7 +638,7 @@ class ConfigTree:
 
     def parameter_schema_for_config(self, config_path: str | Path) -> dict[str, Any]:
         """Find a component-manifest schema for a config profile path."""
-        schema = self.component_parameter_schemas.get(Path(config_path).as_posix().removeprefix("src/usr/config/"))
+        schema = self.component_parameter_schemas.get(Path(config_path).as_posix().removeprefix(workspace_layout("config") + "/"))
         return dict(schema) if schema else {}
 
     def agent_parameter_schema(self, agent_name: str | None, path: tuple[str, ...] = ()) -> dict[str, Any]:

@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, Optional, Tuple, Union
 from zipfile import ZipFile
 
 
-from src.app.workspace import COMPONENT_DIRECTORIES, WorkspacePaths
+from src.app.workspace import WorkspacePaths
 
 from .dependencies import (
     check_missing_dependencies,

@@ -13,13 +13,14 @@ from src.app.core.env_vectorized import VectorizedBaseEnv
 from src.app.components.installer import HubInstaller
 from src.app.components.models import AuthorInfo, HubComponent, ReleaseInfo
 from component_fixtures import LocalHub
+from src.app.workspace import workspace_layout
 
 
 def test_benchmark_engine_resolution():
     """Runner selection is data driven by each method profile's entrypoint."""
     for path in (
-        "src/usr/algorithms/sb3-suite/sb3_runner.py",
-        "src/usr/algorithms/d3rlpy-suite/d3rlpy_runner.py",
+        workspace_layout("algorithms", "sb3-suite/sb3_runner.py"),
+        workspace_layout("algorithms", "d3rlpy-suite/d3rlpy_runner.py"),
     ):
         from src.app.pipeline.exceptions import ConfigurationError
         with pytest.raises(ConfigurationError, match="Removed execution fields"):
@@ -162,7 +163,7 @@ def test_component_run_guard_uses_composed_inherited_environment(tmp_path, monke
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
     monkeypatch.delenv("THETA_DATA_DIR", raising=False)
-    config_root = tmp_path / "src/usr/config"
+    config_root = tmp_path / workspace_layout("config")
     for group in ("agent", "model", "env"):
         (config_root / group).mkdir(parents=True)
     (config_root / "agent" / "fixture_agent.yaml").write_text("algorithm: fixture_agent\n", encoding="utf-8")
@@ -170,7 +171,7 @@ def test_component_run_guard_uses_composed_inherited_environment(tmp_path, monke
     (config_root / "env" / "fixture_env.yaml").write_text("env_id: CartPole-v1\n", encoding="utf-8")
     # Profiles alone do not establish provider availability. Declare native
     # providers without relying on imports or the developer's installed Hub.
-    provider = tmp_path / "src/usr/models/fixture"
+    provider = tmp_path / workspace_layout("models", "fixture")
     provider.mkdir(parents=True)
     (provider / "provider.py").write_text("raise AssertionError('UI executed provider')\n")
     (provider / ".theta_component.json").write_text(json.dumps({

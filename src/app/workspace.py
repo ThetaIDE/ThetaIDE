@@ -7,23 +7,44 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 STORAGE_VERSION = 3
-# Authoring destinations only. Never use these as installer destinations.
-COMPONENT_DIRECTORIES = {
-    "model": "src/usr/models", "algorithm": "src/usr/algorithms",
-    "method": "src/usr/algorithms", "agent": "src/usr/algorithms",
-    "datamodule": "src/usr/data", "data": "src/usr/data",
-    "evaluator": "src/usr/eval", "eval": "src/usr/eval",
-    "env": "src/usr/environments", "environment": "src/usr/environments",
-    "plotter": "src/usr/plotters", "plot": "src/usr/plotters",
-    "objective": "src/usr/objectives",
-    "site": "src/usr/sites",
-    "monitor": "src/usr/monitors", "tuner": "src/usr/tuners", "plugin": "src/usr/app_plugins",
-    "experiment": "src/usr/experiments", "suite": "src/usr/packages", "package": "src/usr/packages",
+# The workspace layout: the only place workspace-relative paths are spelled out.
+# Every other module asks WorkspacePaths (or ``workspace_layout``) for a path.
+WORKSPACE_LAYOUT = {
+    "research": "src/usr",
+    "config": "src/usr/config",
+    "datasets": "src/usr/datasets",
+    "results": "src/usr/results",
+    "discussion": "src/usr/discussion",
+    "installed_components": "src/plugins/components/installed",
+    "installed_app": "src/plugins/app/installed",
+    "state": ".thetaide",
 }
-# src/usr directories with a fixed purpose; a package's workspace resource cannot claim one.
+# Authoring destinations only, inside the research folder. Never use these as installer destinations.
+COMPONENT_DIRECTORIES = {
+    "model": "models", "algorithm": "algorithms",
+    "method": "algorithms", "agent": "algorithms",
+    "datamodule": "data", "data": "data",
+    "evaluator": "eval", "eval": "eval",
+    "env": "environments", "environment": "environments",
+    "plotter": "plotters", "plot": "plotters",
+    "objective": "objectives",
+    "site": "sites",
+    "monitor": "monitors", "tuner": "tuners", "plugin": "app_plugins",
+    "experiment": "experiments", "suite": "packages", "package": "packages",
+}
 CONFIG_SNAPSHOT_ENV = "THETA_CONFIG_SNAPSHOT"
 """Set for a launch's processes: they compose from the config tree as it was at launch."""
-RESERVED_RESEARCH_DIRECTORIES = frozenset({"config", "datasets", "results", "discussion", *(Path(d).name for d in COMPONENT_DIRECTORIES.values())})
+# Research directories with a fixed purpose; a package's workspace resource cannot claim one.
+RESERVED_RESEARCH_DIRECTORIES = frozenset({"config", "datasets", "results", "discussion", *COMPONENT_DIRECTORIES.values()})
+
+
+def workspace_layout(name, *tail):
+    """A workspace-relative POSIX path: a ``WORKSPACE_LAYOUT`` entry, a component kind's
+    authoring folder, or a resource name inside the research folder, followed by ``tail``."""
+    if name in WORKSPACE_LAYOUT: base = WORKSPACE_LAYOUT[name]
+    elif name in COMPONENT_DIRECTORIES: base = f"{WORKSPACE_LAYOUT['research']}/{COMPONENT_DIRECTORIES[name]}"
+    else: base = f"{WORKSPACE_LAYOUT['research']}/{name}"
+    return "/".join((base, *(str(part).strip("/") for part in tail if str(part).strip("/"))))
 
 
 @dataclass(frozen=True)
@@ -38,13 +59,13 @@ class WorkspacePaths:
         selected = os.environ.get("THETA_WORKSPACE")
         inherited_state = os.environ.get("THETA_DATA_DIR") if selected and Path(selected).expanduser().resolve() == self.root else None
         state = self.data_dir if self.data_dir is not None else inherited_state
-        object.__setattr__(self, "data_dir", Path(state).expanduser().resolve() if state is not None else self.root / ".thetaide")
+        object.__setattr__(self, "data_dir", Path(state).expanduser().resolve() if state is not None else self.root / WORKSPACE_LAYOUT["state"])
 
     @property
     def config(self):
         """The workspace config tree; inside a launch, the snapshot taken when it started."""
         frozen = self.launch_config_snapshot()
-        return frozen if frozen is not None else self.research / "config"
+        return frozen if frozen is not None else self.root / WORKSPACE_LAYOUT["config"]
 
     def launch_config_snapshot(self):
         """The config snapshot of the launch this process belongs to, if any (src/app/pipeline/launch_config.py)."""
@@ -87,7 +108,7 @@ class WorkspacePaths:
     @property
     def identity(self):
         import hashlib, json
-        identity = self.root / ".thetaide/workspace.json"
+        identity = self.root / WORKSPACE_LAYOUT["state"] / "workspace.json"
         return json.loads(identity.read_text())["id"] if identity.is_file() else hashlib.sha256(str(self.root).encode()).hexdigest()
 
     @property
@@ -116,9 +137,9 @@ class WorkspacePaths:
         return self.config / relative
 
     @property
-    def datasets(self): return self.research / "datasets"
+    def datasets(self): return self.root / WORKSPACE_LAYOUT["datasets"]
     @property
-    def research(self): return self.root / "src/usr"
+    def research(self): return self.root / WORKSPACE_LAYOUT["research"]
     def resource(self, name):
         """The workspace directory of a resource packages declare in ``workspace_resources``."""
         import re
@@ -131,9 +152,9 @@ class WorkspacePaths:
             return Path(inputs["resources"].get(name, str(self.config.parent / "resources" / name)))
         return self.research / name
     @property
-    def results(self): return self.research / "results"
+    def results(self): return self.root / WORKSPACE_LAYOUT["results"]
     @property
-    def discussion(self): return self.research / "discussion"
+    def discussion(self): return self.root / WORKSPACE_LAYOUT["discussion"]
     @property
     def knowledge_archive(self): return self.data_dir / "archive"
     @property
@@ -149,13 +170,13 @@ class WorkspacePaths:
     @property
     def bundled_components(self): return self.application / "src/plugins/components/bundled"
     @property
-    def installed_components(self): return self.root / "src/plugins/components/installed"
+    def installed_components(self): return self.root / WORKSPACE_LAYOUT["installed_components"]
     @property
     def bundled_app(self): return self.application / "src/plugins/app/bundled"
     @property
-    def installed_app(self): return self.root / "src/plugins/app/installed"
+    def installed_app(self): return self.root / WORKSPACE_LAYOUT["installed_app"]
     @property
-    def user_app(self): return self.research / "app_plugins"
+    def user_app(self): return self.user("plugin")
     @property
     def managed_roots(self): return (self.installed_components, self.installed_app)
     @property
@@ -167,7 +188,11 @@ class WorkspacePaths:
     def app_roots(self):
         return (self.bundled_app, self.installed_app, self.user_app)
 
-    def user(self, kind): return self.root / COMPONENT_DIRECTORIES[kind]
+    def user(self, kind): return self.root / workspace_layout(kind)
+
+    def relative(self, path):
+        """``path`` as a workspace-relative POSIX string, for messages and portable records."""
+        return Path(path).resolve().relative_to(self.root).as_posix()
 
     def installation(self, package_id, kind):
         import re
@@ -219,11 +244,12 @@ class WorkspacePaths:
     def config_file(self, value: str | Path) -> Path:
         path = Path(value).expanduser()
         if not path.is_absolute():
-            path = self.config / (Path(*path.parts[3:]) if path.parts[:3] == ("src", "usr", "config") else path)
+            prefix = Path(WORKSPACE_LAYOUT["config"]).parts
+            path = self.config / (Path(*path.parts[len(prefix):]) if path.parts[:len(prefix)] == prefix else path)
         if not path.suffix: path = path.with_suffix(".yaml")
         path = path.resolve()
         if not path.is_relative_to(self.config.resolve()) or path.suffix not in (".yaml", ".yml"):
-            raise ValueError("Configuration paths must be YAML files inside src/usr/config/.")
+            raise ValueError(f"Configuration paths must be YAML files inside {WORKSPACE_LAYOUT['config']}/.")
         return path
 
     def process_environment(self):
@@ -240,8 +266,9 @@ class WorkspacePaths:
             inputs = paths.launch_inputs_snapshot()
             if inputs is not None and "framework_config" in inputs and root == Path(inputs["framework_config"]).resolve():
                 return paths
-        if root.parts[-3:] == ("src", "usr", "config"):
-            return cls(root.parents[2])
+        prefix = Path(WORKSPACE_LAYOUT["config"]).parts
+        if root.parts[-len(prefix):] == prefix:
+            return cls(root.parents[len(prefix) - 1])
         if root.parts[-3:] == ("src", "app", "config_defaults"):
             return cls(root.parents[2], application=root.parents[2])
         raise ValueError(f"Not a workspace config root: {root}")
@@ -262,5 +289,9 @@ class WorkspacePaths:
         current = Path.cwd()
         # A source checkout is also its own workspace; an installed application never is, so
         # its working directory is the workspace.
-        def workspace(path): return (path / "src/usr").is_dir() or (path / ".thetaide/workspace.json").is_file()
-        return cls(current) if workspace(current) or not workspace(PROJECT_ROOT) else cls()
+        return cls(current) if cls.is_workspace(current) or not cls.is_workspace(PROJECT_ROOT) else cls()
+
+    @staticmethod
+    def is_workspace(path):
+        path = Path(path)
+        return (path / WORKSPACE_LAYOUT["research"]).is_dir() or (path / WORKSPACE_LAYOUT["state"] / "workspace.json").is_file()

@@ -14,7 +14,7 @@
                                            (``x-theta-domain``) selects and call its entry point
                                            with the selection's parameters.
     ``resource_entries(name)``             entry ID -> directory of a workspace resource packages
-                                           declare in ``workspace_resources`` (``src/usr/<name>`` and
+                                           declare in ``workspace_resources`` (the workspace's ``<name>/`` and
                                            the declaring packages' own entries).
     ``resource_entry(name, entry)``        the directory of one such entry.
     ``selected_capability(kind, selector)``

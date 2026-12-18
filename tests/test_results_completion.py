@@ -4,6 +4,7 @@ import json
 import pytest
 
 from src.app.services import catalog
+from src.app.workspace import workspace_layout
 
 
 def write_json(path, data):
@@ -13,7 +14,7 @@ def write_json(path, data):
 
 @pytest.fixture
 def logs(tmp_path, monkeypatch):
-    root = tmp_path / "src/usr/results" / "logs"
+    root = tmp_path / workspace_layout("results") / "logs"
     root.mkdir(parents=True)
     monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
     return root

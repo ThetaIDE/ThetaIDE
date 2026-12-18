@@ -6,6 +6,7 @@ from src.app.workspace import WorkspacePaths
 from types import SimpleNamespace
 
 import pytest
+from src.app.workspace import workspace_layout
 
 
 # Loaded the way the worker loads it, so the runner's package-relative imports resolve.
@@ -97,15 +98,15 @@ def test_qualified_dqn_job_saves_a_dqn_not_a_ppo(own_workspace, tmp_path, monkey
     monkeypatch.setattr(HydraConfig, "get", staticmethod(lambda: SimpleNamespace(mode=SimpleNamespace(name="RUN"))))
     runner.execute(cfg, RunContext(
         'test', WorkspacePaths.for_process(),
-        int(cfg.get('seed', 42)), tmp_path / 'src/usr/results/checkpoints' / cfg.group / cfg.experiment_id /
+        int(cfg.get('seed', 42)), tmp_path / workspace_layout('results', 'checkpoints') / cfg.group / cfg.experiment_id /
         cfg.agent.name / str(cfg.get('variability_version') or '')))
-    checkpoint = tmp_path / "src/usr/results/checkpoints/g/e/dqn/best_model.zip"
+    checkpoint = tmp_path / workspace_layout("results", "checkpoints/g/e/dqn/best_model.zip")
     loaded = sb3.DQN.load(checkpoint)
     assert isinstance(loaded, sb3.DQN)
     assert loaded.buffer_size == 32
     assert loaded.n_envs == 2
     assert loaded.seed == 73
-    runtime = json.loads((tmp_path / "src/usr/results/logs/g/e/dqn/version_0/runtime.json").read_text())
+    runtime = json.loads((tmp_path / workspace_layout("results", "logs/g/e/dqn/version_0/runtime.json")).read_text())
     assert runtime["algorithm_class"].endswith(".DQN")
     assert runtime["policy_class"].endswith(".DQNPolicy")
     assert runtime["training_envs"] == 2
@@ -135,18 +136,18 @@ def test_final_evaluation_uses_last_update_and_best_checkpoint_survives(own_work
                             "model": {"sb3_native_policy": True}, "env": {"env_id": "CartPole-v1"}})
     runner.execute(cfg, RunContext(
         'test', WorkspacePaths.for_process(),
-        int(cfg.get('seed', 42)), tmp_path / 'src/usr/results/checkpoints' / cfg.group / cfg.experiment_id /
+        int(cfg.get('seed', 42)), tmp_path / workspace_layout('results', 'checkpoints') / cfg.group / cfg.experiment_id /
         cfg.agent.name / str(cfg.get('variability_version') or '')))
     assert evaluations == [0, 0, 2, 2]
-    root = tmp_path / "src/usr/results/checkpoints/g/e/ppo/version_0"
+    root = tmp_path / workspace_layout("results", "checkpoints/g/e/ppo/version_0")
     best, latest = sb3.PPO.load(root / "best_model.zip"), sb3.PPO.load(root / "latest_model.zip")
     assert best._n_updates == 0
     assert latest._n_updates == 2
     assert any(not torch.equal(v, latest.policy.state_dict()[k]) for k, v in best.policy.state_dict().items())
-    events = [json.loads(line) for line in (tmp_path / "src/usr/results/logs/g/e/ppo/version_0/evaluation_events.jsonl").read_text().splitlines()]
+    events = [json.loads(line) for line in (tmp_path / workspace_layout("results", "logs/g/e/ppo/version_0/evaluation_events.jsonl")).read_text().splitlines()]
     assert [e["training_step"] for e in events if e["evaluation_mode"] == "greedy"] == [0, 8]
     assert events[-1]["episode_outcomes"] == [100.]
-    with (tmp_path / "src/usr/results/logs/g/e/ppo/version_0/metrics.csv").open() as stream:
+    with (tmp_path / workspace_layout("results", "logs/g/e/ppo/version_0/metrics.csv")).open() as stream:
         updates = [float(row["diagnostics/n_updates"]) for row in csv.DictReader(stream)
                    if row.get("diagnostics/n_updates")]
     assert updates[-1] == 2

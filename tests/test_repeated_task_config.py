@@ -6,6 +6,7 @@ import sys
 
 import pytest
 from omegaconf import OmegaConf
+from src.app.workspace import workspace_layout
 
 
 @pytest.mark.parametrize("explicit_searchpath", [False, True])
@@ -14,7 +15,7 @@ def test_worker_composes_component_site_config(tmp_path, explicit_searchpath):
     root = Path(__file__).resolve().parents[1]
     workspace = tmp_path / "workspace"
     cluster_site(workspace)
-    config = workspace / "src/usr/config"
+    config = workspace / workspace_layout("config")
     config.mkdir(parents=True)
     (config / "config.yaml").write_text("defaults:\n  - site: cluster/cpu\n  - _self_\n")
     command = [sys.executable, "-m", "src.app.pipeline.provider_worker",
@@ -40,7 +41,7 @@ def test_multirun_flag_before_overrides_launches_trials(tmp_path):
     root = Path(__file__).resolve().parents[1]
     workspace = tmp_path / "workspace"
     cluster_site(workspace)
-    config = workspace / "src/usr/config"
+    config = workspace / workspace_layout("config")
     config.mkdir(parents=True)
     (config / "config.yaml").write_text(
         "defaults:\n  - site: cluster/cpu\n  - _self_\nprobe: 0\n")

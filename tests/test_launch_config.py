@@ -8,10 +8,11 @@ import pytest
 from src.app.pipeline.launch_config import frozen_config
 from src.app.workspace import CONFIG_SNAPSHOT_ENV, WorkspacePaths
 from src.app.pipeline.launch_inputs import INPUTS_SNAPSHOT_ENV
+from src.app.workspace import workspace_layout
 
 
 def workspace(tmp_path, monkeypatch):
-    live = tmp_path / "src/usr/config"
+    live = tmp_path / workspace_layout("config")
     (live / "experiment/G").mkdir(parents=True)
     (live / "config.yaml").write_text("seed: null\n")
     (live / "experiment/G/sweep.yaml").write_text("total_timesteps: 120000\n")
@@ -27,7 +28,7 @@ def test_a_launch_composes_from_its_snapshot_while_the_live_config_changes(tmp_p
         assert os.environ[CONFIG_SNAPSHOT_ENV] == str(snapshot)
         assert paths.config == snapshot and paths.primary_config == snapshot
         (live / "experiment/G/sweep.yaml").write_text("total_timesteps: 300000\n")
-        selected = paths.config_file("src/usr/config/experiment/G/sweep.yaml")
+        selected = paths.config_file(workspace_layout("config", "experiment/G/sweep.yaml"))
         assert selected == (snapshot / "experiment/G/sweep.yaml").resolve()
         assert selected.read_text() == "total_timesteps: 120000\n"
         assert WorkspacePaths.from_config_root(snapshot).root == paths.root
@@ -43,7 +44,7 @@ def test_other_workspaces_ignore_a_launch_snapshot(tmp_path, monkeypatch):
     paths, _ = workspace(tmp_path, monkeypatch)
     other = WorkspacePaths(tmp_path / "other")
     with frozen_config(paths):
-        assert other.config == (tmp_path / "other/src/usr/config").resolve()
+        assert other.config == (tmp_path / "other" / workspace_layout("config")).resolve()
         assert other.launch_inputs_snapshot() is None
 
 

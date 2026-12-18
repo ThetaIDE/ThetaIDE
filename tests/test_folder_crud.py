@@ -20,13 +20,14 @@ from frontend.config_model import ConfigTree, Experiment
 from frontend.config_tree import ConfigTreeWidget
 from frontend.tree_tools import TOOL_ICON_COLORS
 from frontend.sidetabs import svg_icon
+from src.app.workspace import workspace_layout
 
 
 class TestFolderCRUD(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name) / "src/usr/config"
+        self.root = Path(self.tmp.name) / workspace_layout("config")
 
         # Setup standard directory structure
         self.exp_root = self.root / "experiment"

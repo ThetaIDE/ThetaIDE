@@ -7,6 +7,7 @@ from hub_test_support import native_component
 from frontend.hub.client import HubClient
 from src.app.components.installer import HubInstaller
 from src.app.services.local_components import LocalComponents
+from src.app.workspace import workspace_layout
 
 
 def test_hub_update_replaces_modified_source_and_reinstall_uses_release(tmp_path):
@@ -16,7 +17,7 @@ def test_hub_update_replaces_modified_source_and_reinstall_uses_release(tmp_path
         capabilities=[{"id": "example", "kind": "model", "entry_point": "model.py:VALUE"}])
     installer = HubInstaller(workspace, workspace / '.thetaide')
     assert installer.install(component)
-    source = workspace / 'src/plugins/components/installed/example/model.py'
+    source = workspace / workspace_layout('installed_components', 'example/model.py')
     assert not stat.S_IMODE(source.stat().st_mode) & 0o222
     source.chmod(0o644)
     source.write_text('VALUE = "old local edit"\n')

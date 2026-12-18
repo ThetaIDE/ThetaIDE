@@ -33,6 +33,7 @@ def _files(root, excluded, skipped=()):
 
 def inventory(paths: WorkspacePaths) -> dict:
     """Record input/source/config bytes, symlinks, ownership state and references (run output is not an input)."""
+    config_prefix = paths.relative(paths.config) + "/"
     roots = [paths.research, *paths.managed_roots,
              paths.application / "src/app", paths.application / "frontend", *paths.bundled_roots]
     state = [paths.data_dir / name for name in ("components", "provider_overrides.json", "workspace.json",
@@ -57,7 +58,7 @@ def inventory(paths: WorkspacePaths) -> dict:
             records.append({"path": relative, "origin": origin, "tracked": file in tracked,
                             "sha256": hashlib.sha256(payload).hexdigest(), "bytes": len(payload),
                             "mode": stat.S_IMODE(file.lstat().st_mode), "symlink": link,
-                            "selector": relative[len("src/usr/config/"):] if relative.startswith("src/usr/config/") else None})
+                            "selector": relative.removeprefix(config_prefix) if relative.startswith(config_prefix) else None})
             if not link and file.suffix in (".yaml", ".yml"):
                 import yaml
                 def visit(value, key=""):

@@ -1,7 +1,7 @@
 """A launch composes every method, trial and replicate from the config tree as it was at launch.
 
 Hydra re-composes the experiment for each sweep trial, so without a snapshot an edit to
-``src/usr/config`` while a launch runs would reach its later trials. The launch copies the
+the workspace ``config/`` while a launch runs would reach its later trials. The launch copies the
 workspace config tree once and exports ``THETA_CONFIG_SNAPSHOT``; ``WorkspacePaths.config``
 resolves to the copy in the launch's process tree, while the IDE keeps editing the live files.
 Provider packages, their profiles, and declared workspace resources are copied too.

@@ -1,7 +1,7 @@
 """Workspace resource directories that packages declare they read.
 
 A package declares ``"workspace_resources": {"<name>": {"depth": N, "path": "<dir>"}}``.
-The user's entries live in ``src/usr/<name>``; ``path`` optionally names the
+The user's entries live in the workspace's ``<name>/`` folder; ``path`` optionally names the
 package's own entries. An entry is a directory ``depth`` levels below a root,
 identified by its relative POSIX path (for example ``cartpole/default``). A
 parameter with ``{"x-theta-resource": "<name>"}`` is a picker of these entries.
@@ -87,6 +87,6 @@ def entry(name, entry_id, paths=None) -> Path:
 
 
 def workspace_directories(paths=None, packages=None) -> list[Path]:
-    """The ``src/usr/<name>`` directories the given (or all) packages declare."""
+    """The workspace ``<name>/`` directories the given (or all) packages declare."""
     paths = paths or WorkspacePaths.for_process()
     return [paths.resource(name) for name in sorted(declarations(paths, packages))]

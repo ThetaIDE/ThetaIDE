@@ -1,7 +1,7 @@
 """Discussion storage: the experiment tree, figure documents and discussion text. No Qt.
 
-    src/usr/discussion/<group>/<subdirs>/<experimentID>/<figure>.yaml   plotter + params
-    src/usr/discussion/<group>/<subdirs>/<experimentID>/<figure>.md     discussion text
+    discussion/<group>/<subdirs>/<experimentID>/<figure>.yaml   plotter + params
+    discussion/<group>/<subdirs>/<experimentID>/<figure>.md     discussion text
 
 A figure file has exactly two keys: ``plotter`` (a plotter capability selector, resolved
 through the provider catalog) and ``params`` (explicit parameter values only). Unset

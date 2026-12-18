@@ -11,6 +11,7 @@ from src.app.pipeline.exceptions import ConfigurationError
 from src.app.pipeline.tuners import get_tuner, tuner_name
 from src.app.pipeline.tuner_execution import TunerExecutionPlan, prepare_plan, record_config, record_overrides
 from src.app.workspace import WorkspacePaths
+from src.app.workspace import workspace_layout
 
 
 @pytest.mark.parametrize('tuning', [None, {}, [], 'search', {'component': None}, {'component': ''},
@@ -32,7 +33,7 @@ def test_explicit_setup_selector_is_validated(name):
 
 
 def install(root):
-    shutil.copytree(Path(__file__).parent / 'fixtures/portable_tuner', root / 'src/usr/tuners/grid')
+    shutil.copytree(Path(__file__).parent / 'fixtures/portable_tuner', root / workspace_layout('tuners', 'grid'))
     return WorkspacePaths(root, application=root / 'empty-app')
 
 
@@ -53,7 +54,7 @@ def test_omegaconf_selector_and_explicit_portable_execution(tmp_path):
 
 def test_explicit_alias_and_case_resolve_to_canonical_portable_identity(tmp_path):
     paths = install(tmp_path)
-    manifest = paths.root / 'src/usr/tuners/grid/.theta_component.json'
+    manifest = paths.root / workspace_layout('tuners', 'grid/.theta_component.json')
     data = json.loads(manifest.read_text())
     data['capabilities'][0]['aliases'] = ['grid-alias']
     manifest.write_text(json.dumps(data))
@@ -130,7 +131,7 @@ def test_continuation_identity_ignores_the_trial_budget(tmp_path):
 def test_tuner_telemetry_does_not_infer_an_owner(tmp_path):
     from src.app.core.provider_catalog import get_catalog
     from src.app.telemetry.monitors import available_monitors
-    root = tmp_path / 'src/usr/tuners/provider'
+    root = tmp_path / workspace_layout('tuners', 'provider')
     root.mkdir(parents=True)
     (root / 'provider.py').write_text('raise AssertionError("metadata inspection imported a tuner")')
     manifest = {'id': 'provider', 'name': 'Provider', 'kind': 'tuner', 'version': '1.0.0',

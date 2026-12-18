@@ -11,6 +11,7 @@ import uuid
 from pathlib import Path
 
 from .storage import read_json, safe_path, workspace_id, write_json
+from src.app.workspace import workspace_layout
 
 DEFAULTS = {
     'schema_version': 1, 'runtime': 'scratch', 'metrics_seconds': 60,
@@ -105,8 +106,8 @@ def stage_inputs(root, destination, policy):
     check_work_budget(policy)
     files, total = [], 0
     for mapping in policy['inputs']:
-        if not str(mapping['target']).startswith('src/usr/datasets/'):
-            raise ValueError('Declared inputs must target src/usr/datasets/')
+        if not str(mapping['target']).startswith(workspace_layout('datasets') + '/'):
+            raise ValueError(f"Declared inputs must target {workspace_layout('datasets')}/")
         source = safe_path(root, mapping['source'])
         target = safe_path(destination, mapping['target'])
         if not source.exists(): raise ValueError(f'Missing declared input: {source}')

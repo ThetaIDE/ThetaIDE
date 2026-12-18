@@ -18,6 +18,7 @@ from src.app.components.installer import HubInstaller
 from src.app.services.plugin_scaffolder import PluginScaffolder, ScaffoldOptions
 
 from hub_test_support import native_component
+from src.app.workspace import workspace_layout
 
 
 @pytest.fixture(scope="session")
@@ -63,7 +64,7 @@ def test_find_component_assets_local_scaffolded_component(tmp_path):
     result = PluginScaffolder(ws).scaffold(ScaffoldOptions(name="myfirstmlp", kind="model"))
     assert result.success, result.error
     config = WorkspacePaths(ws).config / "model/myfirstmlp.yaml"
-    code = ws / "src/usr/models/myfirstmlp/myfirstmlp_model.py"
+    code = ws / workspace_layout("models", "myfirstmlp/myfirstmlp_model.py")
     assets = find_component_assets(config, "model/myfirstmlp.yaml", workspace_dir=ws)
     assert assets["is_component"] is True
     assert assets["is_hub_installed"] is False
@@ -76,9 +77,9 @@ def test_find_component_assets_loose_config(tmp_path):
     """Test resolving a standalone config not tied to any component code."""
     ws = tmp_path / "workspace"
     ws.mkdir()
-    (ws / "src/usr/config" / "agent").mkdir(parents=True)
+    (ws / workspace_layout("config") / "agent").mkdir(parents=True)
 
-    cfg = ws / "src/usr/config" / "agent" / "my_custom_loose_agent.yaml"
+    cfg = ws / workspace_layout("config") / "agent" / "my_custom_loose_agent.yaml"
     cfg.write_text("agent: custom\n")
 
     assets = find_component_assets(cfg, "agent/my_custom_loose_agent.yaml", workspace_dir=ws)
@@ -164,7 +165,7 @@ def test_components_panel_integration(qapp, tmp_path, monkeypatch):
     cfg.write_text("architecture: sample_mlp\nhidden_sizes: [64, 64]\n")
     cfg2 = cfg.with_name("another_model.yaml")
     cfg2.write_text("architecture: another_model\n")
-    code_dir = ws / "src/usr/models/sample_mlp"
+    code_dir = ws / workspace_layout("models", "sample_mlp")
     code_file = code_dir / "sample_mlp_model.py"
 
     panel = ComponentsPanel()

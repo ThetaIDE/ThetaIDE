@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from src.app.workspace import workspace_layout
 
 try:
     import resource
@@ -52,7 +53,7 @@ def pytest_sessionfinish(session, exitstatus):
         reporter = session.config.pluginmanager.get_plugin("terminalreporter")
         if reporter is not None:
             reporter.write_line("Tests wrote results into the checkout: " + ", ".join(
-                f"src/usr/results/{name}" for name in leaked), red=True)
+                f"{workspace_layout('results')}/{name}" for name in leaked), red=True)
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
@@ -60,7 +61,7 @@ def pytest_sessionfinish(session, exitstatus):
 def base_workspace():
     """The workspace every test runs in unless it builds its own: ``tests/fixtures/base_usr``.
 
-    It never reads the developer's ``src/usr``, installed packages, ignored recipes or
+    It never reads the developer's research folder, installed packages, ignored recipes or
     ``.thetaide`` state. The fixture packages (``sb3-dev``, ``d3rlpy-dev``,
     ``gym_classic_control_dev``, ``blendrl-dev``) provide the algorithms, environment and
     composite model. Built once per test session; tests that change workspace content use
@@ -70,7 +71,7 @@ def base_workspace():
     import tempfile
     root = Path(tempfile.mkdtemp(prefix="theta-test-workspace-"))
     atexit.register(shutil.rmtree, root, ignore_errors=True)
-    shutil.copytree(BASE_WORKSPACE_USR, root / "src/usr",
+    shutil.copytree(BASE_WORKSPACE_USR, root / workspace_layout("research"),
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     return root
 
@@ -94,7 +95,7 @@ def tracked_workspace(_session_workspace, monkeypatch):
     """Select the base workspace as every test's process workspace.
 
     ``WorkspacePaths.for_process()``, ``get_catalog()``, Hydra composition and worker
-    subprocesses then never resolve the developer's own ``src/usr``, installed packages or
+    subprocesses then never resolve the developer's own research folder, installed packages or
     ``.thetaide`` state. Tests that need other packages build their own workspace and select
     it with ``THETA_WORKSPACE``.
     """
@@ -135,7 +136,7 @@ def build_fixture_workspace(root):
     from src.app.workspace import WorkspacePaths
     root = Path(root)
     shutil.copytree(base_workspace(), root, dirs_exist_ok=True)
-    shutil.copytree(TEST_WORKSPACE_USR, root / "src/usr", dirs_exist_ok=True)
+    shutil.copytree(TEST_WORKSPACE_USR, root / workspace_layout("research"), dirs_exist_ok=True)
     shutil.copytree(TEST_WORKSPACE_CONFIG, WorkspacePaths(root).config, dirs_exist_ok=True)
     return root
 
@@ -181,7 +182,7 @@ def tuner_workspace(_tuner_workspace_root, monkeypatch):
 def tuner_monitor_workspace(tmp_path):
     """A ready independent monitor contribution, with provider imports forbidden."""
     from src.app.workspace import WorkspacePaths
-    root = tmp_path / 'src/usr/packages/lattice'
+    root = tmp_path / workspace_layout('packages', 'lattice')
     shutil.copytree(PROJECT_ROOT / 'tests/fixtures/contribution_tuner', root)
     (root / 'provider.py').write_text('raise AssertionError("monitor imported tuner")')
     return (WorkspacePaths(tmp_path, application=tmp_path / 'empty-app'),

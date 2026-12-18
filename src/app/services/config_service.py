@@ -43,7 +43,7 @@ _COMPOSE_CACHE_LOCK = threading.Lock()
 
 
 def _authored_sources(paths):
-    """Python sources and manifests under src/usr; run output in `paths.results` is never walked."""
+    """Python sources and manifests in the research folder; run output in `paths.results` is never walked."""
     import fnmatch
     import os
     found = []
@@ -56,7 +56,7 @@ def _authored_sources(paths):
 
 
 def provider_fingerprint(workspace=None) -> int:
-    """Hash of what imported provider code depends on: authored Python and manifests under src/usr,
+    """Hash of what imported provider code depends on: authored Python and manifests in the research folder,
     every package manifest, and provider selection/enablement. Config YAML is not part of it: a
     process that imported providers only has to re-import them when this changes."""
     paths = _workspace(workspace)

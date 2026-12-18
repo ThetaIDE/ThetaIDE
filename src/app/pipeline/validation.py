@@ -4,7 +4,7 @@
 language and the selected components, then applies the rules here.
 
 Paradigm definitions are the effective ``paradigms/<name>.yaml`` profiles. Adding a
-new paradigm requires only a new YAML file in src/usr/config/paradigms/ — no changes to this module.
+new paradigm requires only a new YAML file in the workspace's config/paradigms/ — no changes to this module.
 """
 
 from __future__ import annotations
@@ -89,10 +89,11 @@ def load_paradigm(paradigm_name: str, *, paths=None) -> dict:
     """
     paradigms = _load_all_paradigms(paths=paths)
     if paradigm_name not in paradigms:
+        from src.app.workspace import workspace_layout
         raise ConfigurationError(
             f"Unknown paradigm '{paradigm_name}'. "
             f"Available paradigms: {sorted(paradigms.keys())}. "
-            f"To add a new paradigm create src/usr/config/paradigms/<name>.yaml."
+            f"To add a new paradigm create {workspace_layout('config', 'paradigms/<name>.yaml')}."
         )
     if errors := paradigm_errors(paradigms[paradigm_name]):
         raise ConfigurationError(f"Invalid paradigm '{paradigm_name}': " + "; ".join(errors))

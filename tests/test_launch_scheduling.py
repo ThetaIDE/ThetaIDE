@@ -10,6 +10,7 @@ from omegaconf import OmegaConf
 from src.app.services.resource_budget import GIB, ResourceBudget, ResourcePool
 from src.app.telemetry.run import Run
 from src.app.telemetry.sinks import MemorySink
+from src.app.workspace import workspace_layout
 
 
 def test_host_load_and_cold_start_do_not_override_theta_limits(tmp_path, monkeypatch):
@@ -239,7 +240,7 @@ def test_sb3_initial_and_final_evaluations_are_testing_before_metrics(own_worksp
         runner.execute(cfg, context)
     finally:
         context.close()
-    rows = [json.loads(line) for line in next(tmp_path.glob('src/usr/results/logs/g/e/dqn/version_0/events.jsonl')).read_text().splitlines()]
+    rows = [json.loads(line) for line in next(tmp_path.glob(workspace_layout('results', 'logs/g/e/dqn/version_0/events.jsonl'))).read_text().splitlines()]
     stage = None
     evaluations = []
     for row in rows:

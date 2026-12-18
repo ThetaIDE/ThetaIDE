@@ -284,10 +284,10 @@ def check(directory, manifest):
 
 
 def _allowed(relative):
-    from src.app.workspace import WorkspacePaths
+    from src.app.workspace import workspace_layout
     if relative.startswith('.thetaide/'):
         return relative in (REQUIREMENTS, *('.thetaide/' + name for name in WORKSPACE_STATE))
-    excluded = (WorkspacePaths(Path('/')).results_relative, 'src/usr/datasets')
+    excluded = (workspace_layout('results'), workspace_layout('datasets'))
     return not any(relative == prefix or relative.startswith(prefix + '/') for prefix in excluded)
 
 

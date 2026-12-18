@@ -7,6 +7,7 @@ from omegaconf import OmegaConf
 
 from src.app.pipeline.compose import compose_experiment, method_plans
 from src.app.pipeline.result_paths import check_result_path
+from src.app.workspace import workspace_layout
 
 
 @pytest.fixture(autouse=True)
@@ -25,7 +26,7 @@ def test_nested_recipe_identity_reaches_every_provider(fixture_workspace, monkey
     from hydra.core.override_parser.overrides_parser import OverridesParser
 
     monkeypatch.chdir(fixture_workspace)
-    root = fixture_workspace / "src/usr/config"
+    root = fixture_workspace / workspace_layout("config")
     recipe = root / "experiment/thetaide/path/dir/run.yaml"
     recipe.parent.mkdir(parents=True)
     recipe.write_text("# @package _global_\ndefaults:\n  - /experiment/thetaide/_base\n  - _self_\n")
@@ -52,7 +53,7 @@ def test_nested_results_can_be_discovered_read_and_plotted(tmp_path, monkeypatch
 
     monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
     monkeypatch.chdir(tmp_path)
-    logs = tmp_path / "src/usr/results/logs"
+    logs = tmp_path / workspace_layout("results", "logs")
     cfg = OmegaConf.create({"group": "group", "experiment_id": "path/dir/run", "seed": 73,
                             "plotting": {"enabled": True}, "plots": ["losses"]})
     _setup_output_dirs(cfg)
@@ -70,8 +71,8 @@ def test_nested_results_can_be_discovered_read_and_plotted(tmp_path, monkeypatch
     plotter = BasePlotter("test", paths=WorkspacePaths(tmp_path))
     assert plotter.get_experiment_config("group/path/dir/run")["seed"] == 73
     assert "ppo" in plotter.load_metrics("group", "group/path/dir/run")
-    assert plotter.get_effective_config("group/path/dir/run")[2] == tmp_path / "src/usr/results/plots/group/path/dir/run"
-    manifest = tmp_path / "src/usr/results/executions/group/path/dir/run/execution/manifest.json"
+    assert plotter.get_effective_config("group/path/dir/run")[2] == tmp_path / workspace_layout("results", "plots/group/path/dir/run")
+    manifest = tmp_path / workspace_layout("results", "executions/group/path/dir/run/execution/manifest.json")
     manifest.parent.mkdir(parents=True)
     manifest.write_text(json.dumps({"runs": [{"status": "completed", "experiment_id": cfg.experiment_id,
                                              "agent": "ppo", "version": "version_0", "training_seed": 73}]}))
@@ -94,7 +95,7 @@ def test_manifest_lists_every_method_past_the_artifact_cap(tmp_path, monkeypatch
     monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(catalog, "MANIFEST_LIMIT", 5)
-    run = tmp_path / "src/usr/results/logs/group/sweep"
+    run = tmp_path / workspace_layout("results", "logs/group/sweep")
     for method in ("Alpha", "Beta", "Gamma"):
         for seed in range(3):
             version = run / method / f"version_sweep_abc_trial_0_def_sample_123_seed_{seed}"

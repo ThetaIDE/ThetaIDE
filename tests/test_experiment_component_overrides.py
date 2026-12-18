@@ -7,6 +7,7 @@ import yaml
 from omegaconf import OmegaConf
 
 from src.app.pipeline.compose import compose_experiment
+from src.app.workspace import workspace_layout
 
 
 @pytest.fixture
@@ -22,13 +23,13 @@ def isolated_component_workspace(fixture_workspace, monkeypatch):
     import frontend.config_viewer as viewer_module
 
     monkeypatch.chdir(fixture_workspace)
-    config_root = fixture_workspace / "src/usr/config"
+    config_root = fixture_workspace / workspace_layout("config")
     monkeypatch.setattr(viewer_module, "config_tree", lambda *args, **kwargs: ConfigTree(config_root))
     return fixture_workspace
 
 
 def test_hydra_composes_component_overrides(isolated_component_workspace):
-    path = isolated_component_workspace / "src/usr/config/experiment/thetaide/_pytest_components.yaml"
+    path = isolated_component_workspace / workspace_layout("config", "experiment/thetaide/_pytest_components.yaml")
     path.write_text(
         "# @package _global_\n"
         "defaults:\n  - thetaide/_base\n"
@@ -203,7 +204,7 @@ def test_panel_filters_components_by_declared_paradigm(qapp, tmp_path):
 
     import json
     from src.app.workspace import WorkspacePaths
-    root = tmp_path / "src/usr/config"
+    root = tmp_path / workspace_layout("config")
     root.mkdir(parents=True)
     package = WorkspacePaths(tmp_path).user("package") / "fixture-data"
     package.mkdir(parents=True)
@@ -226,7 +227,7 @@ def test_panel_filters_components_by_declared_paradigm(qapp, tmp_path):
 def test_inherited_figure_list_accepts_parameter_override(qapp, isolated_component_workspace):
     from frontend.config_viewer import ConfigViewer
 
-    group = isolated_component_workspace / "src/usr/config/experiment/_pytest_plot_overrides"
+    group = isolated_component_workspace / workspace_layout("config", "experiment/_pytest_plot_overrides")
     group.mkdir()
     base = group / "_base.yaml"
     recipe = group / "example.yaml"
@@ -256,7 +257,7 @@ def test_inherited_figure_mapping_can_remove_one_figure(qapp, isolated_component
     from frontend.config_viewer import ConfigViewer
     from src.app.core.plotting.manager import get_requested_plots
 
-    group = isolated_component_workspace / "src/usr/config/experiment/_pytest_plot_removal"
+    group = isolated_component_workspace / workspace_layout("config", "experiment/_pytest_plot_removal")
     group.mkdir()
     base = group / "_base.yaml"
     recipe = group / "example.yaml"
@@ -363,7 +364,7 @@ def test_no_plot_selection_skips_phase_and_plot_directory(qapp, tmp_path, monkey
     assert not should_run_plotting(OmegaConf.create({"plots": [], "no_plot": False}))
     assert not should_run_plotting(OmegaConf.create({"plots": ["losses"], "no_plot": True}))
     local_runner._setup_output_dirs(cfg)
-    assert not (tmp_path / "src/usr/results/plots").exists()
+    assert not (tmp_path / workspace_layout("results", "plots")).exists()
     from src.app.pipeline import datasets
     monkeypatch.setattr(datasets, "run_plotting", lambda *args, **kwargs: pytest.fail("plotting ran"))
     local_runner.run_plotting_phase(cfg, {})
@@ -390,7 +391,7 @@ def test_plot_manager_without_selection_writes_no_output(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(manager.BasePlotter, "get_experiment_config", lambda *args, **kwargs: {})
     manager.run_experiment_plots("run")
-    assert not (tmp_path / "src/usr/results/plots").exists()
+    assert not (tmp_path / workspace_layout("results", "plots")).exists()
 
 
 def test_plot_manager_preserves_parameter_override_precedence(tmp_path, monkeypatch):

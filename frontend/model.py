@@ -11,8 +11,9 @@ from threading import Lock
 from uuid import uuid4
 
 from src.app.pipeline.result_paths import format_run_path
+from src.app.workspace import workspace_layout
 
-# Backend experiment every builder config is composed from (src/usr/config/experiment/thetaide/_base.yaml).
+# Backend experiment every builder config is composed from (the workspace's config/experiment/thetaide/_base.yaml).
 BASE_EXPERIMENT = "thetaide/_base"
 METHOD = "method"
 
@@ -44,7 +45,7 @@ class Config:
         """A standalone experiment recipe equivalent to BASE_EXPERIMENT + overrides()."""
         return (
             "# @package _global_\n"
-            "# Exported from ThetaIDE. Save under src/usr/config/experiment/thetaide/ and run:\n"
+            f"# Exported from ThetaIDE. Save under {workspace_layout('config', 'experiment/thetaide')}/ and run:\n"
             "#   python run_pipeline.py thetaide/<file name without .yaml>\n"
             f"defaults:\n- {BASE_EXPERIMENT}\n\n"
             f"experiment_id: {json.dumps(self.name)}\n"

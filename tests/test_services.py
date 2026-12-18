@@ -11,6 +11,7 @@ from frontend.model import BASE_EXPERIMENT, METRIC_COLUMNS, Config, metric_point
 from src.app.pipeline.compose import comparable_config, compose_experiment
 from src.app.services import catalog, config_service
 from src.app.services.metrics import MetricsTail, latest_metrics_csv, read_metrics_rows
+from src.app.workspace import workspace_layout
 
 
 @pytest.fixture(autouse=True)
@@ -72,7 +73,7 @@ def write_run(root, group, experiment_id, *, env="cartpole", seed=7, versions=No
 
 @pytest.fixture
 def logs(tmp_path, monkeypatch):
-    root = tmp_path / "src/usr/results" / "logs"
+    root = tmp_path / workspace_layout("results") / "logs"
     root.mkdir(parents=True)
     monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
     return root

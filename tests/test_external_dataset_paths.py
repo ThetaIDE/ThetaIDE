@@ -9,6 +9,7 @@ from src.app.pipeline.exceptions import ConfigurationError
 from src.app.pipeline.validation import find_missing_components
 from src.app.workspace import WorkspacePaths
 from conftest import copy_research_config
+from src.app.workspace import workspace_layout
 
 RECIPE = 'Execution/d3rlpy_smoke'
 ENV = 'env=gym_classic_control_dev/cartpole'
@@ -16,7 +17,7 @@ ENV = 'env=gym_classic_control_dev/cartpole'
 
 def test_explicit_missing_path_does_not_fall_back_to_other_data(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    (tmp_path / 'src/usr/datasets/Study/demo').mkdir(parents=True)
+    (tmp_path / workspace_layout('datasets', 'Study/demo')).mkdir(parents=True)
     explicit = tmp_path / 'downloaded/missing.csv'
     with pytest.raises(FileNotFoundError, match='Check dataset_path') as error:
         resolve_dataset_for_method('method', {}, {'dataset_path': str(explicit), 'group': 'Study', 'experiment_id': 'demo'})

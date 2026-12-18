@@ -182,7 +182,8 @@ from PyQt6.QtWidgets import QApplication
 from frontend.config_viewer import ConfigViewer
 app = QApplication([])
 widget = ConfigViewer()
-widget.load_file(Path(sys.argv[1]) / 'src/usr/config/experiment/theta_validation/online_smoke.yaml', 'experiment/theta_validation/online_smoke.yaml')
+from src.app.workspace import workspace_layout
+widget.load_file(Path(sys.argv[1]) / workspace_layout('config', 'experiment/theta_validation/online_smoke.yaml'), 'experiment/theta_validation/online_smoke.yaml')
 assert widget.raw_data.get('methods'), widget.raw_data
 assert widget._inherited_paradigm() == 'online_rl'
 assert widget.field_widgets, 'form failed to render'

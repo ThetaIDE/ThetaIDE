@@ -7,6 +7,7 @@ from discussion_fixtures import build_discussion_workspace, write_seeded_runs
 from frontend.discussion import model
 from frontend.discussion.model import FigureDoc, FigureError
 from src.app.workspace import RESERVED_RESEARCH_DIRECTORIES, WorkspacePaths
+from src.app.workspace import workspace_layout
 
 
 @pytest.fixture
@@ -22,7 +23,7 @@ def flatten(nodes):
 
 
 def test_discussion_is_a_reserved_workspace_directory(paths):
-    assert paths.discussion == paths.root / "src/usr/discussion"
+    assert paths.discussion == paths.root / workspace_layout("discussion")
     assert "discussion" in RESERVED_RESEARCH_DIRECTORIES
     with pytest.raises(ValueError):
         paths.resource("discussion")

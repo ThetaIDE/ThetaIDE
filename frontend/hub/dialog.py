@@ -131,7 +131,7 @@ class HubComponentCard(QFrame):
         self.btn_visibility.setText("Unhide" if hidden else "Hide")
         source = "Local" if self.component.extra.get("local_source") == "local" else "Hub"
         if self.component.is_installed and not self.component.is_managed:
-            source += {"user": " · your source in src/usr", "bundled": " · bundled with ThetaIDE"}.get(
+            source += {"user": " · your source in the workspace", "bundled": " · bundled with ThetaIDE"}.get(
                 self.component.installed_origin, f" · owned by {self.component.installed_origin}")
         self.source_label.setText(source + (" · Hidden" if hidden else ""))
         self.btn_edit.setEnabled(self.component.is_installed)
@@ -531,7 +531,7 @@ class UninstallComponentDialog(QDialog):
         desc = QLabel(
             "The installed package, including its default profiles, will be removed. Hub "
             "components will be downloaded from the Hub when installed again. Your files in "
-            "src/usr/config, including overrides of this package's profiles, are kept."
+            "the workspace config tree, including overrides of this package's profiles, are kept."
         )
         desc.setWordWrap(True)
         desc.setStyleSheet(f"color: {theme_color('muted')}; font-size: 12px; line-height: 1.4;")
