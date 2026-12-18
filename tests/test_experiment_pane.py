@@ -532,29 +532,49 @@ class TestConfigViewer(unittest.TestCase):
         self.assertIn("Total Timesteps", budget_labels)
         self.assertIn("Random Seed", budget_labels)
 
-    def test_redundant_params_stripped_from_experiment_yamls(self):
-        exp_file = Path(self.temp_dir.name) / "custom_exp.yaml"
-        exp_file.write_text(
-            "experiment_id: custom_exp\n"
-            "group: cartpole\n"
-            "seed: 42\n"
-            "total_timesteps: 10000\n",
-            encoding="utf-8"
-        )
-        viewer = ConfigViewer()
-        viewer.auto_save = True
-        viewer.load_file(exp_file, "experiment/cartpole/custom_exp.yaml")
+    def test_opening_and_saving_never_changes_a_file(self):
+        """Settings that repeat a default are the author's choice: a nearer parent may set them differently."""
+        text = ("# @package _global_\nexperiment_id: custom_exp\ngroup: cartpole\n"
+                "seed: 42  # reproduces run 7\nsave_models: true\nsave_dataset: false\nrecover: false\n"
+                "env: ${variants.${variant}.env}\nresources: {}\nmethods: {}\n")
+        for name in ("custom_exp.yaml", "_base.yaml"):
+            exp_file = Path(self.temp_dir.name) / name
+            exp_file.write_text(text, encoding="utf-8")
+            viewer = ConfigViewer()
+            self.addCleanup(viewer.close)
+            viewer.auto_save = True
+            viewer.load_file(exp_file, f"experiment/cartpole/{name}")
+            self.assertEqual(viewer.raw_data, yaml.safe_load(text))
+            self.assertEqual(exp_file.read_text(encoding="utf-8"), text)  # opening alone
+            self.assertTrue(viewer.save_to_disk())
+            self.assertEqual(exp_file.read_text(encoding="utf-8"), text)
+            viewer._on_field_edited("seed", 43)
+            viewer.flush_pending_save()
+            self.assertEqual(exp_file.read_text(encoding="utf-8"), text.replace("seed: 42", "seed: 43"))
 
-        self.assertNotIn("experiment_id", viewer.raw_data)
-        self.assertNotIn("group", viewer.raw_data)
+    def test_a_file_that_cannot_be_read_is_never_overwritten(self):
+        broken = Path(self.temp_dir.name) / "broken.yaml"
+        broken.write_text("seed: [1\n", encoding="utf-8")
+        self.viewer.auto_save = True
+        self.viewer.load_file(broken, "experiment/broken.yaml")
+        self.assertEqual(self.viewer.raw_data, {})  # nothing of the file open before
+        self.viewer._on_field_edited("seed", 5)
+        self.assertFalse(self.viewer.save_to_disk())
+        self.assertEqual(broken.read_text(encoding="utf-8"), "seed: [1\n")
+        broken.write_text("seed: 1\n", encoding="utf-8")
+        self.viewer.is_dirty = False
+        self.viewer.load_file(broken, "experiment/broken.yaml")
+        self.assertEqual(self.viewer.raw_data, {"seed": 1})
 
-        viewer.save_to_disk()
-        saved_text = exp_file.read_text(encoding="utf-8")
-        saved_data = yaml.safe_load(saved_text)
-        self.assertNotIn("experiment_id", saved_data)
-        self.assertNotIn("group", saved_data)
-        self.assertEqual(saved_data.get("seed"), 42)
-        self.assertEqual(saved_data.get("total_timesteps"), 10000)
+    def test_editing_a_method_leaves_methods_sharing_its_anchor_alone(self):
+        shared = Path(self.temp_dir.name) / "shared.yaml"
+        shared.write_text("methods:\n  A:\n    model: &net\n      name: dnn\n      size: 8\n  B:\n    model: *net\n",
+                          encoding="utf-8")
+        self.viewer.load_file(shared, "experiment/shared.yaml")
+        self.viewer.raw_data["methods"]["B"]["model"]["size"] = 16
+        self.assertTrue(self.viewer.save_to_disk())
+        methods = yaml.safe_load(shared.read_text(encoding="utf-8"))["methods"]
+        self.assertEqual((methods["A"]["model"]["size"], methods["B"]["model"]["size"]), (8, 16))
 
     def test_redundant_params_filtered_in_generic_boxes(self):
         agent_file = Path(self.temp_dir.name) / "agent_test.yaml"

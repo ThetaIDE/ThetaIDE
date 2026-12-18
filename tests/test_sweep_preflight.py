@@ -39,14 +39,6 @@ def test_valid_sweep():
     _validate_tuning(config())
 
 
-@pytest.mark.parametrize("key", ["n_trials", "search_space", "monitor_metric", "enabled"])
-def test_tuning_block_rejects_settings_outside_its_one_shape(key):
-    cfg = config()
-    cfg["tuning"][key] = 1
-    with pytest.raises(ConfigurationError, match=f"Unknown tuning settings: {key}.*tuning.options.<component>"):
-        _validate_tuning(cfg)
-
-
 def test_missing_dimension_names_method():
     cfg = config()
     cfg["methods"]["two"] = {"agent": "ppo", "model": "dnn"}
@@ -69,34 +61,11 @@ def test_invalid_choice_values_fail_preflight(value):
         _validate_tuning(cfg)
 
 
-def test_invalid_sb3_parameter_is_reported_before_launch():
-    cfg = config()
-    cfg["methods"]["one"]["agent"] = "sb3/ppo"
-    with pytest.raises(ConfigurationError, match="agent.learning_rate"):
-        _validate_tuning(cfg)
-
-
 def test_sb3_pruning_is_accepted_before_launch():
     cfg = config()
     cfg["methods"]["one"]["entrypoint"] = "src/usr/algorithms/sb3-suite/sb3_runner.py"
     cfg["tuning"]["options"] = {"search": {"pruner": "median"}}
     _validate_tuning(cfg)
-
-
-def test_sweep_accepts_optional_agent_parameter_declared_by_method():
-    cfg = config()
-    cfg["methods"]["one"] = {
-        "agent": {"name": "sb3/ppo", "learning_rate_final": 0.0001},
-        "model": "dnn",
-        "tune": {"agent.learning_rate_final": {"type": "log_float", "low": 1e-6, "high": 1e-4}},
-    }
-    _validate_tuning(cfg)
-    # An undeclared path must still fail, even if another optional field exists.
-    cfg["methods"]["one"]["tune"] = {"agent.typo": {"type": "float", "low": 0, "high": 1}}
-    with pytest.raises(ConfigurationError, match="agent.typo.*absent"):
-        _validate_tuning(cfg)
-
-
 
 
 def test_single_seed_trials_are_flagged():

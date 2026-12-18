@@ -139,7 +139,6 @@ def test_compose_report_matches_direct_composition(fixture_workspace):
     assert body["config"]["site"].pop("name") == "local/default"
     assert body["config"] == expected
     train_overrides = body["methods"]["ppo"]["train_overrides"]
-    assert f"++agent.lr={config.lr}" in train_overrides
     assert f"++agent.batch_size={config.batch_size}" in train_overrides
 
 

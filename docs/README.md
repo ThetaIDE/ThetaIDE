@@ -18,7 +18,7 @@ Documentation is organized by purpose and shared by human contributors and codin
 
 ## Reference
 
-- [Theta SDK](reference/SDK.md) — SDK 3.6: the supported `src.app.api` import surface for components and app plugins, the `PluginContext` host facade, SDK version checks and boundary enforcement.
+- [Theta SDK](reference/SDK.md) — SDK 3.7: the supported `src.app.api` import surface for components and app plugins, the `PluginContext` host facade, SDK version checks and boundary enforcement.
 - [Discussion figure contract](reference/FIGURE_CONTRACT.md) — Vega-Lite plot components, live parameters, regeneration and storage.
 - [Layer ownership and configuration provenance](reference/LAYER_BOUNDARIES.md) — active architecture contract, source-aware resolution, the exception register and inventory command.
 - [Method execution contract v1](reference/EXECUTION_CONTRACT.md) — provider features, experience datasets (`save_dataset`), environment evaluation for offline learners, resource hints and tuner objective/pruning compatibility.
@@ -34,6 +34,7 @@ Documentation is organized by purpose and shared by human contributors and codin
 - [Provider packages, storage, and ownership](reference/PLUGIN_STORAGE.md) — package format v3, profile resolution and declared cross-package exports.
 - [Data loader ownership and selection](reference/DATA_LOADER_CONTRACT.md) — including `theta.transitions/v1` transition datasets and their run-implied address.
 - [Experiment monitor contract](reference/MONITOR_CONTRACT.md) — declarations, hover descriptions, nested chart sections, and stream selection.
+- [The config language and its verifier](reference/CONFIG_LANGUAGE.md) — every setting an experiment may use, where components declare theirs, and how problems are reported.
 - [Configuration parameter form conventions](reference/CONFIG_PARAMETER_FORMS.md)
 - [Experiment config tabs and panes](reference/CONFIG_TABS.md) — Obsidian-style opening rules, pins, side-by-side panes and the saved layout.
 - [Filetree sorting and actions](reference/FILETREE_ACTIONS.md)
@@ -56,6 +57,7 @@ Proposals, intended behavior and remaining work, by kind. Consult the current gu
 - [Workflows plan](plans/development/WORKFLOWS_PLAN.md) — in progress: experiments as nodes, component-agnostic connections with derived ports, run selection and middleware, a local engine, and the online → offline comparison as the first target (group `Workflows Dev`).
 - [Discussion figures enhancement plan](plans/development/DISCUSSION_FIGURES_ENHANCEMENT_PLAN.md) — Phases 1–4 implemented (pickers, figure management, grouped parameters, eight figure types, interaction). Reports are now LaTeX documents (see the [Discussion guide](guides/DISCUSSION.md#reports-and-presentations)), and figures export as vector PDF for them; standalone SVG/PNG/CSV export and cross-target figures remain.
 - [Mechanistic monitoring roadmap](plans/development/MECHANISTIC_MONITORS_ROADMAP.md) — remaining work after the initial foundation.
+- [Workspaces and a downloadable app](plans/development/WORKSPACES_AND_DISTRIBUTION_PLAN.md) — proposed: workspaces as folders picked in Finder, the app as a read-only wrapper, agents working in the workspace through the `theta` CLI and generated guidance, and the path to a signed macOS app.
 
 ## Reports
 

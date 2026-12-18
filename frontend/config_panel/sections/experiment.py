@@ -77,7 +77,9 @@ def runtime(host, data, resolved, tree, paradigm, show_resolved):
         ("eval_every_n_epochs", "Eval Frequency (Epochs)", "spin_eval_every", 1, 1),
     ]
     for key, title, attribute, default, minimum in declarations:
-        value = data.get(key, resolved.get(key, default))
+        value = data.get(key, resolved.get(key))
+        shown = value is not None
+        value = default if value is None else value
         if key == "seed" and value is None:
             continue  # unset: each launch draws its seed; adding one pins it to reproduce a run
         field = value_editor(
@@ -90,7 +92,7 @@ def runtime(host, data, resolved, tree, paradigm, show_resolved):
             field.setToolTip(rules.disabled_reason(key))
             if hasattr(field, "setSuffix"):
                 field.setSuffix(f"   (fixed by {paradigm})")
-        visible = key in data or show_resolved
+        visible = key in data or show_resolved and shown
         if key in ("total_timesteps", "eval_episodes"):
             visible &= timesteps
         if key in ("epochs", "eval_every_n_epochs"):
@@ -98,7 +100,7 @@ def runtime(host, data, resolved, tree, paradigm, show_resolved):
         if visible:
             form.add_parameter((key,), title, _parameter_row(field, remove=host._parameter_remove((key,))))
     if timesteps:
-        freq_key = "eval_freq_steps" if "eval_freq_steps" in data or "eval_freq_steps" in resolved else "eval_freq"
+        freq_key = "eval_freq_steps"
         if freq_key in data or show_resolved and freq_key in resolved:
             field = value_editor(
                 data.get(freq_key, resolved.get(freq_key)),
@@ -129,7 +131,6 @@ def runtime(host, data, resolved, tree, paradigm, show_resolved):
         "parallel_eval",
         "one_job_per_method",
         "eval_freq_steps",
-        "eval_freq",
         "epochs",
         "eval_every_n_epochs",
         "checkpoint_every_steps",
@@ -289,8 +290,7 @@ def build(self):
             self.combo_env = ComboBox()
             self.combo_env.setMinimumWidth(280)
             self.combo_env.setMaximumWidth(360)
-            inherited_env = tree.group(self._group_name() or "").env
-            inherited_env = inherited_env or self._inherited_env()
+            inherited_env = self._inherited_env()
             explicit_env = self._get_explicit_env()
             has_explicit_override = bool(explicit_env and explicit_env != inherited_env)
             inherited_is_compatible = self._environment_is_compatible(tree, inherited_env, paradigm)
@@ -509,6 +509,11 @@ def build(self):
     # --- ADD CONFIGURATION BLOCK DROPDOWN BUTTON ---
     self._render_metrics_box(data, resolved)
     self._render_monitors_box(data, resolved)
+
+    from .inherited import build as build_inherited, mark_sources
+
+    build_inherited(self)
+    mark_sources(self)
 
     btn_add_block_row = QHBoxLayout()
     self.btn_add_block = _make_subtle_tool_button("plus", "Add overrides", size=26, icon_size=14)

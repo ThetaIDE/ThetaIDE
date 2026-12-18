@@ -449,6 +449,14 @@ def viewer(tmp_path):
     invalidate_config_tree()
 
 
+def write_base(viewer, data, folder="demo"):
+    """Write experiment/<folder>/_base.yaml in the viewer's workspace."""
+    path = viewer[1].config_root / "experiment" / folder / "_base.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("# @package _global_\n" + yaml.safe_dump(data, sort_keys=False))
+    return path
+
+
 def load(viewer, data, rel="experiment/demo/test.yaml"):
     widget, _, root = viewer
     path = root / "test.yaml"
@@ -466,16 +474,20 @@ def boxes(widget):
 
 
 def test_methods_box_shows_runnable_inherited_methods_without_writing_overrides(viewer):
-    widget = load(viewer, {"paradigm": "online_rl", "methods": {"Authored": {"enabled": True}}})
+    authored = {"paradigm": "online_rl", "methods": {"Authored": {"enabled": True}}}
+    widget = load(viewer, authored)
+    assert widget.findChild(QLabel, "inheritedMethods").isHidden()
+    write_base(viewer, {"methods": {"params": {"lr": 1}, "Authored": {"agent": "x"}, "Inherited": {"agent": "x"}}})
+    widget = load(viewer, {"defaults": ["/experiment/demo/_base", "_self_"], **authored})
     summary = widget.findChild(QLabel, "inheritedMethods")
-    assert summary.isHidden()
-    widget.set_composed_methods(("Authored", "Inherited"))
     assert summary.text() == "Inherited methods: Inherited"
     assert not summary.isHidden()
     assert set(widget.raw_data["methods"]) == {"Authored"}
     assert not widget.is_dirty
-    widget.set_composed_methods(("Authored",))
-    assert summary.isHidden()
+    # Setting an inherited method to null removes it from the launch.
+    widget.raw_data["methods"]["Inherited"] = None
+    widget._render_boxes()
+    assert widget.findChild(QLabel, "inheritedMethods").isHidden()
 
 
 def test_experiment_launch_and_evaluation_toggles(viewer):
@@ -684,12 +696,9 @@ def test_sweep_is_inherited_and_can_be_masked_without_a_separate_switch(viewer):
     from src.app.pipeline.tuning_config import tuning_enabled
 
     widget, tree, _ = viewer
-    group = tree.config_root / "experiment/demo"
-    group.mkdir(parents=True)
-    base = group / "_base.yaml"
     inherited = {"tuning": {"component": "search", "metric": "eval/reward", "direction": "maximize"}}
-    base.write_text(yaml.safe_dump(inherited))
-    widget = load(viewer, {"methods": {"m": {"agent": "ppo", "model": "dnn", "tune": {
+    base = write_base(viewer, inherited)
+    widget = load(viewer, {"defaults": ["/experiment/demo/_base", "_self_"], "methods": {"m": {"agent": "ppo", "model": "dnn", "tune": {
         "agent.lr": {"type": "float", "low": .001, "high": .01}}}}})
     assert "tuning" not in widget.raw_data
     assert not any(w.text().lower() == "sweep" for w in boxes(widget)[0].findChildren(QLabel))
@@ -1183,6 +1192,8 @@ def test_every_ordinary_box_has_title_adder_and_shared_field_widths(viewer):
         if title(box) == "Methods":
             assert box.property("specialParameterLayout")
             continue
+        if box.property("configSection") == "inherited":
+            continue  # lists values; it has nothing to add or edit
         assert_shared_box(box)
     roots = [widget.findChild(QAbstractSpinBox, "sweep_n_trials")]
     roots += [field for field in widget.findChildren(QLineEdit) + widget.findChildren(QAbstractSpinBox)
@@ -1429,6 +1440,14 @@ def test_first_environment_child_preserves_selector_identity(viewer):
     app.processEvents()
     assert widget.raw_data["env"] == {"num_envs": 4}
     assert widget._get_explicit_env() == "demo"
+
+
+def test_an_environment_set_by_a_reference_is_not_replaced_by_a_child_edit(viewer):
+    data = {"paradigm": "online_rl", "env": "${variants.${variant}.env}", "methods": {}}
+    widget = load(viewer, data, "experiment/other/test.yaml")
+    result = widget.document.set(("env", "num_envs"), 4)
+    assert "${variants" in result.error and not result.changed
+    assert widget.raw_data["env"] == "${variants.${variant}.env}" and "defaults" not in widget.raw_data
 
 
 @pytest.mark.parametrize("rel", ["experiment/demo/test.yaml", "experiment/demo/_base.yaml"])

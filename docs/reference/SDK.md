@@ -1,4 +1,4 @@
-# Theta SDK (version 3.6)
+# Theta SDK (version 3.7)
 
 Packages import host functionality only from `src.app.api`. That covers components, app plugins and authored user packages. Everything else under `src.app` or `frontend` is private host implementation and may change without notice. The SDK became the supported surface in phase 3 of the [layer boundary plan](../archive/plans/LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md).
 
@@ -51,7 +51,7 @@ Discussion passes the selected experiment or stamped run's full result identity 
 
 ## Versioning and compatibility checks
 
-`src.app.api.SDK_VERSION` is `3.6`. Minor versions only add exports or context services; a major version may remove them.
+`src.app.api.SDK_VERSION` is `3.7`. Minor versions only add exports or context services; a major version may remove them.
 
 Every app plugin declares the range it was written for, such as `"sdk": ">=3.0,<4"`, in `plugin.json` or in its capability metadata. Before importing any plugin code, the host checks the range and refuses activation with a logged reason when it is missing, malformed or unsatisfied. All four bundled plugins declare `>=3.0,<4`.
 
@@ -70,6 +70,7 @@ Backend-specific glue, such as the SB3 post-update monitor hook, belongs to the 
 | 3.4 | Added `ObjectiveProgress` to `src.app.api.tuning`, the intermediate score an objective component returns so tuners can prune multi-seed and objective-component trials (see [custom objectives](../guides/CUSTOM_OBJECTIVES.md#pruning)). |
 | 3.5 | Added `src.app.api.dynamic` and the runner contracts for transition budgets, PPO schedule replay and peer transfer used by [the local tuning examples](../guides/LOCAL_RL_TUNING.md). |
 | 3.6 | Added the `theta.transitions/v1` dataset exports `TransitionReader`, `TransitionWriter`, `dataset_dir`, `read_manifest` and `TRANSITIONS_CONTRACT` to `src.app.api.data` (see [transition datasets](DATA_LOADER_CONTRACT.md#transition-datasets)), and `EnvironmentEvaluator` to `src.app.api.evaluation` (see [environment evaluation](EXECUTION_CONTRACT.md#environment-evaluation)). |
+| 3.7 | Added the capability field `experiment_settings`: the experiment-level settings a component reads, which the [config verifier](CONFIG_LANGUAGE.md) accepts only in experiments that select it. A package that declares it needs `"sdk": ">=3.7,<4"`, because earlier hosts reject the field. |
 
 ## Enforcement
 

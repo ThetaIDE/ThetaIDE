@@ -62,7 +62,7 @@ python run_pipeline.py benchmarks/cartpole \
   ++methods.ppo.model=my_blendrl/default
 ```
 
-Replace the example experiment and method with existing ones. `validate-experiment` uses the existing pipeline composition/preflight and reports effective method model parameters and implementation sources after launch overrides. It starts no training. Profile validation checks YAML, static model registration/identity, and opted-in JSON Schema (`x-theta-validate`). Static preflight does not test forward-pass shapes or arbitrary runtime behavior; use component tests and a fresh-process run as well. Dynamic registration layouts may require manual runtime verification.
+Replace the example experiment and method with existing ones. `validate-experiment` uses the existing pipeline composition/preflight and reports effective method model parameters and implementation sources after launch overrides. It starts no training. Experiments may set only what the component [declares](../reference/CONFIG_LANGUAGE.md). Profile validation checks YAML, static model registration/identity, and the component's JSON Schema. Static preflight does not test forward-pass shapes or arbitrary runtime behavior; use component tests and a fresh-process run as well. Dynamic registration layouts may require manual runtime verification.
 
 For scripts/tests, `--root` selects an existing checkout layout without creating or migrating a project. Place it before the command:
 

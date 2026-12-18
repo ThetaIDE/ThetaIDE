@@ -22,7 +22,6 @@ from src.app.core.base_agent import OfflineAgentBase, OnlineAgentBase
 from src.app.pipeline.commands import build_method_overrides
 from src.app.pipeline.config import parse_methods_dict, normalize_agent_name
 from src.app.pipeline.engine import resolve_engine
-from src.app.pipeline.validation import validate_experiment_config
 from src.app.core.lightning_builder import build_trainer
 from lightning.pytorch.callbacks import ModelCheckpoint
 

@@ -305,7 +305,7 @@ if saved_session:
     assert 'experiment/g/one.yaml' not in loads
 # A successful result enables Run without searching unrelated recipes.
 callback = window.backend.compositions[0][0][2]
-report = {'valid': True, 'config_yaml': 'seed: 1',
+report = {'valid': True, 'errors': [], 'config_yaml': 'seed: 1',
           'config': {'env': 'startup/env', 'methods': {'m': {'agent': 'startup/agent', 'model': 'startup/model'}}}}
 callback(report, None)
 assert window.start_button.isEnabled(), window.start_button.toolTip()

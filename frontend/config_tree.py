@@ -27,6 +27,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from src.app.components.yaml_edit import edit_yaml
 from src.app.core.provider_discovery import provider_discovery_snapshot
 from src.app.services.file_activity import NO_ACTIVITY, directory_activity, invalidate_activity, latest, path_activity
 from src.app.services.knowledge_archive import ArchiveMove, copy_entry, move_entry
@@ -1973,7 +1974,7 @@ class ConfigTreeWidget(FileTreeWidget):
                 parsed = yaml.safe_load(raw_text)
                 if isinstance(parsed, dict) and "experiment_id" in parsed:
                     parsed["experiment_id"] = new_name.replace(".yaml", "")
-                    new_text = yaml.safe_dump(parsed, sort_keys=False)
+                    new_text = edit_yaml(raw_text, parsed)
                 else:
                     new_text = raw_text
             except Exception:

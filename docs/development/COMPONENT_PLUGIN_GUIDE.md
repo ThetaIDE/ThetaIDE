@@ -46,11 +46,13 @@ Lightning jobs supplies callbacks through `training_callbacks(cfg)`; an exceptio
 
 The packages in `tests/fixtures/search_tuner` and `tests/fixtures/portable_tuner` are small working examples.
 
-### Declaring parameter domains for the GUI
+### Declaring parameters
 
 Components declare an optional `parameter_schema` JSON Schema object in their
-`.theta_component.json` manifest. Runtime YAML profiles remain the source for
-default values; the manifest schema declares the UI domain: `properties` names keys that can be added at each level,
+`.theta_component.json` manifest. The [verifier](../reference/CONFIG_LANGUAGE.md) checks
+experiments against it, and the GUI builds its controls from it. A setting that is in neither
+the schema nor the default profile is an error in an experiment. Runtime YAML profiles remain
+the source for default values; in the manifest schema, `properties` names keys that can be added at each level,
 `enum` supplies dropdown choices, and `x-theta-domain: model` supplies installed
 model component choices for module-valued parameters.
 
@@ -370,7 +372,7 @@ builder belongs to a package, so new environments need no change to the SB3 adap
 
 ### Parameter validation
 
-The experiment YAML contains the configured values; component manifests describe parameters and editor controls. The pipeline, GUI preview, and launch use the same composition and validation path. To opt a component's parameter schema into runtime validation, set `"x-theta-validate": true` on its `parameter_schema` (or on a profile schema in `x-theta-config-schemas`). The schema must describe the resolved runtime values, including explicit `null` defaults and nested component objects where applicable. Existing schemas remain editor metadata until they opt in.
+The experiment YAML contains the configured values; component manifests describe parameters and editor controls. The pipeline, GUI preview, and launch use the same composition and validation path. The [verifier](../reference/CONFIG_LANGUAGE.md) checks every declared schema, so it must describe the resolved runtime values, including explicit `null` defaults and nested component objects where applicable.
 
 Validation applies JSON Schema draft 2020-12 to the selected method's composed agent or model configuration. An opted-in field's sweep choices and numeric bounds are checked against the same field schema. The pipeline also composes a representative tuning trial before launching; this detects missing Hydra paths, but does not exhaustively test combinations of sweep dimensions or guarantee that training will succeed. Components without a validation schema continue to work with the shared pipeline checks.
 

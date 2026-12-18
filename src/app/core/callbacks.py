@@ -31,7 +31,6 @@ class EnvironmentEvaluatorCallback(L.Callback):
         total_timesteps = getattr(pl_module.cfg, "total_timesteps", 10000)
         eval_freq = (
             pl_module.cfg.get("eval_freq_steps", None)
-            or pl_module.cfg.get("eval_freq", None)
             or (
                 pl_module.cfg.agent.get("eval_freq_steps")
                 if hasattr(pl_module.cfg, "agent") and hasattr(pl_module.cfg.agent, "get")

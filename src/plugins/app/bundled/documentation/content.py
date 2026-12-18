@@ -233,9 +233,11 @@ python -m frontend</code></pre>
   <li><b>Experiment editor:</b> a form over the YAML, in tabs.
     <ul>
       <li><b>Experiment</b>: description, paradigm, environment and the run budget (timesteps or epochs, seed, evaluation, checkpoints). The <b>+</b> beside the heading adds any other setting.</li>
+      <li><b>Problems</b> are listed above the form, each with the setting it is about, and that setting's label is coloured. Only settings that Theta or a selected component declares are accepted. You can save a file with problems, but you cannot run it.</li>
       <li><b>Methods</b>: one card per method, each with its algorithm, model and their parameters, plus optional <b>Shared Parameters</b> for every method.</li>
       <li><b>Add Overrides</b> adds a <b>Data Loaders</b>, <b>Evaluators</b> or <b>Figures and Tables</b> box to choose those components and their parameters, or <b>Checkpoint Settings</b> (the metric the best checkpoint is chosen by, <code>save_top_k</code> and how often to check).</li>
-      <li>Opening a group's <code>_base.yaml</code> edits the <b>Group Defaults</b> its experiments inherit; inherited values are marked <i>(inherited)</i>. <i>Settings &rarr; Appearance &rarr; Experiment Panel Configuration</i> can show every resolved default too.</li>
+      <li>Opening a group's <code>_base.yaml</code> edits the <b>Group Defaults</b> its experiments inherit.</li>
+      <li><b>Inherited Settings</b> lists every value the file gets from its parents and its environment and site profiles, under the config file that sets it. Expand it with the arrow; the <b>+</b> on a row sets that value in this file instead. <i>Settings &rarr; Appearance &rarr; Experiment Panel Configuration</i> can show every resolved default too.</li>
     </ul>
   </li>
   <li><b>Hydra YAML Preview:</b> the composed configuration with syntax highlighting and validation errors. Toggle it from the tree's toolbar.</li>

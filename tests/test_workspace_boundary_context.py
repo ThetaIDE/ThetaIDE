@@ -128,7 +128,7 @@ def test_editor_group_metadata_uses_usr_profile(tmp_path):
     paths = WorkspacePaths(tmp_path)
     base = paths.config / 'experiment/example/_base.yaml'
     base.parent.mkdir(parents=True)
-    base.write_text('paradigm: supervised\nenv: example\nmethods: {first: {model: example}}\n')
-    group = ConfigTree(paths.config, workspace=paths).experiment_groups['example']
+    base.write_text('# @package _global_\nparadigm: supervised\nenv: example\nmethods: {first: {model: example}}\n')
+    group = ConfigTree(paths.config, workspace=paths).group('example')
     assert group.has_base and group.paradigm == 'supervised'
     assert group.env == 'example' and group.base_methods['first']['model'] == 'example'

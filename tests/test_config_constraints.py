@@ -84,21 +84,21 @@ def setUpModule():
     exp_dir = root / "experiment"
     (exp_dir / "cartpole").mkdir(parents=True, exist_ok=True)
     (exp_dir / "cartpole" / "_base.yaml").write_text(
-        "paradigm: online_rl\nenv: cartpole\neval_episodes: 10\n",
+        "# @package _global_\nparadigm: online_rl\nenv: cartpole\neval_episodes: 10\n",
         encoding="utf-8",
     )
     (exp_dir / "cartpole" / "demo.yaml").write_text(
-        "experiment_id: cp_demo\ntotal_timesteps: 10000\n",
+        "# @package _global_\ndefaults: [/experiment/cartpole/_base, _self_]\nexperiment_id: cp_demo\ntotal_timesteps: 10000\n",
         encoding="utf-8",
     )
 
     (exp_dir / "mimic").mkdir(parents=True, exist_ok=True)
     (exp_dir / "mimic" / "_base.yaml").write_text(
-        "paradigm: offline_rl\nenv: mimic\neval_episodes: 0\n",
+        "# @package _global_\nparadigm: offline_rl\nenv: mimic\neval_episodes: 0\n",
         encoding="utf-8",
     )
     (exp_dir / "mimic" / "demo.yaml").write_text(
-        "experiment_id: mimic_demo\n",
+        "# @package _global_\ndefaults: [/experiment/mimic/_base, _self_]\nexperiment_id: mimic_demo\n",
         encoding="utf-8",
     )
 

@@ -24,7 +24,7 @@ def provider(paths, package_id, value, *, origin="user", selector="fixture/net")
         "capabilities": [{"id": selector, "kind": "model", "entry_point": "provider.py:Network"}],
         "payload": {"implementations": ["provider.py"], "resources": [],
                     "configs": {destination: "configs/model/fixture/net.yaml"}},
-        "parameter_schema": {"type": "object", "x-theta-validate": True,
+        "parameter_schema": {"type": "object", 
                              "properties": {"width": {"type": "integer", "maximum": value}}},
     }))
     return root
@@ -40,7 +40,7 @@ def recipe(paths):
 @pytest.mark.parametrize("origin", ["user", "installed"])
 def test_one_profile_owner_in_gui_cli_and_worker(tmp_path, monkeypatch, origin):
     from frontend.config_model import ConfigTree
-    from src.app.pipeline.component_validation import schemas_for_method
+    from src.app.verifier.components import component
     paths = WorkspacePaths(tmp_path / "workspace")
     provider(paths, "independent", 17, origin=origin)
     recipe(paths)
@@ -51,7 +51,7 @@ def test_one_profile_owner_in_gui_cli_and_worker(tmp_path, monkeypatch, origin):
     assert resolved.package.id == "independent"
     assert not resolved.overridden
     assert ConfigTree(paths.config, workspace=paths).models["fixture/net"].parameters["width"] == 17
-    assert schemas_for_method(paths, {"model": "fixture/net"})["model"] == resolved.schema
+    assert component("model", "fixture/net", paths).schema["properties"]["width"] == resolved.schema["properties"]["width"]
     assert compose_experiment("probe", workspace=paths).cfg.model.width == 17
     env = {**os.environ, **paths.process_environment(), "PYTHONPATH": str(paths.application)}
     env.pop("THETA_PROVIDER_SNAPSHOT", None)
@@ -79,7 +79,7 @@ def test_override_changes_value_keeps_provider_schema(tmp_path):
 
 def test_ambiguity_and_explicit_selection_share_profile_and_schema(tmp_path):
     from frontend.config_model import ConfigTree
-    from src.app.pipeline.component_validation import schemas_for_method
+    from src.app.verifier.components import component
     paths = WorkspacePaths(tmp_path)
     provider(paths, "first", 11)
     provider(paths, "second", 22)
@@ -92,7 +92,7 @@ def test_ambiguity_and_explicit_selection_share_profile_and_schema(tmp_path):
     assert resolved.package.id == "second"
     assert ConfigTree(paths.config).models["fixture/net"].parameters["width"] == 22
     assert ConfigTree(paths.config).models["fixture/net"].parameter_schema == resolved.schema
-    assert schemas_for_method(paths, {"model": "fixture/net"})["model"] == resolved.schema
+    assert component("model", "fixture/net", paths).schema["properties"]["width"] == resolved.schema["properties"]["width"]
     assert compose_experiment("probe", workspace=paths).cfg.model.width == 22
 
 

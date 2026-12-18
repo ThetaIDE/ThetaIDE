@@ -47,8 +47,7 @@ class Config:
             overrides.append(f"{method}.agent={self.agent}")
         if self.model:
             overrides.append(f"{method}.model={self.model}")
-        overrides.extend([f"{method}.lr={_num(self.lr)}", f"{method}.batch_size={self.batch_size}",
-                          f"{method}.gamma={_num(self.gamma)}"])
+        overrides.extend([f"{method}.batch_size={self.batch_size}", f"{method}.gamma={_num(self.gamma)}"])
         return overrides
 
     def command(self):
@@ -66,7 +65,7 @@ class Config:
             f"methods:\n  {self.method_name}:\n"
             + (f"    agent: {self.agent}\n" if self.agent else "")
             + (f"    model: {self.model}\n" if self.model else "")
-            + f"    lr: {_num(self.lr)}\n    batch_size: {self.batch_size}\n    gamma: {_num(self.gamma)}\n"
+            + f"    batch_size: {self.batch_size}\n    gamma: {_num(self.gamma)}\n"
         )
 
 

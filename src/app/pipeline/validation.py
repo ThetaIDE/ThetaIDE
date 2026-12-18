@@ -1,8 +1,7 @@
-"""Pre-flight configuration validation module.
+"""Paradigm definitions and the rules between an experiment's settings.
 
-Validates experiment configs against their declared paradigm before any
-training begins. Raises ConfigurationError on fatal mismatches so the
-pipeline aborts cleanly at startup.
+``src/app/verifier`` is the entry point: it checks every setting against the config
+language and the selected components, then applies the rules here.
 
 Paradigm definitions are the effective ``paradigms/<name>.yaml`` profiles. Adding a
 new paradigm requires only a new YAML file in src/usr/config/paradigms/ — no changes to this module.
@@ -10,6 +9,7 @@ new paradigm requires only a new YAML file in src/usr/config/paradigms/ — no c
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable
 
@@ -17,14 +17,10 @@ import yaml
 
 from src.app.core.checkpoints import checkpoint_errors
 from src.app.pipeline.config import (
-    deep_merge,
     method_is_enabled,
-    normalize_agent_name,
     parse_methods_dict,
-    resolve_experiment_config_name,
 )
 from src.app.pipeline.exceptions import ConfigurationError
-from src.app.pipeline.result_paths import EXPERIMENT_STAMP_FORMAT, LEGACY_EXPERIMENT_STAMP_FORMAT
 from src.app.telemetry.selection import selection_errors
 
 # ---------------------------------------------------------------------------
@@ -93,12 +89,12 @@ def load_paradigm(paradigm_name: str, *, paths=None) -> dict:
     paradigms = _load_all_paradigms(paths=paths)
     if paradigm_name not in paradigms:
         raise ConfigurationError(
-            f"[ConfigurationError] Unknown paradigm '{paradigm_name}'. "
+            f"Unknown paradigm '{paradigm_name}'. "
             f"Available paradigms: {sorted(paradigms.keys())}. "
             f"To add a new paradigm create src/usr/config/paradigms/<name>.yaml."
         )
     if errors := paradigm_errors(paradigms[paradigm_name]):
-        raise ConfigurationError(f"[ConfigurationError] Invalid paradigm '{paradigm_name}': " + "; ".join(errors))
+        raise ConfigurationError(f"Invalid paradigm '{paradigm_name}': " + "; ".join(errors))
     return paradigms[paradigm_name]
 
 
@@ -152,156 +148,184 @@ def _algorithm_requirement(paradigm_def: dict[str, Any]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Raw experiment YAML loader (for explicit override checks)
-# ---------------------------------------------------------------------------
-
-
-def _load_raw_experiment_yaml(experiment_name: str, config_dir: Path | None = None, *, paths=None) -> dict:
-    """Return the raw (pre-Hydra-composition) experiment YAML as a dict, or {} on failure."""
-    paths = paths or (WorkspacePaths.from_config_root(config_dir) if config_dir else WorkspacePaths.for_process())
-    rel_path = resolve_experiment_config_name(experiment_name, paths=paths, config_dir=config_dir)
-    from src.app.config_resolution import ConfigResolver
-    selected = ConfigResolver(paths, config_root=config_dir).resolve(f"experiment/{rel_path}.yaml")
-    exp_path = selected.file if selected else paths.config / "experiment" / f"{rel_path}.yaml"
-    if not exp_path.exists():
-        return {}
-    with open(exp_path) as f:
-        return yaml.safe_load(f) or {}
-
-
-# ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
 
-def validate_experiment_config(
+def check_experiment(
     cfg: Any, experiment_name: str, is_sweep: bool = False,
     config_dir: Path | None = None, workspace: WorkspacePaths | None = None, bound: frozenset[str] = frozenset(),
-) -> list[str]:
-    """Validate experiment configuration against its declared paradigm.
+) -> tuple[list[str], list[str]]:
+    """The rules between settings: (every problem found, non-fatal notices).
 
+    The verifier (``src/app/verifier``) calls this after checking each setting on its own.
     ``bound`` names keys a workflow connection sets once its upstream node has run: their
     values do not exist yet, so they are checked by contract when the workflow preflights.
-    Returns a list of non-fatal notice strings.
-    Raises ConfigurationError on any fatal paradigm incompatibility.
     """
     from src.app.pipeline.seeds import seed_bound_keys
     bound = frozenset(bound) | seed_bound_keys(cfg)  # values a workflow binds per training seed
-    from src.app.pipeline.tuning_config import require_runnable_tuning
-
-    paths = workspace or (WorkspacePaths.from_config_root(config_dir) if config_dir else WorkspacePaths.for_process())
-    for key in ("parallel_eval", "one_job_per_method"):
-        if not isinstance(cfg.get(key, False), bool):
-            raise ConfigurationError(f"{key} must be true or false.")
-    if cfg.get("experiment_stamp_format", EXPERIMENT_STAMP_FORMAT) not in (
-        EXPERIMENT_STAMP_FORMAT, LEGACY_EXPERIMENT_STAMP_FORMAT,
-    ):
-        raise ConfigurationError("experiment_stamp_format must be '%H%M-%m%d' or '%Y%m%d-%H%M%S'.")
-    require_runnable_tuning(cfg, parse_methods_dict(cfg, paths=paths))
-    notices: list[str] = []
-
-    env_name = getattr(cfg.env, "name", "unknown") if hasattr(cfg, "env") else "unknown"
-    raw_exp = _load_raw_experiment_yaml(experiment_name, config_dir, paths=paths)
-
-    # --- Paradigm lookup ---
-    paradigm_name = cfg.get("paradigm", None)
-    if not paradigm_name:
-        raise ConfigurationError(
-            f"[ConfigurationError] Experiment '{experiment_name}' has no 'paradigm' declared. "
-            f"Add 'paradigm: <name>' to its group _base.yaml. "
-            f"Available paradigms: {list_paradigms(paths=paths)}."
-        )
-
+    from src.app.pipeline.tuning_config import require_runnable_tuning, tuning_enabled
     from src.app.core.execution import execution_backend, reject_selectors
     from src.app.core.paradigm_loader import load_paradigm_definition
-    reject_selectors(cfg, "experiment")
-    load_paradigm_definition(paradigm_name, paths=paths)
-    for method_name, method in parse_methods_dict(cfg, paths=paths).items():
-        reject_selectors(method, f"method {method_name}")
-        effective = dict(cfg.items())
-        effective.update(method)
-        execution_backend(effective, paths=paths)
 
-    paradigm_def = load_paradigm(paradigm_name, paths=paths)  # raises ConfigurationError if unknown
-    if not parse_methods_dict(cfg, paths=paths):
-        raise ConfigurationError(f"[ConfigurationError] Experiment '{experiment_name}' declares no enabled methods.")
+    paths = workspace or (WorkspacePaths.from_config_root(config_dir) if config_dir else WorkspacePaths.for_process())
+    problems: list[str] = []
+    notices: list[str] = []
 
-    # --- eval_episodes: check raw YAML for explicit override ---
-    allows_eval_episodes = paradigm_def.get("allows_eval_episodes", False)
-    if not allows_eval_episodes:
-        explicit_eval_ep = raw_exp.get("eval_episodes", None)
-        resolved_eval_ep = cfg.get("eval_episodes", 0)
-        eval_ep_to_check = explicit_eval_ep if explicit_eval_ep is not None else resolved_eval_ep
-        if eval_ep_to_check and eval_ep_to_check > 0:
-            raise ConfigurationError(
-                f"[ConfigurationError] Paradigm '{paradigm_name}' (env '{env_name}') disables "
-                f"simulated gym rollouts — policy actions cannot alter historical trajectories. "
-                f"Remove 'eval_episodes' from the experiment config."
-            )
+    @contextmanager
+    def checking(label=""):
+        """Record the first failure of one rule and go on to the next."""
+        try:
+            yield
+        except (ConfigurationError, ValueError, TypeError, KeyError) as exc:
+            problems.append(label + str(exc).strip())
 
-    # --- Periodic checkpoints: checkpoint_every_steps or num_checkpoints ---
-    for problem in checkpoint_errors(cfg):
-        raise ConfigurationError(f"[ConfigurationError] Experiment '{experiment_name}': {problem}")
+    paradigm_name = cfg.get("paradigm", None)
+    if not paradigm_name:
+        return [f"Experiment '{experiment_name}' has no 'paradigm' declared. Add 'paradigm: <name>' to its group "
+                f"_base.yaml. Available paradigms: {list_paradigms(paths=paths)}."], notices
+    with checking():
+        paradigm_def = load_paradigm(paradigm_name, paths=paths)
+        load_paradigm_definition(paradigm_name, paths=paths)
+    if problems:
+        return problems, notices  # the other rules depend on the paradigm
+    methods = parse_methods_dict(cfg, paths=paths)
+    if not methods:
+        problems.append(f"Experiment '{experiment_name}' declares no enabled methods.")
 
-    # --- Recorded metrics: telemetry.metrics ---
-    tuning = cfg.get("tuning") if hasattr(cfg, "get") else None
+    with checking():
+        require_runnable_tuning(cfg, methods)
+    with checking():
+        reject_selectors(cfg, "experiment")
+    for method_name, method in methods.items():
+        with checking():
+            reject_selectors(method, f"method {method_name}")
+            execution_backend({**dict(cfg.items()), **method}, paths=paths)
+
+    if not paradigm_def.get("allows_eval_episodes", False) and (cfg.get("eval_episodes") or 0) > 0:
+        problems.append(f"Paradigm '{paradigm_name}' has no simulator to evaluate in, because actions cannot change "
+                        "recorded data. Remove 'eval_episodes' from the experiment config.")
+    problems += checkpoint_errors(cfg)
+
+    tuning = cfg.get("tuning")
     tuning_metric = None
     if cfg.get("objective") is not None:
         from src.app.objectives.api import validate_objective
-        try:
+        with checking("Invalid objective: "):
             validate_objective(cfg, paths=paths)  # The component validates its own input metrics.
-        except (ValueError, TypeError, KeyError) as exc:
-            raise ConfigurationError(f"Invalid objective: {exc}") from exc
     elif is_sweep and hasattr(tuning, "get"):
         tuning_metric = tuning.get("metric")
-    for problem in selection_errors(cfg, tuning_metric):
-        raise ConfigurationError(f"[ConfigurationError] Experiment '{experiment_name}': {problem}")
+    problems += selection_errors(cfg, tuning_metric)
     from src.app.telemetry.monitors import monitor_errors
-    for problem in monitor_errors(cfg):
-        raise ConfigurationError(f"[ConfigurationError] Experiment '{experiment_name}': {problem}")
-
+    problems += monitor_errors(cfg)
     from src.app.monitoring.config import validate_monitors
-    try:
+    with checking("Invalid monitoring configuration: "):
         validate_monitors(cfg)
-    except (ValueError, TypeError) as exc:
-        raise ConfigurationError(f"Invalid monitoring configuration: {exc}") from exc
 
-    # --- Paradigm-Method/Agent Validation ---
-    _validate_methods_for_paradigm(cfg, paradigm_name, paradigm_def, paths=paths)
+    problems += method_requirement_errors(methods, paradigm_name, paradigm_def)
 
-    from src.app.core.data_loaders import data_loader_errors
-    for method_name, method in parse_methods_dict(cfg, paths=paths).items():
-        errors = data_loader_errors(cfg, method, paths=paths)
-        if errors:
-            raise ConfigurationError(f"Method '{method_name}': " + " ".join(errors))
-
-    # --- Missing Components Validation ---
     # Selections that resolve to no component come first: compatibility rules about
     # them would only describe a component that is not there.
-    missing_comps = find_missing_components(cfg, paths=paths)
-    if "dataset_path" in bound:
-        missing_comps = [entry for entry in missing_comps if not entry.startswith("dataset:")]
-    selections = [entry for entry in missing_comps if not entry.startswith("dataset:")]
-    if selections:
-        raise _missing_components(experiment_name, selections)
-
-    # --- Compatibility: what the selected components declare they need ---
-    notices.extend(compatibility_notices(cfg, paths=paths))
-
-    # External files are not installable components. Report dataset errors before
-    # the component inventory can turn them into misleading Hub guidance.
-    if "dataset_path" not in bound:
-        _validate_offline_dataset_paths(cfg, notices, paths=paths)
-    if missing_comps:
-        raise _missing_components(experiment_name, missing_comps)
-
-    # New-style sweep settings are validated before either launcher starts work.
-    from src.app.pipeline.tuning_config import tuning_enabled
-
+    with checking():
+        missing = find_missing_components(cfg, paths=paths)
+        selections = [entry for entry in missing if not entry.startswith("dataset:")]
+        if selections:
+            problems.append(_missing_components(experiment_name, selections))
+        else:
+            with checking():
+                notices.extend(compatibility_notices(cfg, paths=paths))
+            if "dataset_path" not in bound:
+                _validate_offline_dataset_paths(cfg, notices, paths=paths)
     if tuning_enabled(cfg):
-        notices.extend(_validate_tuning(cfg, paths=paths))
+        with checking():
+            notices.extend(_validate_tuning(cfg, paths=paths))
+    return list(dict.fromkeys(filter(None, problems))), notices
 
-    return notices
+
+def check_launch(composed: Any, *, resuming: bool = False) -> tuple[list[str], list[str]]:
+    """Compose each method as its training process will, and check the site and seed plan."""
+    from src.app.pipeline.compose import composition_workspace
+    from src.app.sites import scheduler
+    paths = composition_workspace(composed.config_dir, composed.workspace)
+    problems, notices = _method_composition_errors(composed, paths), []
+    try:
+        if scheduler(composed.cfg) != "local":
+            from src.app.sites.execution import methods_for_split, validate_allocation
+            methods_for_split(composed.cfg, paths=composed.workspace)
+            validate_allocation(composed.cfg, paths=composed.workspace)
+        if composed.cfg.get("variability") is not None:
+            notices += _check_seed_plan(composed, resuming)
+    except (ConfigurationError, ValueError, TypeError, KeyError) as exc:
+        problems.append(str(exc).strip())
+    return problems, notices
+
+
+def _check_seed_plan(composed, resuming):
+    from src.app.pipeline.seeds import validate_seed_ranges, with_launch_seeds
+    from src.app.pipeline.variability import make_plan
+
+    methods = parse_methods_dict(composed.cfg)
+    seeded = with_launch_seeds(composed.cfg, methods, resuming=resuming)
+    plan = make_plan(seeded, {"methods": methods, "is_sweep": composed.is_sweep, "is_interactive": True})
+    if seeded.get("paradigm") == "online_rl":
+        try:
+            validate_seed_ranges(seeded, methods, plan)
+        except ConfigurationError as exc:
+            if not resuming:
+                raise
+            return [f"Resuming with the original study seeds. {exc}"]
+    return []
+
+
+def _method_composition_errors(composed, paths) -> list[str]:
+    """Preflight the same per-method Hydra overrides used by a tuner's sweeper.
+
+    A representative value exercises path existence and Hydra composition before
+    starting a study; dimension bounds and types are checked by the tuner.
+    """
+    import json
+
+    from hydra.core.override_parser.overrides_parser import OverridesParser
+    from src.app.core.execution import execution_backend
+    from src.app.core.paradigm_loader import load_paradigm_definition
+    from src.app.pipeline.compose import compose_experiment, method_plans
+    from src.app.pipeline.tuners import get_tuner
+    from src.app.pipeline.tuning_config import tuning_disabled
+    sweep = not tuning_disabled(composed.cfg) and composed.is_sweep
+    tuner = get_tuner(composed.cfg, paths=paths) if sweep else None
+    inspect_override = getattr(tuner, "preview_override", None)
+    validate_runner = getattr(tuner, "validate_runner", None)
+
+    parser = OverridesParser.create()
+    problems = []
+    for name, plan in method_plans(composed).items():
+        has_sweep = sweep and bool(plan["settings"].get("tune"))
+        fixed, sampled = {}, {}
+        try:
+            for arg in plan["train_overrides"]:
+                if arg in ("--multirun", "-m") or arg.startswith(("+experiment=", "hydra/", "++hydra.", "hydra.")):
+                    continue
+                override = parser.parse_override(arg)
+                value = inspect_override(override) if has_sweep and callable(inspect_override) else None
+                key = override.get_key_element()
+                if has_sweep and value is not None:
+                    sampled[key] = f"{key}={json.dumps(value)}"
+                else:
+                    fixed[key] = arg
+            for key in fixed:
+                sampled.pop(key, None)
+            trial = compose_experiment(composed.experiment, [*fixed.values(), *sampled.values()],
+                                       config_dir=composed.config_dir, workspace=composed.workspace)
+            execution_backend(trial.cfg, paths=paths)
+            if has_sweep and callable(validate_runner):
+                validate_runner(trial.cfg, paths=paths)
+            runner = load_paradigm_definition(trial.cfg.get("paradigm"), paths=paths).runner_cls
+            validator = getattr(runner, "validate_config", None)
+            if callable(validator):
+                validator(trial.cfg, paths=paths)
+        except Exception as exc:  # noqa: BLE001 - a component's own validator may raise anything
+            problems.append(f"Method '{name}' trial configuration cannot be composed: {exc}")
+    return problems
 
 
 def trial_seed_count(cfg: Any) -> int:
@@ -325,13 +349,8 @@ def single_seed_tuning_notice(cfg: Any) -> str | None:
 
 
 def _missing_components(experiment_name, entries):
-    return ConfigurationError(
-        f"[ConfigurationError] Experiment '{experiment_name}' references missing component(s): "
-        f"{', '.join(entries)}. Install them via the Component Hub."
-    )
-
-
-TUNING_KEYS = ("component", "metric", "direction", "options")
+    return (f"Experiment '{experiment_name}' references missing component(s): {', '.join(entries)}. "
+            "Install them via the Component Hub.")
 
 
 def _validate_tuning(cfg: Any, *, paths=None) -> list[str]:
@@ -339,13 +358,6 @@ def _validate_tuning(cfg: Any, *, paths=None) -> list[str]:
     from src.app.pipeline.tuners import get_tuner, tuner_name
 
     tuning = cfg.get("tuning")
-    if not hasattr(tuning, "get"):
-        raise ConfigurationError("Sweep tuning must be a mapping.")
-    unknown = sorted(str(key) for key in tuning.keys() if key not in TUNING_KEYS)
-    if unknown:
-        raise ConfigurationError(
-            f"Unknown tuning settings: {', '.join(unknown)}. The tuning block holds only "
-            f"{', '.join(TUNING_KEYS)}; tuner settings go under tuning.options.<component>.")
     tuner_name(cfg)  # Reject an unselected recipe before inspecting provider options.
     if cfg.get("objective") is None and (not isinstance(tuning.get("metric"), str) or not tuning.get("metric").strip()):
         raise ConfigurationError("Sweep tuning requires an objective metric.")
@@ -379,23 +391,6 @@ def _validate_tuning(cfg: Any, *, paths=None) -> list[str]:
         for target, dimension in dimensions.items():
             try:
                 tuner.validate_dimension(target, dimension)
-                if str(target).startswith("agent."):
-                    agent = method.get("agent")
-                    if isinstance(agent, dict):
-                        agent = agent.get("name") or agent.get("algorithm") or agent.get("type")
-                    if isinstance(agent, str):
-                        path = (paths or WorkspacePaths.for_process()).resolve_config("agent/" + agent + ".yaml")
-                        if path.is_file():
-                            base = yaml.safe_load(path.read_text()) or {}
-                            if isinstance(base, dict) and "defaults" not in base:
-                                # Method overrides can declare supported optional
-                                # controls absent from the component's base YAML.
-                                value = deep_merge(base, method.get("agent_params") or {})
-                                for part in str(target).split(".")[1:]:
-                                    if not isinstance(value, dict) or part not in value:
-                                        hint = " Did you mean agent.learning_rate?" if target == "agent.lr" and "learning_rate" in base else ""
-                                        raise ValueError(f"Sweep target {target!r} is absent from agent {agent!r}.{hint}")
-                                    value = value[part]
             except ValueError as exc:
                 raise ConfigurationError(f"Method '{name}': {exc}") from exc
     if missing:
@@ -406,57 +401,22 @@ def _validate_tuning(cfg: Any, *, paths=None) -> list[str]:
     return [notice] if notice else []
 
 
-def _validate_methods_for_paradigm(cfg: Any, paradigm_name: str, paradigm_def: dict, *, paths=None) -> None:
-    """Validate that methods declared in config match the paradigm's agent and model requirements.
-
-    Raises:
-        ConfigurationError: If any method is incompatible with the selected paradigm.
-    """
-    methods = parse_methods_dict(cfg, paths=paths)
-    if not methods:
-        return
-
-    algorithm_requirement = _algorithm_requirement(paradigm_def)
-
-    for method_name, method_cfg in methods.items():
-        ag = method_cfg.get("agent")
-        if isinstance(ag, dict):
-            agent_algo = ag.get("name") or ag.get("algorithm") or ag.get("type") or ag.get("algo")
-        elif isinstance(ag, str):
-            agent_algo = ag
-        else:
-            agent_algo = None
-
-        mo = method_cfg.get("model")
-        if isinstance(mo, dict):
-            model_arch = mo.get("name") or mo.get("architecture") or mo.get("type") or mo.get("base")
-        elif isinstance(mo, str):
-            model_arch = mo
-        else:
-            model_arch = None
-
-        # Every method must have a model
-        if not model_arch:
-            raise ConfigurationError(
-                f"[ConfigurationError] Method '{method_name}' is missing required key 'model'. "
-                f"Every method must specify a model architecture (for example, 'model: package/model')."
-            )
-
-        # The method contract, not the paradigm's name, decides whether a
-        # method may carry an algorithm harness.
-        if algorithm_requirement == "forbidden":
-            if agent_algo:
-                raise ConfigurationError(
-                    f"[ConfigurationError] Paradigm '{paradigm_name}' does not use RL agent harnesses "
-                    f"(its method contract forbids an algorithm harness), "
-                    f"but method '{method_name}' declared 'agent: {agent_algo}'."
-                )
-
-        if algorithm_requirement == "required" and not agent_algo:
-            raise ConfigurationError(
-                f"[ConfigurationError] Paradigm '{paradigm_name}' requires an agent harness, "
-                f"but method '{method_name}' has no 'agent' declared."
-            )
+def method_requirement_errors(methods: dict, paradigm_name: str, paradigm_def: dict) -> list[str]:
+    """Each method selects the algorithm and model its paradigm asks for."""
+    from src.app.core.requirements import selection_name
+    errors = []
+    algorithm = _algorithm_requirement(paradigm_def)
+    for name, method in methods.items():
+        agent = selection_name(method.get("agent"))
+        if not selection_name(method.get("model")):
+            errors.append(f"Method '{name}' is missing required key 'model'. Every method must specify a model "
+                          "architecture (for example, 'model: package/model').")
+        if algorithm == "forbidden" and agent:
+            errors.append(f"Paradigm '{paradigm_name}' does not use RL agent harnesses, but method '{name}' "
+                          f"declared 'agent: {agent}'.")
+        if algorithm == "required" and not agent:
+            errors.append(f"Paradigm '{paradigm_name}' requires an agent harness, but method '{name}' has no 'agent' declared.")
+    return errors
 
 
 def compatibility_notices(cfg: Any, *, paths=None) -> list[str]:
@@ -465,7 +425,7 @@ def compatibility_notices(cfg: Any, *, paths=None) -> list[str]:
     findings = compatibility(cfg, paths=paths)
     blocked = [str(f) for f in findings if f.level == "block"]
     if blocked:
-        raise ConfigurationError("[ConfigurationError] Incompatible selection: " + " ".join(blocked))
+        raise ConfigurationError("Incompatible selection: " + " ".join(blocked))
     warnings = [f"Compatibility warning: {f}" for f in findings if f.level == "warn"]
     for warning in warnings:
         print(warning)
@@ -479,10 +439,6 @@ def _provider_exists(kind, selector, *, paths=None):
         return resolve_provider(kind, str(selector), paths=paths) is not None
     except Exception as exc:
         raise ConfigurationError(f"Cannot load declared {kind} provider {selector!r}: {exc}") from exc
-
-
-def _agent_exists(agent_algo: str) -> bool:
-    return _provider_exists("algorithm", agent_algo)
 
 
 def _model_exists(name: str) -> bool:
@@ -642,13 +598,13 @@ def _validate_offline_dataset_paths(cfg: Any, notices: list[str], *, paths=None)
             ds_path = resolve_dataset_for_method(method_name, method_cfg, cfg, paths=paths)
             if not ds_path.exists():
                 raise ConfigurationError(
-                    f"[ConfigurationError] Method '{method_name}' in paradigm '{paradigm_name}' "
+                    f"Method '{method_name}' in paradigm '{paradigm_name}' "
                     f"resolved to dataset '{ds_path}', but the path does not exist on disk."
                 )
         except ConfigurationError:
             raise
         except Exception as e:
             raise ConfigurationError(
-                f"[ConfigurationError] Method '{method_name}' in paradigm '{paradigm_name}' "
+                f"Method '{method_name}' in paradigm '{paradigm_name}' "
                 f"requires a valid dataset on disk: {e}"
             )

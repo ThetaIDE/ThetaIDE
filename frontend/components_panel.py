@@ -478,7 +478,7 @@ class ComponentsPanel(QWidget):
         """When viewer data changes, update the raw view if visible."""
         if self.raw_panel.isVisible():
             try:
-                yaml_str = yaml.safe_dump(self.viewer.raw_data, sort_keys=False)
+                yaml_str = self.viewer.config_text()
                 self.raw_edit.setPlainText(yaml_str)
                 self.raw_status.setText(f"{self.active_rel_path} • modified (unsaved)")
             except Exception:

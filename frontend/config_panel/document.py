@@ -1,7 +1,7 @@
 """Qt-independent typed edits. Reading an inherited value never mutates YAML.
 
-The caller supplies domain normalization and persistence; this adapter deliberately
-does not promise source-format/comment round trips.
+The document never changes a value the user did not edit. Its text form keeps every
+unchanged line of the file it was read from (``src.app.components.yaml_edit``).
 """
 
 from __future__ import annotations
@@ -13,6 +13,8 @@ from typing import Any, Callable, Mapping
 
 import yaml
 from jsonschema import Draft202012Validator
+
+from src.app.components.yaml_edit import edit_yaml
 
 
 class _Missing:
@@ -74,12 +76,14 @@ class ConfigDocument:
         read_only: bool = False,
         on_change: Callable[[EditResult], None] | None = None,
         selector_identity: Callable[[Path, Any], dict | None] | None = None,
+        source: str = "",
     ):
         self.explicit = explicit
         self.inherited = inherited or {}
         self.read_only = read_only
         self.on_change = on_change
         self.selector_identity = selector_identity or (lambda path, value: None)
+        self.source = source
 
     def get(self, path, *, effective=True):
         value = lookup(self.explicit, path)
@@ -112,7 +116,10 @@ class ConfigDocument:
         for depth, key in enumerate(path[:-1], 1):
             if not isinstance(target.get(key), dict):
                 current = self.get(path[:depth])
-                identity = self.selector_identity(path[:depth], current)
+                try:
+                    identity = self.selector_identity(path[:depth], current)
+                except ValueError as error:
+                    return EditResult(path, error=str(error))
                 target[key] = deepcopy(identity) if identity is not None else {}
             target = target[key]
         target[path[-1]] = deepcopy(value)
@@ -133,15 +140,14 @@ class ConfigDocument:
         del target[path[-1]]
         return self._notify(EditResult(path, True, ChangeKind.STRUCTURE))
 
-    def save(self, write, *, normalize=(), preamble=""):
-        """Preserve the established cleanup order and leading directives."""
+    def text(self):
+        """The file's text with this document's edits in it."""
+        return edit_yaml(self.source, self.explicit)
+
+    def save(self, write):
         if self.read_only:
             return False
-        import yaml
-
-        for operation in normalize:
-            operation()
-        write(preamble + yaml.safe_dump(self.explicit, sort_keys=False))
+        write(self.text())
         return True
 
 
@@ -186,19 +192,3 @@ def parse_list_field(text):
         except yaml.YAMLError:
             items.append(part)
     return items
-
-
-def _leading_directives(text):
-    """The comment block a config opens with, kept verbatim across a save.
-
-    "# @package _global_" is a Hydra directive, not decoration: without it the
-    file's keys are not applied at the global package level, so methods and the
-    rest simply are not seen. Every one of the experiment configs starts with
-    it, and yaml.safe_dump drops comments, so it has to be re-attached by hand.
-    """
-    kept = []
-    for line in text.splitlines(keepends=True):
-        if line.strip() and not line.lstrip().startswith("#"):
-            break
-        kept.append(line)
-    return "".join(kept)

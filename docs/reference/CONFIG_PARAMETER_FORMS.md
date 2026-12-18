@@ -25,7 +25,10 @@ Some boxes keep their own overall layout and still use the shared controls insid
 
 ## Values and overrides
 
+- Take inherited values from `ConfigViewer.inheritance`, which the launch composer produces, and name the file each comes from. The Inherited Settings box (`sections/inherited.py`) lists all of them, so a setting without its own control is still visible.
+- Never judge a config in the panel. Show the problems the [verifier](CONFIG_LANGUAGE.md) reports (`sections/problems.py`), and take the settings a menu offers from its language and the component's declaration.
 - Keep inherited defaults distinct from explicit overrides. Rendering an inherited value never writes an override or marks the document dirty.
+- Opening a file never changes it, and saving changes only what the user edited. Keep settings that repeat a default, comments and formatting. Edit methods that share a YAML anchor separately.
 - Adding an override keeps its selector's component identity. Removing one never silently changes another parameter.
 - A structural change refreshes dependent controls at once and keeps the scroll position. An ordinary scalar edit keeps the existing editors.
 - Parse YAML only in explicit raw-value dialogs. Text such as `"false"` stays text.

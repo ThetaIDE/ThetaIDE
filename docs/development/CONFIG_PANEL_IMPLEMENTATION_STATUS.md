@@ -6,9 +6,9 @@ Date: 2026-11-13. Implements the shared document/presentation/section migration 
 
 | Module under `frontend/config_panel/` | Owns |
 | --- | --- |
-| `document.py` | Qt-independent explicit/effective reads, missing sentinel, typed set/add/remove results, validation, notification and normalized persistence. |
+| `document.py` | Qt-independent explicit/effective reads, missing sentinel, typed set/add/remove results, validation, notification and the text to save. |
 | `bindings.py` | Tuple storage identity, schema/action capabilities, component identity promotion, and legacy/named/keyed method storage paths. |
-| `domain.py` | Hydra selections, inheritance and structural domain actions, using the existing configuration services; load/save normalization. |
+| `domain.py` | Hydra selections and structural domain actions, using the existing configuration services. |
 | `catalogs.py` | Config-tree injection/cache and catalog read helpers. |
 | `controls.py` | Cards, headers, `ParameterRow`, `ParameterForm`, labels, hierarchy containers, hover/focus actions and specialized method-card controls. |
 | `editors.py` | Schema/type editor selection, exact integers, round-trip floats and validated drafts. |
@@ -31,8 +31,10 @@ The former `_cap_form_fields`, `_size_method_card_fields`, `ConfigBox.standardiz
 - Integer controls preserve arbitrary Python integers and loaded out-of-domain values; UI-only maxima were removed. Float fallback uses round-trip scientific notation. Provider-declared bounds remain validation rules. Expanding a consecutive seed count into an explicit list is limited to 100000 entries; larger scalar run counts remain representable.
 - Reads do not create inherited overrides. Explicit null masks inherited children. Promoting a scalar component to a dictionary retains its identity. Required fields have no removal capability; inherited fields without explicit overrides have no ordinary remove action.
 - Read-only document operations reject edits and persistence. Failed autosave retains dirty data and now prevents switching to another file. Ordinary scalar edits and display dragging preserve live editors.
-- Existing normalization remains: load runs redundant-parameter cleanup; save runs cleanup, group reconciliation and empty-method cleanup in that order, followed by `ConfigurationFiles.write`. Group bases omit `group`/`experiment_id`, retain concrete default methods and reconcile forbidden paradigm fields. Existing experiment/component identity cleanup is retained.
-- Persistence retains leading directives/comments and uses `yaml.safe_dump(sort_keys=False)`. Arbitrary comments, quotes and original YAML source formatting are not round-tripped; full source fidelity remains a separate persistence project.
+- The core owns inheritance. `inherited_config()` (`src/app/pipeline/inheritance.py`) composes a file's parents and selected profiles with the launch composer and returns their values, the config file that set each one, and the profiles the parents select. `ConfigViewer.inheritance` asks for it; no code in `frontend/` may read a parent config to work out a value. Results are cached until a file they came from changes.
+- Show only values some config sets. Do not fill a missing setting with a default written in the panel.
+- Opening a file never changes it. Saving writes the file's own text with the edits in it (`src/app/components/yaml_edit.py`): unchanged entries keep their bytes, including comments and quoting. Do not add load or save cleanup that judges a value redundant; only composition knows what a file inherits. `_drop_emptied_blocks` removes only blocks the session's own edits emptied. A file that cannot be parsed is shown as an error and never written.
+- To check that a change leaves every launch as it was, run `python scripts/config_baseline.py record FILE` before it and `compare FILE` after it. Both compose each workspace experiment with the launch composer and run nothing.
 - Stable region/path display-order scopes migrate identifiable legacy caption keys. Old preference entries and absent optional positions are retained. Ambiguous old scopes are not overwritten. Presentation changes do not dirty YAML.
 
 ## Section inventory

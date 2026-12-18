@@ -52,6 +52,7 @@ TRAINING_HYPERPARAMETERS = (
     "weight_decay",
     "from_study",
 )
+"""Method settings the panel groups as training settings. The verifier decides which a method takes."""
 
 
 def get_agent_candidate_hyperparameters(
@@ -96,10 +97,23 @@ def get_model_candidate_hyperparameters(
     return candidates
 
 
-def get_training_candidate_hyperparameters(current_keys: set[str] | None = None) -> list[str]:
-    """Candidate general training hyperparameters for a method."""
+def get_training_candidate_hyperparameters(
+    current_keys: set[str] | None = None, agent_name: str | None = None, tree: ConfigTree | None = None
+) -> list[str]:
+    """Training hyperparameters the method's algorithm takes: every one for the core runner."""
     current_keys = current_keys or set()
-    return [k for k in TRAINING_HYPERPARAMETERS if k not in current_keys]
+    keys = [k for k in TRAINING_HYPERPARAMETERS if k not in current_keys]
+    if not agent_name or tree is None:
+        return keys
+    from src.app.core.provider_discovery import provider_discovery_snapshot
+    from src.app.verifier.components import component, uses_core_runner
+
+    with provider_discovery_snapshot():
+        if uses_core_runner(agent_name, tree.workspace):
+            return keys
+        found = component("algorithm", agent_name, tree.workspace)
+    declared = found.schema["properties"] if found else {}
+    return [k for k in keys if k == "from_study" or k in declared]
 
 
 def get_method_candidate_hyperparameters(
@@ -113,10 +127,7 @@ def get_method_candidate_hyperparameters(
     candidates: list[str] = []
 
     # 1. Base training parameters
-    agent_defaults = tree.agent_hyperparameters(agent_name) if tree and agent_name else {}
-    for p in get_training_candidate_hyperparameters(current_keys):
-        if agent_defaults and p in ("lr", "batch_size", "gamma") and p not in agent_defaults:
-            continue
+    for p in get_training_candidate_hyperparameters(current_keys, agent_name, tree):
         if p not in candidates:
             candidates.append(p)
 
@@ -217,7 +228,6 @@ FIXED_BOX_KEYS = frozenset(
         "dataset_path",
         "description",
         "eval_freq_steps",
-        "eval_freq",
         "checkpoint_every_steps",
         "num_checkpoints",
         "save_models",
@@ -267,19 +277,6 @@ def config_tree(force_reload: bool = False, *, workspace=None):
         except (FileNotFoundError, OSError):
             _CONFIG_TREE = None
     return _CONFIG_TREE
-
-
-def _read_group_base(tree, group):
-    """The group's _base.yaml as plain data, or {} when there is none."""
-    if tree is None or not group:
-        return {}
-    path = tree.workspace.resolve_config(f"experiment/{group}/_base.yaml")
-    if not path.is_file():
-        return {}
-    try:
-        return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError):
-        return {}
 
 
 @discovery_cached

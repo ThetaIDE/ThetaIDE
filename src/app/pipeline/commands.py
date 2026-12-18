@@ -226,11 +226,10 @@ def build_method_overrides(
         pass
     # UI-exposed model fields can be absent from an older workspace profile.
     # Route a fixed value to the same model path used by a sweep target.
-    from pathlib import Path
-
-    from src.app.pipeline.component_validation import schemas_for_method
-    schema = schemas_for_method(paths, {"model": model_arch}, validation_only=False).get("model", {})
-    _MODEL_KEYS.update(schema.get("properties", {}))
+    from src.app.verifier.components import NAME_KEYS, component
+    described = component("model", str(model_arch), paths)
+    if described is not None:
+        _MODEL_KEYS.update(set(described.schema["properties"]) - set(NAME_KEYS))
 
     for k, v in method_cfg.items():
         if k in _INTERNAL_KEYS:

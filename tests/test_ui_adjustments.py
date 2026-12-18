@@ -248,6 +248,7 @@ class TestUIAdjustments(unittest.TestCase):
         group_dir.mkdir(parents=True, exist_ok=True)
         base_file = group_dir / "_base.yaml"
         base_file.write_text(
+            "# @package _global_\n"
             "paradigm: online_rl\n"
             "env: CartPole-v1\n"
             "methods:\n"
@@ -266,7 +267,7 @@ class TestUIAdjustments(unittest.TestCase):
 
         # Now load an experiment in the same group and add a method
         exp_file = group_dir / "child_exp.yaml"
-        exp_file.write_text("experiment_id: child_exp\n", encoding="utf-8")
+        exp_file.write_text("# @package _global_\ndefaults: [/experiment/cartpole/_base, _self_]\nexperiment_id: child_exp\n", encoding="utf-8")
         exp_viewer = ConfigViewer()
         exp_viewer.load_file(exp_file, "experiment/cartpole/child_exp.yaml")
         meth_name = exp_viewer.add_method()
@@ -299,8 +300,9 @@ class TestUIAdjustments(unittest.TestCase):
         labels_after_all = [lbl.text() for lbl in viewer.findChildren(QLabel)]
         self.assertIn("(default)", labels_after_all)
         self.assertIn("Learning Rate (lr)", labels_after_all)
-        self.assertIn("Batch Size", labels_after_all)
-        self.assertIn("Discount Factor (γ)", labels_after_all)
+        # Neither the method nor its algorithm sets these, so no value is made up for them.
+        self.assertNotIn("Batch Size", labels_after_all)
+        self.assertNotIn("Discount Factor (γ)", labels_after_all)
         viewer.close()
 
     def test_training_parameters_unindented_and_no_header(self):

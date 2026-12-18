@@ -98,6 +98,9 @@ COMPONENT_MANIFEST_SCHEMA: Dict[str, Any] = {
                            "monitoring": {"type": "object"},
                            "monitoring_access": {"type": "array", "items": {"type": "string", "minLength": 1}},
                            "monitor_defaults": {"type": "object"},
+                           "experiment_settings": {"type": "object", "additionalProperties": {"type": "object"},
+                               "description": "Experiment-level settings the component reads: name -> JSON Schema. "
+                                              "They are valid only in experiments that select it."},
                            "parameter_schema": {"type": "object"}}}},
         "workspace_resources": {"type": "object", "description": "Workspace resource directories the package reads: "
                                 "name -> {path: package directory with its own entries (optional), depth: entry depth}.",
@@ -268,7 +271,6 @@ COMPONENT_MANIFEST_SCHEMA: Dict[str, Any] = {
                 },
                 "required": {"type": "array", "items": {"type": "string"}},
                 "additionalProperties": {"type": ["boolean", "object"]},
-                "x-theta-validate": {"type": "boolean", "description": "Opt this parameter schema into pipeline validation."},
                 "x-theta-config-schemas": {
                     "type": "object",
                     "additionalProperties": {"type": "object"},

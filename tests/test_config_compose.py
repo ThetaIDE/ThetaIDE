@@ -15,9 +15,9 @@ REFERENCE = "thetaide/cartpole_ppo_reference"
 TEST_COMPONENT_CONFIG = {"method_name": "ppo", "agent": "sb3-dev/ppo", "model": "dnn"}
 CASES = [
     Config(name="cartpole_ppo_baseline", **TEST_COMPONENT_CONFIG),
-    Config(name="seed_study-7", seed=7, total_timesteps=25000, lr=1e-6, batch_size=256, gamma=0.9,
+    Config(name="seed_study-7", seed=7, total_timesteps=25000, batch_size=256, gamma=0.9,
            **TEST_COMPONENT_CONFIG),
-    Config(name="123", seed=0, total_timesteps=1000, lr=0.5, batch_size=32, gamma=1.0,
+    Config(name="123", seed=0, total_timesteps=1000, batch_size=32, gamma=1.0,
            **TEST_COMPONENT_CONFIG),
 ]
 
@@ -110,14 +110,14 @@ def test_builder_values_reach_the_method_config(config):
     assert (cfg.seed, cfg.total_timesteps) == (config.seed, config.total_timesteps)
     method = cfg.methods.ppo
     assert (method.agent, method.model) == ("sb3-dev/ppo", "dnn")
-    assert (method.lr, method.batch_size, method.gamma) == (config.lr, config.batch_size, config.gamma)
-    assert isinstance(method.lr, float) and isinstance(method.gamma, float)
+    assert (method.batch_size, method.gamma) == (config.batch_size, config.gamma)
+    assert isinstance(method.gamma, float)
 
 
 def test_sweep_preflight_checks_actual_trial_hydra_paths(fixture_workspace, tmp_path_factory, monkeypatch):
     import src.app.pipeline.compose as pipeline
     from component_fixtures import install_fixture
-    from src.app.pipeline.exceptions import ConfigurationError
+    from src.app.pipeline.validation import _method_composition_errors
     install_fixture(fixture_workspace, "search-tuner", tmp_path_factory.mktemp("archives"))
 
     composed = compose_experiment(REFERENCE, [
@@ -129,13 +129,13 @@ def test_sweep_preflight_checks_actual_trial_hydra_paths(fixture_workspace, tmp_
         "ppo": {"settings": {"tune": {"model.missing": {"type": "choice", "values": [1, 2]}}},
                 "train_overrides": ["model=dnn", "model.missing=choice(1,2)"]},
     })
-    with pytest.raises(ConfigurationError, match="model.missing"):
-        pipeline._validate_method_composition(composed)
+    problems = _method_composition_errors(composed, composed.workspace)
+    assert len(problems) == 1 and "model.missing" in problems[0]
     monkeypatch.setattr(pipeline, "method_plans", lambda _: {
         "ppo": {"settings": {"tune": {"model.hidden_sizes.0": {"type": "choice", "values": [32, 64]}}},
                 "train_overrides": ["model=dnn", "model.hidden_sizes.0=choice(32,64)"]},
     })
-    pipeline._validate_method_composition(composed)
+    assert _method_composition_errors(composed, composed.workspace) == []
 
 
 def test_draft_preview_composes_the_yaml_without_writing_it(fixture_workspace, monkeypatch):
@@ -154,7 +154,7 @@ def test_component_schema_applies_to_the_actual_method_config(fixture_workspace)
     from src.app.pipeline.exceptions import ConfigurationError
     manifest = fixture_workspace / "src/usr/models/test-models/.theta_component.json"
     data = json.loads(manifest.read_text())
-    data["parameter_schema"] = {"x-theta-validate": True, "type": "object", "properties": {
+    data["parameter_schema"] = {"type": "object", "properties": {
         "hidden_sizes": {"type": "array", "items": {"type": "integer", "minimum": 1}}
     }}
     manifest.write_text(json.dumps(data))

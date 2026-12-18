@@ -27,6 +27,7 @@ from src.app.pipeline.compose import (
     validate_composed,
 )
 from src.app.pipeline.config import normalize_agent_name
+from src.app.verifier import verify
 from src.app.workspace import WorkspacePaths
 
 
@@ -221,8 +222,11 @@ def _compose_report(experiment, overrides, config_dir, *, workspace=None):
 
     errors, notices, methods = [], [], {}
     try:
-        notices = validate_composed(composed)
-    except Exception as e:
+        report = verify(composed)
+        notices = report.notices
+        errors += [{"stage": "validation", "message": str(p), "path": list(p.path), "problem": p.message, "source": p.source}
+                   for p in report.problems]
+    except Exception as e:  # a component's code may fail while it is inspected
         errors.append({"stage": "validation", "message": str(e).strip()})
     try:
         methods = method_plans(composed)

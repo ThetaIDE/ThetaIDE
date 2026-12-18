@@ -17,7 +17,6 @@ from frontend.config_panel.controls import ConfigBox
 COMPOSITE = "blendrl-dev"
 OFFLINE = """# @package _global_
 defaults:
-  - /paradigms: offline_rl
   - /env: mimic
   - _self_
 paradigm: offline_rl
@@ -39,7 +38,6 @@ methods:
 """
 ONLINE = """# @package _global_
 defaults:
-  - /paradigms: online_rl
   - /env: cartpole
   - _self_
 paradigm: online_rl

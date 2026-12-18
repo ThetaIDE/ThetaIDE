@@ -115,17 +115,5 @@ def loader_metadata(selection, *, paths=None):
 
 def data_loader_errors(cfg, method=None, *, paths=None):
     """The selected data module is a known provider and its parameters match its schema."""
-    from src.app.core.provider_metadata import BUILTIN_SELECTORS
-    paths = paths or WorkspacePaths.for_process()
-    selection, _ = loader_selection(cfg, SLOT, method, paths=paths)
-    if selection is None:
-        return []
-    metadata = loader_metadata(selection, paths=paths)
-    if not metadata:
-        return [] if selection["name"] in BUILTIN_SELECTORS["datamodule"] else [f"Unknown {SLOT} provider '{selection['name']}'."]
-    schema = metadata.get("parameter_schema")
-    if not schema:
-        return []
-    from jsonschema import Draft202012Validator
-    return list(dict.fromkeys(f"{SLOT} {selection['name']}: {e.message}"
-                              for e in Draft202012Validator(schema).iter_errors(selection["params"])))
+    from src.app.verifier.components import loader_problems
+    return list(dict.fromkeys(map(str, loader_problems(cfg, method, paths or WorkspacePaths.for_process()))))

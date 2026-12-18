@@ -582,6 +582,8 @@ class ParameterForm(QFormLayout):
         if isinstance(caption, str):
             caption = ParameterLabel(caption)
             caption.setAccessibleDescription(caption.text())
+        if isinstance(caption, ParameterLabel):
+            caption.setProperty("parameterIdentity", json.dumps(list(identity)))
         parts = [(caption, field)]
         if caption is None:
             self.addRow(field)

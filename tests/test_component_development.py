@@ -62,7 +62,7 @@ class Example:
             "payload":{"implementations":["__init__.py","model.py"],"resources":[],"configs":{"model/original/default.yaml":"configs/model/original/default.yaml"}},
             "config_path": "model/original/default.yaml",
             "config_paths": ["model/original/default.yaml"],
-            "parameter_schema": {"x-theta-validate": True, "type": "object",
+            "parameter_schema": {"type": "object",
                                  "properties": {"width": {"type": "integer", "minimum": 1}}}}
     (source / ".theta_component.json").write_text(json.dumps(meta))
     HubInstaller(root, root / ".thetaide").protect_installed_components()
@@ -176,7 +176,7 @@ def test_nonmodel_profile_uses_its_declared_validation_schema(installed_model):
         "storage_version":3,"api_version":1,"capabilities":[],
         "payload":{"implementations":[],"resources":[],"configs":{"data/example/default.yaml":"default.yaml"}},
         "config_path": "data/example/default.yaml",
-        "parameter_schema": {"x-theta-validate": True, "type": "object",
+        "parameter_schema": {"type": "object",
                              "properties": {"batch_size": {"type": "integer", "minimum": 1}}},
     }))
     (source/"default.yaml").write_bytes(profile.read_bytes())
@@ -208,8 +208,6 @@ def test_experiment_preflight_reports_effective_method_source(installed_model, f
     process, error = cli(root, *arguments, "++methods.ppo.model_params.width=0")
     assert process.returncode == 2, error
     assert "minimum" in error["error"]
-    # A runtime architecture override must be reported, never hidden by the profile path.
-    process, result = cli(root, *arguments, "++model.architecture=original")
-    assert process.returncode == 0, result
-    model = next(c for c in result["resolved_components"] if c["kind"] == "model")
-    assert model["components"][0]["id"] == "original"
+    # A second component name would be ignored, so it is an error.
+    process, error = cli(root, *arguments, "++methods.ppo.model_params.architecture=original")
+    assert process.returncode == 2 and "names more than one component" in error["error"]

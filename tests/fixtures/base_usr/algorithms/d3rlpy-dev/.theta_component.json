@@ -221,6 +221,10 @@
           "batch_size": {
             "type": "integer",
             "minimum": 1
+          },
+          "n_steps_per_epoch": {
+            "type": "integer",
+            "minimum": 1
           }
         }
       },
@@ -245,6 +249,10 @@
             "minimum": 1
           },
           "batch_size": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "n_steps_per_epoch": {
             "type": "integer",
             "minimum": 1
           }
@@ -273,6 +281,10 @@
           "batch_size": {
             "type": "integer",
             "minimum": 1
+          },
+          "n_steps_per_epoch": {
+            "type": "integer",
+            "minimum": 1
           }
         }
       },
@@ -297,6 +309,10 @@
             "minimum": 1
           },
           "batch_size": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "n_steps_per_epoch": {
             "type": "integer",
             "minimum": 1
           }

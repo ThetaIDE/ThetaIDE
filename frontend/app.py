@@ -721,12 +721,12 @@ class Window(QMainWindow):
     def _last_check_covers(self, viewer):
         """Whether the latest validation request checked `viewer`'s content as it now is on disk.
 
-        Saving normalizes the YAML, so the saved data is compared with the draft that was checked; any
+        Saving can drop blocks an edit emptied, so the saved text is compared with the draft that was checked; any
         edit since that request has advanced compose_serial."""
         request = getattr(self, "_compose_request", None)
         if request is None or request[0] != self.compose_serial or request[1] is None:
             return False
-        return request[1] == viewer._preamble + yaml.safe_dump(viewer.raw_data, sort_keys=False)
+        return request[1] == viewer.config_text()
 
     def on_config_file_renamed(self, old_rel, new_rel):
         viewer = self.config_viewer
@@ -1881,7 +1881,7 @@ class Window(QMainWindow):
                 return
         viewer = getattr(self, "config_viewer", None)
         overrides = [] if viewer else config.overrides()
-        draft = (viewer._preamble + yaml.safe_dump(viewer.raw_data, sort_keys=False)) if viewer and viewer.is_dirty else None
+        draft = viewer.config_text() if viewer and viewer.is_dirty else None
         # A tab switch or edit starts a new validation request. Keep the launch
         # controls disabled until that exact config has been composed; otherwise
         # the previous experiment's valid state can leave Run active while an
@@ -1907,7 +1907,6 @@ class Window(QMainWindow):
             # resolved configuration after a failed refresh.
             self.composed_config = None
             self._launch_missing = []
-            Window.show_composed_methods(self, ())
             self.update_launch_state()
             self.set_backend_state(False, error or "Invalid pipeline response")
             self.preview_status.setText("Pipeline unavailable • local recipe draft, not validated")
@@ -1933,7 +1932,6 @@ class Window(QMainWindow):
         # this the run record keeps generic placeholder values instead of the
         # environment and method declared by the composed experiment.
         self.composed_config = data.get("config") if isinstance(data.get("config"), dict) else None
-        Window.show_composed_methods(self, data.get("methods") or ())
         if self.composed_config is not None:
             composed = self.composed_config
             env = composed.get("env")
@@ -1943,6 +1941,8 @@ class Window(QMainWindow):
                 "total_timesteps": composed.get("total_timesteps"),
                 "paradigm": composed.get("paradigm"),
             }
+        if getattr(self, "config_viewer", None) is not None:
+            self.config_viewer.set_problems(data["errors"])
         if data["valid"]:
             self.compose_error = None
             self._launch_missing = []
@@ -1952,7 +1952,9 @@ class Window(QMainWindow):
             self.builder_status.setText("✓ Config validated by the training pipeline")
         else:
             messages = [f"[{e['stage']}] {e['message']}" for e in data["errors"]]
-            self.compose_error = messages[0].splitlines()[0] if messages else "Configuration validation failed"
+            self.compose_error = data["errors"][0]["message"].splitlines()[0] if messages else "Configuration validation failed"
+            if len(messages) > 1:
+                self.compose_error += f" (and {len(messages) - 1} more)"
             self.preview_status.setText(f"Resolved config • ✗ {len(messages)} error(s)")
             self.preview_errors.setText("\n".join(messages))
             self.preview_errors.show()
@@ -1965,12 +1967,6 @@ class Window(QMainWindow):
                 self.builder_status.setText("✗ " + self.compose_error)
         self.update_launch_state()
         self.builder_status.setStyle(self.builder_status.style())
-
-    def show_composed_methods(self, method_names):
-        viewer = getattr(self, "config_viewer", None)
-        show = getattr(viewer, "set_composed_methods", None)
-        if callable(show):
-            show(method_names)
 
     def set_backend_state(self, connected, error=None):
         was_connected, self.backend_connected = self.backend_connected, connected
@@ -3165,7 +3161,7 @@ class Window(QMainWindow):
 
         raw_yaml = None
         if hasattr(self, "config_viewer") and getattr(self.config_viewer, "raw_data", None):
-            raw_yaml = yaml.safe_dump(self.config_viewer.raw_data, sort_keys=False)
+            raw_yaml = self.config_viewer.config_text()
         elif hasattr(config, "recipe_yaml"):
             raw_yaml = config.recipe_yaml()
 
