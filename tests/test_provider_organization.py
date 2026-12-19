@@ -396,8 +396,10 @@ def test_cli_install_update_inspect_and_uninstall_roundtrip(tmp_path):
 
 def test_workspace_switch_keeps_base_paradigms_and_selected_overrides(tmp_path, monkeypatch):
     from src.app.pipeline.validation import list_paradigms, load_paradigm
+    from src.app.workspace import create_identity
     for label in ('first', 'second'):
         workspace = tmp_path / label
+        create_identity(workspace)
         directory = workspace / workspace_layout('config', 'paradigms')
         directory.mkdir(parents=True)
         base = (Path(__file__).resolve().parents[1] / 'src/app/config_defaults/paradigms/online_rl.yaml').read_text()

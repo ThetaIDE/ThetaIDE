@@ -99,8 +99,10 @@ def test_list_runs_unfinished_and_unreadable(logs):
     (empty / "config.yaml").write_text(": not yaml : [", encoding="utf-8")
     runs = {r["experiment_id"]: r for r in catalog.list_runs()}
     assert runs["unfinished"]["finished"] is False and runs["unfinished"]["agents"][0]["finished"] is None
-    assert runs["empty"] == {"group": "g", "experiment_id": "empty", "metadata": {}, "config": {}, "agents": [],
-                             "finished": False}
+    empty_run = dict(runs["empty"])
+    assert empty_run.pop("result_revision")
+    assert empty_run == {"group": "g", "experiment_id": "empty", "metadata": {}, "config": {}, "agents": [],
+                         "finished": False}
 
 
 def test_newest_version_is_chosen_by_number(logs):

@@ -18,7 +18,8 @@ from workspace_helpers import workspace
 
 def test_config_tree_fallback_uses_selected_workspace(tmp_path, monkeypatch):
     from frontend.config_tree import find_config_root
-    selected = tmp_path / 'selected'
+    from workspace_helpers import workspace
+    selected = workspace(tmp_path / 'selected')
     monkeypatch.setenv('THETA_WORKSPACE', str(selected))
     assert find_config_root() == selected / workspace_layout('config')
 
