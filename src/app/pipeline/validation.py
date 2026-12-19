@@ -284,7 +284,7 @@ def _check_seed_plan(composed, resuming):
     return []
 
 
-def _method_composition_errors(composed, paths) -> list[str]:
+def _method_composition_errors(composed, paths) -> list[Problem]:
     """Preflight the same per-method Hydra overrides used by a tuner's sweeper.
 
     A representative value exercises path existence and Hydra composition before

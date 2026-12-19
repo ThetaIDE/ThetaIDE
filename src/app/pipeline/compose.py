@@ -24,7 +24,9 @@ from src.app.pipeline.result_paths import result_identity
 from src.app.pipeline.tuning_config import tuning_disabled, tuning_enabled
 from src.app.workspace import WorkspacePaths
 
-def composition_workspace(config_dir=None, workspace=None):
+def composition_workspace(
+    config_dir: Path | None = None, workspace: WorkspacePaths | None = None,
+) -> WorkspacePaths:
     # Runtime workspace selection occurs at the entry point, never while importing this service.
     if workspace is not None:
         return workspace
