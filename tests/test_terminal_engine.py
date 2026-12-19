@@ -118,6 +118,14 @@ class TestGhosttyTerminalPage(unittest.TestCase):
         # Shift keeps its own encoding, for selection in editors.
         self.assertEqual(self.press("ArrowLeft", "ArrowLeft", metaKey=True, shiftKey=True), "\x1b[1;10D")
 
+    def test_option_punctuation_reaches_terminal_programs(self):
+        # The macOS US layout produces these characters with Option held.
+        self.assertEqual(self.press("≥", "Period", altKey=True), "\x1b.")
+        self.assertEqual(self.press("≤", "Comma", altKey=True), "\x1b,")
+        self.write(b"\x1b[>1u")
+        self.assertEqual(self.press("≥", "Period", altKey=True), "\x1b[46;3u")
+        self.assertEqual(self.press("≤", "Comma", altKey=True), "\x1b[44;3u")
+
     def test_cell_height_comes_from_the_bundled_font(self):
         # JetBrains Mono's line box is 1.32em, whatever fonts the machine has installed.
         self.assertTrue(self.js("document.fonts.check(\"13px 'JetBrains Mono'\")"))

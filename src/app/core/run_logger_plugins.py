@@ -77,19 +77,15 @@ def _plugin_enabled(plugin_id: str) -> bool:
             enabled = []
         return isinstance(enabled, list) and plugin_id in enabled
 
-    paths = [Path.home() / ".config" / "thetaide" / "settings.toml"]
-    workspace_settings = os.environ.get("THETAIDE_SETTINGS_FILE")
-    from src.app.workspace import WorkspacePaths
-    paths.append(Path(workspace_settings) if workspace_settings else WorkspacePaths.for_process().data_dir / "settings.toml")
-    plugins: dict[str, Any] = {}
-    for path in paths:
-        try:
-            with path.open("rb") as settings_file:
-                file_plugins = tomllib.load(settings_file).get("plugins", {})
-        except (OSError, tomllib.TOMLDecodeError):
-            continue
-        if isinstance(file_plugins, dict):
-            plugins.update(file_plugins)
+    from src.app.user_settings import user_settings_path
+    configured_path = os.environ.get("THETAIDE_SETTINGS_FILE")
+    path = Path(configured_path) if configured_path else user_settings_path()
+    try:
+        with path.open("rb") as settings_file:
+            section = tomllib.load(settings_file).get("plugins", {})
+    except (OSError, tomllib.TOMLDecodeError):
+        section = {}
+    plugins = section if isinstance(section, dict) else {}
 
     enabled = plugins.get("enabled", [])
     disabled = plugins.get("disabled", [])

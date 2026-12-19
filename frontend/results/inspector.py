@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from PyQt6.QtWidgets import QAbstractItemView, QHeaderView, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QAbstractItemView, QHeaderView, QTableWidgetItem, QVBoxLayout, QWidget
 
-from ..widgets import label
+from ..widgets import MetricComparisonTable, label
 from .data import MetricTable, Source
 from .metrics_catalog import AXIS_COLUMNS, describe, group_sort_key, metric_group
 
@@ -31,7 +31,7 @@ class PointInspector(QWidget):
         self.caption = label("Hover over any chart to see every metric of every ticked run at that point.", "muted")
         self.caption.setWordWrap(True)
         layout.addWidget(self.caption)
-        self.table = QTableWidget(0, 0)
+        self.table = MetricComparisonTable()
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)

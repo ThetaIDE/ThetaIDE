@@ -5,6 +5,7 @@ import pytest
 from PyQt6.QtWidgets import QApplication
 from frontend.scaffold_dialog import ScaffoldPluginDialog
 from src.app.services.plugin_scaffolder import PluginScaffolder, ScaffoldOptions, ScaffoldResult
+from src.app.workspace import workspace_layout
 
 
 @pytest.fixture(scope="session")
@@ -28,7 +29,7 @@ def test_scaffold_model_standard(tmp_path):
     assert (res.target_dir / "__init__.py").is_file()
     assert (res.target_dir / ".theta_component.json").is_file()
     assert (res.target_dir / "pyproject.toml").is_file()
-    assert (tmp_path / "src" / "usr" / "config" / "model" / "simple_mlp.yaml").is_file()
+    assert (tmp_path / workspace_layout("config") / "model" / "simple_mlp.yaml").is_file()
 
 
 def test_scaffold_agent(tmp_path):
@@ -37,7 +38,7 @@ def test_scaffold_agent(tmp_path):
     res = scaffolder.scaffold(opts)
     assert res.success is True
     assert (res.target_dir / "soft_actor_critic_agent.py").is_file()
-    assert (tmp_path / "src" / "usr" / "config" / "agent" / "soft_actor_critic.yaml").is_file()
+    assert (tmp_path / workspace_layout("config") / "agent" / "soft_actor_critic.yaml").is_file()
 
 
 def test_scaffold_environment(tmp_path):
@@ -46,9 +47,9 @@ def test_scaffold_environment(tmp_path):
     res = scaffolder.scaffold(opts)
     assert res.success is True
     assert (res.target_dir / "env.py").is_file()
-    assert (tmp_path / "src" / "usr" / "config" / "env" / "quadrotor_sim.yaml").is_file()
+    assert (tmp_path / workspace_layout("config") / "env" / "quadrotor_sim.yaml").is_file()
     # Environments own no logic resources; a logic package declares the directory it reads.
-    assert not (tmp_path / "src" / "usr" / "rules").exists()
+    assert not (tmp_path / workspace_layout("rules")).exists()
 
 
 @pytest.mark.parametrize("kind", ["agent", "model", "env", "datamodule"])
@@ -72,7 +73,7 @@ def test_scaffold_datamodule(tmp_path):
     res = scaffolder.scaffold(opts)
     assert res.success is True
     assert (res.target_dir / "trajectory_streamer_data_module.py").is_file()
-    assert (tmp_path / "src" / "usr" / "config" / "data" / "trajectory_streamer.yaml").is_file()
+    assert (tmp_path / workspace_layout("config") / "data" / "trajectory_streamer.yaml").is_file()
 
 
 def test_scaffold_evaluator(tmp_path):
@@ -81,7 +82,7 @@ def test_scaffold_evaluator(tmp_path):
     res = scaffolder.scaffold(opts)
     assert res.success is True
     assert (res.target_dir / "reachability_checker_evaluator.py").is_file()
-    assert (tmp_path / "src" / "usr" / "config" / "eval" / "reachability_checker.yaml").is_file()
+    assert (tmp_path / workspace_layout("config") / "eval" / "reachability_checker.yaml").is_file()
 
 
 def test_scaffold_plotter(tmp_path):
@@ -92,7 +93,7 @@ def test_scaffold_plotter(tmp_path):
     assert (res.target_dir / "pareto_frontier_plotter.py").is_file()
     assert (res.target_dir / "__init__.py").is_file()
     assert (res.target_dir / ".theta_component.json").is_file()
-    assert (tmp_path / "src" / "usr" / "config" / "plot" / "pareto_frontier.yaml").is_file()
+    assert (tmp_path / workspace_layout("config") / "plot" / "pareto_frontier.yaml").is_file()
 
 
 @pytest.mark.parametrize("kind", ["model", "agent", "env", "datamodule", "evaluator", "plotter", "monitor"])

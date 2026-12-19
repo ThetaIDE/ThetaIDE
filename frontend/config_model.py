@@ -27,9 +27,6 @@ _ALLOW_FLAGS = {
 
 _GROUPS = ("paradigms", "env", "agent", "model", "site")
 
-COMPONENT_ID_KEYS = ("name", "algorithm", "type", "algo", "architecture", "base")
-
-
 def is_group_defaults_path(rel_path: str | Path) -> bool:
     """Only a base directly inside an experiment group defines group defaults."""
     path = Path(rel_path)
@@ -42,19 +39,9 @@ def is_group_defaults_path(rel_path: str | Path) -> bool:
 
 
 def component_selection(value: Any) -> tuple[str | None, dict[str, Any]]:
-    """Read scalar, named, and component-keyed method selections consistently."""
-    if isinstance(value, str):
-        return value, {}
-    if not isinstance(value, Mapping):
-        return None, {}
-    for key in COMPONENT_ID_KEYS:
-        if isinstance(value.get(key), str) and value[key]:
-            return value[key], {k: v for k, v in value.items() if k not in COMPONENT_ID_KEYS}
-    if len(value) == 1:
-        key, params = next(iter(value.items()))
-        if params is None or isinstance(params, Mapping):
-            return key, dict(params or {})
-    return None, dict(value)
+    """The component a method's agent or model selection names, and its settings, as launches read them."""
+    from src.app.pipeline.config import split_selection
+    return split_selection(dict(value) if isinstance(value, Mapping) else value)
 
 
 # path -> (file bytes, parsed value). The tree is rebuilt often (every save invalidates it) but
@@ -124,6 +111,8 @@ def _yaml_files(directory: Path) -> list[Path]:
 
 
 from src.app.core.requirements import SELECTION_KINDS as _SELECTION_KINDS
+from src.app.pipeline.inheritance import inherited_config
+from src.app.workspace import workspace_layout
 
 
 @dataclass(frozen=True)
@@ -319,11 +308,11 @@ class Paradigm:
 
 
 class ConfigTree:
-    """The workspace config root (``src/usr/config``) with package profiles, parsed into queryable objects."""
+    """The workspace config root with package profiles, parsed into queryable objects."""
 
     def __init__(self, config_root: Path, *, workspace=None):
         self.config_root = Path(config_root)
-        self._experiment_groups: dict[str, ExperimentGroup] | None = None
+        self._experiment_groups: list[str] | None = None
         from src.app.workspace import WorkspacePaths
         self.workspace = workspace or WorkspacePaths.from_config_root(self.config_root)
         self.resolver = self.workspace.config_resolver()
@@ -590,34 +579,38 @@ class ConfigTree:
         return sorted({e.group for e in self.experiments.values()} | set(self.experiment_groups))
 
     @property
-    def experiment_groups(self) -> dict[str, ExperimentGroup]:
-        # Built once per tree: group() alone reads it up to three times. Folder edits through this
-        # tree reset it; anything else that changes the config root invalidates the whole tree.
+    def experiment_groups(self) -> list[str]:
+        # Listed once per tree. Folder edits through this tree reset it; anything else that changes
+        # the config root invalidates the whole tree.
         if self._experiment_groups is None:
             names = {Path(key).parts[1] for key in self.resolver.selectors("experiment") if len(Path(key).parts) > 2}
             # A workspace group folder is a group before it holds any profile.
             own = self.workspace.config / "experiment"
             names |= {d.name for d in own.iterdir() if d.is_dir() and not d.name.startswith((".", "_"))} if own.is_dir() else set()
-            self._experiment_groups = {
-                name: ExperimentGroup.from_profile(name, self.workspace.resolve_config(f"experiment/{name}/_base.yaml"))
-                for name in sorted(names)
-            }
+            self._experiment_groups = sorted(names)
         return self._experiment_groups
 
     def refresh_groups(self) -> None:
-        """Re-read the experiment groups on next use (after writing a group's folder or _base.yaml)."""
+        """List the experiment groups again on next use (after writing a group's folder or _base.yaml)."""
         self._experiment_groups = None
         self.resolver.invalidate_selectors()
 
     def group(self, name: str) -> ExperimentGroup:
-        if not name:
-            return ExperimentGroup(name="")
-        if name in self.experiment_groups:
-            return self.experiment_groups[name]
-        for k, g in self.experiment_groups.items():
-            if k.lower() == name.lower():
-                return g
-        return ExperimentGroup(name=name)
+        """What an experiment starts with in this group, composed from its _base.yaml."""
+        names = self.experiment_groups
+        name = name if name in names else next((known for known in names if known.lower() == name.lower()), name)
+        if not name or not self.workspace.resolve_config(f"experiment/{name}/_base.yaml").is_file():
+            return ExperimentGroup(name=name)
+        inherited = inherited_config(f"experiment/{name}/__new__.yaml", [f"/experiment/{name}/_base", "_self_"],
+                                     workspace=self.workspace)
+        env, methods = inherited.values.get("env"), inherited.values.get("methods")
+        return ExperimentGroup(
+            name=name,
+            paradigm=inherited.values.get("paradigm"),
+            env=env if isinstance(env, str) else inherited.selections.get("env"),
+            has_base=True,
+            base_methods=methods if isinstance(methods, dict) else {},
+        )
 
     def agent_hyperparameters(self, agent_name: str | None) -> dict[str, Any]:
         if not agent_name or agent_name not in self.agents:
@@ -645,7 +638,7 @@ class ConfigTree:
 
     def parameter_schema_for_config(self, config_path: str | Path) -> dict[str, Any]:
         """Find a component-manifest schema for a config profile path."""
-        schema = self.component_parameter_schemas.get(Path(config_path).as_posix().removeprefix("src/usr/config/"))
+        schema = self.component_parameter_schemas.get(Path(config_path).as_posix().removeprefix(workspace_layout("config") + "/"))
         return dict(schema) if schema else {}
 
     def agent_parameter_schema(self, agent_name: str | None, path: tuple[str, ...] = ()) -> dict[str, Any]:
@@ -685,28 +678,6 @@ class ExperimentGroup:
     env: str | None = None
     has_base: bool = False
     base_methods: dict[str, Any] = field(default_factory=dict)
-
-    @classmethod
-    def from_dir(cls, directory: Path) -> ExperimentGroup:
-        return cls.from_profile(directory.name, directory / "_base.yaml")
-
-    @classmethod
-    def from_profile(cls, name: str, base: Path) -> ExperimentGroup:
-        if not base.is_file():
-            return cls(name=name)
-        raw = _read_yaml(base)
-        env = raw.get("env")
-        for entry in raw.get("defaults") or []:
-            if isinstance(entry, dict):
-                env = entry.get("override /env", env)
-        methods = raw.get("methods")
-        return cls(
-            name=name,
-            paradigm=raw.get("paradigm"),
-            env=env,
-            has_base=True,
-            base_methods=methods if isinstance(methods, dict) else {},
-        )
 
 
 def default_method_model(

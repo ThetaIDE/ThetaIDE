@@ -58,5 +58,5 @@ class ParameterRows(list):
         for group in self.groups:
             caption, row = group.parts[0]
             child = group.parts[1][1] if len(group.parts) > 1 else None
-            mounted = form.add_parameter((), caption, row, children=child)
-            mounted.key, mounted.caption = group.key, group.caption
+            mounted = form.add_parameter(json.loads(group.key), caption, row, children=child)
+            mounted.caption = group.caption

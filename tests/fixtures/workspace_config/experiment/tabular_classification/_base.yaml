@@ -1,6 +1,5 @@
 # @package _global_
 defaults:
-  - /paradigms: supervised
   - _self_
 
 paradigm: supervised

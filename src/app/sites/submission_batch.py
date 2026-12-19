@@ -9,15 +9,18 @@ import sys
 import tempfile
 
 
+
 def atomic(path, value):
     temp = path.with_suffix('.tmp')
     temp.write_text(json.dumps(value))
     temp.replace(path)
 
 
-def job_ids(root, ticket):
+def job_ids(root, batch, ticket):
     ids = []
-    for path in (root / 'src/usr/results/sites').glob('*/submission.json'):
+    # The shipping side writes the remote layout into the batch: this script runs without Theta on its path.
+    records = json.loads((batch / 'layout.json').read_text())['site_records']
+    for path in (root / records).glob('*/submission.json'):
         try:
             data = json.loads(path.read_text())
             if (data.get('launch') or {}).get('id') == ticket and data.get('job_id'):
@@ -75,7 +78,7 @@ def receipts(batch, tickets):
                 if path.is_file():
                     result[ticket] = {**admission, **json.loads(path.read_text())}
                 else:
-                    result[ticket] = {**admission, 'state': 'failed', 'job_ids': job_ids(Path.cwd(), ticket),
+                    result[ticket] = {**admission, 'state': 'failed', 'job_ids': job_ids(Path.cwd(), batch, ticket),
                                       'error': f'Submission job {job} ended ({fields[1]}) before writing this receipt'}
             break
     return result
@@ -131,7 +134,7 @@ def submit(batch, python):
                     stream.seek(max(0, log.stat().st_size - 2048))
                     detail += '\n' + stream.read().decode(errors='replace').strip()
             record.update(state='failed', error=detail)
-        record['job_ids'] = job_ids(root, ticket)
+        record['job_ids'] = job_ids(root, batch, ticket)
         record['remote_log'] = str(log)
         if record['state'] == 'submitted' and not record['job_ids']:
             record.update(state='failed', error='Pipeline exited without a confirmed training job ID')

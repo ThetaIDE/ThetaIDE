@@ -118,21 +118,18 @@ class ComponentDevelopment:
             if not schema:
                 declared = meta.get("parameter_schema") or {}
                 schema = declared.get("x-theta-config-schemas", {}).get(selector_key, declared)
-            if schema.get("x-theta-validate", (meta.get("parameter_schema") or {}).get("x-theta-validate")) is True:
-                from jsonschema import Draft202012Validator
-                Draft202012Validator.check_schema(schema)
-                Draft202012Validator(schema).validate(data)
+            from jsonschema import Draft202012Validator
+            Draft202012Validator.check_schema(schema)
+            Draft202012Validator(schema).validate(data)
             result["components"].append({**info, "selector": selector})
         else:
             # The selector's owner validates both its own file and a user override of it.
             resolved = self.paths.config_resolver().resolve(selector_key, required=True)
             if resolved.package is not None:
-                declared = resolved.package.manifest.get("parameter_schema") or {}
-                schema = resolved.schema
-                if schema.get("x-theta-validate", declared.get("x-theta-validate")) is True:
-                    from jsonschema import Draft202012Validator
-                    Draft202012Validator.check_schema(schema)
-                    Draft202012Validator(schema).validate(data)
+                from jsonschema import Draft202012Validator
+                schema = resolved.schema or {}
+                Draft202012Validator.check_schema(schema)
+                Draft202012Validator(schema).validate(data)
                 result["components"].append(self.inspect(resolved.package.id))
         return result
 

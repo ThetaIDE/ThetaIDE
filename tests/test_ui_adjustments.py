@@ -14,6 +14,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import yaml
+from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
@@ -37,10 +39,10 @@ class TestUIAdjustments(unittest.TestCase):
         from frontend.config_panel.catalogs import set_config_tree
 
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.tmp_root = Path(self.temp_dir.name)
+        self.tmp_root = workspace(self.temp_dir.name)
 
         # A real workspace layout: the config tree resolves profiles through the workspace.
-        config_dir = self.tmp_root / "src/usr/config"
+        config_dir = self.tmp_root / workspace_layout("config")
         agent_dir = config_dir / "agent"
         agent_dir.mkdir(parents=True, exist_ok=True)
         (agent_dir / "ppo.yaml").write_text("algorithm: ppo\nlr: 0.0003\nclip_range: 0.2\n", encoding="utf-8")
@@ -248,6 +250,7 @@ class TestUIAdjustments(unittest.TestCase):
         group_dir.mkdir(parents=True, exist_ok=True)
         base_file = group_dir / "_base.yaml"
         base_file.write_text(
+            "# @package _global_\n"
             "paradigm: online_rl\n"
             "env: CartPole-v1\n"
             "methods:\n"
@@ -266,7 +269,7 @@ class TestUIAdjustments(unittest.TestCase):
 
         # Now load an experiment in the same group and add a method
         exp_file = group_dir / "child_exp.yaml"
-        exp_file.write_text("experiment_id: child_exp\n", encoding="utf-8")
+        exp_file.write_text("# @package _global_\ndefaults: [/experiment/cartpole/_base, _self_]\nexperiment_id: child_exp\n", encoding="utf-8")
         exp_viewer = ConfigViewer()
         exp_viewer.load_file(exp_file, "experiment/cartpole/child_exp.yaml")
         meth_name = exp_viewer.add_method()
@@ -299,8 +302,9 @@ class TestUIAdjustments(unittest.TestCase):
         labels_after_all = [lbl.text() for lbl in viewer.findChildren(QLabel)]
         self.assertIn("(default)", labels_after_all)
         self.assertIn("Learning Rate (lr)", labels_after_all)
-        self.assertIn("Batch Size", labels_after_all)
-        self.assertIn("Discount Factor (γ)", labels_after_all)
+        # Neither the method nor its algorithm sets these, so no value is made up for them.
+        self.assertNotIn("Batch Size", labels_after_all)
+        self.assertNotIn("Discount Factor (γ)", labels_after_all)
         viewer.close()
 
     def test_training_parameters_unindented_and_no_header(self):
@@ -320,7 +324,7 @@ class TestUIAdjustments(unittest.TestCase):
         from frontend.config_panel.controls import IndentedHierarchyBlock
         from frontend.config_panel.catalogs import set_config_tree
 
-        config_dir = self.tmp_root / "src/usr/config"
+        config_dir = self.tmp_root / workspace_layout("config")
         model_dir = config_dir / "model"
         model_dir.mkdir(parents=True, exist_ok=True)
         (model_dir / "blendrl.yaml").write_text(

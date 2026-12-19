@@ -31,7 +31,9 @@ was also removed from xterm.js 6 for drawing bugs.
 - **Replies come from the engine.** Device attributes (`ESC[?62;22c`), XTVERSION (`libghostty`),
   mode reports and the Kitty keyboard query are answered by libghostty-vt. The Windows session
   answers ConPTY's first DA1 itself with the same reply.
-- **Keys.** Text goes through as typed and Option is Meta. Other keys use a legacy table unless
+- **Keys.** Text goes through as typed. On macOS, Option acts as Meta. When the browser reports a
+  composed glyph for a shortcut such as Option+period, the encoder uses the base punctuation key.
+  Other keys use a legacy table unless
   the program has turned on the Kitty keyboard protocol or application cursor mode for Home and
   End; then libghostty-vt's encoder follows the program's modes. The page keeps zoom keys for
   the IDE and copy, paste, select-all and Cmd+K for the clipboard and clearing. On macOS it binds

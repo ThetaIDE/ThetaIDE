@@ -18,6 +18,7 @@ from frontend.plugins.context import PluginContext
 from src.plugins.app.bundled.tensorboard import TensorBoardPlugin
 from src.plugins.app.bundled.tensorboard.server import TensorBoardServer
 from frontend.plugins.slots import ExtensionSlot, ExtensionSlotRegistry, ExtensionSlotWidget
+from workspace_helpers import workspace
 
 app = QApplication.instance() or QApplication(sys.argv[:1])
 
@@ -25,7 +26,7 @@ app = QApplication.instance() or QApplication(sys.argv[:1])
 class TestPluginAuthoringAndTensorboard(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.mkdtemp()
-        self.window = Window(data_dir=self.temp_dir, workspace=Path(self.temp_dir) / "workspace")
+        self.window = Window(data_dir=self.temp_dir, workspace=workspace(Path(self.temp_dir) / "workspace"))
 
     def tearDown(self):
         if hasattr(self.window, "plugin_manager"):

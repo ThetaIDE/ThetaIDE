@@ -14,6 +14,7 @@ from src.app.monitoring.runtime import MonitorManager
 from src.app.telemetry.monitors import available_monitors, validate_monitoring_metadata
 from src.app.telemetry.run import Run
 from src.app.telemetry.sinks import MemorySink
+from workspace_helpers import workspace as as_workspace
 
 
 def _network_structure():
@@ -256,9 +257,9 @@ def test_network_provider_exports_and_installs_with_visual_catalog(tmp_path):
     component = HubComponent.from_dict(manifest)
     component.releases = {component.version: ReleaseInfo(component.version, result.export_path.as_uri(), file_hash(result.export_path))}
     workspace = tmp_path/'workspace'
-    HubInstaller(workspace, workspace/'.thetaide').install(component, install_dependencies=False)
+    HubInstaller(as_workspace(workspace), workspace/'.thetaide').install(component, install_dependencies=False)
     selected = ProviderCatalog(WorkspacePaths(workspace)).resolve('monitor', 'network-structure')
-    assert selected and selected[0].root.is_relative_to(workspace)
+    assert selected and selected[0].root.is_relative_to(WorkspacePaths(workspace).installed_components)
     from src.app.telemetry.monitors import _catalog_outputs
     outputs = _catalog_outputs(selected[0], selected[1].metadata['monitoring']['catalog'], {'instance': 'installed'}, {})
     assert outputs[0]['kind'] == 'network_graph' and outputs[0]['name'] == 'interp/installed/network'

@@ -95,7 +95,7 @@ The engine is pdflatex. Choose another with a magic comment in the first lines:
 
 ### Build files
 
-Documents compile in `.thetaide/cache/discussion/`, a mirror of `src/usr/discussion` made of symlinks. Exported figures and build products (`.aux`, `.log`, the PDF) stay there, so the discussion tree holds only your sources. Other files you keep in the discussion tree, such as images, `.bib` files, style files and `\input` sections, are available to LaTeX at their usual relative paths. A file named like a figure's export (`convergence.pdf` beside `convergence.yaml`) is replaced by the export.
+Documents compile in `.thetaide/cache/discussion/`, a mirror of `discussion` made of symlinks. Exported figures and build products (`.aux`, `.log`, the PDF) stay there, so the discussion tree holds only your sources. Other files you keep in the discussion tree, such as images, `.bib` files, style files and `\input` sections, are available to LaTeX at their usual relative paths. A file named like a figure's export (`convergence.pdf` beside `convergence.yaml`) is replaced by the export.
 
 ## Discussion text
 
@@ -106,15 +106,15 @@ Discussion text saves after about half a second without typing, and immediately 
 For experiment `group/subdir/example`, files live in:
 
 ```text
-src/usr/discussion/group/subdir/example/convergence.yaml
-src/usr/discussion/group/subdir/example/convergence.md
+discussion/group/subdir/example/convergence.yaml
+discussion/group/subdir/example/convergence.md
 ```
 
 A stamped run adds its identity below the experiment, for example:
 
 ```text
-src/usr/discussion/group/subdir/example/20261116-120000/convergence.yaml
-src/usr/discussion/group/subdir/example/20261116-120000/convergence.md
+discussion/group/subdir/example/20261116-120000/convergence.yaml
+discussion/group/subdir/example/20261116-120000/convergence.md
 ```
 
 Selecting this run before adding a figure scopes the chart to that run. Selecting another run and adding the same plotter creates a separate figure and discussion.
@@ -130,11 +130,11 @@ params:
 
 Only explicit parameter values are stored. Figure specs are generated when opened and never saved. Discussion text uses the matching `.md` file, created on the first nonempty edit. Adding the same plotter again produces names such as `convergence_2`.
 
-Documents are plain `.tex` files in the same folders, or directly in `src/usr/discussion/` for top-level documents:
+Documents are plain `.tex` files in the same folders, or directly in `discussion/` for top-level documents:
 
 ```text
-src/usr/discussion/summary.tex
-src/usr/discussion/group/subdir/example/report.tex
+discussion/summary.tex
+discussion/group/subdir/example/report.tex
 ```
 
 A document cannot share a name with a figure in the same folder.

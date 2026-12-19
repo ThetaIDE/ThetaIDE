@@ -7,6 +7,8 @@ from PyQt6.QtWidgets import (
     QLineEdit,
 )
 
+from src.app.verifier.language import COMPONENT_KEYS
+
 from ...theme import theme_color
 from ...widgets import (
     label,
@@ -135,9 +137,7 @@ def _render_generic_boxes(self):
     nested_sections = {}
 
     for k, v in data.items():
-        if k in ("name", "algorithm", "architecture", "experiment_id", "id", "description"):
-            continue
-        if k in ("type", "env_id") and str(v).lower() == stem.lower():
+        if k in COMPONENT_KEYS or k in ("experiment_id", "id", "description"):
             continue
         if isinstance(v, str) and v.lower() == stem.lower() and k in ("model", "agent"):
             continue

@@ -5,7 +5,7 @@
   "description": "Browse, search and cite papers from selected Zotero collections.",
   "author": "ThetaIDE Team",
   "default_enabled": false,
-  "icon": "archive",
+  "icon": "zotero",
   "kind": "plugin",
   "entry_point": "ZoteroPlugin",
   "storage_version": 3,

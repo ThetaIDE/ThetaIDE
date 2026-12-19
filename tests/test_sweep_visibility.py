@@ -70,7 +70,7 @@ def test_card_order_survives_hidden_cards_and_restart(tmp_path):
     viewer = ConfigViewer(settings_manager=settings)
     viewer.load_file(path, "experiment/group/experiment.yaml")
     original = viewer._visible_experiment_boxes()
-    assert original[-1] == "Hyperparameter Sweep"
+    assert original[-2:] == ["Hyperparameter Sweep", "Inherited Settings"]
     viewer._move_experiment_box("Hyperparameter Sweep", -1)
     expected = viewer._visible_experiment_boxes()
     tuning = viewer.raw_data.pop("tuning")

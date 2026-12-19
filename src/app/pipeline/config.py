@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import yaml
+from src.app.verifier.language import COMPONENT_KEYS, selection_name
 from src.app.workspace import WorkspacePaths
 
 
@@ -164,54 +165,16 @@ def find_group_method_config(method_name: str, group: str | None = None, *, path
     return {}
 
 
-def _extract_name_and_subparams(
-    val,
-    name_keys=("name", "algorithm", "type", "algo", "architecture", "base"),
-    known_names=None,
-    paths=None,
-):
-    """Extract string identifier and subparameters from a string or dict value.
+def split_selection(val):
+    """The component a method's agent or model selection names, and the settings it gives it.
 
-    Supports:
-      1. String value: 'package/algorithm' -> ('package/algorithm', {})
-      2. Dict with explicit name key: {'name': 'package/algorithm', 'lr': 3e-4} -> ('package/algorithm', {'lr': 3e-4})
-      3. Dict with algorithm/model as key: {'my_model': {...}} -> ('my_model', {...})
-      4. Nested module dict: {'custom_module': {'setting': 0.03}} -> ('custom_module', {...})
+    A selection is a name ('package/algorithm') or a mapping whose `name` is the component
+    and whose other keys are its settings. A mapping without a name gives settings only.
     """
-    if isinstance(val, dict):
-        for nk in name_keys:
-            if nk in val and val[nk] is not None:
-                ident = str(val[nk])
-                subparams = {k: v for k, v in val.items() if k not in name_keys}
-                return ident, subparams
-
-        all_known = get_known_algorithms(paths) | get_known_models(paths)
-        if known_names:
-            all_known.update(known_names)
-
-        matching_keys = [k for k in val if k in all_known]
-        if len(matching_keys) == 1:
-            k = matching_keys[0]
-            sub = val[k]
-            subparams = dict(sub) if isinstance(sub, dict) else ({} if sub is None else {"value": sub})
-            for sib_k, sib_v in val.items():
-                if sib_k != k:
-                    subparams[sib_k] = sib_v
-            return k, subparams
-
-        if len(val) == 1:
-            k = next(iter(val))
-            sub = val[k]
-            if isinstance(sub, dict):
-                return k, dict(sub)
-            elif sub is None:
-                return k, {}
-
-        return None, dict(val)
-
-    elif isinstance(val, str):
+    if isinstance(val, str):
         return val, {}
-
+    if isinstance(val, dict):
+        return selection_name(val) or None, {k: v for k, v in val.items() if k not in COMPONENT_KEYS}
     return None, {}
 
 
@@ -378,8 +341,8 @@ def parse_methods_dict(cfg, *, paths=None) -> dict[str, dict]:
     if isinstance(shared_agent, str):
         default_agent_algo = shared_agent
     elif isinstance(shared_agent, dict):
-        if any(nk in shared_agent for nk in ("name", "algorithm", "type", "algo")):
-            default_agent_algo, default_agent_sub = _extract_name_and_subparams(shared_agent, paths=paths)
+        if selection_name(shared_agent):
+            default_agent_algo, default_agent_sub = split_selection(shared_agent)
         else:
             known_in_agent = [k for k in shared_agent if k in known_algos]
             if len(known_in_agent) == 1:
@@ -389,8 +352,8 @@ def parse_methods_dict(cfg, *, paths=None) -> dict[str, dict]:
     if isinstance(shared_model, str):
         default_model_arch = shared_model
     elif isinstance(shared_model, dict):
-        if any(nk in shared_model for nk in ("name", "architecture", "type", "base")):
-            default_model_arch, default_model_sub = _extract_name_and_subparams(shared_model, paths=paths)
+        if selection_name(shared_model):
+            default_model_arch, default_model_sub = split_selection(shared_model)
 
     # Infer group for group-level method loading
     group = getattr(cfg, "group", None) if not isinstance(cfg, dict) else cfg.get("group")
@@ -436,13 +399,13 @@ def parse_methods_dict(cfg, *, paths=None) -> dict[str, dict]:
 
         # Resolve method's agent algo and subparams
         raw_m_agent = m_dict.get("agent", default_agent_algo)
-        m_agent_algo, m_agent_sub = _extract_name_and_subparams(raw_m_agent, paths=paths)
+        m_agent_algo, m_agent_sub = split_selection(raw_m_agent)
         if not m_agent_algo and default_agent_algo:
             m_agent_algo = default_agent_algo
 
         # Resolve method's model arch and subparams
         raw_m_model = m_dict.get("model", default_model_arch)
-        m_model_arch, m_model_sub = _extract_name_and_subparams(raw_m_model, paths=paths)
+        m_model_arch, m_model_sub = split_selection(raw_m_model)
         if not m_model_arch and default_model_arch:
             m_model_arch = default_model_arch
 

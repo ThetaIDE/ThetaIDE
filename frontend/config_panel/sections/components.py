@@ -13,7 +13,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from src.app.workspace import PROJECT_ROOT
+from src.app.workspace import PROJECT_ROOT, WorkspacePaths
+from src.app.verifier.language import COMPONENT_KEYS, PARAMS
 
 from ...widgets import (
     label,
@@ -45,7 +46,7 @@ def _render_sweep_objective(self, form, data, resolved):
     metric = str(tuning.get("metric") or "")
     spec = spec if not reported_metric else {"component": "final_metric", "params": {"metric": metric}}
     tree = self.tree
-    workspace = tree.workspace.root if tree else PROJECT_ROOT
+    workspace = tree.workspace.root if tree else WorkspacePaths.for_process().root
     params = spec.get("params") or {}
     selected = "Reported metric" if reported_metric else str(spec.get("component") or "final_metric")
     template = "final_metric" if reported_metric else selected
@@ -264,7 +265,7 @@ def _render_component_overrides(self, data: dict, resolved: dict) -> None:
                 component_form.add_children((kind,), block)
             if isinstance(explicit, dict):
                 extra = {
-                    key: value for key, value in explicit.items() if key not in ("name", "class", "type", "params")
+                    key: value for key, value in explicit.items() if key not in COMPONENT_KEYS and key != PARAMS
                 }
                 if extra:
                     extra_form = ParameterForm()

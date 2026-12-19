@@ -11,6 +11,7 @@ import uuid
 from pathlib import Path
 
 from .storage import read_json, safe_path, workspace_id, write_json
+from src.app.workspace import workspace_layout
 
 DEFAULTS = {
     'schema_version': 1, 'runtime': 'scratch', 'metrics_seconds': 60,
@@ -87,7 +88,7 @@ def work_usage(work_root, *, max_age=60):
 def check_work_budget(policy):
     """Refuse a new execution while the shared work root is over its budget.
 
-    Every execution's published results share one quota (ARC: 40 GB of /home). A launch into a
+    Every execution's published results share one quota. A launch into a
     full quota fails every running job at once when it next publishes.
     """
     used = work_usage(policy['work_root'])
@@ -105,8 +106,8 @@ def stage_inputs(root, destination, policy):
     check_work_budget(policy)
     files, total = [], 0
     for mapping in policy['inputs']:
-        if not str(mapping['target']).startswith('src/usr/datasets/'):
-            raise ValueError('Declared inputs must target src/usr/datasets/')
+        if not str(mapping['target']).startswith(workspace_layout('datasets') + '/'):
+            raise ValueError(f"Declared inputs must target {workspace_layout('datasets')}/")
         source = safe_path(root, mapping['source'])
         target = safe_path(destination, mapping['target'])
         if not source.exists(): raise ValueError(f'Missing declared input: {source}')

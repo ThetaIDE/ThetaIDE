@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import threading
+from src.app.workspace import workspace_layout
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
@@ -122,7 +123,7 @@ def test_sweep_card_labels_preserve_queue_identity_and_cancel_scope(tmp_path):
 
     app = QApplication.instance() or QApplication([])
     for method in ('ppo', 'dqn'):
-        root = tmp_path / 'src/usr/results/checkpoints/g/experiment' / method
+        root = tmp_path / workspace_layout('results', 'checkpoints/g/experiment') / method
         root.mkdir(parents=True)
         (root / 'tuning_summary.json').write_text(json.dumps({
             'schema_version': 1, 'component': 'search', 'study': 'experiment-search', 'stop_reason': 'running',

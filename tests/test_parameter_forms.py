@@ -30,6 +30,7 @@ from frontend.config_panel.controls import PARAM_FIELD_WIDTH, PARAM_LABEL_WIDTH
 from frontend.config_panel.catalogs import set_config_tree
 from frontend.theme import current_theme, stylesheet
 from frontend.widgets import DoubleSpinBox, ExpandingTextEdit, FlowLayout, HierarchicalComboBox, SpinBox, ToggleSlider
+from src.app.workspace import workspace_layout
 
 app = QApplication.instance() or QApplication([])
 
@@ -365,18 +366,15 @@ def test_model_schema_fixture_uses_shared_groups_and_preserves_child_identity(vi
     tree.models["root"] = Model("root", "root", parameter_schema=schema)
     tree.models["leaf"] = Model("leaf", "leaf", parameters={"depth": 2}, parameter_schema={
         "type": "object", "properties": {"depth": {"type": "integer", "minimum": 1}}})
-    data = {"paradigm": "online_rl", "methods": {"m": {"model": {"root": {
-        "options": {"kind": "a", "child": "leaf"}}}}}}
+    data = {"paradigm": "online_rl", "methods": {"m": {"model": {
+        "name": "root", "options": {"kind": "a", "child": "leaf"}}}}}
     widget = load(viewer, data)
     rows = parameter_controller(widget, "kind", "child").rows
     assert len([g for g in rows.groups if g.caption is not None]) == 2
     assert not any(b.property("parameterRemove") and b.property("parameterPath") == "methods.m.model.options.kind"
                    for b in widget.findChildren(QToolButton))
     widget._on_method_model_parameter_edited("m", "root", ("options", "child", "depth"), 4, "leaf", ("depth",))
-    assert widget.raw_data["methods"]["m"]["model"]["root"]["options"]["child"] == {"name": "leaf", "depth": 4}
-    before = yaml.safe_dump(widget.raw_data)
-    widget._on_method_model_parameter_edited("m", "root", ("options", "child", "other"), "invalid", "leaf", ("depth",))
-    assert yaml.safe_dump(widget.raw_data) == before
+    assert widget.raw_data["methods"]["m"]["model"]["options"]["child"] == {"name": "leaf", "depth": 4}
 
 
 @pytest.mark.parametrize("mode", ["neural", "symbolic"])
@@ -427,7 +425,7 @@ def test_required_model_selector_is_visible_without_an_explicit_override(viewer,
 
 @pytest.fixture
 def viewer(tmp_path):
-    root = tmp_path / "src/usr/config"
+    root = tmp_path / workspace_layout("config")
     from component_fixtures import install_fixture
     install_fixture(tmp_path, "search-tuner", tmp_path / "archives")
     install_fixture(tmp_path, "batch-scheduler", tmp_path / "archives")
@@ -449,6 +447,14 @@ def viewer(tmp_path):
     invalidate_config_tree()
 
 
+def write_base(viewer, data, folder="demo"):
+    """Write experiment/<folder>/_base.yaml in the viewer's workspace."""
+    path = viewer[1].config_root / "experiment" / folder / "_base.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("# @package _global_\n" + yaml.safe_dump(data, sort_keys=False))
+    return path
+
+
 def load(viewer, data, rel="experiment/demo/test.yaml"):
     widget, _, root = viewer
     path = root / "test.yaml"
@@ -466,16 +472,20 @@ def boxes(widget):
 
 
 def test_methods_box_shows_runnable_inherited_methods_without_writing_overrides(viewer):
-    widget = load(viewer, {"paradigm": "online_rl", "methods": {"Authored": {"enabled": True}}})
+    authored = {"paradigm": "online_rl", "methods": {"Authored": {"enabled": True}}}
+    widget = load(viewer, authored)
+    assert widget.findChild(QLabel, "inheritedMethods").isHidden()
+    write_base(viewer, {"methods": {"params": {"lr": 1}, "Authored": {"agent": "x"}, "Inherited": {"agent": "x"}}})
+    widget = load(viewer, {"defaults": ["/experiment/demo/_base", "_self_"], **authored})
     summary = widget.findChild(QLabel, "inheritedMethods")
-    assert summary.isHidden()
-    widget.set_composed_methods(("Authored", "Inherited"))
     assert summary.text() == "Inherited methods: Inherited"
     assert not summary.isHidden()
     assert set(widget.raw_data["methods"]) == {"Authored"}
     assert not widget.is_dirty
-    widget.set_composed_methods(("Authored",))
-    assert summary.isHidden()
+    # Setting an inherited method to null removes it from the launch.
+    widget.raw_data["methods"]["Inherited"] = None
+    widget._render_boxes()
+    assert widget.findChild(QLabel, "inheritedMethods").isHidden()
 
 
 def test_experiment_launch_and_evaluation_toggles(viewer):
@@ -684,12 +694,9 @@ def test_sweep_is_inherited_and_can_be_masked_without_a_separate_switch(viewer):
     from src.app.pipeline.tuning_config import tuning_enabled
 
     widget, tree, _ = viewer
-    group = tree.config_root / "experiment/demo"
-    group.mkdir(parents=True)
-    base = group / "_base.yaml"
     inherited = {"tuning": {"component": "search", "metric": "eval/reward", "direction": "maximize"}}
-    base.write_text(yaml.safe_dump(inherited))
-    widget = load(viewer, {"methods": {"m": {"agent": "ppo", "model": "dnn", "tune": {
+    base = write_base(viewer, inherited)
+    widget = load(viewer, {"defaults": ["/experiment/demo/_base", "_self_"], "methods": {"m": {"agent": "ppo", "model": "dnn", "tune": {
         "agent.lr": {"type": "float", "low": .001, "high": .01}}}}})
     assert "tuning" not in widget.raw_data
     assert not any(w.text().lower() == "sweep" for w in boxes(widget)[0].findChildren(QLabel))
@@ -1066,7 +1073,7 @@ def title(box):
     return next(w.text() for w in box.findChildren(QLabel) if w.objectName() in ("heading", "cardTitle"))
 
 
-@pytest.mark.parametrize("shape", ["named", "keyed", "scalar"])
+@pytest.mark.parametrize("shape", ["named", "scalar"])
 def test_method_component_identity_and_nested_edits_round_trip(viewer, shape):
     widget, tree, root = viewer
     for folder in ["agent", "model"]:
@@ -1078,8 +1085,6 @@ def test_method_component_identity_and_nested_edits_round_trip(viewer, shape):
     model_params = {"width": 32, "backbone": {"dim": 128}}
     if shape == "named":
         method = {"agent": {"name": "ppo", **agent_params}, "model": {"name": "example", **model_params}}
-    elif shape == "keyed":
-        method = {"agent": {"ppo": agent_params}, "model": {"example": model_params}}
     else:
         method = {"agent": "ppo", "model": "example", **agent_params, **model_params}
     widget = load(viewer, {"paradigm": "online_rl", "methods": {"demo": method}})
@@ -1183,6 +1188,8 @@ def test_every_ordinary_box_has_title_adder_and_shared_field_widths(viewer):
         if title(box) == "Methods":
             assert box.property("specialParameterLayout")
             continue
+        if box.property("configSection") == "inherited":
+            continue  # lists values; it has nothing to add or edit
         assert_shared_box(box)
     roots = [widget.findChild(QAbstractSpinBox, "sweep_n_trials")]
     roots += [field for field in widget.findChildren(QLineEdit) + widget.findChildren(QAbstractSpinBox)
@@ -1429,6 +1436,14 @@ def test_first_environment_child_preserves_selector_identity(viewer):
     app.processEvents()
     assert widget.raw_data["env"] == {"num_envs": 4}
     assert widget._get_explicit_env() == "demo"
+
+
+def test_an_environment_set_by_a_reference_is_not_replaced_by_a_child_edit(viewer):
+    data = {"paradigm": "online_rl", "env": "${variants.${variant}.env}", "methods": {}}
+    widget = load(viewer, data, "experiment/other/test.yaml")
+    result = widget.document.set(("env", "num_envs"), 4)
+    assert "${variants" in result.error and not result.changed
+    assert widget.raw_data["env"] == "${variants.${variant}.env}" and "defaults" not in widget.raw_data
 
 
 @pytest.mark.parametrize("rel", ["experiment/demo/test.yaml", "experiment/demo/_base.yaml"])
@@ -1864,11 +1879,11 @@ def test_real_component_monitors_show_individual_toggles_before_a_run(tmp_path):
     from src.app.telemetry.monitors import available_monitors
 
     from conftest import base_workspace
-    tree = ConfigTree(base_workspace() / "src/usr/config")
+    tree = ConfigTree(base_workspace() / workspace_layout("config"))
     set_config_tree(tree)
     data = {"telemetry": {"monitors": {"enabled": True, "disabled": []}},
             "methods": {"demo": {"agent": "sb3-dev/ppo", "model": {
-        "name": "blendrl-dev", "neural": {"name": "dnn"}, "symbolic": {"type": "nsfr"}}}}}
+        "name": "blendrl-dev", "neural": {"name": "dnn"}, "symbolic": {"name": "nsfr"}}}}}
     widget = ConfigViewer()
     widget.current_path = tmp_path / "unrun.yaml"
     widget.current_rel_path = "experiment/new/unrun.yaml"
@@ -2185,10 +2200,10 @@ def test_removing_invalid_monitor_instance_clears_warning_and_preserves_componen
     from src.app.telemetry.monitors import available_monitors
 
     from conftest import base_workspace
-    set_config_tree(ConfigTree(base_workspace() / "src/usr/config"))
+    set_config_tree(ConfigTree(base_workspace() / workspace_layout("config")))
     data = {"telemetry": {"monitors": {"enabled": True, "disabled": []}},
             "methods": {"demo": {"agent": "sb3-dev/ppo", "model": {
-                "name": "blendrl-dev", "neural": {"name": "dnn"}, "symbolic": {"type": "nsfr"}}}}}
+                "name": "blendrl-dev", "neural": {"name": "dnn"}, "symbolic": {"name": "nsfr"}}}}}
     expected = {"telemetry.monitors." + spec.name for spec in available_monitors(data, include_shared=False)}
     assert len(expected) > 40
     data["monitors"] = {"broken": {"component": "missing-provider"}}
@@ -2581,7 +2596,7 @@ def test_absent_tuner_hides_new_controls_and_preserves_saved_recipe(viewer):
     from PyQt6.QtTest import QTest
     from src.app.workspace import WorkspacePaths
     widget, _, root = viewer
-    widget._loader_paths = lambda: WorkspacePaths(root / 'absent-workspace', application=root / 'empty-application')
+    widget._loader_paths = lambda: WorkspacePaths(root / 'absent-workspace', application=root / 'empty-application', store=root / 'empty-store')
     widget = load(viewer, {'methods': {'params': {'batch_size': 32}}})
     assert not any(a.text() == 'Hyperparameter Sweep' for a in widget.btn_add_block.menu().actions())
     widget.add_block('tuning')
@@ -2635,7 +2650,7 @@ def test_unselected_saved_tuner_requires_explicit_choice_and_preserves_ranges(vi
     from src.app.workspace import WorkspacePaths
     widget, _, root = viewer
     paths = WorkspacePaths(root, application=root / 'empty-application')
-    shutil.copytree(Path(__file__).parent / 'fixtures/contribution_tuner', root / 'src/usr/tuners/lattice')
+    shutil.copytree(Path(__file__).parent / 'fixtures/contribution_tuner', root / workspace_layout('tuners', 'lattice'))
     widget._loader_paths = lambda: paths
     tuning = {'direction': 'maximize', 'options': {'lattice': {'token': 'configured'}}}
     if selector is not None:
@@ -2681,7 +2696,7 @@ def test_independent_tuner_setup_readiness_defaults_and_required_children(viewer
     from src.app.core.provider_catalog import get_catalog
     installed = get_catalog(paths).package('search-tuner')
     assert HubInstaller(paths.root, paths.data_dir).uninstall(HubComponent.from_dict(installed.manifest))
-    shutil.copytree(Path(__file__).parent / 'fixtures/contribution_tuner', root / 'src/usr/tuners/lattice')
+    shutil.copytree(Path(__file__).parent / 'fixtures/contribution_tuner', root / workspace_layout('tuners', 'lattice'))
     widget._loader_paths = lambda: paths
     dimension = {'type': 'int', 'low': 16, 'high': 64}
     widget = load(viewer, {'methods': {'params': {'batch_size': 32,

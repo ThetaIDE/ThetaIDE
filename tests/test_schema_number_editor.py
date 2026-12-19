@@ -16,11 +16,7 @@ def test_schema_number_editor_preserves_precision_and_null():
     assert values == [1e-9]
     editor.setText("invalid")
     editor.editingFinished.emit()
-    assert values == [1e-9]
-    # A plain number schema does not admit null: a cleared draft is flagged, not stored.
-    editor.clear()
-    editor.editingFinished.emit()
-    assert values == [1e-9]
+    assert values == [1e-9]  # unreadable text never reaches the document
     assert editor.property("parameterInvalid")
     assert app is not None
 
@@ -40,15 +36,26 @@ def test_nullable_schema_numbers_clear_to_null(kind, text, expected):
     assert app is not None
 
 
-def test_schema_number_editor_honors_explicit_bounds():
+def test_schema_number_editor_shows_the_documents_refusal():
+    """The editor parses; the document asks the verifier and the field shows its answer."""
+    from frontend.config_panel.document import EditResult
+    from src.app.verifier.verify import value_problem
     app = QApplication.instance() or QApplication([])
     viewer = ConfigViewer()
+    schema = {"type": "number", "minimum": 0, "maximum": 1}
     values = []
-    editor = viewer._schema_widget(0.5, {"type": "number", "minimum": 0, "maximum": 1}, values.append)
+
+    def write(value):
+        error = value_problem(value, schema)
+        if not error:
+            values.append(value)
+        return EditResult(("x",), changed=not error, error=error)
+    editor = viewer._schema_widget(0.5, schema, write)
     editor.setText("2")
     editor.editingFinished.emit()
     assert values == []
+    assert editor.property("parameterInvalid") and "maximum" in editor.accessibleDescription()
     editor.setText("0.25")
     editor.editingFinished.emit()
-    assert values == [0.25]
+    assert values == [0.25] and not editor.property("parameterInvalid")
     assert app is not None

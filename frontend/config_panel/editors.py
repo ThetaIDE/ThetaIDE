@@ -10,7 +10,6 @@ from PyQt6.QtWidgets import QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
 from ..widgets import ElidedLabel, ScientificDoubleSpinBox, ToggleSlider, WrappingFlowWidget, integer_field
 from .controls import (NUMBER_FIELD_WIDTH, TEXT_FIELD_WIDTH, ComboBox, _make_param_adder_button,
                        _make_subtle_tool_button)
-from .document import validation_error
 
 
 class DirectoryField(QLineEdit):
@@ -56,22 +55,27 @@ def set_error(widget, error):
     widget.style().polish(widget)
 
 
-def draft_field(value, schema, write, parse, *, help_text="", width=TEXT_FIELD_WIDTH):
+def _show_result(widget, result):
+    """Mark the widget with the document's verdict; a writer without one marks its own errors."""
+    if hasattr(result, "error"):
+        set_error(widget, result.error)
+
+
+def draft_field(value, write, parse, *, help_text="", width=TEXT_FIELD_WIDTH):
     widget = QLineEdit("" if value is None else str(value))
     widget.setMaximumWidth(width)
     widget.setProperty("parameterHelp", help_text)
     widget.setToolTip(help_text)
 
-    # Keep invalid drafts out of storage, including when autosave fires.
+    # Keep unreadable drafts out of storage, including when autosave fires. The document
+    # refuses a value the verifier rejects and says why.
     def commit():
         try:
             parsed = parse(widget.text())
-            error = validation_error(parsed, schema)
         except (ValueError, TypeError, yaml.YAMLError) as exc:
-            error = str(exc)
-        set_error(widget, error)
-        if not error:
-            write(parsed)
+            set_error(widget, str(exc))
+            return
+        _show_result(widget, write(parsed))
 
     widget.editingFinished.connect(commit)
     widget.textEdited.connect(lambda _: set_error(widget, None))
@@ -111,7 +115,6 @@ def numeric_editor(value, schema, write):
 
     return draft_field(
         value,
-        schema,
         write,
         parse,
         width=NUMBER_FIELD_WIDTH,
@@ -237,7 +240,6 @@ def _value_editor(value, schema, write, *, choices=None, strict_choices=False):
     if kind == "array" or isinstance(value, list):
         return draft_field(
             value,
-            {"type": "array", **schema},
             write,
             yaml.safe_load,
             help_text="YAML list, for example [64, 64]",
@@ -253,19 +255,17 @@ def _value_editor(value, schema, write, *, choices=None, strict_choices=False):
 
 
 def value_editor(value, schema, write, *, choices=None, strict_choices=False):
-    """Preserve loaded values, expose validation, and only emit typed valid edits."""
+    """Preserve loaded values and emit typed edits; show why the document refused one.
+
+    ``schema`` picks the control. Whether a value is valid is the verifier's to say: the document
+    refuses an edit it rejects, and the panel marks loaded values it rejects (``sections/problems.py``).
+    """
     field = None
 
     def commit(edited):
-        error = validation_error(edited, schema)
-        set_error(field, error)
-        if not error:
-            write(edited)
+        _show_result(field, write(edited))
 
     field = _value_editor(value, schema, commit, choices=choices, strict_choices=strict_choices)
-    error = validation_error(value, schema)
-    if error:
-        set_error(field, error)
     return field
 
 

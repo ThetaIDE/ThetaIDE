@@ -27,6 +27,7 @@ from src.app.pipeline.compose import (
     validate_composed,
 )
 from src.app.pipeline.config import normalize_agent_name
+from src.app.verifier.verify import verify
 from src.app.workspace import WorkspacePaths
 
 
@@ -42,20 +43,19 @@ _COMPOSE_CACHE_LOCK = threading.Lock()
 
 
 def _authored_sources(paths):
-    """Python sources and manifests under src/usr; run output in `paths.results` is never walked."""
+    """Python sources and manifests in the workspace; run output, data and local state are never walked."""
     import fnmatch
     import os
-    found = []
-    for directory, children, names in os.walk(paths.research):
-        if Path(directory) == paths.results.parent:
-            children[:] = [name for name in children if Path(directory, name) != paths.results]
+    found, skipped = [], set(paths.unauthored)
+    for directory, children, names in os.walk(paths.root):
+        children[:] = [name for name in children if not name.startswith(".") and Path(directory, name) not in skipped]
         found.extend(Path(directory, name) for name in names
                      if fnmatch.fnmatch(name, "*.py") or name in (".theta_component.json", "plugin.json"))
     return sorted(found)
 
 
 def provider_fingerprint(workspace=None) -> int:
-    """Hash of what imported provider code depends on: authored Python and manifests under src/usr,
+    """Hash of what imported provider code depends on: authored Python and manifests in the research folder,
     every package manifest, and provider selection/enablement. Config YAML is not part of it: a
     process that imported providers only has to re-import them when this changes."""
     paths = _workspace(workspace)
@@ -221,8 +221,11 @@ def _compose_report(experiment, overrides, config_dir, *, workspace=None):
 
     errors, notices, methods = [], [], {}
     try:
-        notices = validate_composed(composed)
-    except Exception as e:
+        report = verify(composed)
+        notices = report.notices
+        errors += [{"stage": "validation", "message": str(p), "path": list(p.path), "problem": p.message, "source": p.source}
+                   for p in report.problems]
+    except Exception as e:  # a component's code may fail while it is inspected
         errors.append({"stage": "validation", "message": str(e).strip()})
     try:
         methods = method_plans(composed)

@@ -21,6 +21,7 @@ from src.plugins.app.bundled.text_editor.panel import TextEditorPanel
 from frontend.settings import SettingsManager
 from src.app.workspace import WorkspacePaths
 from frontend.theme import ThemeManager
+from src.app.workspace import workspace_layout
 
 _app = None
 
@@ -113,7 +114,7 @@ def test_failed_atomic_write_keeps_original_and_dirty_buffer(tmp_path):
             doc.save()
     assert path.read_text() == "original"
     assert doc.dirty
-    assert list(tmp_path.iterdir()) == [path]
+    assert [p for p in tmp_path.iterdir() if p.name != ".thetaide"] == [path]
 
 
 @pytest.mark.parametrize("raw", [b"\x00binary", b"\xff\xfeUTF16", b"a\r\nb\n"])
@@ -344,14 +345,14 @@ def test_host_settings_file_routing_menu_save_and_restart_preference(host):
     host.open_settings_file()  # routing a file shows the editor, which starts its renderer
     assert host.tabs.currentWidget() is panel
     pump_until(lambda: panel._ready)
-    assert panel.current_document.path == host.settings_manager.workspace_settings_path
+    assert panel.current_document.path == host.settings_manager.settings_path
     evaluate(
         panel,
         "document.querySelector('.cm-content').focus(); document.execCommand('insertText', false, '# edited in Theta\\n')",
     )
     host.menu_actions["save_config"].trigger()
     assert not panel.current_document.dirty
-    assert host.settings_manager.workspace_settings_path.read_text().startswith("# edited in Theta\n")
+    assert host.settings_manager.settings_path.read_text().startswith("# edited in Theta\n")
     host.settings_manager.default_text_editor = "system"
     assert host.plugin_manager.shutdown()
     # Initialize from persisted enabled states, preserving an explicit system-editor preference.
@@ -361,11 +362,11 @@ def test_host_settings_file_routing_menu_save_and_restart_preference(host):
 
 
 def test_component_folder_tree_edits_actual_owned_config(panel, tmp_path):
-    root = tmp_path / "src/usr/models/local_model"
+    root = tmp_path / workspace_layout("models", "local_model")
     root.mkdir(parents=True)
     implementation = root / "model.py"
     implementation.write_text("value = 1\n")
-    config = tmp_path / "src/usr/config/model/local_model.yaml"
+    config = tmp_path / workspace_layout("config", "model/local_model.yaml")
     config.parent.mkdir(parents=True)
     config.write_text("architecture: local_model\n")
     assert panel.open_folder(root, initial_file=implementation, owned_paths=[config])

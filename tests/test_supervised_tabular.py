@@ -23,6 +23,7 @@ import lightning as L
 from torch.utils.data import DataLoader, TensorDataset
 
 from src.app.core.paradigm_loader import get_component, load_paradigm_definition
+from src.app.workspace import workspace_layout
 
 MLP_INSTALLED = any(
     point.name == "mlp_classifier_training"
@@ -245,7 +246,7 @@ def test_scoring_leaves_eval_mode_alone_when_it_started_there():
 def _env_cfg(tmp_path, name="breast_cancer"):
     """A config carrying an env but no `data_module`, over a dataset written here.
 
-    src/usr/datasets/ is gitignored - its contents are produced by
+    The workspace datasets/ folder is gitignored - its contents are produced by
     prepare_tabular - so a test that reads from it passes only on
     a machine where someone has run that script, and fails in CI.
     """
@@ -320,14 +321,14 @@ def test_a_dataset_path_that_is_missing_is_reported(tmp_path, monkeypatch, caplo
     "train_loader has not been set" and no word about the dataset."""
     import logging
 
-    monkeypatch.chdir(tmp_path)  # no src/usr/datasets here
+    monkeypatch.chdir(tmp_path)  # no datasets folder here
     monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
     with caplog.at_level(logging.WARNING, logger="src.app.core.paradigm_impls.base.supervised"):
         # Named but never written.
-        named = _Cfg(dataset_path="src/usr/datasets/breast_cancer.npz", env=_Cfg(name="breast_cancer"), batch_size=32)
+        named = _Cfg(dataset_path=workspace_layout("datasets", "breast_cancer.npz"), env=_Cfg(name="breast_cancer"), batch_size=32)
         dm = get_component("SupervisedDataModule")(named)
     assert dm._delegate is None
-    assert f"Dataset file or directory does not exist: {tmp_path / 'src/usr/datasets/breast_cancer.npz'}" in caplog.text
+    assert f"Dataset file or directory does not exist: {tmp_path / workspace_layout('datasets', 'breast_cancer.npz')}" in caplog.text
 
 
 def test_a_config_naming_no_dataset_stays_quiet(caplog):

@@ -1,97 +1,58 @@
-# Theta-IDE Component Plugin Authoring Guide
+# Component authoring guide
 
-This guide describes how to author, register, package, and distribute research components and plugins for **Theta-IDE**. It details the protocols that let model architectures, algorithms, environments, data tools, evaluators, and complete experiments integrate with the IDE, execution engine, and Community Hub without modifying core code.
+How to write, package and share a component: a model, algorithm, environment, data module, evaluator, plotter,
+monitor, tuner, scheduler or app plugin.
 
----
+## 1. How a component works
 
-## 1. Overview & Architectural Principles
+- A component is a package with a `.theta_component.json` manifest. Each **capability** in the manifest names its
+  kind, its ID and an `entry_point` such as `model.py:MyModel`. The
+  [package format](../reference/PLUGIN_STORAGE.md) defines the manifest.
+- Theta discovers packages by reading manifests. It loads the code only when an experiment selects the capability.
+- Package code imports host functionality only from the [Theta SDK](../reference/SDK.md) (`src.app.api`). The
+  installer and exporter reject packages that import other `src.app` or `frontend` modules. Protocols are
+  structural: implement the methods without importing the protocol class.
 
-Theta-IDE exposes runtime protocols and registries for the component categories below. Discovery and
-loading support varies by kind; the current entry-point limitations are listed in section 3.
-- **Models & Composite Architectures**: Define policy networks, Q-functions, feature extractors, and symbolic reasoners.
-- **Agents & Algorithms**: Implement RL or supervised loss functions, update steps, and optimization procedures.
-- **Environments & Groundings**: Define simulators, observation wrappers, potential-based reward shaping, and logic valuations.
-- **DataModules & Samplers**: Manage trajectory sequence windows, offline datasets, and replay buffer sampling.
-- **Evaluators & Verification**: Compute formal verification bounds, safety metrics, and policy attributions.
-- **Experiment Recipes**: Bundle complete reproducible benchmarks (configs, envs, models, rules, weights) for 1-click sharing.
-
-```
-                    ┌──────────────────────────────────────────────┐
-                    │               Theta-IDE Core                 │
-                    │   (Pipeline, GUI Viewer, Slurm, Lightning)   │
-                    └──────────────────────┬───────────────────────┘
-                                           │
-                        Discovers via standard protocols & entry points
-                                           │
-         ┌─────────────────────────────────┼─────────────────────────────────┐
-         ▼                                 ▼                                 ▼
-   [Model Plugins]                 [Agent Plugins]                 [Env & Data Plugins]
-• build_model (model registry)  • AgentPluginProtocol           • EnvironmentPluginProtocol
-• AuxiliaryLossProtocol         • Dynamic loss steps            • DataModulePluginProtocol
-• OptimizerGroupsProtocol       • Paradigm validation           • TrajectorySamplerProtocol
-```
+**File → Scaffold New Component Plugin…** (Ctrl+Shift+P) generates a working starting point.
 
 ---
 
-## 2. Component Plugin Archetypes & Protocols Reference
+## 2. Component kinds
 
 ### Tuning components
 
-Tuning components are Python entry points in the `theta.tuners` group. An
-experiment selects one with `tuning.component`; omitted means `optuna`. The
-component owns its own settings, validation, job compilation, study setup and
-result finalization. Its options are stored under
-`tuning.options.<component>`, so switching components preserves their settings.
-Older Optuna experiments with `tuning.n_trials`, `tuning.n_jobs`, or
-`tuning.storage` remain supported.
+A tuner is a `tuner` capability. An experiment selects one with `tuning.component`; there is no default. The
+`tuning` block holds only `component`, `metric`, `direction` and `options`, and a tuner's own settings live under
+`tuning.options.<component>`, so switching tuners preserves them.
 
-The Optuna component optionally contributes a Lightning validation callback
-for median pruning through `training_callbacks(cfg)`. It reports the selected
-objective at validation epochs and records pruned trials separately from
-failed trials. SB3 and multi-process Lightning do not yet support this
-pruning path. Its time budget is checked between batches; already running
-trials are allowed to finish.
+The entry point is a no-argument factory. Its object declares `api_version = 1` and implements the `Tuner` protocol
+in `src/app/pipeline/tuners.py`:
 
-```toml
-[project.entry-points."theta.tuners"]
-my_tuner = "my_package.tuning:MyTuner"
-```
+- `settings()` returns the editor's field descriptions: `key`, `label`, `type` (`int`, `float`, `text`, `choice` or
+  `bool`), `default` and, where they apply, `min`, `max` or `choices`. `when: {other_key: value}` shows a field only
+  when another setting has that value.
+- `validate_config` and `validate_dimension` reject unsupported settings and search spaces.
+- `compile` turns the base overrides and method context into a job. `job_entrypoint` must keep the Theta-owned
+  method bootstrap.
+- `study_name`, `storage`, `prepare` and `finalize` manage the study.
 
-The entry point supplies a no-argument factory declaring `api_version = 1` and implementing
-`src.app.pipeline.tuners.Tuner`. `settings()` returns field descriptions for the
-editor (`key`, `label`, `type`, `default`, and, where applicable, `min`, `max`,
-or `choices`). Supported field types are `int`, `float`, `text`, `choice`,
-and `bool`. A field may declare `when: {other_key: value}` to show it only
-when another setting has that value. `validate_config` and `validate_dimension` reject unsupported
-settings or spaces. `compile` receives the base overrides and method context;
-`job_entrypoint` must retain the Theta-owned method bootstrap; interpreter
-selection remains a resource concern. `study_name`, `storage`, `prepare`, and `finalize` manage the run.
-For Slurm, the component must be installed in the submission and execution
-environments; `prepare` runs at submission and `finalize` runs in the job.
+Export a version 1 `tuning_summary.json` in each method's checkpoint directory. The monitor and the `tuning` figure
+read it without opening the tuner's database. The [tuner execution contract](../reference/TUNER_EXECUTION_CONTRACT.md)
+defines the summary, the remote (cluster) extension and budgeted local tuners. Pruning and objective support are
+declared as [`tuning_features`](../reference/EXECUTION_CONTRACT.md#tuner-objective-and-pruning-capabilities), and the
+editor's sweep controls come from [contributions](../reference/EXTENSION_CONTRIBUTIONS.md). A tuner that prunes
+Lightning jobs supplies callbacks through `training_callbacks(cfg)`; an exception whose `theta_trial_status` is
+`"pruned"` ends the trial as pruned.
 
-Tuning jobs must report a finite objective and should export a version 1
-`tuning_summary.json` in each method's checkpoint directory. The built-in
-`tuning` PlotMan figure consumes that summary without opening the component's
-database. The Optuna implementation in `src/app/tuners/optuna/component.py`
-and `tests/test_tuner_components.py` are working examples of the contract.
-The summary contains `schema_version`, `component`, `study`, `direction`,
-`objective_metric`, `best_trial_id` (null until one completes), and `trials`.
-Each trial contains `id`, `state`, `value`, `parameters`, and `checkpoint`;
-optional `intermediate_values` maps zero-based validation epochs to values.
-An optional `stop_reason` records whether the latest run reached its trial
-limit, time budget, failure limit, or encountered an interruption or launch error.
+The packages in `tests/fixtures/search_tuner` and `tests/fixtures/portable_tuner` are small working examples.
 
-For Lightning jobs, an optional `training_callbacks(cfg)` method can supply
-callbacks when the job sets `theta_tuning.component` to the component name.
-A callback can signal a clean prune with an exception whose
-`theta_trial_status` attribute is `"pruned"`; `train.py` returns a corresponding
-status object for the tuner to interpret, and telemetry records a pruned run.
-
-### Declaring parameter domains for the GUI
+### Declaring parameters
 
 Components declare an optional `parameter_schema` JSON Schema object in their
-`.theta_component.json` manifest. Runtime YAML profiles remain the source for
-default values; the manifest schema declares the UI domain: `properties` names keys that can be added at each level,
+`.theta_component.json` manifest. The [verifier](../reference/CONFIG_LANGUAGE.md) checks
+experiments against it, and the GUI builds its controls from it. A setting that is in neither
+the schema nor the default profile is an error in an experiment. Runtime YAML profiles remain
+the source for default values; in the manifest schema, `properties` names keys that can be added at each level,
 `enum` supplies dropdown choices, and `x-theta-domain: model` supplies installed
 model component choices for module-valued parameters.
 
@@ -128,10 +89,10 @@ aliases in `capabilities`, and what each capability needs from the rest of an
 experiment as [compatibility requirements](../reference/COMPATIBILITY_REQUIREMENTS.md)
 (`requires`, `provides`, `preflight`). Pickers omit candidates with block findings
 and mark candidates with warn findings; a capability without requirements is
-compatible with everything. Packaged YAML defaults are available
-before installation materializes workspace copies; workspace profiles take
-precedence. An existing explicit selector remains visible if its provider is
-missing or incompatible. Runtime still resolves and validates the selected code.
+compatible with everything. Profiles are read from the package; a workspace file
+in the workspace's `config/` takes precedence. An existing explicit selector stays visible
+if its provider is missing or incompatible. Runtime still resolves and validates
+the selected code.
 
 Parameters can declare `x-theta-actions` to expose a hover/focus pencil. The IDE
 owns the presentation and editor routing; the component owns all target paths.
@@ -143,7 +104,7 @@ For dynamic targets declare a lightweight, standalone component handler:
   "type": "open-in-editor",
   "label": "Edit rules",
   "handler": {
-    "path": "src/usr/models/my_model/editor_actions.py",
+    "path": "models/my_model/editor_actions.py",
     "function": "rules_edit_targets"
   }
 }]
@@ -158,104 +119,43 @@ a menu. Missing files and handler failures show an error without guessing anothe
 target. Keep handlers free of training imports. The IDE has no ruleset, environment,
 model-name, or filename logic for these actions. Opening does not create an override.
 
-Optional model/agent/environment protocols are defined in [`src/app/core/protocols.py`](../../src/app/core/protocols.py).
+### Local development
 
-### Local development in the IDE
+Hub-installed packages are read-only. To change one, make an independent copy with **Deep Copy** in the IDE or
+`python run_pipeline.py component copy SOURCE NEW_ID`, then edit the copy in the workspace.
+[Component development](../guides/COMPONENT_DEVELOPMENT.md) covers copying, configuration, validation and export.
 
-Hub-installed source and default profiles are read-only. Use **Edit** to inspect
-an original, then **Deep Copy** to create an independent editable model. On a local
-copy, Edit opens the actual installed source folder and main implementation in the
-selected editor; saving changes affects the next fresh run. The Theta Text Editor
-shows owned profiles and assets at their active paths. Generated context is stored
-in `.thetaide/components/context/<id>.md` and refreshed on Edit or by the terminal
-`component context` command. Keep personal notes elsewhere. Source and profiles are
-not edited in the retained package snapshot.
+The experiment's model profile path (for example `my_fork/default`) selects YAML; the profile's `architecture`
+selects the runtime registration (`my_fork`). They are separate identities.
 
-The same copy/configuration operations work without Qt. See
-[Component development](../guides/COMPONENT_DEVELOPMENT.md) for the command reference and
-storage map. For example:
-
-```bash
-python run_pipeline.py component inspect blendrl
-python run_pipeline.py component copy blendrl my_blendrl
-python run_pipeline.py component inspect my_blendrl
-```
-
-For an independent model, choose **Deep Copy** and type its name in the empty,
-focused component row. Press Enter or finish editing to create/select it and populate
-its parameter pane. Escape cancels; name conflicts appear inline. The runtime ID is
-derived from the entered name. The supported first layout
-is a directory-based model with one literal `@register_model(...)` registration.
-The operation remaps registration aliases, package imports, profile selectors,
-profile schemas and owned asset paths. Unsupported identity locations are reported
-before installation. Shared child components stay shared. The copy is installed
-immediately and appears in the Hub's **Local** filter without publication.
-
-The default collection is workspace-local `.thetaide/components/packages/<id>`.
-Those packages are retained snapshots; edit the active files of local components. **Hide** filters
-ordinary discovery without moving code or breaking saved experiments. Use Hub
-**Show hidden** and **Unhide** to restore discovery. **Uninstall** retains saved
-source/profiles/assets for reinstall; **Delete local component** shows affected
-locations and experiment references, then moves owned files to the OS Trash.
-Neither action changes remote Hub contents. Updates refuse to overwrite modified
-source, schemas or assets, including legacy edits retained through uninstall/reinstall. Read-only Hub originals should be copied before making new edits.
-
-The experiment's model profile path (for example `my_fork/default`) selects YAML;
-the profile's `architecture` selects its independent runtime registration
-(`my_fork`). They are intentionally separate identities.
-
-### 2.1 Model Architectures & Composite Models
+### 2.1 Models
 
 #### Composing models
 
-Composite models own their child model construction. Use
-`src.app.core.model_registry.build_model` with child selectors from the component's
-configuration. Declare child selector fields with `x-theta-domain: model` in the
-manifest parameter schema so the shared form can offer installed model profiles.
-`ModelSlot`, `CompositeModelProtocol`, and automatic slot resolution are not runtime APIs.
-See `src/app/core/model_registry.py`, `src/app/core/protocols.py`, and the installed
-component's constructor/forward methods for the actual contracts. Tensor shapes and
-outputs depend on the consuming algorithm; a component must document those explicitly.
+A composite model builds its own children with `src.app.api.models.build_model`, using child selectors from its
+configuration. Declare each child selector with `x-theta-domain: model` in the manifest's parameter schema so the
+form offers installed models. Tensor shapes and outputs depend on the consuming algorithm; document them.
 
-#### `AuxiliaryLossProtocol`
-Models can declare auxiliary objectives (e.g., entropy regularization over blending weights, sparsity constraints, or representation consistency):
+#### Optional hooks
 
-```python
-class AuxiliaryLossProtocol(Protocol):
-    def compute_auxiliary_losses(self, batch: Any, output: Any) -> dict[str, torch.Tensor]:
-        """Return dictionary of named auxiliary losses added to the algorithm loss."""
-        ...
-```
+A hook runs only when the selected algorithm adapter calls it.
 
-#### `OptimizerGroupsProtocol`
-Models configure custom parameter groups with per-module learning rates (e.g., slower learning rate for symbolic logic rules, faster for neural heads):
+| Method | Purpose | Consumer |
+| --- | --- | --- |
+| `compute_auxiliary_losses(batch, output)` | Named, weighted loss terms | SB3 PPO, when the model lists `auxiliary_losses.v1` in `sb3_protocols` |
+| `configure_optimizer_groups(base_lr, weight_decay, cfg=None)` | Per-module learning rates | SB3 |
+| `get_monitor_specs()`, `get_monitoring_adapter(algorithm)` | Model-owned monitors | [Monitors](../guides/MECHANISTIC_MONITORS.md#author-a-monitor-or-model-adapter) |
 
-```python
-class OptimizerGroupsProtocol(Protocol):
-    def configure_optimizer_groups(self, base_lr: float, weight_decay: float, cfg: Any = None) -> list[dict[str, Any]]:
-        """Return parameter group dictionaries for the PyTorch optimizer."""
-        ...
-```
-
-#### `EnvironmentWrapperProtocol`
-Models declare required observation wrappers or predicate extractors needed by the simulator:
-
-```python
-class EnvironmentWrapperProtocol(Protocol):
-    @classmethod
-    def get_env_wrappers(cls, env: Any, cfg: dict[str, Any]) -> list[Any]:
-        """Return Gymnasium wrappers to wrap the environment upon initialization."""
-        ...
-```
+`src.app.api.models` also exports `DynamicTopologyProtocol`, `ExtraStateProtocol` and `HasModelCallbacks`, which the
+host detects. A Lightning agent you write must collect auxiliary losses and optimizer groups itself.
 
 ---
 
-### 2.2 Agent & RL Algorithm Plugins
+### 2.2 Algorithms
 
-Agents implement RL algorithms (e.g., SAC, TD3, AWAC, Offline Multi-Agent) as PyTorch Lightning Modules.
-Import the base classes and registration from the SDK, and declare the class as an `algorithm` capability
-(`entry_point: "agent.py:MyCustomAgent"`) in the package manifest. The protocols in this section are
-structural: implement the methods, with no import of the protocol class.
+Declare the class as an `algorithm` capability (`entry_point: "agent.py:MyCustomAgent"`). The capability also declares
+its `backend`, `execution_contract: 1` and the operations it supports, as described in the
+[execution contract](../reference/EXECUTION_CONTRACT.md). A Lightning algorithm is a module:
 
 ```python
 from src.app.api.agents import OnlineAgentBase, register_agent
@@ -279,129 +179,105 @@ class MyCustomAgent(OnlineAgentBase):
 
 ---
 
-### 2.3 Environment & Grounding Plugins
+### 2.3 Environments
 
-Environment plugins package Gymnasium simulators, vectorization hooks, domain logic rules, and potential-based reward shaping. Declare the class as an `env` capability:
+Declare the class or factory as an `env` capability. Theta calls it with the configured environment name and the
+runtime options its signature accepts, and the result must implement `reset()` and `step()`. Subclassing
+`VectorizedBaseEnv` is the usual route:
 
 ```python
-class RoboticsSimulatorPlugin:
-    @classmethod
-    def make_env(cls, env_id: str, **kwargs):
-        import gymnasium as gym
-        return gym.make(f"Robotics/{env_id}", **kwargs)
+import gymnasium as gym
+import torch
+from src.app.api.environments import ActionCount, VectorizedBaseEnv
 
-    @classmethod
-    def get_default_wrappers(cls):
-        return [NormalizeObservationWrapper, StateExtractionWrapper]
+class MyEnv(VectorizedBaseEnv):
+    def __init__(self, name="my_env", n_envs=1, **kwargs):
+        super().__init__()
+        self.name = name
+        self.venv = gym.vector.SyncVectorEnv([lambda: gym.make("CartPole-v1") for _ in range(n_envs)])
+        self.observation_space = self.venv.single_observation_space
+        self.n_actions = ActionCount(self.venv.single_action_space.n)
 
-    @classmethod
-    def get_reward_shaping_hook(cls):
-        return potential_based_shaping_function
+    def reset(self, seed=None):
+        obs, _ = self.venv.reset(seed=seed)
+        return torch.as_tensor(obs)
 
-    @classmethod
-    def get_logic_valuation_hook(cls):
-        return predicate_valuation_function
+    def step(self, actions, **kwargs):
+        if torch.is_tensor(actions):
+            actions = actions.detach().cpu().numpy()
+        obs, rewards, terminations, truncations, info = self.venv.step(actions)
+        return torch.as_tensor(obs), rewards, terminations, truncations, info
 ```
+
+Apply wrappers and reward shaping inside the environment; core calls no wrapper or shaping hooks.
 
 ---
 
-### 2.4 DataModule & Trajectory Sampler Plugins
+### 2.4 Data modules
 
-DataModules manage offline datasets, clinical cohorts, and sequence window sampling. Declare the class as a
-`datamodule` capability, with `aliases` for each selector it answers to:
+Declare the class as a `datamodule` capability, with `aliases` for each selector it answers to:
 
 ```python
-class TrajectorySequenceDataModule:
-    def setup(self, stage=None):
-        self.dataset = load_trajectory_npz(...)
+from src.app.api.data import BaseDataModule, register_datamodule
+
+@register_datamodule("my_data")
+class MyDataModule(BaseDataModule):
+    def setup(self, stage=None, cfg=None):
+        self.dataset = load_dataset(...)
 
     def train_dataloader(self):
         return DataLoader(self.dataset, batch_size=64, shuffle=True)
-
-    def sample_trajectory_window(self, batch_size: int, context_len: int) -> dict[str, torch.Tensor]:
-        """Returns sequence batches (s_t, a_t, r_t, s_{t+1}) of length context_len."""
-        return self.dataset.sample_slices(batch_size, context_len)
 ```
+
+The [data loader contract](../reference/DATA_LOADER_CONTRACT.md) covers selection, compatibility and the
+`theta.transitions/v1` dataset format.
 
 ---
 
-### 2.5 Evaluator, Safety & Verification Plugins
+### 2.5 Evaluators
 
-Evaluator plugins log formal safety bounds, barrier certificates, and explainability attributions without altering the training loop. Declare the class as an `evaluator` capability:
+Declare the class as an `evaluator` capability. Implement either the three hooks below or a whole-run
+`evaluate(model, data_source, cfg)`:
 
 ```python
 class SafetyVerificationEvaluator:
     def on_eval_start(self, agent, env, stage="val"):
-        self.violations = 0
+        self.violations = self.total_steps = 0
 
-    def evaluate_step(self, agent, batch_or_transition) -> dict[str, float]:
-        obs = batch_or_transition["obs"]
-        action = agent.act(obs)
-        is_safe = self.check_barrier_certificate(obs, action)
-        return {"eval/barrier_safety": float(is_safe)}
+    def evaluate_step(self, agent, batch) -> None:
+        obs = batch["obs"]
+        self.violations += int(not self.is_safe(obs, agent.act(obs)))
+        self.total_steps += 1
 
     def on_eval_end(self) -> dict[str, float]:
         return {"eval/safety_violation_rate": self.violations / self.total_steps}
 ```
 
-The configured evaluator adapter records the mapping returned by `on_eval_end()` (or by a supported
-whole-run `evaluate()` implementation). `evaluate_step()` can accumulate state; its return value is not
-automatically logged by the validation-batch adapter. Use the runtime adapter in
-[`src/app/core/lightning_builder.py`](../../src/app/core/lightning_builder.py) as the contract.
+Theta logs the mapping returned by `on_eval_end()` or `evaluate()`. It ignores the return value of `evaluate_step()`,
+so accumulate state there. Configured evaluators run with Lightning algorithms; the SB3 and d3rlpy adapters own their
+evaluation.
 
 ---
 
-## 3. Universal Python Packaging via `pyproject.toml` Entry Points
+## 3. App plugins and pip packages
 
-Components can be packaged as Python libraries, but entry-point loading depends on the capability and consumer. The discovery helpers live in [`src/app/core/plugin_discovery.py`](../../src/app/core/plugin_discovery.py).
+**App plugins** add panels and commands to the desktop. They are discovered through `plugin.json`, import host code
+from `src.app.api.desktop`, and must declare the SDK range they were written for, such as `"sdk": ">=3.0,<4"`. Theta
+refuses to activate a plugin without a range it satisfies. The
+[plugin context](../reference/SDK.md#app-plugin-host-facade) lists the available services.
 
-Declare standard entry-point groups in your `pyproject.toml`:
+**Pip packages** can expose capabilities through entry points instead of a manifest:
 
 ```toml
-[project]
-name = "my-theta-plugin"
-version = "1.0.0"
-dependencies = [
-    "torch>=2.0.0",
-    "gymnasium>=0.29.0",
-]
-
 [project.entry-points."theta.models"]
-my_composite_model = "my_plugin.models:MyCompositePolicy"
-
-[project.entry-points."theta.agents"]
-my_rl_algorithm = "my_plugin.agents:MyCustomAgent"
-
-[project.entry-points."theta.environments"]
-my_custom_env = "my_plugin.env:RoboticsSimulatorPlugin"
-
-[project.entry-points."theta.datamodules"]
-my_trajectory_dm = "my_plugin.data:TrajectorySequenceDataModule"
-
-[project.entry-points."theta.evaluators"]
-safety_verifier = "my_plugin.eval:SafetyVerificationEvaluator"
-
-[project.entry-points."theta.plugins"]
-custom_gui_panel = "my_plugin.ui:MyCustomPanelPlugin"
+my_model = "my_plugin.models:MyModel"
 ```
 
-Entry-point declarations alone do not guarantee GUI discovery or runtime availability:
-
-| Group | Current consumer |
-| --- | --- |
-| `theta.datamodules`, `theta.components` | Paradigm component discovery during execution |
-| `theta.environments` | `VectorizedBaseEnv.from_name()` resolves a class/factory before Hub/Gymnasium fallback |
-| `theta.tuners` | Tuning component selection through `tuning.component` |
-| `theta.models`, `theta.agents` | Explicit `load_all_plugins()` / **File → Reload Component Code**; fresh training processes do not call that loader automatically |
-| `theta.evaluators`, `theta.plugins` | Names are recognized by the discovery helper, but there is no automatic evaluator/GUI activation adapter for them |
-
-GUI plugins are discovered through `plugin.json` by `frontend/plugins/manager.py`.
-They import host code only from the [Theta SDK](../reference/SDK.md) (`src.app.api.desktop` for
-`Plugin`, `PluginContext` and shared widgets) and declare `"sdk": ">=2.0,<3"` in `plugin.json`.
-For the complete install/config/discovery workflow, distribute a Hub package with its
-source, manifest and YAML profiles; a `pip install` by itself provides no profiles.
-
-An environment entry point may be a class or factory. Theta-IDE calls it with the configured environment name and supported runtime options. It must return an object implementing `reset()` and `step()`; it does not need to inherit from an IDE environment class.
+The groups are `theta.models`, `theta.agents`, `theta.environments`, `theta.datamodules`, `theta.evaluators`,
+`theta.plotters`, `theta.monitors`, `theta.tuners`, `theta.schedulers`, `theta.components` and
+`thetaide.run_loggers`. An entry point carries no profiles, parameter schema, compatibility rules or execution
+features, so prefer a component package for anything that needs a form or a default configuration. App plugins need
+`plugin.json`; an entry point does not activate one.
 
 ---
 
@@ -419,11 +295,11 @@ packages it depends on first. Then run the installed recipe using its actual
 
 ---
 
-## 5. Reference Case Study: BlendRL as a Component Plugin
+## 5. Example: BlendRL
 
-**BlendRL** is an illustrative example of a composite, hybrid neural-symbolic component plugin. Its implementation is an independently installable plugin and is not part of the base Theta-IDE checkout.
+BlendRL is a composite neural-symbolic model, installed separately from the Hub. The excerpts are shortened.
 
-### 5.1 Plugin Manifest (`.theta_component.json`)
+### 5.1 Manifest (`.theta_component.json`)
 
 ```json
 {
@@ -450,52 +326,36 @@ The package installs into `src/plugins/components/installed/blendrl`. Its profil
 `model/blendrl` from the package, and other packages load `symbolic_state` with
 `provider_export('blendrl', 'symbolic_state')` after declaring the dependency.
 
-### 5.2 Implementation Highlights
+### 5.2 Implementation
 
 ```python
-from src.app.api.models import register_model
+import torch.nn as nn
+from src.app.api.models import build_model, register_model
 
 @register_model("blendrl", "blender")
 class BlenderActorCritic(nn.Module):
-    """Hybrid Actor-Critic combining neural and symbolic policy heads."""
+    # __init__ builds the experts and the gate with build_model(child_config, ...).
 
-    # Construct child modules in __init__ using build_model(child_config, ...).
-    # Child selector schemas belong in the manifest parameter_schema.
-
-    def compute_auxiliary_losses(self, batch, output) -> dict[str, torch.Tensor]:
-        losses = {}
-        be = getattr(output, "blend_entropy", None)
-        if isinstance(be, torch.Tensor):
-            losses["blend_entropy"] = be.mean()
-        return losses
-
-    def configure_optimizer_groups(self, base_lr: float, weight_decay: float = 0.0, cfg=None):
-        groups = []
-        logic_lr = float(self.get_cfg("logic_lr", base_lr))
-        blender_lr = float(self.get_cfg("blender_lr", base_lr))
-        if hasattr(self, "actor") and hasattr(self.actor, "policy_modules"):
-            for m, m_type in zip(self.actor.policy_modules, self.module_types):
-                lr = base_lr if m_type == "neural" else logic_lr
-                groups.append({"params": m.parameters(), "lr": lr, "weight_decay": weight_decay})
-        return groups
+    def configure_optimizer_groups(self, base_lr, weight_decay=0.0, cfg=None):
+        return [
+            {"params": self.neural.parameters(), "lr": base_lr, "weight_decay": weight_decay},
+            {"params": self.symbolic.parameters(), "lr": self.logic_lr, "weight_decay": weight_decay},
+        ]
 ```
 
 ---
 
-## 6. Authoring Checklist
+## 6. Checklist
 
-1. **Choose your component archetype**: Model, Agent, Environment, DataModule, Evaluator, or Experiment.
-2. **Implement the matching runtime protocol** described in section 2. Protocols are structural; import host code only from the [SDK](../reference/SDK.md).
-3. **Declare your component** as a capability with an `entry_point` in `.theta_component.json`:
-   - Models also register with `@register_model("<name>")` from `src.app.api.models`
-   - Agents also register with `@register_agent("<name>")` from `src.app.api.agents`
-4. **Publishing options**:
-   - **Component archive**: Include `.theta_component.json` and export with `python run_pipeline.py component export <id> --out package.zip`.
-   - **Python package**: Declare entry points for supported consumers; observe section 3's loading limitations.
-   - **Hub publication**: Follow [the production release workflow](THETA_HUB_RELEASE_WORKFLOW.md). Export alone does not publish.
-5. **Verify**: Run the component's own tests and a fresh-process experiment. The framework's
-   `tests/test_component_plugins.py` and `tests/test_component_development.py` exercise integration/development
-   behavior; they are not universal conformance tests for an arbitrary component.
+1. Scaffold or copy a package, then implement the methods for its kind (section 2).
+2. Declare each capability in `.theta_component.json`, with its
+   [compatibility requirements](../reference/COMPATIBILITY_REQUIREMENTS.md). Models also register with
+   `@register_model` and Lightning agents with `@register_agent`.
+3. Run the component's own tests and a fresh-process experiment.
+4. Export with `python run_pipeline.py component export <id> --out package.zip`. Export does not publish; a Hub
+   release follows [the release workflow](THETA_HUB_RELEASE_WORKFLOW.md).
+
+## 7. Further contracts
 
 ### SB3 policies and symbolic observations
 
@@ -503,31 +363,17 @@ SB3's DQN adapter calls the selected model's `get_q_values(obs)`; PPO and A2C
 call `get_action_probs(obs)` and `get_action_and_value(obs, action=None)`. A
 missing method is reported as a compatibility error. The selected model is
 saved inside the SB3 policy checkpoint, and its class is recorded in run
-metadata. Custom model authors can implement the methods required by the
-algorithms they want to support.
+metadata. Implement the methods required by the algorithms you want to support.
 
-BlendRL builds its symbolic input itself. For vector observations it looks for
-`model.symbolic.observation_builder`, then
-`env.symbolic_observation_builder`: each names a Python callable as
-`module:function`. The callable accepts a batched observation tensor and
-returns a batched tensor for the reasoner. Without a builder, BlendRL rejects
-vector inputs rather than guessing their symbolic structure. An already
-object-centric tensor can be supplied directly. An environment also provides
-its `symbolic_name` (used to locate its rules and valuations) and
-`action_meanings` in action-index order; when available, SB3 can obtain action
-names from the Gymnasium environment's `get_action_meanings()` method instead.
-
-For example, the CartPole plugin supplies its own builder, rule valuations,
-and the action names `left` and `right`. Other environments can supply their
-own domain-specific functions without modifying the SB3 adapter.
+A model that needs object-centric or symbolic input takes a builder component as a
+[component-reference parameter](../reference/COMPATIBILITY_REQUIREMENTS.md#component-references),
+as BlendRL does with `model.symbolic_state` (for example `blendrl/cartpole_state`). The
+builder belongs to a package, so new environments need no change to the SB3 adapter.
 
 ### Parameter validation
 
-The experiment YAML contains the configured values; component manifests describe parameters and editor controls. The pipeline, GUI preview, and launch use the same composition and validation path. To opt a component's parameter schema into runtime validation, set `"x-theta-validate": true` on its `parameter_schema` (or on a profile schema in `x-theta-config-schemas`). The schema must describe the resolved runtime values, including explicit `null` defaults and nested component objects where applicable. Existing schemas remain editor metadata until they opt in.
+The experiment YAML contains the configured values; component manifests describe parameters and editor controls. The pipeline, GUI preview, and launch use the same composition and validation path. The [verifier](../reference/CONFIG_LANGUAGE.md) checks every declared schema, so it must describe the resolved runtime values, including explicit `null` defaults and nested component objects where applicable.
 
-Validation applies JSON Schema draft 2020-12 to the selected method's composed agent or model configuration. An opted-in field's sweep choices and numeric bounds are checked against the same field schema. The pipeline also composes a representative Optuna trial before launching; this detects missing Hydra paths, but does not exhaustively test combinations of sweep dimensions or guarantee that training will succeed. Components without a validation schema continue to work with the shared pipeline checks.
+Validation applies JSON Schema draft 2020-12 to the selected method's composed agent or model configuration. An opted-in field's sweep choices and numeric bounds are checked against the same field schema. The pipeline also composes a representative tuning trial before launching; this detects missing Hydra paths, but does not exhaustively test combinations of sweep dimensions or guarantee that training will succeed. Components without a validation schema continue to work with the shared pipeline checks.
 
-A component's profiles resolve from its package, so an update changes them in place. An override you created under `src/usr/config` is a complete copy: updates and uninstall never touch it, and new defaults added by an update do not flow into it. Check the config and validation output after upgrading a component you override.
-
-Learning providers must follow [execution contract v1](../reference/EXECUTION_CONTRACT.md).
-Author new integrations in explicit editable dev components before a separate Hub release.
+A component's profiles resolve from its package, so an update changes them in place. An override you created under the workspace's `config/` is a complete copy: updates and uninstall never touch it, and new defaults added by an update do not flow into it. Check the config and validation output after upgrading a component you override.

@@ -2,7 +2,7 @@
 
 import json
 
-from ...config_model import COMPONENT_ID_KEYS
+from src.app.verifier.language import COMPONENT_KEYS, selection_name
 from ..controls import ComboBox, _make_param_adder_button, _make_subtle_tool_button, _parameter_row
 from ..rendering import ParameterNode, render_nodes
 
@@ -48,7 +48,7 @@ def build(host, form, values, tree, paradigm, explicit):
                 not parent
                 and key in ("agent", "model")
                 and isinstance(value, dict)
-                and not any(k in value for k in COMPONENT_ID_KEYS)
+                and not selection_name(value)
             ):
                 choices = (
                     [a.name for a in tree.agents_for(paradigm)]
@@ -110,7 +110,7 @@ def build(host, form, values, tree, paradigm, explicit):
                 row = _parameter_row(widget, remove=remove)
                 if explicit:
                     target = f"agent.{key}" if not parent else ".".join(path)
-                    if not parent or parent[0] in ("agent", "model") and key not in COMPONENT_ID_KEYS:
+                    if not parent or parent[0] in ("agent", "model") and key not in COMPONENT_KEYS:
                         host._add_sweep_toggle(row, "params", target, value)
                 result.append(
                     ParameterNode(identity, title, row=row, extra_children=getattr(row, "_sweep_block", None))

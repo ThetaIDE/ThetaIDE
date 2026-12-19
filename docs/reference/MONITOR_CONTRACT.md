@@ -220,7 +220,7 @@ controlled by `monitoring_interval` and `monitoring_max_samples`.
 runner hooks, outputs and optional model-collection gating. `blendrl` declares its
 routing, phase and agreement monitors and the model-owned `blendrl/reliance`. The
 test suite exercises the same declarations through fixture copies in
-`tests/fixtures/base_usr`.
+`tests/fixtures/base_workspace`.
 
 Run targeted checks with:
 

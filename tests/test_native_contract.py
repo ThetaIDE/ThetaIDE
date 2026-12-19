@@ -9,6 +9,8 @@ from src.app.components.installer import HubInstaller
 from src.app.components.models import HubComponent,ReleaseInfo
 from src.app.core.provider_catalog import ProviderCatalog,DuplicateProvider
 from src.app.workspace import WorkspacePaths
+from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 
 def package(root, name='native', **changes):
@@ -27,11 +29,11 @@ def test_legacy_or_missing_contract_is_rejected_without_installation(tmp_path,fi
     archive=tmp_path/'native.zip'
     with ZipFile(archive,'w') as z:
         for file in source.iterdir():z.write(file,file.name)
-    installer=HubInstaller(tmp_path/'workspace',tmp_path/'custom-state')
+    installer=HubInstaller(workspace(tmp_path/'workspace'),tmp_path/'custom-state')
     comp=HubComponent.from_dict(meta);comp.releases={comp.version:ReleaseInfo(comp.version,archive.as_uri(),'')}
     with pytest.raises(ValueError):installer.install(comp,install_dependencies=False)
     assert not installer.paths.installed_components.exists()
-    assert not installer.paths.research.exists()
+    assert not installer.paths.config.exists()
 
 
 def test_configs_registries_and_old_directories_do_not_establish_availability(tmp_path,monkeypatch):
@@ -88,7 +90,7 @@ def test_requested_release_version_is_checked_against_the_archive(tmp_path):
         for file in source.iterdir():z.write(file,file.name)
     comp=HubComponent.from_dict({**meta,'version':'2.0.0'})
     comp.releases={'1.0.0':ReleaseInfo('1.0.0',archive.as_uri(),'')}
-    installer=HubInstaller(tmp_path/'workspace',tmp_path/'state')
+    installer=HubInstaller(workspace(tmp_path/'workspace'),tmp_path/'state')
     installer.install(comp,version='1.0.0',install_dependencies=False)
     installed=ProviderCatalog(installer.paths).package('native')
     assert installed.version=='1.0.0'
@@ -107,7 +109,7 @@ def test_explicit_native_config_mapping_supplies_packaged_default(tmp_path):
     with ZipFile(archive,'w') as z:
         for file in source.iterdir():z.write(file,file.name)
     comp=HubComponent.from_dict(meta);comp.releases={comp.version:ReleaseInfo(comp.version,archive.as_uri(),'')}
-    installer=HubInstaller(tmp_path/'workspace',tmp_path/'state')
+    installer=HubInstaller(workspace(tmp_path/'workspace'),tmp_path/'state')
     installer.install(comp,install_dependencies=False)
     # Package defaults stay inside the package; install writes nothing to the config root.
     assert not (installer.paths.config/'model/native.yaml').exists()
@@ -134,8 +136,7 @@ def test_episode_outcomes_require_a_declared_runner_contract(tmp_path,monkeypatc
     assert runner_supports_episode_outcomes({'paradigm':'online_rl','agent':'native'})
 
 
-@pytest.mark.parametrize('destination', ['src/usr/config/model/native.yaml', 'src/usr/config/model/native.yaml',
-                                         '/model/native.yaml', 'model/../native.yaml', 'native.yaml', 'model/native.txt'])
+@pytest.mark.parametrize('destination', ['/model/native.yaml', 'model/../native.yaml', 'native.yaml', 'model/native.txt'])
 def test_config_destinations_are_logical_selectors(tmp_path, destination):
     source = tmp_path / 'source'
     meta = package(source, payload={'implementations': ['model.py'], 'resources': [], 'configs': {destination: 'profile.yaml'}})
@@ -152,7 +153,7 @@ def test_native_package_sdk_requirement_blocks_incompatible_install(tmp_path):
         for file in source.iterdir():
             bundle.write(file, file.name)
 
-    installer = HubInstaller(tmp_path / "workspace", tmp_path / "state")
+    installer = HubInstaller(workspace(tmp_path / "workspace"), tmp_path / "state")
     component = HubComponent.from_dict(meta)
     component.releases = {component.version: ReleaseInfo(component.version, archive.as_uri(), "")}
     with pytest.raises(ValueError, match="requires Theta SDK >=99"):

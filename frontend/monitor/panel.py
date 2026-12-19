@@ -211,6 +211,7 @@ class MonitorPanel(QWidget):
         self.run_title.setObjectName("heading")
         self.run_caption = ElidedLabel("Configure an experiment, then launch training.")
         self.run_caption.setObjectName("muted")
+        self.run_caption.setProperty("typographyRole", "subtitle")
         for widget in (self.run_title, self.run_caption):
             widget.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         title_block = QWidget()

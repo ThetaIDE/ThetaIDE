@@ -83,6 +83,7 @@ class HubComponent:
     # Local installation state (populated by installer)
     is_installed: bool = False
     installed_version: str | None = None
+    installed_origin: str | None = None  # owning package's origin: hub, local_archive, bundled or user
 
     @property
     def storage_version(self) -> int:
@@ -105,10 +106,28 @@ class HubComponent:
         return self.extra.get("dependencies", {})
 
     @property
+    def dependency_ids(self) -> List[str]:
+        """Component IDs this package depends on; entries are an ID or {"id", "version"}."""
+        values = self.dependencies.get("components", []) if isinstance(self.dependencies, dict) else []
+        return [v["id"] if isinstance(v, dict) else v for v in values
+                if isinstance(v, str) or (isinstance(v, dict) and isinstance(v.get("id"), str))]
+
+    @property
+    def is_managed(self) -> bool:
+        """Whether install/update/uninstall can act on it: user source, bundled and Python
+        distributions own their packages outside the managed install root."""
+        return self.installed_origin not in ("user", "bundled", "unknown", "python_distribution")
+
+    @property
     def has_update(self) -> bool:
-        if not self.is_installed or not self.installed_version:
+        """A newer listed version of a managed installation; never a downgrade."""
+        if not self.is_installed or not self.installed_version or not self.is_managed:
             return False
-        return self.installed_version != self.version
+        from packaging.version import InvalidVersion, Version
+        try:
+            return Version(self.version) > Version(self.installed_version)
+        except InvalidVersion:
+            return False
 
     @property
     def latest_release(self) -> ReleaseInfo | None:

@@ -4,6 +4,7 @@ import pytest
 
 from src.app.artifact_links import ViewerLink, file_link, main
 from src.app.workspace import WorkspacePaths
+from workspace_helpers import workspace_paths
 
 
 def test_cli_round_trips_encoded_document_names(tmp_path, capsys):
@@ -14,7 +15,7 @@ def test_cli_round_trips_encoded_document_names(tmp_path, capsys):
     link = ViewerLink.parse(capsys.readouterr().out.strip())
     assert link.resolve_file(WorkspacePaths(tmp_path)) == document
     with pytest.raises(ValueError, match="different workspace"):
-        link.resolve_file(WorkspacePaths(tmp_path / "other"))
+        link.resolve_file(workspace_paths(tmp_path / "other"))
 
 
 @pytest.mark.parametrize("path", ["../secret.md", "/etc/test.md", "sub/../other.md", "sub\\other.md"])

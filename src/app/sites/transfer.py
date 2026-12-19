@@ -18,6 +18,7 @@ from . import bundle
 from .transport import rsync_shell
 from . import transfer_output
 from .storage import digest, read_json, results_relative, results_root, safe_path, transfer_lock, workspace_id, write_json
+from src.app.workspace import LAYOUT_VERSION, workspace_layout
 
 
 def configure(root, site, host, remote_root, python='venv/bin/python3', *, scheduler=None):
@@ -145,17 +146,24 @@ def check(root, site):
     return {'site': site, 'checks': output.strip(), 'python': python_version}
 
 
-DATASET_ROOT = 'src/usr/datasets'
+DATASET_ROOT = workspace_layout('datasets')
 ARCHIVES = '.thetaide/bundles'
 UPLOADS = '.thetaide/uploads'
+
+
+def _require_remote_layout(identity, remote_root):
+    """A remote root keeps the workspace layout it was made with; an older one is refused."""
+    if identity and identity.get('layout') != LAYOUT_VERSION:
+        raise ValueError(f'Remote directory {remote_root} uses workspace layout {identity.get("layout")!r}, '
+                         f'not {LAYOUT_VERSION}; set the site\'s connection.remote_root to a new directory')
 
 
 def _upload_bases(config, project_id):
     # A staging tree can provide matching files even if activation never ran.
     # Rsync checks each candidate file by checksum, and activation verifies the bundle.
     probe = r"""
-if [ -f .thetaide/workspace.json ]; then
-    cat .thetaide/workspace.json || exit
+if [ -f "$2" ]; then
+    cat -- "$2" || exit
 else
     printf '{}'
 fi
@@ -171,9 +179,10 @@ if (( ${#candidates[@]} )); then
 fi
 printf '\n%s\n' "${latest##*/}"
 """
-    output = ssh(config, ['bash', '-c', probe, 'theta-upload-probe', UPLOADS], log_stdout=False)
+    output = ssh(config, ['bash', '-c', probe, 'theta-upload-probe', UPLOADS, workspace_layout('identity')], log_stdout=False)
     identity, _, latest = output.removesuffix('\n').rpartition('\n')
     existing = json.loads(identity)
+    _require_remote_layout(existing, config['remote_root'])
     if existing.get('id') and existing['id'] != project_id:
         raise ValueError('Remote directory belongs to another project; choose a new directory')
     remote_root = config['remote_root']
@@ -863,9 +872,12 @@ def activate(root, source, *, bundle_sha256=None):
         manifest = bundle.verify(source)
         if bundle_sha256 is not None and manifest['bundle_sha256'] != bundle_sha256:
             raise ValueError('Staged bundle changed while waiting for the allocation. Launch again to upload it.')
-        identity_path = root / '.thetaide/workspace.json'
-        if identity_path.exists() and read_json(identity_path).get('id') != manifest['project_id']:
-            raise ValueError('Remote directory belongs to another project')
+        identity_path = root / workspace_layout('identity')
+        if identity_path.exists():
+            existing = read_json(identity_path)
+            _require_remote_layout(existing, root)
+            if existing.get('id') != manifest['project_id']:
+                raise ValueError('Remote directory belongs to another project')
         previous = bundle.current(root)
         for relative in set(previous.get('files', {})) - set(manifest['files']):
             path = safe_path(root, relative)

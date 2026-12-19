@@ -90,29 +90,37 @@ With uv, also pass `--index-strategy unsafe-best-match`.
 
 ## 3. Launch the IDE
 
-From the repository root, with the environment active:
+Run `theta-ide` from the active environment. ThetaIDE reopens the last workspace when it is available. From an empty IDE window, use **File → Open Workspace…** or press **Command‑O** on macOS or **Ctrl‑O** on Windows and Linux. Pick a Theta workspace to open it, or pick an empty folder and confirm creation.
 
 ```bash
-# macOS: automatically creates and opens the local app bundle
-venv/bin/python -m frontend
-
-# Windows/Linux:
-python -m frontend
+theta-ide
 ```
+
+To open another workspace while working, use **File → New Workspace…**, **Open Workspace…**, or **Open Recent**. Each workspace opens in its own desktop process. The embedded terminal starts at the workspace root by default.
 
 Installing the package also adds two commands: `theta-ide` opens the desktop, and `theta` is
 `run_pipeline.py` (experiments, `theta component …` and `theta site …`). Neither needs the repository as its
 working directory.
 
+On macOS and Linux, **Theta → Install 'theta' Command…** links the app's command into `~/.local/bin`. Add
+that folder to your shell's `PATH` if needed. The embedded terminal uses the app's virtual environment by
+default. Use `theta python`, `theta test` and `theta pip` to run Python, pytest and pip in that environment.
+
+Theta writes `THETA.md` when it creates a workspace and refreshes the guide on the first use of a newer
+version. Put your own agent instructions in `AGENTS.md` or `CLAUDE.md`. Use `theta docs path` to find the
+guides and reference files included with the app.
+
 ### Installed, with a separate workspace
 
-A workspace is the directory that holds your research (`src/usr`: configuration, authored packages, datasets
-and results) and its `.thetaide/` state. In a source checkout the checkout is its own workspace. An installed
-application (`pip install "theta-ide[gui]"` from a built wheel) is never a workspace; the commands use the
-working directory, or the directory `THETA_WORKSPACE` names:
+A workspace is any folder that holds your research (configuration, authored packages, datasets and results)
+at its top level, plus its `.thetaide/` state; `.thetaide/workspace.json` marks it. Create one with
+`theta workspace init PATH`. Neither a source checkout nor an installed application (`pip install
+"theta-ide[gui]"` from a built wheel) is a workspace. The command uses `THETA_WORKSPACE` if set and otherwise
+finds a workspace by walking up from the working directory.
 
 ```bash
-mkdir ~/research && cd ~/research
+theta workspace init ~/research
+cd ~/research
 theta component install sb3-suite-2.0.0.zip   # Hub archives, dependencies first
 theta mygroup/myexperiment
 theta-ide --workspace ~/research
@@ -130,15 +138,24 @@ disabled until that experiment passes validation and the local runner connects.
 Saved run summaries load in the background. Settings categories and the terminal
 and text editor web views initialize when opened.
 
-ThetaIDE stores local IDE state under `.thetaide/` by default: settings in `.thetaide/settings.toml`,
+ThetaIDE stores local IDE state under `.thetaide/` by default: the editor session in `.thetaide/settings.toml`,
 run records and the job queue under `.thetaide/runs/`, Hub cache in `.thetaide/cache/hub/`, and retained
 component packages/context under `.thetaide/components/`. Active component source, YAMLs, datasets, and
-experiment results also live elsewhere in the checkout; `.thetaide/` alone is not a complete research backup.
+experiment results live in the workspace. A full backup includes those folders and `.thetaide/`.
 See [Component development](COMPONENT_DEVELOPMENT.md) for the storage map.
 
 The existing `--data-dir` option selects application data paths; it does not migrate existing research files
-or establish an independent research-workspace lifecycle. User-global preferences live in
-`~/.config/thetaide/settings.toml`.
+or establish an independent research-workspace lifecycle. IDE preferences and the selected theme are shared in `~/.config/thetaide/settings.toml`. Custom themes are also stored in `~/.config/thetaide/`.
+
+In **Settings → Appearance → Typography**, select a **Text style** to set its
+**Font family** and **Font size**. Sizes are relative to 100% display scale. Turn
+on **Preview custom typography** to apply your choices live. The preview is off
+by default, and turning it off keeps your choices for later. **Reset selected
+text style** restores the selected style's defaults. The preview includes
+[Manrope](https://github.com/googlefonts/manrope) for headings,
+[IBM Plex Sans](https://github.com/IBM/plex) for interface text, and
+[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) for code, paths,
+and numeric metrics. Hover a renamed parameter to see its YAML key.
 
 For frontend development, enable **Settings → Appearance → Developer → Show Reload
 button in footer** (`appearance.show_reload_button = true`). The **Reload** button
@@ -160,7 +177,7 @@ environments from the Theta Hub:
 2. Install **ThetaIDE Basics**. It brings Stable-Baselines3, d3rlpy, Gymnasium classic control, Atari and the
    basic network models.
 
-Managed components install into `src/plugins/components/installed` and app extensions into `src/plugins/app/installed`; their profiles stay in the package. `src/usr` holds authored implementations, your configurations and profile overrides (`src/usr/config`) and datasets (`src/usr/datasets`). See [provider storage](../reference/PLUGIN_STORAGE.md). The
+Managed components install into the application's `src/plugins/components/installed` and app extensions into `src/plugins/app/installed`, shared by every workspace; their profiles stay in the package. The workspace holds authored implementations, your configurations and profile overrides (the workspace's `config/`) and datasets (`datasets`). See [provider storage](../reference/PLUGIN_STORAGE.md). The
 README's [Run your first experiment](../../README.md#run-your-first-experiment) section continues from here.
 
 Hub-installed files are read-only; make an independent model copy to change its implementation, or copy

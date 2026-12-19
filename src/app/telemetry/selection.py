@@ -75,8 +75,6 @@ def evaluation_off(cfg: Any) -> bool:
     if not hasattr(cfg, "get"):
         return False
     frequency = cfg.get("eval_freq_steps")
-    if frequency is None:
-        frequency = cfg.get("eval_freq")
     return isinstance(frequency, (int, float)) and not isinstance(frequency, bool) and frequency == 0
 
 

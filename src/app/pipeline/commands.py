@@ -5,8 +5,9 @@ Builds Hydra override lists from structured method config dicts.
 
 import json
 
-from src.app.pipeline.config import normalize_agent_name
+from src.app.pipeline.config import split_selection, normalize_agent_name
 from src.app.pipeline.validation import paradigm_uses_agents, paradigm_uses_static_dataset
+from src.app.verifier.language import TRAINING, profile_identity
 
 
 def _format_hydra_val(x):
@@ -65,25 +66,8 @@ def build_method_overrides(
     paths = workspace or (WorkspacePaths.from_config_root(config_dir) if config_dir is not None else WorkspacePaths.for_process())
     # Asked once: a paradigm with no allowed agents drives its methods by model.
     uses_agents = paradigm_uses_agents(paradigm, paths=paths)
-    agent_val = method_cfg.get("agent")
-    if isinstance(agent_val, dict):
-        agent_algo = (
-            agent_val.get("name") or agent_val.get("algorithm") or agent_val.get("type") or agent_val.get("algo")
-        )
-        agent_subparams = {k: v for k, v in agent_val.items() if k not in ("name", "algorithm", "type", "algo")}
-    else:
-        agent_algo = agent_val
-        agent_subparams = {}
-
-    model_val = method_cfg.get("model")
-    if isinstance(model_val, dict):
-        model_arch = (
-            model_val.get("name") or model_val.get("architecture") or model_val.get("type") or model_val.get("base")
-        )
-        model_subparams = {k: v for k, v in model_val.items() if k not in ("name", "architecture", "type", "base")}
-    else:
-        model_arch = model_val
-        model_subparams = {}
+    agent_algo, agent_subparams = split_selection(method_cfg.get("agent"))
+    model_arch, model_subparams = split_selection(method_cfg.get("model"))
 
     agent_name = method_cfg.get("name", normalize_agent_name(method_name))
     experiment_name = cfg.get("experiment_name", "") if cfg is not None else ""
@@ -100,8 +84,7 @@ def build_method_overrides(
     paths = workspace or (WorkspacePaths.from_config_root(config_dir) if config_dir is not None else WorkspacePaths.for_process())
     model_config_dir = (Path(config_dir) if config_dir is not None else paths.config) / "model"
     profile_defaults = load_model_base_config(str(model_arch), model_config_dir, paths=paths)
-    runtime_arch = (profile_defaults.get("architecture") or profile_defaults.get("type")
-                    or profile_defaults.get("name") or model_arch)
+    runtime_arch = profile_identity("model", profile_defaults) or model_arch
 
     overrides = [
         f"+experiment={experiment_name}",
@@ -226,12 +209,13 @@ def build_method_overrides(
         pass
     # UI-exposed model fields can be absent from an older workspace profile.
     # Route a fixed value to the same model path used by a sweep target.
-    from pathlib import Path
+    from src.app.verifier.components import component, uses_core_runner
+    from src.app.verifier.language import COMPONENT_KEYS
+    described = component("model", str(model_arch), paths)
+    if described is not None:
+        _MODEL_KEYS.update(set(described.schema["properties"]) - COMPONENT_KEYS)
 
-    from src.app.pipeline.component_validation import schemas_for_method
-    schema = schemas_for_method(paths, {"model": model_arch}, validation_only=False).get("model", {})
-    _MODEL_KEYS.update(schema.get("properties", {}))
-
+    core_runner = uses_core_runner(str(agent_algo or ""), paths)
     for k, v in method_cfg.items():
         if k in _INTERNAL_KEYS:
             continue
@@ -240,22 +224,14 @@ def build_method_overrides(
 
         if not uses_agents:
             _flatten_overrides(f"model.{k}", v)
-            if k in ("lr", "batch_size", "epochs", "eval_every_n_epochs", "weight_decay"):
+            if k in TRAINING:
                 overrides.append(f"++{k}={_format_hydra_val(v)}")
         else:
             if k in _MODEL_KEYS:
                 _flatten_overrides(f"model.{k}", v)
             else:
                 _flatten_overrides(f"agent.{k}", v)
-                if k in (
-                    "epochs",
-                    "eval_every_n_epochs",
-                    "gamma",
-                    "reward_scale",
-                    "pos_action_weight",
-                    "bellman_loss",
-                    "weight_decay",
-                ):
+                if k in TRAINING and core_runner:
                     overrides.append(f"++{k}={_format_hydra_val(v)}")
 
     # The selected tuning component compiles its own job overrides.

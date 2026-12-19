@@ -12,7 +12,7 @@ import stat
 import subprocess
 from pathlib import Path
 
-from src.app.workspace import WorkspacePaths
+from src.app.workspace import WorkspacePaths, workspace_layout
 
 EXCLUDED = {"__pycache__", ".git", "node_modules", ".pytest_cache"}
 
@@ -33,12 +33,13 @@ def _files(root, excluded, skipped=()):
 
 def inventory(paths: WorkspacePaths) -> dict:
     """Record input/source/config bytes, symlinks, ownership state and references (run output is not an input)."""
-    roots = [paths.research, *paths.managed_roots,
-             paths.application / "src/app", paths.application / "frontend", *paths.bundled_roots]
+    config_prefix = paths.relative(paths.config) + "/"
+    application_roots = (paths.application / "src/app", paths.application / "frontend", *paths.bundled_roots)
+    roots = [paths.root, *paths.managed_roots, *application_roots]
     state = [paths.data_dir / name for name in ("components", "provider_overrides.json", "workspace.json",
                                                "config_overrides.json", "retained_packages")]
     excluded = set()
-    files = sorted(set(file for root in [*roots, *state] for file in _files(root, excluded, (paths.results,))))
+    files = sorted(set(file for root in [*roots, *state] for file in _files(root, excluded, (paths.results, paths.root / workspace_layout("state")))))
     tracked = set()
     try:
         result = subprocess.run(["git", "ls-files", "-z"], cwd=paths.root, check=True, capture_output=True)
@@ -47,9 +48,14 @@ def inventory(paths: WorkspacePaths) -> dict:
         pass  # An external workspace does not need a Git repository.
     records, references, diagnostics = [], [], []
     for file in files:
-        application_roots = (paths.application / "src/app", paths.application / "frontend", *paths.bundled_roots)
-        origin = "application" if any(file.is_relative_to(root) for root in application_roots) else "workspace" if file.is_relative_to(paths.root) else "state"
-        owner_root = {"workspace": paths.root, "application": paths.application, "state": paths.data_dir}[origin]
+        if any(file.is_relative_to(root) for root in application_roots):
+            origin, owner_root = "application", paths.application
+        elif any(file.is_relative_to(root) for root in paths.managed_roots):
+            origin, owner_root = "store", paths.store
+        elif file.is_relative_to(paths.root):
+            origin, owner_root = "workspace", paths.root
+        else:
+            origin, owner_root = "state", paths.data_dir
         relative = file.relative_to(owner_root).as_posix()
         try:
             link = file.is_symlink()
@@ -57,7 +63,7 @@ def inventory(paths: WorkspacePaths) -> dict:
             records.append({"path": relative, "origin": origin, "tracked": file in tracked,
                             "sha256": hashlib.sha256(payload).hexdigest(), "bytes": len(payload),
                             "mode": stat.S_IMODE(file.lstat().st_mode), "symlink": link,
-                            "selector": relative[len("src/usr/config/"):] if relative.startswith("src/usr/config/") else None})
+                            "selector": relative.removeprefix(config_prefix) if relative.startswith(config_prefix) else None})
             if not link and file.suffix in (".yaml", ".yml"):
                 import yaml
                 def visit(value, key=""):
@@ -79,7 +85,7 @@ def inventory(paths: WorkspacePaths) -> dict:
             diagnostics.append({"file": relative, "error": str(exc)})
     from src.app.core.provider_catalog import get_catalog
     catalog = get_catalog(paths)
-    return {"inventory_version": 1, "workspace": str(paths.root), "application": str(paths.application),
+    return {"inventory_version": 1, "workspace": str(paths.root), "application": str(paths.application), "store": str(paths.store),
             "excluded_virtual_environments": sorted(excluded),
             "files": records, "dataset_references": references,
             "packages": [p.record() for p in catalog.packages],

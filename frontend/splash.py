@@ -15,6 +15,8 @@ from PyQt6.QtCore import QPointF, QRect, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import QApplication, QSplashScreen
 
+from src.app.user_settings import user_themes_path
+
 from .app_icon import ICON_PATH
 from .theme import BUILTINS, DEFAULT, validate_theme
 
@@ -51,7 +53,7 @@ def splash_theme(data_dir) -> dict:
     if name in BUILTINS:
         return BUILTINS[name]
     try:  # a custom theme from the theme builder
-        data = json.loads((Path(data_dir) / ".appearance.json").read_text(encoding="utf-8"))
+        data = json.loads(user_themes_path().read_text(encoding="utf-8"))
         for item in data.get("themes", []):
             if item.get("name") == name:
                 return validate_theme(item)

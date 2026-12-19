@@ -65,8 +65,9 @@ def instances(cfg, *, defaults=None):
 
 
 def selected_model(cfg, catalog):
+    from src.app.verifier.language import profile_identity, selection_name
     value = cfg.get("model") or {}
-    selector = value if isinstance(value, str) else next((value.get(k) for k in ("name", "architecture", "type") if value.get(k)), None)
+    selector = selection_name(value) or profile_identity("model", value)
     if not selector:
         return None
     selected = catalog.resolve("model", str(selector))
@@ -74,7 +75,7 @@ def selected_model(cfg, catalog):
         import yaml
         path = catalog.paths.resolve_config(f"model/{selector}.yaml")
         profile = yaml.safe_load(path.read_text()) if path.is_file() else {}
-        selected = catalog.resolve("model", str((profile or {}).get("name", selector)))
+        selected = catalog.resolve("model", profile_identity("model", profile) or str(selector))
     return selected
 
 

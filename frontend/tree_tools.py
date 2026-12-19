@@ -8,8 +8,8 @@ from contextlib import contextmanager
 from itertools import count
 
 from PyQt6.QtCore import QByteArray, QMimeData, QPoint, QRect, QSettings, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QActionGroup, QColor, QDrag, QFont, QIcon, QPainter, QPen, QPixmap
-from PyQt6.QtWidgets import (QApplication, QLayout, QMenu, QMessageBox, QStyledItemDelegate, QStyleOptionViewItem,
+from PyQt6.QtGui import QActionGroup, QColor, QDrag, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
+from PyQt6.QtWidgets import (QApplication, QLayout, QMenu, QMessageBox, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
                              QToolButton, QTreeWidget, QTreeWidgetItem, QWidget, QWidgetItem)
 
 from src.app.services.file_activity import NO_ACTIVITY, latest, path_activity
@@ -77,7 +77,16 @@ class GroupItemDelegate(QStyledItemDelegate):
 
     def initStyleOption(self, option, index):
         super().initStyleOption(option, index)
-        if self.is_group(index):
+        group = self.is_group(index)
+        if option.widget is not None and option.widget.property("compactTypography"):
+            font = option.widget.font()
+            selected = bool(option.state & QStyle.StateFlag.State_Selected)
+            if group and font.pixelSize() > 0:
+                font.setPixelSize(round(font.pixelSize() * 7 / 6))
+            font.setWeight(QFont.Weight.DemiBold if group or selected else QFont.Weight.Normal)
+            option.font = font
+            option.fontMetrics = QFontMetrics(font)
+        elif group:
             option.font = group_heading_font(option.font)
 
     def paint(self, painter, option, index):
@@ -617,6 +626,7 @@ class FileTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         tree.sortItems(0, Qt.SortOrder.AscendingOrder)
 
     def _connect_file_tree(self, tree):
+        tree.setProperty("thetaFileTree", True)
         self._file_views.add(tree)
         if self._active_file_view is None:
             self._active_file_view = tree

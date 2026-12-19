@@ -102,7 +102,8 @@ def test_splash_theme_follows_saved_settings(monkeypatch):
         assert splash_theme(data_dir) == BUILTINS["Dracula"]
 
         custom = {"name": "Mine", "colors": dict(BUILTINS["Paper"]["colors"], accent="#123456")}
-        (data_dir / ".appearance.json").write_text(json.dumps({"version": 1, "themes": [custom]}), encoding="utf-8")
+        from src.app.user_settings import user_themes_path
+        user_themes_path().write_text(json.dumps({"version": 1, "themes": [custom]}), encoding="utf-8")
         monkeypatch.setattr(settings.SettingsManager, "theme", property(lambda self: "Mine"))
         assert splash_theme(data_dir)["colors"]["accent"] == "#123456"
 

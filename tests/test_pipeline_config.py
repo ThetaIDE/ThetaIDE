@@ -4,6 +4,7 @@ import pytest
 import yaml
 
 from src.app.pipeline.config import normalize_agent_name
+from workspace_helpers import workspace_paths
 
 
 class TestNormalizeAgentName:
@@ -245,10 +246,9 @@ class TestParseMethodsDict:
                 "custom_method": {
                     "agent": "test_agent",
                     "model": {
-                        "custom_composite": {
-                            "encoder": "dense_encoder",
-                            "reasoner": {"rule_engine": {"threshold": 0.9}},
-                        }
+                        "name": "custom_composite",
+                        "encoder": "dense_encoder",
+                        "reasoner": {"rule_engine": {"threshold": 0.9}},
                     },
                 },
             }
@@ -272,11 +272,11 @@ class TestParseMethodsDict:
                 },
                 "first": {
                     "agent": "runner_a",
-                    "model": {"custom_composite": {"encoder": {"encoder": {}}}},
+                    "model": {"name": "custom_composite", "encoder": {"encoder": {}}},
                 },
                 "second": {
                     "agent": "runner_b",
-                    "model": {"custom_composite": {"encoder": {"encoder": {"widths": [32]}}}},
+                    "model": {"name": "custom_composite", "encoder": {"encoder": {"widths": [32]}}},
                 },
             }
         }
@@ -287,17 +287,16 @@ class TestParseMethodsDict:
         assert "modules" not in resolved["second"]["model_params"]
 
     def test_group_method_resolution(self, monkeypatch):
-        """Methods defined in src/usr/config/experiment/<group>/methods/ should resolve automatically."""
+        """Methods defined in the workspace config/experiment/<group>/methods/ should resolve automatically."""
         from src.app.pipeline.config import parse_methods_dict
 
         mock_templates = {
             "cql_blendrl_cew_dueling_resnet": {
                 "agent": "cql",
                 "model": {
-                    "blendrl": {
-                        "neural": "dueling_resnet",
-                        "symbolic": {"cew": {"ecm_dthr": 0.03}},
-                    }
+                    "name": "blendrl",
+                    "neural": "dueling_resnet",
+                    "symbolic": {"cew": {"ecm_dthr": 0.03}},
                 },
                 "style": {"label": "BlendRL CEW+ResNet"},
             },
@@ -343,10 +342,9 @@ class TestParseMethodsDict:
             "cql_blendrl_cew_dueling_resnet": {
                 "agent": "cql",
                 "model": {
-                    "blendrl": {
-                        "neural": "dueling_resnet",
-                        "symbolic": {"cew": {"ecm_dthr": 0.03}},
-                    }
+                    "name": "blendrl",
+                    "neural": "dueling_resnet",
+                    "symbolic": {"cew": {"ecm_dthr": 0.03}},
                 },
                 "style": {"label": "BlendRL CEW+ResNet"},
             },
@@ -361,11 +359,9 @@ class TestParseMethodsDict:
             "methods": {
                 "cql_blendrl_cew_dueling_resnet": {
                     "model": {
-                        "blendrl": {
-                            "symbolic": {
-                                "cew": {
-                                    "ecm_dthr": 0.09
-                                }
+                        "symbolic": {
+                            "cew": {
+                                "ecm_dthr": 0.09
                             }
                         }
                     }
@@ -473,7 +469,7 @@ class TestParseMethodsDict:
         from src.app.pipeline.config import parse_methods_dict
         from src.app.workspace import WorkspacePaths
 
-        paths = WorkspacePaths(tmp_path / "workspace")
+        paths = workspace_paths(tmp_path / "workspace")
         study_dir = paths.results / "checkpoints" / "probe" / "tune" / "learner"
         study_dir.mkdir(parents=True)
         (study_dir / "best_params.yaml").write_text(yaml.dump({

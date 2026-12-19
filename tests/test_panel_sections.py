@@ -89,14 +89,16 @@ class TestKeyPartition(unittest.TestCase):
 
     def test_paradigm_specific_keys_are_not_claimed(self):
         """These are exactly what used to be invisible."""
-        for key in ("custom_component", "eval_protocol", "plots", "consolidate", "partition", "sweep"):
+        for key in ("custom_component", "eval_protocol", "consolidate", "partition", "sweep"):
             self.assertNotIn(key, FIXED_BOX_KEYS)
 
     def test_keys_the_panel_overhaul_owns_are_claimed(self):
-        """The dataset row edits dataset_path and the Checkpoint Settings box edits
-        checkpoint, so this pass must leave them alone or the same setting appears twice."""
-        for key in ("hydra", "dataset_path", "experiment_id", "checkpoint"):
+        """The dataset row edits dataset_path, the Checkpoint Settings box edits checkpoint and
+        Figures and Tables edits plots, so this pass must leave them alone or the same setting
+        appears twice. experiment_id has no control of its own, so it is a generic row."""
+        for key in ("hydra", "dataset_path", "checkpoint", "plots"):
             self.assertIn(key, FIXED_BOX_KEYS)
+        self.assertNotIn("experiment_id", FIXED_BOX_KEYS)
 
 
 def _headings(viewer):

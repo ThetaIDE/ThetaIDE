@@ -389,13 +389,14 @@ class TerminalWidget(QWidget):
 
     def __init__(self, cwd: Optional[str] = None, parent: Optional[QWidget] = None,
                  command: Optional[list[str]] = None, env: Optional[dict[str, str]] = None,
-                 output_only: bool = False, one_shot: bool = False):
+                 output_only: bool = False, one_shot: bool = False, *, startup_command: str = ""):
         super().__init__(parent)
         # A one-off command (a site launch): Escape closes it and typing never reruns it.
         self.one_shot = one_shot
         self.cwd = cwd or str(Path.cwd())
         self.pty = PtySession(cwd=self.cwd, command=command, parent=self)
         self.pty.extra_env = dict(env or {})
+        self._startup_command = startup_command
         self.bridge = TerminalBridge(self)
         self._is_ready = False
         self._closed = False
@@ -448,8 +449,7 @@ class TerminalWidget(QWidget):
             if not self._output_finished:
                 self.session_started.emit()
         elif not self.pty.is_alive():
-            self.pty.start(cols=self._current_cols, rows=self._current_rows)
-            self.session_started.emit()
+            self._start_session()
         for text in self._pending_output:
             self.bridge.data_received.emit(text)
         self._pending_output.clear()
@@ -507,13 +507,19 @@ class TerminalWidget(QWidget):
             return
         self.pty.close()
         self.bridge.clear_requested.emit()
-        self.pty.start(cols=self._current_cols, rows=self._current_rows)
-        self.session_started.emit()
+        self._start_session()
         self.fit_terminal()
         self.focus_terminal()
 
+    def _start_session(self):
+        if not self.pty.start(cols=self._current_cols, rows=self._current_rows):
+            return
+        if self._startup_command and not self.one_shot:
+            self.pty.write(f"{self._startup_command}\r")
+        self.session_started.emit()
+
     def configure(self, command: Optional[list[str]] = None, cwd: Optional[str] = None,
-                  env: Optional[dict[str, str]] = None):
+                  env: Optional[dict[str, str]] = None, *, startup_command: Optional[str] = None):
         """Set the shell, start folder and extra environment. Applies from the next shell
         started (New Shell / restart); the running one is left alone."""
         self.pty.command = command
@@ -521,6 +527,8 @@ class TerminalWidget(QWidget):
             self.cwd = cwd
             self.pty.cwd = cwd
         self.pty.extra_env = dict(env or {})
+        if startup_command is not None:
+            self._startup_command = startup_command
 
     def clear(self):
         """Reset the terminal and erase its scrollback."""
@@ -741,11 +749,12 @@ class TerminalPanel(QWidget):
 
     def __init__(self, cwd: Optional[str] = None, parent: Optional[QWidget] = None,
                  command: Optional[list[str]] = None, env: Optional[dict[str, str]] = None, *,
-                 lazy=False, show_shell_sidebar: bool = True):
+                 lazy=False, show_shell_sidebar: bool = True, startup_command: str = ""):
         super().__init__(parent)
         self.cwd = cwd or str(Path.cwd())
         self._command = command
         self._env = dict(env or {})
+        self._startup_command = startup_command
         self._theme: Optional[dict] = None
         self._font_size: Optional[int] = None
         self._colors: dict = dict(current_theme().get("colors", {}))
@@ -831,7 +840,8 @@ class TerminalPanel(QWidget):
         self._shell_creations += 1
         try:
             term = TerminalWidget(cwd=cwd or self.cwd, parent=self, command=command or self._command,
-                                  env=self._env, output_only=output_only, one_shot=one_shot)
+                                  env=self._env, output_only=output_only, one_shot=one_shot,
+                                  startup_command=self._startup_command)
             term.close_requested.connect(
                 lambda t=term: t in self.terminals and self.close_shell(self.terminals.index(t)))
             term.session_title = title
@@ -977,17 +987,20 @@ class TerminalPanel(QWidget):
     # ── Commands and appearance ──────────────────────────────────────────────
 
     def configure(self, command: Optional[list[str]] = None, cwd: Optional[str] = None,
-                  env: Optional[dict[str, str]] = None, *, show_shell_sidebar: Optional[bool] = None):
+                  env: Optional[dict[str, str]] = None, *, show_shell_sidebar: Optional[bool] = None,
+                  startup_command: Optional[str] = None):
         """Update launch preferences and shell sidebar visibility."""
         self._command = command
         if cwd:
             self.cwd = cwd
         self._env = dict(env or {})
+        if startup_command is not None:
+            self._startup_command = startup_command
         if show_shell_sidebar is not None:
             self.shell_list.setVisible(show_shell_sidebar)
         for term in self.terminals:
             own = term.pty.command if getattr(term, "chosen_shell", False) else command
-            term.configure(command=own, cwd=cwd, env=env)
+            term.configure(command=own, cwd=cwd, env=env, startup_command=startup_command)
 
     def _restart_shell(self):
         term = self.terminal

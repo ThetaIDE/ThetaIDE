@@ -9,6 +9,7 @@ import shutil
 import pytest
 
 from src.app.pipeline.tuning_monitor import local_study_summaries, study_summaries, valid_study_summary
+from src.app.workspace import workspace_layout
 
 
 def summary(**extra):
@@ -17,7 +18,7 @@ def summary(**extra):
 
 
 def save(root, data, relative='m/tuning_summary.json'):
-    path = root / 'src/usr/results/checkpoints/g/e' / relative
+    path = root / workspace_layout('results', 'checkpoints/g/e') / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data))
     return path
@@ -90,7 +91,7 @@ def test_remote_decoder_requires_readiness_before_import(tmp_path):
     from src.app.pipeline.exceptions import ConfigurationError
     from src.app.pipeline.tuner_execution import TunerExecutionPlan, read_remote_snapshots
     from src.app.workspace import WorkspacePaths
-    root = tmp_path / 'src/usr/packages/grid'
+    root = tmp_path / workspace_layout('packages', 'grid')
     shutil.copytree(Path(__file__).parent / 'fixtures/portable_tuner', root)
     manifest = root / '.theta_component.json'
     data = json.loads(manifest.read_text())

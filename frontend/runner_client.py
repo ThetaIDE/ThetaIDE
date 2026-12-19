@@ -9,6 +9,7 @@ import uuid
 
 from src.app.sites.storage import write_json
 from src.app.workspace import WorkspacePaths
+from src.app.user_settings import user_settings_path
 
 
 def start_runner(config):
@@ -38,7 +39,7 @@ def launch(root, site, experiment, overrides):
     directory = paths.jobs / 'runner'
     process = start_runner(dict(
         store_path=str(paths.jobs / 'jobs.db'), project_root=str(paths.root),
-        ipc_dir=str(directory), settings_path=str(paths.data_dir / 'settings.toml'),
+        ipc_dir=str(directory), settings_path=str(user_settings_path()),
     ))
     ticket = uuid.uuid4().hex
     request = directory / (ticket + '.request')

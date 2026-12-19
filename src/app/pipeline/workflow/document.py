@@ -6,8 +6,8 @@ A workflow lives in ``config/workflow/<group>/<name>.yaml``; its path is its ide
     timestamp: true            # one stamp folder per run (default)
     params: {eval_episodes: 10}  # applied to every experiment node
     nodes:
-      online:  {experiment: Workflows Dev/Online}
-      offline: {experiment: Workflows Dev/Offline}
+      online:  {experiment: Examples/Online}
+      offline: {experiment: Examples/Offline}
       compare: {plot: convergence, params: {metric: eval/reward, x_quantity: transitions}}
     connections:
       - {id: experience, from: online.dataset, to: offline.dataset_path, runs: paired}

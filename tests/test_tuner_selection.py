@@ -11,6 +11,8 @@ from src.app.pipeline.exceptions import ConfigurationError
 from src.app.pipeline.tuners import get_tuner, tuner_name
 from src.app.pipeline.tuner_execution import TunerExecutionPlan, prepare_plan, record_config, record_overrides
 from src.app.workspace import WorkspacePaths
+from src.app.workspace import workspace_layout
+from workspace_helpers import workspace, workspace_paths
 
 
 @pytest.mark.parametrize('tuning', [None, {}, [], 'search', {'component': None}, {'component': ''},
@@ -32,8 +34,8 @@ def test_explicit_setup_selector_is_validated(name):
 
 
 def install(root):
-    shutil.copytree(Path(__file__).parent / 'fixtures/portable_tuner', root / 'src/usr/tuners/grid')
-    return WorkspacePaths(root, application=root / 'empty-app')
+    shutil.copytree(Path(__file__).parent / 'fixtures/portable_tuner', root / workspace_layout('tuners', 'grid'))
+    return WorkspacePaths(workspace(root), application=root / 'empty-app')
 
 
 def test_one_installed_tuner_is_not_an_implicit_default(tmp_path):
@@ -53,7 +55,7 @@ def test_omegaconf_selector_and_explicit_portable_execution(tmp_path):
 
 def test_explicit_alias_and_case_resolve_to_canonical_portable_identity(tmp_path):
     paths = install(tmp_path)
-    manifest = paths.root / 'src/usr/tuners/grid/.theta_component.json'
+    manifest = paths.root / workspace_layout('tuners', 'grid/.theta_component.json')
     data = json.loads(manifest.read_text())
     data['capabilities'][0]['aliases'] = ['grid-alias']
     manifest.write_text(json.dumps(data))
@@ -120,7 +122,7 @@ def test_continuation_identity_ignores_the_trial_budget(tmp_path):
     current = copy.deepcopy(record_config(record))
     current['tuning']['n_trials'] = 10
     from component_fixtures import install_fixture
-    paths = WorkspacePaths(tmp_path / 'workspace')
+    paths = workspace_paths(tmp_path / 'workspace')
     install_fixture(paths, 'search-tuner', tmp_path / 'archives')
     assert compatibility(record_config(record), paths=paths) == compatibility(current, paths=paths)
     current['tuning']['metric'] = 'different-score'
@@ -130,7 +132,7 @@ def test_continuation_identity_ignores_the_trial_budget(tmp_path):
 def test_tuner_telemetry_does_not_infer_an_owner(tmp_path):
     from src.app.core.provider_catalog import get_catalog
     from src.app.telemetry.monitors import available_monitors
-    root = tmp_path / 'src/usr/tuners/provider'
+    root = tmp_path / workspace_layout('tuners', 'provider')
     root.mkdir(parents=True)
     (root / 'provider.py').write_text('raise AssertionError("metadata inspection imported a tuner")')
     manifest = {'id': 'provider', 'name': 'Provider', 'kind': 'tuner', 'version': '1.0.0',

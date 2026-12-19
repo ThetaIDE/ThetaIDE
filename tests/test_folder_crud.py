@@ -20,13 +20,15 @@ from frontend.config_model import ConfigTree, Experiment
 from frontend.config_tree import ConfigTreeWidget
 from frontend.tree_tools import TOOL_ICON_COLORS
 from frontend.sidetabs import svg_icon
+from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 
 class TestFolderCRUD(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name) / "src/usr/config"
+        self.root = workspace(self.tmp.name) / workspace_layout("config")
 
         # Setup standard directory structure
         self.exp_root = self.root / "experiment"
@@ -34,7 +36,7 @@ class TestFolderCRUD(unittest.TestCase):
         self.group.mkdir(parents=True)
 
         self.base = self.group / "_base.yaml"
-        self.base.write_text("paradigm: online_rl\nenv: cartpole\n", encoding="utf-8")
+        self.base.write_text("# @package _global_\nparadigm: online_rl\nenv: cartpole\n", encoding="utf-8")
 
         self.exp1 = self.group / "quick_test.yaml"
         self.exp1.write_text("experiment_id: quick_test\nseed: 42\nbudget: {total_timesteps: 1000}\n", encoding="utf-8")
@@ -70,13 +72,13 @@ class TestFolderCRUD(unittest.TestCase):
     def test_nested_experiments_use_top_level_group_default_method(self):
         from frontend.config_viewer import ConfigViewer
 
-        self.base.write_text("paradigm: online_rl\nmethods:\n  group_method:\n    model: dnn\n", encoding="utf-8")
+        self.base.write_text("# @package _global_\nparadigm: online_rl\nmethods:\n  group_method:\n    model: dnn\n", encoding="utf-8")
         nested = self.group / "ablations" / "deep"
         nested.mkdir(parents=True)
         local_base = nested / "_base.yaml"
         local_base.write_text("methods:\n  folder_method:\n    model: cnn\n", encoding="utf-8")
         exp = nested / "trial.yaml"
-        exp.write_text("experiment_id: trial\n", encoding="utf-8")
+        exp.write_text("# @package _global_\ndefaults: [/experiment/cartpole/_base, _self_]\nexperiment_id: trial\n", encoding="utf-8")
 
         viewer = ConfigViewer()
         with patch("frontend.config_viewer.config_tree", return_value=ConfigTree(self.root)):
@@ -281,7 +283,7 @@ class TestFolderCRUD(unittest.TestCase):
         # 2. Group with null defaults prompts paradigm and env with null
         empty_group_dir = self.root / "experiment" / "empty_group"
         empty_group_dir.mkdir(parents=True, exist_ok=True)
-        (empty_group_dir / "_base.yaml").write_text("paradigm: null\ndefaults:\n  - override /env: null\n", encoding="utf-8")
+        (empty_group_dir / "_base.yaml").write_text("# @package _global_\nparadigm: null\ndefaults:\n  - override /env: null\n", encoding="utf-8")
 
         exp_rel2 = self.widget._write_experiment_from_defaults("empty_group", "test_empty.yaml", "test_empty")
         exp_text2 = (self.root / "experiment" / "empty_group" / "test_empty.yaml").read_text(encoding="utf-8")
@@ -340,7 +342,7 @@ class TestFolderCRUD(unittest.TestCase):
         viewer.load_file(exp_file, "experiment/cartpole/prompt_exp.yaml")
 
         cards = viewer.findChildren(ConfigBox)
-        self.assertEqual(len(cards), 2)  # Budget & Methods
+        self.assertEqual(len(cards), 3)  # Budget, Methods & Inherited Settings
         budget_card = cards[0]
         labels = [lbl.text() for lbl in budget_card.findChildren(QLabel)]
         self.assertIn("Paradigm", labels)

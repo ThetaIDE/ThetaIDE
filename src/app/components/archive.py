@@ -128,8 +128,8 @@ def validate_native_package(meta, source):
             key = (kind_name(cap["kind"]), selector.casefold())
             if key in selectors: raise ValueError(f"Duplicate capability selector: {key}")
             selectors.add(key)
-    from src.app.workspace import WorkspacePaths
-    protected = ('src/app/', 'frontend/', WorkspacePaths().results_relative + '/')
+    from src.app.workspace import workspace_layout
+    protected = ('src/app/', 'frontend/', workspace_layout('results') + '/')
     for path in source.rglob("*"):
         if any(part in ("node_modules", "__pycache__", ".git") for part in path.relative_to(source).parts): continue
         if path.is_symlink(): raise ValueError(f"Package contains symlink: {path}")
@@ -140,7 +140,7 @@ def validate_native_package(meta, source):
     from src.app.workspace import RESERVED_RESEARCH_DIRECTORIES
     for name, declaration in (meta.get('workspace_resources') or {}).items():
         if name in RESERVED_RESEARCH_DIRECTORIES:
-            raise ValueError(f'Workspace resource {name!r} is a reserved src/usr directory')
+            raise ValueError(f'Workspace resource {name!r} is a reserved workspace directory')
         if 'path' in declaration and not resource(declaration['path']).is_dir():
             raise ValueError(f'workspace_resources.{name}.path must name a package directory')
     for cap in meta['capabilities']:

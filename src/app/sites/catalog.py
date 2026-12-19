@@ -5,6 +5,7 @@ import yaml
 from omegaconf import OmegaConf
 from .storage import safe_path
 from src.app.core.provider_discovery import discovery_cached
+from src.app.workspace import workspace_layout
 
 @discovery_cached
 def all_profiles(paths):
@@ -59,14 +60,14 @@ def defaults_path(root, site):
 def create(root, name, data=None, variants=None, *, scheduler=None):
     """Author a site component. `scheduler` names an installed scheduler capability;
     omitted, the profile records none and launch reports the missing selection."""
-    component = safe_path(root, 'src/usr/sites/' + name)
+    component = safe_path(root, workspace_layout('site', name))
     directory = component / 'configs/site' / name
     directory.mkdir(parents=True, exist_ok=True)
     data = dict(data or {'scheduler': scheduler, 'venv_dir': 'venv', 'resources': {'nodes': 1, 'cores': 4, 'gpus': 0, 'memory': '8G', 'time': '01:00:00'}})
     data.setdefault('connection', {'host': None, 'remote_root': None, 'python': 'venv/bin/python3',
-        'ssh_config': f'src/usr/sites/{name}/ssh_config', 'ssh_connect_timeout_seconds': 60,
+        'ssh_config': workspace_layout('site', name, 'ssh_config'), 'ssh_connect_timeout_seconds': 60,
         'rsync_executable': 'rsync', 'remote_rsync': 'rsync'})
-    data.setdefault('shortcuts', {'directory': f'src/usr/sites/{name}/bin'})
+    data.setdefault('shortcuts', {'directory': workspace_layout('site', name, 'bin')})
     note = '' if data.get('scheduler') else '# Set scheduler to the capability ID of an installed scheduler component.\n'
     (directory / '_defaults.yaml').write_text('# @package site\n' + note + yaml.safe_dump(data, sort_keys=False))
     for profile, overrides in {'default': {}, **(variants or {})}.items():

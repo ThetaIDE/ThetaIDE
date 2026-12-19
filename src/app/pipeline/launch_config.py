@@ -1,7 +1,7 @@
 """A launch composes every method, trial and replicate from the config tree as it was at launch.
 
 Hydra re-composes the experiment for each sweep trial, so without a snapshot an edit to
-``src/usr/config`` while a launch runs would reach its later trials. The launch copies the
+the workspace ``config/`` while a launch runs would reach its later trials. The launch copies the
 workspace config tree once and exports ``THETA_CONFIG_SNAPSHOT``; ``WorkspacePaths.config``
 resolves to the copy in the launch's process tree, while the IDE keeps editing the live files.
 Provider packages, their profiles, and declared workspace resources are copied too.
@@ -16,7 +16,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from src.app.workspace import CONFIG_SNAPSHOT_ENV
+from src.app.workspace import CONFIG_SNAPSHOT_ENV, workspace_layout
 
 STALE_SECONDS = 7 * 24 * 3600
 """Snapshots left by launches that were killed outright are removed after this long."""
@@ -42,7 +42,7 @@ def frozen_config(paths):
         from src.app.components.transactions import workspace_lock, write_json, machine_id
         with workspace_lock(paths, wait=True):
             write_json(launch / "owner.json", {"pid": os.getpid(), "machine": machine_id()})
-            source = paths.research / "config"
+            source = paths.root / workspace_layout("config")
             if source.exists():
                 shutil.copytree(source, target)
             else:

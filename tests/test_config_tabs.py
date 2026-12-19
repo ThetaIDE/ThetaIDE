@@ -128,11 +128,22 @@ class TestOpening(ConfigTabsCase):
         self.open(2)
         self.assertEqual(events, [self.rel(1), self.rel(2)])
 
-    def test_tab_bar_is_always_visible_and_aligned(self):
-        self.open(1)
+    def test_tab_bar_is_visible_only_while_the_pane_has_multiple_tabs(self):
+        self.ws.show()
+        self.addCleanup(self.ws.hide)
         bar = self.ws.active_pane().tabBar()
-        self.assertFalse(bar.isHidden())
+        self.assertFalse(bar.isVisible())
+
+        self.open(1)
+        self.assertFalse(bar.isVisible())
+
+        second = self.open(2, OPEN_TAB)
+        self.assertTrue(bar.isVisible())
         self.assertEqual(bar.sizeHint().height(), TAB_HEIGHT)
+
+        self.ws.close_viewer(second)
+        self.assertFalse(bar.isVisible())
+        self.assertTrue(self.ws.current_viewer().isVisible())
 
 
 class TestPinsAndClosing(ConfigTabsCase):

@@ -33,7 +33,7 @@ def test_single_expert_per_type_is_named_by_type():
     m = monitoring.routing_metrics(w, ["logic", "neural"])
     assert m["blend/logic/weight_mean"] == pytest.approx(.5)
     assert m["blend/neural/dominant_share"] == pytest.approx(.5)
-    declared = {row["name"] for row in catalog.describe({"symbolic": {"type": "nsfr"}, "neural": {"name": "dnn"}}, {})}
+    declared = {row["name"] for row in catalog.describe({"symbolic": {"name": "nsfr"}, "neural": {"name": "dnn"}}, {})}
     assert {key.replace("blend/", "blend/train/", 1) for key in m} <= declared
 
 

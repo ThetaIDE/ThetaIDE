@@ -49,13 +49,13 @@ class ComponentExportResult:
 
 
 def find_workspace_root(start_path: Path | None = None) -> Path:
-    """Find the nearest enclosing workspace (``src/usr`` or ``.thetaide/workspace.json``)."""
+    """Find the nearest enclosing workspace (``WorkspacePaths.is_workspace``)."""
     curr = (start_path or Path.cwd()).resolve()
     if curr.is_file():
         curr = curr.parent
 
     for p in [curr, *curr.parents]:
-        if (p / "src/usr").is_dir() or (p / ".thetaide/workspace.json").is_file():
+        if WorkspacePaths.is_workspace(p):
             return p
     return Path.cwd().resolve()
 

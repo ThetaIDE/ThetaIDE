@@ -1,8 +1,8 @@
 # IDE, plugin, and user layer implementation plan
 
-> Completed: all phases (0–7) are done and merged. Archived 2026-12-04 from `docs/plans/`. Current behavior: [implementation status](../../development/LAYER_BOUNDARY_IMPLEMENTATION_STATUS.md), [layer ownership contract](../../reference/LAYER_BOUNDARIES.md).
+> Completed: all phases (0–7) are done and merged. Archived 2026-12-04 from `docs/plans/`. Current behavior: [implementation status](../LAYER_BOUNDARY_IMPLEMENTATION_STATUS.md), [layer ownership contract](../../reference/LAYER_BOUNDARIES.md).
 
-Status: in implementation on `implement/layer-boundaries`. Phases 0–4 are implemented; phase 5 is next. The [implementation status](../../development/LAYER_BOUNDARY_IMPLEMENTATION_STATUS.md) tracks progress and the [handoff prompt](../../development/LAYER_BOUNDARY_HANDOFF.md) lists the work in order. Plan written 2026-11-13 from the [boundary audit](../../reports/LAYER_BOUNDARY_AUDIT_20261113.md); rewritten 2026-11-15 so every phase matches the confirmed decisions below. The [storage contract](../../reference/PLUGIN_STORAGE.md) and the [ownership contract](../../reference/LAYER_BOUNDARIES.md) describe supported behavior as it lands.
+Status: in implementation on `implement/layer-boundaries`. Phases 0–4 are implemented; phase 5 is next. The [implementation status](../LAYER_BOUNDARY_IMPLEMENTATION_STATUS.md) tracks progress and the handoff prompt lists the work in order. Plan written 2026-11-13 from the [boundary audit](../../reports/LAYER_BOUNDARY_AUDIT_20261113.md); rewritten 2026-11-15 so every phase matches the confirmed decisions below. The [storage contract](../../reference/PLUGIN_STORAGE.md) and the [ownership contract](../../reference/LAYER_BOUNDARIES.md) describe supported behavior as it lands.
 
 ## Confirmed decisions
 
@@ -143,7 +143,7 @@ Done 2026-11-16: `theta = run_pipeline:cli` and `theta-ide = frontend.__main__:l
 
 Exit gate: a compatible extension can be added without editing core policy, downloaded packages do not depend on particular `src/usr` files, user edits affect only the intended selection, and CI enforces this through imports and behavior.
 
-Done 2026-11-16: see [SDK enforcement](../../reference/SDK.md#enforcement) and the [phase 7 verification](../../reports/LAYER_BOUNDARY_PHASE7_VERIFICATION_20261116.json). Paradigm compatibility and data-module `role` keep more than one home until the v3 packages are republished ([status](../../development/LAYER_BOUNDARY_IMPLEMENTATION_STATUS.md#still-more-than-one-home)).
+Done 2026-11-16: see [SDK enforcement](../../reference/SDK.md#enforcement) and the [phase 7 verification](../../reports/LAYER_BOUNDARY_PHASE7_VERIFICATION_20261116.json). Paradigm compatibility and data-module `role` keep more than one home until the v3 packages are republished ([status](../LAYER_BOUNDARY_IMPLEMENTATION_STATUS.md#still-more-than-one-home)).
 
 ## Delivery units
 

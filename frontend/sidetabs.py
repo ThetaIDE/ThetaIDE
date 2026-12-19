@@ -20,6 +20,7 @@ from .theme import theme_color
 
 ICON_DIR = Path(__file__).resolve().parent / "icons"
 ICON_SIZE = 20
+PANEL_ICON_SIZE = 24
 AUTO_HIDE_EDGE = 6  # px strip left visible while the bar is tucked away
 AUTO_HIDE_DELAY_MS = 350
 SETTINGS_LOGO_SIZE = 40
@@ -189,7 +190,7 @@ class BinHeader(DraggableTabButton):
         entry = self.side_tabs.bins.get(self.bin_id)
         if not entry:
             return
-        room = max(12, self.width() - self.iconSize().width() - 12)
+        room = max(12, self.width() - self.iconSize().width() - 8)
         self.setText(self.fontMetrics().elidedText(entry["name"], Qt.TextElideMode.ElideRight, room))
         count = len(entry["members"])
         state = "click to collapse" if entry["expanded"] else "click to expand"
@@ -400,7 +401,7 @@ class SideTabBar(QWidget):
 
 
 class SideTabs(QWidget):
-    """Icon-over-label buttons stacked on the left, with the pages in a QStackedWidget beside them."""
+    """Sidebar buttons stacked on the left, with the pages in a QStackedWidget beside them."""
     currentChanged = pyqtSignal(int)
     settingsClicked = pyqtSignal()  # the gear opens Settings
     tabOrderChanged = pyqtSignal(list)  # also emitted when bins change, so the layout is saved
@@ -425,11 +426,10 @@ class SideTabs(QWidget):
         self.settings_button.setObjectName("sideTab")
         self.settings_button.setCheckable(True)
         self.settings_button.setAutoRaise(True)
-        self.settings_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-        self.settings_button.setText("Settings")
+        self.settings_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
         self.settings_button.setToolTip("Settings")
         self.settings_button.setAccessibleName("Settings")
-        self.settings_button.setIconSize(QSize(ICON_SIZE, ICON_SIZE))
+        self.settings_button.setIconSize(QSize(PANEL_ICON_SIZE, PANEL_ICON_SIZE))
         self.settings_button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.settings_button_logo = False
@@ -476,7 +476,7 @@ class SideTabs(QWidget):
         return [self.tabs[tid]["icon"] for tid in self.tab_order]
 
     def addTab(self, widget, text, icon=None, short=None, tab_id=None):
-        """icon names an SVG in frontend/icons/; short is the label shown under it (text becomes the tooltip)."""
+        """Add a panel with an SVG icon and a tooltip drawn from its full title."""
         if tab_id is None:
             tab_id = icon or (short or text).lower().replace(" ", "_")
         index = self.stack.addWidget(widget)
@@ -484,11 +484,11 @@ class SideTabs(QWidget):
         button.setObjectName("sideTab")
         button.setCheckable(True)
         button.setAutoRaise(True)
-        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
         button.setText(short or text)
         button.setToolTip(text)
         button.setAccessibleName(text)
-        button.setIconSize(QSize(ICON_SIZE, ICON_SIZE))
+        button.setIconSize(QSize(PANEL_ICON_SIZE, PANEL_ICON_SIZE))
         button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         button.clicked.connect(lambda: self.setCurrentWidget(widget))
 
@@ -502,7 +502,7 @@ class SideTabs(QWidget):
         }
         self.entries.append(tab_id)
         if icon:
-            button.setIcon(svg_icon(icon, TAB_ICON_COLORS))
+            button.setIcon(svg_icon(icon, TAB_ICON_COLORS, size=PANEL_ICON_SIZE))
         self._rebuild(emit=False)
         if len(self.tab_order) == 1:
             button.setChecked(True)
@@ -895,7 +895,7 @@ class SideTabs(QWidget):
         """Re-render icons in the current theme's colors."""
         for item in self.tabs.values():
             if item["icon"]:
-                item["button"].setIcon(svg_icon(item["icon"], TAB_ICON_COLORS))
+                item["button"].setIcon(svg_icon(item["icon"], TAB_ICON_COLORS, size=PANEL_ICON_SIZE))
         for b in self.bins.values():
             b["header"].setIcon(svg_icon("bin_expanded" if b["expanded"] else "bin_collapsed",
                                          TAB_ICON_COLORS, size=10))
@@ -906,14 +906,9 @@ class SideTabs(QWidget):
         """Choose the Theta logo or gear for the Settings sidebar button."""
         self.settings_button_logo = bool(enabled)
         self.settings_button.setObjectName("sideTabLogo" if self.settings_button_logo else "sideTab")
-        self.settings_button.setToolButtonStyle(
-            Qt.ToolButtonStyle.ToolButtonIconOnly if self.settings_button_logo
-            else Qt.ToolButtonStyle.ToolButtonTextUnderIcon
-        )
-        self.settings_button.setText("" if self.settings_button_logo else "Settings")
         self.settings_button.setIconSize(
             QSize(SETTINGS_LOGO_SIZE, SETTINGS_LOGO_SIZE)
-            if self.settings_button_logo else QSize(ICON_SIZE, ICON_SIZE)
+            if self.settings_button_logo else QSize(PANEL_ICON_SIZE, PANEL_ICON_SIZE)
         )
         self.settings_button.style().unpolish(self.settings_button)
         self.settings_button.style().polish(self.settings_button)
@@ -931,7 +926,7 @@ class SideTabs(QWidget):
             }
             icon = svg_icon("theta_bracket_mark", accent, size=SETTINGS_LOGO_SIZE)
         else:
-            icon = svg_icon("gear", TAB_ICON_COLORS)
+            icon = svg_icon("gear", TAB_ICON_COLORS, size=PANEL_ICON_SIZE)
         self.settings_button.setIcon(icon)
 
     # ── Auto-hide ────────────────────────────────────────────────────────────
