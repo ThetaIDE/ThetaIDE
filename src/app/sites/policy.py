@@ -10,8 +10,9 @@ import time
 import uuid
 from pathlib import Path
 
-from .storage import read_json, safe_path, workspace_id, write_json
 from src.app.workspace import workspace_layout
+
+from .storage import read_json, safe_path, workspace_id, write_json
 
 DEFAULTS = {
     'schema_version': 1, 'runtime': 'scratch', 'metrics_seconds': 60,

@@ -5,16 +5,16 @@ admitted workers run to completion without scheduler-driven restarts.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import os
-import json
-import hashlib
 import sqlite3
 import time
 import uuid
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from contextlib import contextmanager, closing
 
 import psutil
 
@@ -172,6 +172,7 @@ def uses_accelerator(config, *, paths=None):
 
 def load_training_settings(path):
     import tomllib
+
     from src.app.user_settings import user_settings_path
 
     candidate = Path(path) if path else user_settings_path()

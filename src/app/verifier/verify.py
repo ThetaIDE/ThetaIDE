@@ -10,7 +10,16 @@ from src.app.core.provider_discovery import provider_discovery_snapshot
 from src.app.verifier.language import COMPONENT_KEYS, selection_name, settings_of
 
 from . import language
-from .components import component, component_problems, described_by, infer, load_profile, loader_problems, setting_schema, uses_core_runner
+from .components import (
+    component,
+    component_problems,
+    described_by,
+    infer,
+    load_profile,
+    loader_problems,
+    setting_schema,
+    uses_core_runner,
+)
 from .problems import Problem, Report, schema_errors
 
 
@@ -156,7 +165,7 @@ def _profile_problems(config, choices, paths):
         if group == "env":
             # The profile Hydra selected, unless the experiment sets an env of another component.
             name = str(choices.get("env") or "")
-            if selection_name(value) and selection_name((profiles.get("env") or {})) != selection_name(value):
+            if selection_name(value) and selection_name(profiles.get("env") or {}) != selection_name(value):
                 name, profiles = selection_name(value), {**profiles, "env": {}}
             found = component("env", name, paths) if name else None
             declared = dict(found.schema["properties"]) if found else {}

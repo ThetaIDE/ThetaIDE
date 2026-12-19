@@ -337,7 +337,8 @@ IDENTITY_KEYS = {"id", "layout"}
 
 def read_identity(root):
     """The workspace's ``workspace.json``: its stable ``id`` and layout version."""
-    import json, re
+    import json
+    import re
     path = Path(root) / WORKSPACE_LAYOUT["identity"]
     try:
         data = json.loads(path.read_text())
@@ -357,7 +358,8 @@ def read_identity(root):
 
 def create_identity(root, workspace_id=None):
     """Write a new ``workspace.json``; an existing one is never replaced."""
-    import json, uuid
+    import json
+    import uuid
     path = Path(root) / WORKSPACE_LAYOUT["identity"]
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("x") as stream:

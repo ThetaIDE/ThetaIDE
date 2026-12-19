@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from PyQt6.QtCore import QDir, QFile, QObject, QSize, QSortFilterProxyModel, QThreadPool, QTimer, Qt, pyqtSignal
+from PyQt6.QtCore import QDir, QFile, QObject, QSize, QSortFilterProxyModel, Qt, QThreadPool, QTimer, pyqtSignal
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -24,14 +24,18 @@ except ImportError:
     from PyQt6.QtWidgets import QFileSystemModel
 
 from src.app.api.desktop import (
+    NO_ACTIVITY,
     DraggableToolButton,
     FileTreeWidget,
     current_theme,
+    directory_activity,
+    invalidate_activity,
+    latest,
+    path_activity,
     refresh_tool_icons,
     style_tool_button,
     svg_icon,
 )
-from src.app.api.desktop import NO_ACTIVITY, directory_activity, invalidate_activity, latest, path_activity
 
 _GENERATED_DIRECTORIES = {"__pycache__", ".git", ".venv", "venv", "node_modules", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 

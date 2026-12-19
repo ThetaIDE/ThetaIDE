@@ -274,7 +274,9 @@ class _Editor:
                 end = self.entry_end(value_node)
                 chunks[key] = (self.text[position:lead], self.text[first:end] if keep_merge else None)
             elif target in new:
-                whole = lambda k=target: _indented(dump_yaml({k: new[k]}), column)[column:]
+                def whole(k=target):
+                    return _indented(dump_yaml({k: new[k]}), column)[column:]
+
                 if target == key:
                     body = self.value(value_node, old[key], new[target], first, whole)
                 else:
@@ -312,7 +314,10 @@ class _Editor:
         for tag, a1, a2, b1, b2 in matcher.get_opcodes():
             if tag == "equal" or tag == "replace" and a2 - a1 == b2 - b1:
                 source.update(zip(range(a1, a2), range(b1, b2)))
-        whole = lambda index: _indented(dump_yaml([new[index]]), column)[column:]
+
+        def whole(index):
+            return _indented(dump_yaml([new[index]]), column)[column:]
+
         chunks, position = {}, begin
         for index, item in enumerate(self.items(node)):
             lead = self.line_start(item.start_mark.index)

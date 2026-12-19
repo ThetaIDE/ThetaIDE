@@ -10,7 +10,6 @@ from __future__ import annotations
 from src.app.core.execution import REMOVED_SELECTORS
 from src.app.pipeline.result_paths import EXPERIMENT_STAMP_FORMAT, LEGACY_EXPERIMENT_STAMP_FORMAT
 
-
 MAX_SEED = 2**32 - 1
 
 

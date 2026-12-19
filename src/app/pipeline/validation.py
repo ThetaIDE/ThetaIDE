@@ -21,15 +21,13 @@ from src.app.pipeline.config import (
     parse_methods_dict,
 )
 from src.app.pipeline.exceptions import ConfigurationError
-from src.app.verifier.problems import Problem
 from src.app.telemetry.selection import selection_errors
+from src.app.verifier.problems import Problem
 
 # ---------------------------------------------------------------------------
 # Paradigm registry loading
 # ---------------------------------------------------------------------------
-
 from src.app.workspace import WorkspacePaths
-
 
 # A paradigm describes only itself: the component kinds its methods consist of,
 # where its environment comes from, its runner, budget and evaluation protocol.
@@ -166,9 +164,9 @@ def check_experiment(
     """
     from src.app.pipeline.seeds import seed_bound_keys
     bound = frozenset(bound) | seed_bound_keys(cfg)  # values a workflow binds per training seed
-    from src.app.pipeline.tuning_config import require_runnable_tuning, tuning_enabled
     from src.app.core.execution import execution_backend, reject_selectors
     from src.app.core.paradigm_loader import load_paradigm_definition
+    from src.app.pipeline.tuning_config import require_runnable_tuning, tuning_enabled
 
     paths = workspace or (WorkspacePaths.from_config_root(config_dir) if config_dir else WorkspacePaths.for_process())
     problems: list[Problem] = []
@@ -208,7 +206,8 @@ def check_experiment(
         problems.append(Problem(f"Paradigm '{paradigm_name}' has no simulator to evaluate in, because actions cannot "
                                 "change recorded data. Remove 'eval_episodes' from the experiment config.",
                                 ("eval_episodes",)))
-    from src.app.core.checkpoints import KEYS as CHECKPOINT_KEYS, SAVE_KEY
+    from src.app.core.checkpoints import KEYS as CHECKPOINT_KEYS
+    from src.app.core.checkpoints import SAVE_KEY
     checkpoint_key = next((key for key in CHECKPOINT_KEYS if cfg.get(key) is not None), SAVE_KEY)
     problems += [Problem(text, (checkpoint_key,)) for text in checkpoint_errors(cfg)]
 
@@ -294,6 +293,7 @@ def _method_composition_errors(composed, paths) -> list[str]:
     import json
 
     from hydra.core.override_parser.overrides_parser import OverridesParser
+
     from src.app.core.execution import execution_backend
     from src.app.core.paradigm_loader import load_paradigm_definition
     from src.app.pipeline.compose import compose_experiment, method_plans

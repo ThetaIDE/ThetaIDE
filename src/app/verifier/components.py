@@ -206,8 +206,8 @@ def setting_schema(kind, name, where, settings, paths) -> tuple[dict | None, boo
 def loader_problems(config, method, paths, *, path=("data_module",), notices=None) -> list[Problem]:
     """The selected data module is installed and takes the settings it is given."""
     from src.app.core.data_loaders import SLOT, loader_selection
-    from src.app.core.provider_metadata import BUILTIN_SELECTORS
     from src.app.core.provider_catalog import get_catalog
+    from src.app.core.provider_metadata import BUILTIN_SELECTORS
     selected, _ = loader_selection(config, SLOT, method, paths=paths)
     if selected is None or selected["name"] in BUILTIN_SELECTORS["datamodule"]:
         return []

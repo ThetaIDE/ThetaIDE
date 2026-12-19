@@ -5,7 +5,7 @@ Builds Hydra override lists from structured method config dicts.
 
 import json
 
-from src.app.pipeline.config import split_selection, normalize_agent_name
+from src.app.pipeline.config import normalize_agent_name, split_selection
 from src.app.pipeline.validation import paradigm_uses_agents, paradigm_uses_static_dataset
 from src.app.verifier.language import TRAINING, profile_identity
 

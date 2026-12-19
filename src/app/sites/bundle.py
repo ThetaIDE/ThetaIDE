@@ -16,8 +16,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .storage import digest, read_json, safe_path, workspace_id, write_json
 from src.app.workspace import workspace_layout
+
+from .storage import digest, read_json, safe_path, workspace_id, write_json
 
 SCHEMA = 'theta.bundle/v1'
 MANIFEST = '.thetaide/bundle.json'
@@ -58,6 +59,7 @@ def _strings(value, found):
 def _selected_packages(cfg, paths, configs):
     """Packages the composed configuration names, owns profiles it read, or depends on."""
     from omegaconf import OmegaConf
+
     from src.app.core.provider_catalog import DuplicateProvider, get_catalog
     from src.app.core.provider_loader import _declared_dependencies, find_provider
     catalog = get_catalog(paths)
