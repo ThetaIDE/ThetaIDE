@@ -225,6 +225,7 @@ class Terminal(QWidget):
         self.terminals = []
     def apply_theme(self, *args): pass
     def configure(self, **kwargs): pass
+    def set_font_size(self, *args): pass
 class Jobs(JobManager):
     def __init__(self, **kwargs):
         QObject.__init__(self, kwargs.get('parent'))

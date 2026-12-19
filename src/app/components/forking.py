@@ -12,8 +12,8 @@ import yaml
 
 from src.app.components.transactions import FileTransaction, assert_idle, workspace_lock
 from src.app.core.provider_catalog import get_catalog, kind_name
-from src.app.verifier.language import COMPONENT_KEYS, profile_identity
 from src.app.core.provider_loader import invalidate
+from src.app.verifier.language import COMPONENT_KEYS, profile_identity
 
 NAMING_KEYS = COMPONENT_KEYS | {"component"}
 """Keys whose value names a component: a selection's or profile's, and a tuning objective's or monitor's."""

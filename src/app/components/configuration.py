@@ -9,10 +9,9 @@ from pathlib import Path
 
 import yaml
 
-from src.app.workspace import WorkspacePaths
+from src.app.workspace import WorkspacePaths, workspace_layout
 
 from .installer import HubInstaller
-from src.app.workspace import workspace_layout
 
 
 class ConfigurationFiles:
@@ -103,8 +102,10 @@ class ConfigurationFiles:
         requests return the existing editable copy and never replace user edits.
         """
         import json
+
         from src.app.config_resolution import selector_path
         from src.app.core.provider_catalog import file_hash
+
         from .transactions import FileTransaction, workspace_lock, write_json
 
         relative = selector_path(selector)
