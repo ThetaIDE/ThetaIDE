@@ -10,6 +10,7 @@ from src.app.pipeline.validation import find_missing_components
 from src.app.workspace import WorkspacePaths
 from conftest import copy_research_config
 from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 RECIPE = 'Execution/d3rlpy_smoke'
 ENV = 'env=gym_classic_control_dev/cartpole'
@@ -65,7 +66,7 @@ def test_preflight_reports_dataset_file_without_hub_guidance(tmp_path, tracked_w
 
 def test_relative_dataset_is_resolved_from_workspace_not_cwd(tmp_path, monkeypatch):
     project = tmp_path / 'Theta/Theta-IDE'
-    project.mkdir(parents=True)
+    workspace(project)
     external = tmp_path / 'Study/datasets'
     external.mkdir(parents=True)
     source = external / 'visits.csv'

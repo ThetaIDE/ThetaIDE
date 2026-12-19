@@ -98,7 +98,7 @@ def test_ambiguity_and_explicit_selection_share_profile_and_schema(tmp_path):
 
 
 def test_two_workspaces_do_not_capture_import_time_selection(tmp_path, monkeypatch):
-    workspaces = [WorkspacePaths(tmp_path / name) for name in ("one", "two")]
+    workspaces = [workspace_paths(tmp_path / name) for name in ("one", "two")]
     for i, paths in enumerate(workspaces):
         provider(paths, "fixture", 10 + i)
         recipe(paths)

@@ -202,7 +202,7 @@ def test_target_stamp_changes_with_metrics_config_and_sweeps(paths):
     stamp = model.target_stamp(paths, target)
     assert stamp == model.target_stamp(paths, target)
     logs = paths.results / "logs" / target
-    files = {path for path, _, _ in stamp}
+    files = {path for path, *_ in stamp}
     assert str(logs / "ppo/version_0/metrics.csv") in files and str(logs / "config.yaml") in files
     assert str(paths.results / "checkpoints" / target / "ppo/tuning_summary.json") in files
     with (logs / "ppo/version_0/metrics.csv").open("a") as stream:

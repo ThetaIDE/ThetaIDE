@@ -139,7 +139,8 @@ def test_missing_component_run_guard(tmp_path):
     assert any("algorithm: sb3/ppo" in m or "agent: sb3/ppo" in m for m in missing)
     assert any("model: basics/dnn" in m for m in missing)
 
-    # Test update_launch_state disables button and sets missing component tooltip & text
+    # The window keeps the verifier result from its last composition.
+    win._launch_missing = missing
     Window.update_launch_state(win)
     mock_btn.setEnabled.assert_called_with(False)
     assert "Missing component" in mock_btn.setToolTip.call_args[0][0]
