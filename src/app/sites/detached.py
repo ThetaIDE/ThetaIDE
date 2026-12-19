@@ -54,10 +54,13 @@ def freeze(root, directory, site, experiment, overrides=()):
     for package in packages:
         if package.origin == 'python_distribution':
             continue
-        base = paths.application if package.origin == 'bundled' else paths.root
-        if not package.root.is_relative_to(base) or any(package.root.is_relative_to(p) for p in paths.app_roots):
+        if any(package.root.is_relative_to(p) for p in paths.app_roots):
             continue
-        relative = package.root.relative_to(base).as_posix()
+        if package.origin == 'bundled':
+            if not package.root.is_relative_to(paths.application): continue
+            relative = package.root.relative_to(paths.application).as_posix()
+        else:
+            relative = bundle.remote_package_path(paths, package)
         sources[relative] = str(package.root)
         trees.append((package.root / 'configs', relative + '/configs'))
         # Package profiles may live anywhere named by the component manifest.
@@ -76,10 +79,10 @@ def freeze(root, directory, site, experiment, overrides=()):
             target = shadow / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
-    for name in bundle.WORKSPACE_STATE:
-        source = paths.data_dir / name if name != 'workspace.json' else root / '.thetaide' / name
+    for source, relative in [*((paths.data_dir / name, '.thetaide/' + name) for name in bundle.WORKSPACE_STATE),
+                             (paths.root / workspace_layout('identity'), workspace_layout('identity'))]:
         if source.exists():
-            target = shadow / '.thetaide' / name
+            target = shadow / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
     request = dict(site=site, selected_site=selected_site, experiment=experiment, overrides=list(overrides),
@@ -103,7 +106,7 @@ def prepare(root, directory, upload):
         elif source.is_file():
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
-    selection = bundle.select(shadow, request['experiment'], request['overrides'], paths=WorkspacePaths(shadow, application=shadow))
+    selection = bundle.select(shadow, request['experiment'], request['overrides'], paths=bundle.tree_paths(shadow))
     with tempfile.TemporaryDirectory() as temporary:
         stage = Path(temporary)
         manifest = bundle.build(selection, stage)

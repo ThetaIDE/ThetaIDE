@@ -16,6 +16,8 @@ from src.app.core.provider_catalog import ProviderCatalog, DuplicateProvider, co
 from src.app.core.provider_loader import resolve_provider
 from src.app.workspace import PROJECT_ROOT, WorkspacePaths
 from src.app.workspace import workspace_layout
+from workspace_helpers import workspace, workspace_paths
+from src.app.workspace import STORE_LAYOUT
 
 
 def archive(tmp_path, package_id="toy-suite", kind="model", version="1.0.0", files=None, **extra):
@@ -34,14 +36,14 @@ def archive(tmp_path, package_id="toy-suite", kind="model", version="1.0.0", fil
 def test_metadata_headless_relative_imports_and_workspace_identity(tmp_path, monkeypatch):
     for name, value in (("a", 1), ("b", 2)):
         workspace = tmp_path / name
-        installer = HubInstaller(workspace, tmp_path / (name + "-custom-state"))
+        installer = HubInstaller(workspace_paths(workspace).root, tmp_path / (name + "-custom-state"))
         component = archive(tmp_path, files={"helper.py": f"VALUE={value}\n", "marker.py": "raise AssertionError('discovery executed code')"})
         installer.install(component, install_dependencies=False)
         paths = installer.paths
         catalog = ProviderCatalog(paths)
         package, cap = catalog.resolve("model", "toy")
         assert package.origin == "local_archive" and not package.writable
-        assert not paths.research.exists() and not (workspace / "frontend").exists()
+        assert not paths.config.exists() and not (workspace / "frontend").exists()
         monkeypatch.setenv("THETA_WORKSPACE", str(workspace))
         cls = resolve_provider("model", "toy", paths)
         assert cls.value == value
@@ -53,7 +55,7 @@ def test_metadata_headless_relative_imports_and_workspace_identity(tmp_path, mon
 
 @pytest.mark.parametrize("boundary", ["package", "record"])
 def test_update_failure_restores_package_configs_and_modes(tmp_path, monkeypatch, boundary):
-    installer = HubInstaller(tmp_path / "ws", tmp_path / "state")
+    installer = HubInstaller(workspace(tmp_path / "ws"), tmp_path / "state")
     component = archive(tmp_path)
     installer.install(component, install_dependencies=False)
     original = content_hash(installer.resolve_target_dir(component))
@@ -72,7 +74,7 @@ def test_update_failure_restores_package_configs_and_modes(tmp_path, monkeypatch
 
 
 def test_success_update_invalidation_and_uninstall_keeps_user_override(tmp_path):
-    installer = HubInstaller(tmp_path / "ws", tmp_path / "state")
+    installer = HubInstaller(workspace(tmp_path / "ws"), tmp_path / "state")
     component = archive(tmp_path)
     installer.install(component, install_dependencies=False)
     first = resolve_provider("model", "toy", installer.paths)
@@ -88,7 +90,7 @@ def test_success_update_invalidation_and_uninstall_keeps_user_override(tmp_path)
 
 
 def test_active_jobs_and_concurrent_operations_defer_changes(tmp_path):
-    installer = HubInstaller(tmp_path / "ws", tmp_path / "state")
+    installer = HubInstaller(workspace(tmp_path / "ws"), tmp_path / "state")
     component = archive(tmp_path)
     with provider_lease(installer.paths):
         with pytest.raises(RuntimeError, match="in use"): installer.install(component, install_dependencies=False)
@@ -100,7 +102,7 @@ def test_active_jobs_and_concurrent_operations_defer_changes(tmp_path):
 def test_dead_lease_is_stale_after_host_rename_but_foreign_machine_lease_is_live(tmp_path, monkeypatch):
     import json, socket, subprocess, sys
     from src.app.components import transactions
-    installer = HubInstaller(tmp_path / "ws", tmp_path / "state")
+    installer = HubInstaller(workspace(tmp_path / "ws"), tmp_path / "state")
     leases = installer.paths.root / ".thetaide/provider_leases"
     monkeypatch.setattr(socket, "gethostname", lambda: "MacBookPro.lan")
     with provider_lease(installer.paths) as lease:
@@ -120,14 +122,14 @@ def test_dead_lease_is_stale_after_host_rename_but_foreign_machine_lease_is_live
 
 @pytest.mark.parametrize("payload", [{"src/app/evil.py": "x=1"}, {"frontend/evil.py": "x=1"}, {"../escape": "bad"}, {workspace_layout("results", "x.csv"): "data"}])
 def test_archive_escape_and_protected_payload_rejected(tmp_path, payload):
-    installer = HubInstaller(tmp_path / "ws", tmp_path / "state")
+    installer = HubInstaller(workspace(tmp_path / "ws"), tmp_path / "state")
     with pytest.raises(ValueError): installer.install(archive(tmp_path, files=payload), install_dependencies=False)
-    assert not installer.paths.research.exists()
+    assert not installer.paths.config.exists()
     assert not installer.paths.installed_components.exists()
 
 
 def test_bundled_and_cross_kind_dependency_ownership(tmp_path):
-    installer = HubInstaller(tmp_path / "ws", tmp_path / "state")
+    installer = HubInstaller(workspace(tmp_path / "ws"), tmp_path / "state")
     component = archive(tmp_path, package_id="my-panel", kind="plugin", capabilities=[],
                         dependencies={"components": [{"id": "sequential_spec", "version": ">=1.0.0"}]},
                         files={"plugin.json": json.dumps({"id": "my-panel", "entry_point": "Panel", "core": True}),
@@ -147,13 +149,13 @@ def test_duplicate_owners_and_explicit_user_override(tmp_path):
         (root / "model.py").write_text("class Model: pass")
     with pytest.raises(DuplicateProvider, match="a@.*b@"):
         ProviderCatalog(paths).resolve("model", "same")
-    paths.data_dir.mkdir()
+    paths.data_dir.mkdir(exist_ok=True)
     (paths.data_dir / "provider_overrides.json").write_text(json.dumps({"model:same": "b"}))
     assert ProviderCatalog(paths).resolve("model", "same")[0].id == "b"
 
 
 def legacy_workspace(tmp_path):
-    paths = WorkspacePaths(tmp_path / "ws", tmp_path / "custom-state")
+    paths = WorkspacePaths(workspace(tmp_path / "ws"), tmp_path / "custom-state")
     source = paths.research / "models/toy"
     source.mkdir(parents=True)
     code = source / "model.py"
@@ -195,7 +197,7 @@ def test_removed_import_aliases_and_base_paradigms():
 
 
 def test_fresh_worker_resolves_native_script_and_records_snapshot(tmp_path):
-    installer = HubInstaller(tmp_path / "ws", tmp_path / "state")
+    installer = HubInstaller(workspace(tmp_path / "ws"), tmp_path / "state")
     component = archive(tmp_path, payload={"implementations":["model.py","helper.py","run.py"],"resources":[],"configs":{"model/toy.yaml":"profiles/toy.yaml"}},
                         files={"run.py": "from .helper import VALUE\nfrom pathlib import Path\nPath('worker.txt').write_text(str(VALUE))\n"})
     installer.install(component, install_dependencies=False)
@@ -209,7 +211,7 @@ def test_fresh_worker_resolves_native_script_and_records_snapshot(tmp_path):
 def test_managed_export_run_editable_fork_and_uninstall(tmp_path, monkeypatch):
     from src.app.components.development import ComponentDevelopment
     from src.app.services.component_exporter import ComponentExporter, ComponentExportOptions
-    installer = HubInstaller(tmp_path / "ws", tmp_path / "state")
+    installer = HubInstaller(workspace(tmp_path / "ws"), tmp_path / "state")
     component = archive(tmp_path)
     installer.install(component, install_dependencies=False)
     before = content_hash(installer.resolve_target_dir(component))
@@ -223,7 +225,7 @@ def test_managed_export_run_editable_fork_and_uninstall(tmp_path, monkeypatch):
     output = tmp_path / 'roundtrip.zip'
     result = ComponentExporter(installer.paths.root).export(copy, ComponentExportOptions(output_path=output, version='0.1.0'))
     assert result.success, result.error
-    other = HubInstaller(tmp_path / 'other', tmp_path / 'other-state')
+    other = HubInstaller(workspace_paths(tmp_path / 'other').root, tmp_path / 'other-state')
     imported = HubComponent(id='toy_fork', name='toy_fork', kind='model', version='0.1.0',
         releases={'0.1.0':ReleaseInfo('0.1.0',output.as_uri(),'')})
     other.install(imported, install_dependencies=False)
@@ -234,7 +236,7 @@ def test_managed_export_run_editable_fork_and_uninstall(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('field,value', [('storage_version', 999), ('api_version', 99)])
 def test_future_contract_fails_before_writes(tmp_path, field, value):
-    installer = HubInstaller(tmp_path / 'ws', tmp_path / 'state')
+    installer = HubInstaller(workspace(tmp_path / 'ws'), tmp_path / 'state')
     with pytest.raises(ValueError, match='Unsupported'):
         installer.install(archive(tmp_path, **{field:value}), install_dependencies=False)
     assert not installer.paths.installed_components.exists()
@@ -247,10 +249,10 @@ def test_distribution_boundaries_and_bundled_assets():
     assert 'src.*' not in includes and 'frontend.*' in includes
     assert (PROJECT_ROOT/'setup.py').is_file()
     for relative in ('text_editor/web/vendor/editor.bundle.js', 'text_editor/web/vendor/THIRD_PARTY_LICENSES.txt', 'documentation/diagrams/architecture_overview.svg'):
-        assert (WorkspacePaths().bundled_app/relative).is_file()
+        assert (WorkspacePaths.for_process().bundled_app/relative).is_file()
 
 
-def test_core_import_boundaries_and_installer_policy():
+def test_core_import_boundaries_and_installer_policy(tmp_path):
     import ast
     for path in (PROJECT_ROOT/'src/app').rglob('*.py'):
         if any(part in ('config_defaults','__pycache__') for part in path.parts): continue
@@ -258,15 +260,15 @@ def test_core_import_boundaries_and_installer_policy():
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node,ast.ImportFrom) and node.module and node.module.startswith('src.plugins.'):
                 raise AssertionError(f'Framework imports provider directly: {relative}:{node.lineno}')
-    paths=WorkspacePaths(PROJECT_ROOT)
-    for relative in ('src/app/x','frontend/x','src/plugins/components/bundled/x',workspace_layout('models', 'x'),workspace_layout('datasets', 'x')):
-        with pytest.raises(ValueError): paths.require_managed(PROJECT_ROOT/relative)
+    paths=WorkspacePaths(tmp_path)
+    for path in (PROJECT_ROOT/'src/app/x',PROJECT_ROOT/'frontend/x',PROJECT_ROOT/'src/plugins/components/bundled/x',tmp_path/workspace_layout('models', 'x'),tmp_path/workspace_layout('datasets', 'x')):
+        with pytest.raises(ValueError): paths.require_managed(path)
 
 
 def test_checkpoint_import_identity_survives_fresh_process_and_relocation(tmp_path, monkeypatch):
     from src.app.core.provider_loader import module_prefix
     import pickle, shutil
-    installer=HubInstaller(tmp_path/'before',tmp_path/'state')
+    installer=HubInstaller(workspace_paths(tmp_path/'before').root,tmp_path/'state')
     installer.install(archive(tmp_path), install_dependencies=False)
     monkeypatch.setenv('THETA_WORKSPACE',str(installer.paths.root))
     cls=resolve_provider('model','toy',installer.paths)
@@ -335,7 +337,7 @@ else: raise AssertionError('Application user source leaked into selected workspa
 
 def test_registry_discovery_never_executes_new_format_provider(tmp_path, monkeypatch):
     from src.app.core.model_registry import auto_discover_models
-    installer=HubInstaller(tmp_path/'workspace',tmp_path/'state')
+    installer=HubInstaller(workspace(tmp_path/'workspace'),tmp_path/'state')
     component=archive(tmp_path,files={'model.py':"raise RuntimeError('discovery executed provider')\n"})
     installer.install(component,install_dependencies=False)
     monkeypatch.setenv('THETA_WORKSPACE',str(installer.paths.root))
@@ -346,7 +348,7 @@ def test_registry_discovery_never_executes_new_format_provider(tmp_path, monkeyp
 
 def test_run_snapshot_verifies_active_config_rules_and_override_identity(tmp_path):
     from src.app.pipeline.provider_worker import provider_snapshot,verify_snapshot
-    installer=HubInstaller(tmp_path/'workspace',tmp_path/'state')
+    installer=HubInstaller(workspace(tmp_path/'workspace'),tmp_path/'state')
     installer.install(archive(tmp_path,workspace_resources={'lemmas':{'depth':2}}),install_dependencies=False)
     paths=installer.paths;snapshot=provider_snapshot(paths)
     overrides=paths.data_dir/'provider_overrides.json';overrides.parent.mkdir(parents=True,exist_ok=True)
@@ -367,10 +369,10 @@ def test_fresh_remote_install_has_same_provider_payload_identity(tmp_path):
     from src.app.pipeline.provider_worker import provider_snapshot,verify_snapshot
     from src.app.core.provider_catalog import provider_hash
     component=archive(tmp_path)
-    first=HubInstaller(tmp_path/'first',tmp_path/'first-state');second=HubInstaller(tmp_path/'second',tmp_path/'second-state')
+    first=HubInstaller(workspace(tmp_path/'first'),tmp_path/'first-state');second=HubInstaller(workspace(tmp_path/'second'),tmp_path/'second-state')
     first.install(component,install_dependencies=False);second.install(component,install_dependencies=False)
     a=ProviderCatalog(first.paths).package(component.id);b=ProviderCatalog(second.paths).package(component.id)
-    assert a.manifest['target_dir']!=b.manifest['target_dir']
+    assert a.root==b.root  # installed packages belong to the store every workspace shares
     assert provider_hash(a)==provider_hash(b)
     verify_snapshot(provider_snapshot(first.paths),second.paths)
 
@@ -378,18 +380,18 @@ def test_fresh_remote_install_has_same_provider_payload_identity(tmp_path):
 def test_cli_install_update_inspect_and_uninstall_roundtrip(tmp_path):
     component=archive(tmp_path)
     archive_path=tmp_path/(component.id+'-'+component.version+'.zip')
-    workspace=tmp_path/'workspace';state=tmp_path/'custom-state'
+    workspace=workspace_paths(tmp_path/'workspace').root;state=tmp_path/'custom-state'
     prefix=[sys.executable,'-m','src.app.components','--root',str(workspace),'--data-dir',str(state)]
     def run(*args):
         result=subprocess.run([*prefix,*map(str,args)],cwd=PROJECT_ROOT,capture_output=True,text=True)
         assert result.returncode==0,result.stderr
         return json.loads(result.stdout)
     installed=run('install',archive_path,'--no-dependencies')
-    assert installed['origin']=='local_archive' and workspace_layout('installed_components') in installed['root']
+    assert installed['origin']=='local_archive' and STORE_LAYOUT['installed_components'] in installed['root']
     assert run('inspect',component.id)['read_only']
     run('update',archive_path,'--no-dependencies')
     assert run('uninstall',component.id)['removed']
-    assert not (workspace/workspace_layout('research')).exists()
+    assert not any((workspace/workspace_layout(kind)).exists() for kind in ('model','algorithm','package'))
 
 
 def test_workspace_switch_keeps_base_paradigms_and_selected_overrides(tmp_path, monkeypatch):

@@ -255,7 +255,7 @@ provider.mkdir(parents=True)
                      for k, n in [('algorithm', 'agent'), ('model', 'model'), ('env', 'env')]],
     'payload': {'implementations': ['provider.py'], 'resources': [], 'configs': {}}}))
 data = root / '.thetaide'
-data.mkdir()
+data.mkdir(exist_ok=True)
 (data / 'settings.toml').write_text('[plugins]\nenabled = []\ndisabled = ["documentation", "text_editor", "arxiv_papers", "tensorboard", "model_builder"]\n'
     '[session]\nactive_pane = "config"\n'
     '[session.config_layout]\nroot = { tabs = [{ path = "experiment/g/one.yaml" }, { path = "experiment/g/two.yaml" }], current = 1 }\nactive = 0\n')

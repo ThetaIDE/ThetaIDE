@@ -48,7 +48,7 @@ interpreter starts on the first validation request, remains warm, and handles
 composition, explicit pipeline checks and the launch check serially. It receives
 JSON arguments and returns JSON reports through files in a private temporary
 directory. Before each request it fingerprints provider inputs (authored Python and
-manifests under `src/usr`, every package manifest, provider selection and
+manifests in the workspace, every package manifest, provider selection and
 enablement); only when that changes does it re-import provider modules and clear
 its compose cache, so source edits and installs/removals remain visible while
 config edits never pay for a reload. Results are cached on the full inputs

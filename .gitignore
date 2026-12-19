@@ -38,7 +38,7 @@ cache/
 *.hdf5
 *.jsonl
 
-# Training output written outside src/usr/results/ (ad-hoc scripts, notebooks, other loggers)
+# Training output from ad-hoc scripts, notebooks, and other loggers
 lightning_logs/
 wandb/
 mlruns/
@@ -62,7 +62,7 @@ optuna.db
 .agents/
 scratch/
 
-# Local datasets (src/usr/datasets and src/usr/results/datasets); add a shared file with git add -f
+# Local datasets
 datasets/
 
 # Packaging / Distribution
@@ -93,13 +93,10 @@ coverage.xml
 temp/
 .src/
 
-# src/usr is each user's private workspace: components, recipes, sites, data, results and notes.
-# Only the .gitkeep placeholders ship (tests/test_workspace_defaults.py checks this).
-/src/usr/*
-/src/usr/**/*
-!.gitkeep
+# A checkout is never a workspace; research an older checkout kept in src/usr stays out of Git.
+/src/usr/
 
-# Managed extensions are per-workspace payloads; bundled source and assets ship.
+# The shared application store holds local installs. Bundled source and assets ship.
 /src/plugins/components/installed/
 /src/plugins/app/installed/
 !/src/plugins/app/bundled/**/assets/

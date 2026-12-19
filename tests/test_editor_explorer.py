@@ -8,9 +8,11 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtCore import QFile, QPoint, Qt
+from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QMenu, QMessageBox, QTreeView
+from PyQt6.QtWidgets import QApplication, QMenu, QMessageBox, QSplitter, QTreeView, QTreeWidget, QTreeWidgetItem, QWidget
 
+from frontend.theme import BUILTINS, stylesheet
 from src.plugins.app.bundled.text_editor.explorer import FileExplorer
 from src.app.workspace import workspace_layout
 
@@ -45,6 +47,51 @@ def explorer():
 def index_for(explorer, path, related=False):
     proxy = explorer.related_filter if related else explorer.source_filter
     return proxy.mapFromSource(explorer.file_model.index(str(path)))
+
+
+def test_editor_tree_rows_use_the_shared_file_tree_theme(explorer, tmp_path):
+    root = tmp_path / "source"
+    root.mkdir()
+    source = root / "source.py"
+    related = tmp_path / "profile.yaml"
+    for path in (source, related):
+        path.touch()
+    explorer.open_root(root, [related])
+    wait_for(lambda: index_for(explorer, source).isValid() and index_for(explorer, related, True).isValid())
+
+    reference = QTreeWidget()
+    reference.setHeaderHidden(True)
+    row = QTreeWidgetItem(reference, ["source.py"])
+    row.setIcon(0, index_for(explorer, source).data(Qt.ItemDataRole.DecorationRole))
+    reference.show()
+    original = _app.styleSheet()
+    try:
+        for name in ("Gruvbox Dark", "Gruvbox Light"):
+            theme = BUILTINS[name]
+            _app.setStyleSheet(stylesheet(theme))
+            QApplication.processEvents()
+            for tree, index in ((explorer.source_tree, index_for(explorer, source)),
+                                (explorer.related_tree, index_for(explorer, related, True))):
+                assert tree.palette().color(QPalette.ColorRole.Base) == QColor(theme["colors"]["panel"])
+                assert tree.visualRect(index).height() == reference.visualItemRect(row).height()
+    finally:
+        reference.close()
+        _app.setStyleSheet(original)
+
+
+def test_narrow_editor_sidebar_keeps_toolbar_buttons_separate(explorer):
+    splitter = QSplitter()
+    splitter.addWidget(explorer)
+    splitter.addWidget(QWidget())
+    splitter.resize(1050, 620)
+    splitter.setSizes([260, 790])
+    splitter.show()
+    QApplication.processEvents()
+    try:
+        assert explorer.header_widget.width() >= explorer.header_layout.minimumSize().width()
+    finally:
+        explorer.setParent(None)
+        splitter.close()
 
 
 def test_native_hierarchy_and_lazy_live_filesystem_updates(explorer, tmp_path, monkeypatch):
@@ -197,11 +244,13 @@ def test_folder_rows_and_arrows_toggle_once_and_files_open(explorer, tmp_path):
 
 
 def test_folders_sort_first_and_all_entries_have_icons(explorer, tmp_path):
+    root = tmp_path / "tree"
+    root.mkdir()
     for name in ("z_folder", "B_folder"):
-        (tmp_path / name).mkdir()
+        (root / name).mkdir()
     for name in ("a.py", "Z.py", "B.py"):
-        (tmp_path / name).write_text("# file")
-    explorer.open_root(tmp_path)
+        (root / name).write_text("# file")
+    explorer.open_root(root)
     model = explorer.source_filter
     wait_for(lambda: model.rowCount(explorer.source_tree.rootIndex()) == 5)
     root = explorer.source_tree.rootIndex()
@@ -232,20 +281,22 @@ def test_double_click_folder_and_parent_navigation(explorer, tmp_path):
     assert explorer.related_section.isHidden()
 
 def test_date_sort_uses_unopened_descendants_and_updates_after_save(explorer, tmp_path):
-    first, second = tmp_path / "alpha", tmp_path / "zeta"
+    root = tmp_path / "tree"
+    root.mkdir()
+    first, second = root / "alpha", root / "zeta"
     deep = second / "one" / "two"
     first.mkdir()
     deep.mkdir(parents=True)
     old = first / "old.txt"
     newer = deep / "newer.txt"
-    top_file = tmp_path / "top.txt"
+    top_file = root / "top.txt"
     for path in (old, newer, top_file):
         path.touch()
     stamp = time.time() + 60
     for path in (first, second, deep.parent, deep, old):
         os.utime(path, (stamp, stamp))
     os.utime(newer, (stamp + 10, stamp + 10))
-    explorer.open_root(tmp_path)
+    explorer.open_root(root)
     tree = explorer.source_tree
     wait_for(lambda: index_for(explorer, first).isValid())
     menu = explorer.btn_sort.findChild(QMenu)

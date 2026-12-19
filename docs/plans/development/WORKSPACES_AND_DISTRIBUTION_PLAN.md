@@ -1,6 +1,6 @@
 # Workspaces and a downloadable app
 
-Status: in progress on branch `workspaces` (started 2026-12-18). Steps 0–5 are in scope there; steps 6–7 wait. The counts in [Current state](#current-state) are a snapshot; the commands under it reproduce them.
+Status: steps 0–5 are implemented and verified on branch `workspaces`. Steps 6–7 are deferred. The counts in [Current state](#current-state) describe the starting point.
 
 Theta should ship as a downloadable app. Its users keep their research in **workspaces**: ordinary folders, picked in Finder, that hold their components, configs, datasets, results and discussion. The app is a wrapper around those folders, and a user can have several. Coding agents (Claude Code, Codex, …) run **in the workspace**, not in the app's source, and use Theta through a command-line interface and guidance that Theta writes into the workspace.
 
@@ -60,21 +60,21 @@ my-project/
   datasets/  results/  discussion/  docs/
   .thetaide/
     workspace.json    id and layout version
-    components/       installed packages (was src/plugins/components/installed)
-    app_plugins/      installed GUI plugins (was src/plugins/app/installed)
+    components/       retained packages and generated component context
     runs/  archive/  …  local state, as today
 ```
 
 - One constant in `WorkspacePaths` defines the layout. Everything else asks `WorkspacePaths` for paths. Code outside `workspace.py` never spells out a workspace-relative path, and messages show paths relative to the workspace root.
 - `workspace.json` gains `layout: 2`. A folder without it is not a workspace. There is no fallback for the `src/usr` layout.
 - The source checkout is never a workspace. Its `src/usr/.gitkeep` scaffolding becomes a workspace template shipped with the app.
-- A workspace is a natural git repository. The template's `.gitignore` covers `results/`, `datasets/` and the local parts of `.thetaide/`.
+- App-installed packages are shared through the application store. Local development components can live in a single workspace's component folders or be shared by installing a package into the app store.
+- A workspace can be a Git repository. The template's `.gitignore` excludes `results/`, `datasets/` and local state in `.thetaide/`. It includes the workspace identity, provider overrides and extension settings.
 
 ### Opening workspaces
 
 - **File → New Workspace…** (folder picker, then the template), **Open Workspace…** (any folder with `.thetaide/workspace.json`), and **Open Recent**. Recent workspaces are kept in the app-wide settings.
 - One workspace per process. Opening another workspace starts a new app process with `--workspace`. That keeps the single `os.environ` workspace that every service and child process relies on, at the cost of one Python process per open workspace.
-- With no workspace selected, the app starts on a welcome screen (New / Open / Recent), not in the checkout.
+- The app reopens the last workspace. With no available workspace, it shows an empty IDE window with the shortcut for opening or creating one.
 - The embedded terminal's default start folder is the workspace root.
 - The settings split stays as it is: theme, Hub account and recent workspaces are app-wide; everything about the research is per workspace.
 
@@ -115,14 +115,16 @@ Each step ends with the focused tests passing (run per file) and the GUI checked
 
 0. **Wait for the cleanup to settle.** Recount the references and update [Current state](#current-state).
 1. **One source of paths, same layout.** Route every hardcoded `src/usr` and `src/plugins/*/installed` path through `WorkspacePaths`, with the layout still `src/usr`. Messages and docstrings say "the workspace's `config/`" and so on. Tests build workspaces through one fixture helper instead of literal paths. Behavior does not change. *Done when* the recount finds `src/usr` only in the layout constant.
-2. **Switch the layout.** `research` becomes `root`, installed packages move into `.thetaide/`, and `workspace.json` gets `layout: 2`. The checkout stops being a workspace. Add `theta workspace init PATH` and the template, update the site layout, and update the built-in documentation and `docs/`. Moving an existing `src/usr` into a new workspace is a separate `theta workspace import` with a dry run; for a user's own folders, show the dry run and act only on a direct yes. Do this step when no cluster launches are running.
-3. **Workspace UI.** Add the welcome screen, New / Open / Open Recent, a process per workspace, and the terminal starting in the workspace. Check by hand on macOS with two workspaces open at once.
+2. **Switch the layout.** `research` becomes `root`, installed packages resolve from the shared application store, and `workspace.json` gets `layout: 2`. The checkout stops being a workspace. Add `theta workspace init PATH` and the template, update the site layout, and update the built-in documentation and `docs/`. Moving an existing `src/usr` into a new workspace uses a separate `theta workspace import` with a dry run. For a user's own folders, show the dry run and act only on a direct yes. Do this step when no cluster launches are running.
+3. **Workspace UI.** Add the empty IDE window, New / Open / Open Recent, last-workspace restore, one process per workspace, and workspace-root terminals. Check by hand on macOS with two workspaces open at once.
 4. **CLI for agents.** Add walk-up discovery, `theta python` / `test` / `pip`, `theta docs path`, the run/metrics query commands agents need, and Install 'theta' Command.
 5. **Agent guidance.** Generate `THETA.md` (version-stamped, rewritten on upgrade) and the one-time `AGENTS.md` / `CLAUDE.md`. Ship `docs/guides` and `docs/reference` as package data. *Done when* an agent started in a fresh workspace, with no checkout on disk, can create an experiment, validate it, launch it and link its result plot using only `THETA.md` and `theta --help`.
 6. **Package the app.** Bundle the interpreter and the managed environment, code-sign and notarize, and add an update channel. Tooling choice (Briefcase, PyInstaller, or a python-build-standalone interpreter with uv) is decided at this step.
 7. **CLI ↔ GUI channel**, then MCP if step 5's check shows a need.
 
 Steps 1–5 need no packaging and can be built and tested from the checkout. Step 1 is safe on its own and is worth doing even if the rest waits.
+
+The workspace tests cover import preview and recovery, discovery from nested folders, desktop process isolation, and guidance upgrades. The macOS check opened two temporary workspaces. An isolated wheel installation created a workspace, validated and trained a CartPole recipe, read its metrics, and generated a plot link. The installed desktop also launched the recipe through its job runner.
 
 ## Tradeoffs
 
@@ -137,8 +139,5 @@ Steps 1–5 need no packaging and can be built and tested from the checkout. Ste
 
 These are for the user to decide before the step that needs them:
 
-- **Layout (step 2):** flat workspace (recommended) or `src/usr` kept inside.
 - **Python environment (step 6):** one per workspace (recommended) or one per user.
-- **Installed packages (step 2):** per workspace in `.thetaide/components/` (recommended) or a shared per-user store.
-- **Which parts of `.thetaide/` a workspace commits** (installed-package records and `workspace.json`, against local run state and caches), and therefore the template's `.gitignore`.
 - **Whether MCP is built at all (step 7).**

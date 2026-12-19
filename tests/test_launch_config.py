@@ -9,6 +9,7 @@ from src.app.pipeline.launch_config import frozen_config
 from src.app.workspace import CONFIG_SNAPSHOT_ENV, WorkspacePaths
 from src.app.pipeline.launch_inputs import INPUTS_SNAPSHOT_ENV
 from src.app.workspace import workspace_layout
+from workspace_helpers import workspace_paths
 
 
 def workspace(tmp_path, monkeypatch):
@@ -42,7 +43,7 @@ def test_a_launch_composes_from_its_snapshot_while_the_live_config_changes(tmp_p
 
 def test_other_workspaces_ignore_a_launch_snapshot(tmp_path, monkeypatch):
     paths, _ = workspace(tmp_path, monkeypatch)
-    other = WorkspacePaths(tmp_path / "other")
+    other = workspace_paths(tmp_path / "other")
     with frozen_config(paths):
         assert other.config == (tmp_path / "other" / workspace_layout("config")).resolve()
         assert other.launch_inputs_snapshot() is None

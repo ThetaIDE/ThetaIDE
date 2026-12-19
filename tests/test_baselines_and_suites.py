@@ -14,6 +14,7 @@ from src.app.components.installer import HubInstaller
 from src.app.components.models import AuthorInfo, HubComponent, ReleaseInfo
 from component_fixtures import LocalHub
 from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 
 def test_benchmark_engine_resolution():
@@ -31,7 +32,7 @@ def test_gym_classic_control_environments(tmp_path):
     """The released gym_classic_control environments instantiate and step cleanly."""
     from src.app.core.provider_catalog import get_catalog
     from src.app.core.provider_loader import load_module
-    installer = HubInstaller(workspace_dir=tmp_path / "workspace", data_dir=tmp_path / "data")
+    installer = HubInstaller(workspace_dir=workspace(tmp_path / "workspace"), data_dir=tmp_path / "data")
     LocalHub().install(installer, "gym_classic_control")
     package = get_catalog(installer.paths).package("gym_classic_control")
     VectorizedEnv = load_module(package, "env_vectorized.py", paths=installer.paths).VectorizedEnv
@@ -56,7 +57,7 @@ def test_gym_classic_control_environments(tmp_path):
 def test_suite_installation_and_modular_uninstallation(tmp_path):
     """A suite installs independently owned packages whose profiles resolve from the packages."""
     from src.app.core.provider_catalog import get_catalog
-    installer = HubInstaller(workspace_dir=tmp_path / "workspace", data_dir=tmp_path / "data")
+    installer = HubInstaller(workspace_dir=workspace(tmp_path / "workspace"), data_dir=tmp_path / "data")
     hub = LocalHub()
     suite = hub.install(installer, "basic_suite")
     paths = installer.paths
@@ -146,7 +147,7 @@ def test_missing_component_run_guard(tmp_path):
 
     # Named model mappings must be checked by their value, not the key "name". A package
     # declaring basics/dnn makes the model available; a profile alone would not.
-    shutil.copytree(Path(__file__).parent / "fixtures/workspace_usr/models/test-models",
+    shutil.copytree(Path(__file__).parent / "fixtures/workspace_extras/models/test-models",
                     mock_tree.workspace.user("model") / "test-models")
     mock_viewer.raw_data["methods"]["my_ppo"]["model"] = {
         "name": "basics/dnn", "hidden_sizes": [64, 64]
@@ -211,7 +212,7 @@ def test_component_run_guard_uses_composed_inherited_environment(tmp_path, monke
 def test_dl_basics_suite_and_mnist_package_install_and_uninstall(tmp_path):
     """dl_basics_suite installs mlp, transformer, lstm and autoencoder; mnist installs and uninstalls on its own."""
     from src.app.core.provider_catalog import get_catalog
-    installer = HubInstaller(workspace_dir=tmp_path / "workspace", data_dir=tmp_path / "data")
+    installer = HubInstaller(workspace_dir=workspace(tmp_path / "workspace"), data_dir=tmp_path / "data")
     hub = LocalHub()
     suite = hub.install(installer, "dl_basics_suite")
     resolver = installer.paths.config_resolver()
@@ -233,7 +234,7 @@ def test_nsfr_and_neumann_packages(tmp_path):
     """nsfr and neumann install as independent packages; neumann loads NSFR helpers through declared exports."""
     from src.app.core.provider_catalog import get_catalog
     from src.app.core.provider_loader import provider_export
-    installer = HubInstaller(workspace_dir=tmp_path / "workspace", data_dir=tmp_path / "data")
+    installer = HubInstaller(workspace_dir=workspace(tmp_path / "workspace"), data_dir=tmp_path / "data")
     hub = LocalHub()
     for package_id in ("nsfr", "neumann"):
         hub.install(installer, package_id)

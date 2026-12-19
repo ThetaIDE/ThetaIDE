@@ -17,7 +17,7 @@ FIXTURE = Path(__file__).parent / 'fixtures/contribution_provider'
 
 
 def fixture(tmp_path, *, origin='user', executable=False):
-    root = tmp_path / (workspace_layout('packages', 'tools') if origin == 'user' else workspace_layout('installed_components', 'tools'))
+    root = tmp_path / workspace_layout('packages', 'tools') if origin == 'user' else WorkspacePaths(tmp_path).installed_components / 'tools'
     shutil.copytree(FIXTURE, root)
     if not executable:
         (root / 'provider.py').write_text('raise AssertionError("discovery executed provider code")')

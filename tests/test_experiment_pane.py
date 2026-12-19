@@ -14,6 +14,7 @@ from unittest.mock import patch
 import pytest
 import yaml
 from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
@@ -27,6 +28,7 @@ try:
     from frontend.config_tree import ConfigTreeWidget
     from frontend.config_panel.controls import ConfigBox
     from frontend.config_viewer import ConfigViewer
+    from frontend.theme import DEFAULT, stylesheet
     HAS_PYQT6 = True
 except ImportError:
     HAS_PYQT6 = False
@@ -36,7 +38,7 @@ except ImportError:
 class TestConfigTree(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp_dir.name) / workspace_layout("config")
+        self.root = workspace(self.temp_dir.name) / workspace_layout("config")
         # Create a mock workspace config tree
         (self.root / "experiment" / "cartpole").mkdir(parents=True)
         (self.root / "agent").mkdir(parents=True)
@@ -736,7 +738,8 @@ class TestConfigViewer(unittest.TestCase):
         self.assertNotIn("lr", self.viewer.raw_data.get("methods", {}).get("params", {}))
 
     def test_methods_and_shared_params_title_sizes(self):
-        """Verify method box title matches experiment title size (23px heading) and shared params matches method titles (16px cardTitle)."""
+        """The standard theme gives method sections and cards their original title sizes."""
+        self.viewer.setStyleSheet(stylesheet(DEFAULT))
         self.viewer._add_universal_param("lr", 0.001)
 
         # Method box title "Methods"
@@ -747,7 +750,7 @@ class TestConfigViewer(unittest.TestCase):
         self.assertEqual(len(methods_labels), 1)
         methods_lbl = methods_labels[0]
         self.assertEqual(methods_lbl.objectName(), "heading")
-        self.assertIn("23px", methods_lbl.styleSheet())
+        self.assertEqual(methods_lbl.font().pixelSize(), 23)
         self.assertEqual(self.viewer.file_title.objectName(), "heading")
 
         # Shared params title "Shared Parameters"
@@ -758,7 +761,7 @@ class TestConfigViewer(unittest.TestCase):
         self.assertEqual(len(shared_labels), 1)
         shared_lbl = shared_labels[0]
         self.assertEqual(shared_lbl.objectName(), "cardTitle")
-        self.assertIn("16px", shared_lbl.styleSheet())
+        self.assertEqual(shared_lbl.font().pixelSize(), 16)
 
     def test_method_hyperparameter_crud(self):
         # Adding hyperparameter to method
@@ -877,7 +880,7 @@ class TestConfigViewer(unittest.TestCase):
         import json
         import textwrap
         from src.app.workspace import WorkspacePaths
-        paths = WorkspacePaths(Path(self.temp_dir.name))
+        paths = WorkspacePaths(workspace(Path(self.temp_dir.name)))
         provider = paths.research / "tuners/other"
         provider.mkdir(parents=True)
         (provider / "provider.py").write_text(textwrap.dedent(inspect.getsource(OtherTuner)))
@@ -1086,7 +1089,7 @@ class TestComponentsPanel(unittest.TestCase):
         self.temp_dir = tempfile.TemporaryDirectory()
         # The real layout, the workspace config tree: the panel takes the workspace (and the Hub's
         # .thetaide) from three levels up, which for a bare temp dir is "/" on Linux and unwritable
-        self.root = Path(self.temp_dir.name) / workspace_layout("config")
+        self.root = workspace(self.temp_dir.name) / workspace_layout("config")
         (self.root / "experiment" / "cartpole").mkdir(parents=True)
         (self.root / "agent").mkdir(parents=True)
         (self.root / "env").mkdir(parents=True)

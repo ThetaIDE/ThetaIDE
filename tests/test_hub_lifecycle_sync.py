@@ -10,6 +10,7 @@ from src.app.components.configuration import ConfigurationFiles
 from src.app.components.installer import HubInstaller
 
 from hub_test_support import native_component
+from workspace_helpers import workspace as as_workspace
 
 app = QApplication.instance() or QApplication([])
 
@@ -21,7 +22,7 @@ def environment(tmp_path):
         "env/mock_game/level1.yaml": "name: mock_game/level1\n",
         "env/mock_game/level2.yaml": "name: mock_game/level2\n",
     })
-    installer = HubInstaller(workspace, data)
+    installer = HubInstaller(as_workspace(workspace), data)
     installer.install(component, install_dependencies=False)
     source = installer.resolve_target_dir(component)
     return SimpleNamespace(installer=installer, component=component, source=source,
@@ -104,7 +105,7 @@ def test_update_keeps_user_override_and_serves_new_package_defaults(tmp_path):
     workspace, data = tmp_path / "workspace", tmp_path / "data"
     workspace.mkdir()
     data.mkdir()
-    installer = HubInstaller(workspace, data)
+    installer = HubInstaller(as_workspace(workspace), data)
     component = native_component(tmp_path, configs={"model/example.yaml": "width: 32\n"})
     for version, config in (("1.1.0", "width: 32\nlogic_lr: null\n"),
                             ("1.2.0", "width: 32\nlogic_lr: null\nblender_lr: null\n")):

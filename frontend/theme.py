@@ -1,14 +1,17 @@
 """Theme palettes, application-wide preview, and portable local preferences."""
 import copy
 import json
-from pathlib import Path
 import re
 import tempfile
+from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
 
-from PyQt6.QtCore import QObject, pyqtSignal
-from PyQt6.QtGui import QColor, QPalette
+from PyQt6.QtCore import QFileSystemWatcher, QObject, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QFontDatabase, QPalette
 from PyQt6.QtWidgets import QApplication
 
+from .settings import file_revision, settings_lock
 
 ROLES = {
     "base": ("Window / editor background", "#1d2021"),
@@ -175,9 +178,9 @@ QSpinBox::up-button, QDoubleSpinBox::up-button, QSpinBox::down-button, QDoubleSp
 QPlainTextEdit, QTextEdit { background: #1d2021; border: 0; padding: 10px; selection-background-color: #504945; font-family: Menlo, Monaco, 'Cascadia Code', 'Consolas', monospace; font-size: 12px; }
 QTextEdit[parameterText="true"] { background: #1d2021; border: 1px solid #504945; border-radius: 3px; padding: 6px; min-height: 18px; selection-background-color: #665c54; font-family: ".AppleSystemUIFont", "Segoe UI", system-ui, sans-serif; }
 QTextEdit[parameterText="true"]:focus { border-color: #d79921; }
-QTreeWidget, QTableWidget, QListWidget#resultsRunHistory { background: #282828; alternate-background-color: #32302f; border: 0; outline: 0; }
-QTreeWidget::item, QListWidget#resultsRunHistory::item { padding: 6px 2px; }
-QTreeWidget::item:selected, QTableWidget::item:selected, QListWidget#resultsRunHistory::item:selected { background: #504945; color: #fabd2f; }
+QTreeWidget, QTreeView[thetaFileTree="true"], QTableWidget, QListWidget#resultsRunHistory { background: #282828; alternate-background-color: #32302f; border: 0; outline: 0; }
+QTreeWidget::item, QTreeView[thetaFileTree="true"]::item, QListWidget#resultsRunHistory::item { padding: 6px 2px; }
+QTreeWidget::item:selected, QTreeView[thetaFileTree="true"]::item:selected, QTableWidget::item:selected, QListWidget#resultsRunHistory::item:selected { background: #504945; color: #fabd2f; }
 QHeaderView::section { background: #32302f; color: #a89984; border: 0; border-bottom: 1px solid #504945; padding: 8px; }
 QTableWidget::item { padding: 7px; }
 QProgressBar { background: #3c3836; border: 0; height: 5px; border-radius: 2px; }
@@ -214,9 +217,9 @@ QPushButton#themeCard:hover { background: #3c3836; }
 QPushButton#themeCard:checked { background: #282828; color: #ebdbb2; border-color: #fabd2f; }
 QPushButton#themeCard:focus { border: 2px solid #d79921; }
 QLabel#themeError { color: #d79921; }
-QWidget#sideTabs { background: #282828; border-right: 1px solid #504945; min-width: 70px; max-width: 70px; }
+QWidget#sideTabs { background: #282828; border-right: 1px solid #504945; min-width: 60px; max-width: 60px; }
 QWidget#sideTabsEdge { background: #282828; border-right: 1px solid #504945; }
-QToolButton#sideTab { background: transparent; border: 0; border-radius: 6px; padding: 7px 0 5px 0; color: #a89984; font-size: 10px; }
+QToolButton#sideTab { background: transparent; border: 0; border-radius: 6px; margin: 0 3px; padding: 8px 0; color: #a89984; font-size: 10px; }
 QToolButton#sideTab:hover { background: #32302f; color: #ebdbb2; }
 QToolButton#sideTab:checked { background: #3c3836; color: #fabd2f; }
 QToolButton#sideTabLogo { background: transparent; border: 0; border-radius: 6px; padding: 6px 0; margin-bottom: 2px; }
@@ -295,9 +298,133 @@ def _chevron(direction, color):
     return path.as_posix()
 
 
-def stylesheet(theme, zoom: float = 1.0):
+_TITLE_EDITOR_STYLE = """
+QLineEdit#groupEditor, QLineEdit#titleEditor { padding: 2px 8px; border-radius: 4px; }
+QLineEdit#methodEditor, QLineEdit#newMethodEditor { padding: 2px 6px; border-radius: 4px; }
+"""
+
+# The existing inline font sizes stayed fixed when display scale changed.
+_STANDARD_TYPOGRAPHY = """
+QLabel#heading[typographyRole="section"] { font-size: 23px; font-weight: 600; }
+QLabel#cardTitle[typographyRole="methodGroup"],
+QLineEdit#methodEditor, QLineEdit#newMethodEditor { font-size: 16px; font-weight: 600; }
+QLineEdit#groupEditor, QLineEdit#titleEditor { font-size: 20px; font-weight: 600; }
+ParameterLabel { qproperty-friendlyCaption: false; }
+TitleLabel { qproperty-elideTitle: false; }
+ComponentConfigTree { qproperty-compactTypography: false; }
+MetricComparisonTable { qproperty-comparisonTypography: false; }
+"""
+
+_PREVIEW_TYPOGRAPHY = """
+QLabel#heading, QLineEdit#titleEditor, QLineEdit#groupEditor { font-weight: 700; }
+TitleLabel[typographyRole="document"] { qproperty-elideTitle: true; }
+QLabel#heading[typographyRole="section"], QLabel#cardTitle { font-weight: 600; }
+QLabel#cardTitle[typographyRole="methodGroup"], QLabel#muted[typographyRole="subsection"],
+QLineEdit#methodEditor, QLineEdit#newMethodEditor { color: #ebdbb2; font-weight: 600; }
+ParameterLabel { qproperty-friendlyCaption: true; font-weight: 400; }
+ParameterLabel[typographyRole="parentParameter"] { font-weight: 500; }
+QLabel#resultsKpiCaption, QLabel#launcherHint { color: #a89984; }
+ComponentConfigTree { qproperty-compactTypography: true; }
+QPushButton#monitorMethodTitle, QMenu#monitorTitleMenu::item { font-weight: 600; }
+QToolButton#resultsSection, QLabel#eyebrow[typographyRole="section"] {
+    color: #ebdbb2; font-weight: 600;
+}
+QLabel#resultsCardValue, QLabel#resultsKpiValue { font-weight: 600; }
+MetricComparisonTable { qproperty-comparisonTypography: true; }
+"""
+
+
+@dataclass(frozen=True)
+class TypographyRole:
+    label: str
+    size: int
+    selectors: str
+    family: str = ""
+
+
+TYPOGRAPHY_ROLES = {
+    "interface": TypographyRole("General interface", 13, "*", "IBM Plex Sans"),
+    "title": TypographyRole("Experiment and run titles", 23, "QLabel#heading, QLineEdit#titleEditor", "Manrope"),
+    "breadcrumb": TypographyRole(
+        "Experiment group and path", 23, 'QLabel#heading[typographyRole="breadcrumb"], QLineEdit#groupEditor',
+        "Manrope",
+    ),
+    "section": TypographyRole(
+        "Panel and section headings", 16, 'QLabel#heading[typographyRole="section"], QLabel#cardTitle', "Manrope",
+    ),
+    "subsection": TypographyRole(
+        "Method and subsection headings", 14,
+        'QLabel#cardTitle[typographyRole="methodGroup"], QLabel#muted[typographyRole="subsection"], '
+        'QLineEdit#methodEditor, QLineEdit#newMethodEditor, QPushButton#monitorMethodTitle, '
+        'QMenu#monitorTitleMenu::item, QToolButton#resultsSection, QLabel#eyebrow[typographyRole="section"]',
+        "Manrope",
+    ),
+    "subtitle": TypographyRole(
+        "Subtitles and hints", 12, 'QLabel#muted[typographyRole="subtitle"], QLabel#resultsKpiCaption, QLabel#launcherHint',
+    ),
+    "experiment_tree": TypographyRole("Experiment and component trees", 12, "ComponentConfigTree"),
+    "parameter_label": TypographyRole("Parameter labels", 13, "ParameterLabel"),
+    "parameter_value": TypographyRole(
+        "Parameter editors", 13, 'QWidget[parameterEditor="true"], QTextEdit[parameterText="true"]',
+    ),
+    "provenance": TypographyRole(
+        "Inherited keys and source paths", 12,
+        'ParameterLabel[typographyRole="literal"], QLabel#muted[typographyRole="provenance"]', "JetBrains Mono",
+    ),
+    "metric": TypographyRole(
+        "Highlighted metric values", 16, "QLabel#resultsCardValue, QLabel#resultsKpiValue", "JetBrains Mono",
+    ),
+    "metric_table": TypographyRole("Metric table values", 12, "MetricComparisonTable", "JetBrains Mono"),
+    "code": TypographyRole("Code and logs", 12, "QPlainTextEdit, QPlainTextEdit#projectDocEditor", "JetBrains Mono"),
+}
+TYPOGRAPHY_SIZE_RANGE = (8, 48)
+_TYPOGRAPHY_FONT_FILES = {
+    "Manrope": "fonts/Manrope-Variable.ttf",
+    "IBM Plex Sans": "fonts/IBMPlexSans-Variable.ttf",
+    "JetBrains Mono": "terminal/vendor/JetBrainsMono-Variable.ttf",
+}
+
+
+@cache
+def _register_typography_fonts():
+    root = Path(__file__).parent
+    for path in _TYPOGRAPHY_FONT_FILES.values():
+        QFontDatabase.addApplicationFont(str(root / path))
+
+
+def typography_families():
+    _register_typography_fonts()
+    # Qt's stylesheet syntax uses a quoted family name. Offer only names we can represent as-is.
+    families = (name for name in QFontDatabase.families() if not any(char in name for char in '"\\\r\n'))
+    return sorted(families, key=lambda name: (name not in _TYPOGRAPHY_FONT_FILES, name.casefold()))
+
+
+def resolve_typography(preferences):
+    available = set(typography_families())
+    minimum, maximum = TYPOGRAPHY_SIZE_RANGE
+    resolved = {}
+    for key, role in TYPOGRAPHY_ROLES.items():
+        entry = preferences.get(key, {})
+        if not isinstance(entry, dict):
+            entry = {}
+        family, size = entry.get("family"), entry.get("size")
+        resolved[key] = {
+            "family": family if isinstance(family, str) and family in available else "",
+            "size": size if type(size) is int and minimum <= size <= maximum else role.size,
+        }
+    return resolved
+
+
+def default_typography_family(key, styles):
+    return TYPOGRAPHY_ROLES[key].family or styles["interface"]["family"] or TYPOGRAPHY_ROLES["interface"].family
+
+
+def stylesheet(theme, zoom: float = 1.0, *, typography_preview: bool = False, typography=None):
     colors = theme["colors"]
-    style = re.sub(r"#[0-9a-fA-F]{6}", lambda m: colors[_SWATCH_ROLES[m[0]]], _BASE_STYLE)
+    source = _BASE_STYLE + _TITLE_EDITOR_STYLE
+    if typography_preview:
+        source += _PREVIEW_TYPOGRAPHY
+    style = re.sub(r"#[0-9a-fA-F]{6}", lambda m: colors[_SWATCH_ROLES[m[0]]], source)
     for direction in _CHEVRON_POINTS:
         style = style.replace(f"@ARROW_{direction}@", _chevron(direction, colors["text"]))
         style = style.replace(f"@ARROW_{direction}_OFF@", _chevron(direction, colors["disabled"]))
@@ -308,6 +435,13 @@ def stylesheet(theme, zoom: float = 1.0):
             scaled = max(6, round(size * zoom))
             return f"font-size: {scaled}px"
         style = re.sub(r"font-size:\s*(\d+)px", _scale_font, style)
+    if not typography_preview:
+        return style + _STANDARD_TYPOGRAPHY
+    styles = resolve_typography(typography or {})
+    for key, entry in styles.items():
+        size = max(6, round(entry["size"] * zoom))
+        family = entry["family"] or default_typography_family(key, styles)
+        style += f'\n{TYPOGRAPHY_ROLES[key].selectors} {{ font-size: {size}px; font-family: "{family}"; }}'
     return style
 
 
@@ -321,36 +455,69 @@ class ThemeManager(QObject):
     changed = pyqtSignal()
     committed = pyqtSignal(str)  # a theme the user chose to keep (not a builder preview)
 
-    def __init__(self, path, parent=None, initial_theme: str | None = None, initial_zoom: float = 1.0):
+    def __init__(self, path, parent=None, initial_theme: str | None = None, initial_zoom: float = 1.0,
+                 *, typography_preview: bool = False, typography=None):
         super().__init__(parent)
         self.path = Path(path)
         self.custom = {}
         self.active = copy.deepcopy(DEFAULT)
         self.error = None
         self.zoom = round(float(initial_zoom), 2)
+        self.typography_preview = typography_preview
+        self.typography = typography or {}
         # Widget that set_zoom() styled directly. A widget's own stylesheet overrides the
         # application's, so apply() must restyle it too or theme changes never reach it.
         self._style_target = None
-        # Custom themes live in the appearance file; the selection lives in settings.toml.
-        if self.path.exists():
-            try:
-                data = json.loads(self.path.read_text(encoding="utf-8"))
-                if not isinstance(data, dict) or set(data) != {"version", "themes"} \
-                        or data["version"] != APPEARANCE_VERSION or not isinstance(data["themes"], list):
-                    raise ValueError(f"Unsupported appearance settings format (expected version {APPEARANCE_VERSION} "
-                                     "with only 'version' and 'themes').")
-                custom = {}
-                for item in data["themes"]:
-                    theme = validate_theme(item)
-                    if theme["name"].casefold() in {n.casefold() for n in BUILTINS}:
-                        raise ValueError("A custom theme cannot replace a built-in theme.")
-                    custom[theme["name"]] = theme
-                self.custom = custom
-            except (OSError, ValueError, TypeError) as exc:
-                self.error = f"Custom themes could not be loaded. {exc}"
+        self._reload_custom()
         if initial_theme in self.themes():
             self.active = copy.deepcopy(self.themes()[initial_theme])
         self.apply(self.active, zoom=self.zoom)
+        self._theme_watcher = QFileSystemWatcher(self)
+        self._theme_watcher.directoryChanged.connect(self._refresh_custom)
+        self._watch_theme_directory()
+        self._theme_poll = QTimer(self)
+        self._theme_poll.setInterval(500)
+        self._theme_poll.timeout.connect(self._refresh_custom)
+        self._theme_poll.start()
+
+    def _watch_theme_directory(self):
+        parent = str(self.path.parent)
+        if self.path.parent.is_dir() and parent not in self._theme_watcher.directories():
+            self._theme_watcher.addPath(parent)
+
+    def _read_custom(self):
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        if not isinstance(data, dict) or set(data) != {"version", "themes"} \
+                or data["version"] != APPEARANCE_VERSION or not isinstance(data["themes"], list):
+            raise ValueError(f"Unsupported appearance settings format (expected version {APPEARANCE_VERSION} "
+                             "with only 'version' and 'themes').")
+        custom = {}
+        for item in data["themes"]:
+            theme = validate_theme(item)
+            if theme["name"].casefold() in {name.casefold() for name in BUILTINS}:
+                raise ValueError("A custom theme cannot replace a built-in theme.")
+            custom[theme["name"]] = theme
+        return custom
+
+    def _reload_custom(self):
+        self._custom_revision = file_revision(self.path)
+        try:
+            self.custom = self._read_custom()
+            self.error = None
+        except (OSError, ValueError, TypeError) as exc:
+            self.error = f"Custom themes could not be loaded. {exc}"
+
+    def _refresh_custom(self, _path=None):
+        if file_revision(self.path) == self._custom_revision:
+            return
+        name = self.active["name"]
+        previous = self.custom
+        self._reload_custom()
+        if previous.get(name) != self.custom.get(name):
+            self.apply(self.custom.get(name, DEFAULT))
 
     def themes(self):
         return {**BUILTINS, **self.custom}
@@ -375,7 +542,7 @@ class ThemeManager(QObject):
         for role in (QPalette.ColorRole.Text, QPalette.ColorRole.WindowText, QPalette.ColorRole.ButtonText):
             palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(colors["disabled"]))
         app.setPalette(palette)
-        sheet = stylesheet(theme, zoom=self.zoom)
+        sheet = stylesheet(theme, zoom=self.zoom, typography_preview=self.typography_preview, typography=self.typography)
         # QApplication.setStyleSheet repolishes each widget once per ancestor (O(widgets x depth):
         # ~15k restyles and ~2s for the main window), while QWidget.setStyleSheet restyles each
         # descendant about once. So once there is a style target, theme it alone: its dialogs,
@@ -390,7 +557,18 @@ class ThemeManager(QObject):
     def set_zoom(self, zoom: float, target_widget=None):
         """Update zoom factor and reapply current stylesheet without triggering full theme reload."""
         self.zoom = round(float(zoom), 2)
-        ss = stylesheet(self.active, zoom=self.zoom)
+        self._refresh_stylesheet(target_widget)
+
+    def set_typography(self, enabled: bool, preferences):
+        if enabled != self.typography_preview or (enabled and preferences != self.typography):
+            self.typography_preview = enabled
+            self.typography = preferences
+            self._refresh_stylesheet()
+
+    def _refresh_stylesheet(self, target_widget=None):
+        ss = stylesheet(self.active, zoom=self.zoom, typography_preview=self.typography_preview, typography=self.typography)
+        if target_widget is None and self._restyle_target(ss):
+            return
         target = target_widget or self.parent()
         if target is not None and hasattr(target, "setStyleSheet"):
             self._style_target = target
@@ -422,6 +600,7 @@ class ThemeManager(QObject):
 
         Returns ``True`` if the named theme was found and applied.
         """
+        self._reload_custom()
         theme = self.themes().get(name)
         if theme is None:
             return False
@@ -430,16 +609,20 @@ class ThemeManager(QObject):
 
     def commit(self, theme):
         theme = validate_theme(theme)
-        custom = copy.deepcopy(self.custom)
         if theme["name"] in BUILTINS:
             if theme != BUILTINS[theme["name"]]:
                 raise ValueError("Give your edited theme a new name to preserve the built-in preset.")
         else:
             if theme["name"].casefold() in {n.casefold() for n in BUILTINS}:
                 raise ValueError("Choose a name different from the built-in themes.")
-            custom[theme["name"]] = theme
-        # Write first: a failed save must not change the committed preferences.
-        write_json(self.path, {"version": APPEARANCE_VERSION, "themes": list(custom.values())})
+        # Read under the lock so another window's custom themes survive the save.
+        with settings_lock(self.path):
+            custom = self._read_custom()
+            if theme["name"] not in BUILTINS:
+                custom[theme["name"]] = theme
+            write_json(self.path, {"version": APPEARANCE_VERSION, "themes": list(custom.values())})
+            self._custom_revision = file_revision(self.path)
         self.custom = custom
+        self._watch_theme_directory()
         self.apply(theme)
         self.committed.emit(theme["name"])

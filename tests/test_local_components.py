@@ -15,6 +15,7 @@ from src.app.components.installer import HubInstaller
 from src.app.components.models import HubComponent
 from src.app.services.local_components import LocalComponents
 from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 
 @pytest.fixture
@@ -99,7 +100,7 @@ def test_uninstall_reinstall_retains_saved_source_and_offline_catalog(model_work
     implementation = ws / workspace_layout('models', 'fork/model.py')
     implementation.write_text(implementation.read_text().replace('return 1', 'return 42'))
     component = service.entries()[0]
-    installer = HubInstaller(ws, ws / '.thetaide')
+    installer = HubInstaller(workspace(ws), ws / '.thetaide')
     with pytest.raises(ValueError, match='user|local changes'):
         service.install(component, installer)
     service.archive_authored(component, installer)
@@ -149,7 +150,7 @@ def test_delete_moves_only_owned_paths_to_trash(model_workspace, monkeypatch, tm
     service = LocalComponents(ws)
     service.deep_copy(config, 'fork')
     component = service.entries()[0]
-    installer = HubInstaller(ws, ws / '.thetaide')
+    installer = HubInstaller(workspace(ws), ws / '.thetaide')
     experiment = cfg(ws) / 'experiment/uses_fork.yaml'
     experiment.parent.mkdir(parents=True)
     experiment.write_text('model: fork/default\n')
@@ -273,7 +274,7 @@ def test_schema_edits_are_protected_from_updates(model_workspace):
     meta['parameter_schema']['properties']['new_parameter'] = {'type': 'number'}
     manifest.write_text(json.dumps(meta))
     with pytest.raises(ValueError, match='user|local changes'):
-        service.install(service.entries()[0], HubInstaller(ws, ws / '.thetaide'))
+        service.install(service.entries()[0], HubInstaller(workspace(ws), ws / '.thetaide'))
     assert json.loads(manifest.read_text())['parameter_schema']['properties']['new_parameter'] == {'type': 'number'}
 
 
@@ -292,7 +293,7 @@ def test_package_owned_assets_are_copied_independently(model_workspace):
     assert yaml.safe_load(copied.read_text())['rules']=='package://fork/resources/rules/logic.txt'
     assert "RULES = 'package://fork/resources/rules/logic.txt'" in (ws/workspace_layout('models', 'fork/model.py')).read_text()
     fork_asset.write_text('fork rules');assert asset.read_text()=='parent rules'
-    component=local.entries()[0];installer=HubInstaller(ws,ws/'.thetaide')
+    component=local.entries()[0];installer=HubInstaller(workspace(ws),ws/'.thetaide')
     local.archive_authored(component,installer);assert not fork_asset.exists()
     local.restore_authored(component);assert fork_asset.read_text()=='fork rules'
 
@@ -391,7 +392,7 @@ def test_failed_reinstall_rolls_back_and_retains_package(model_workspace, monkey
     local = LocalComponents(ws)
     local.deep_copy(config, 'fork')
     component = local.entries()[0]
-    installer = HubInstaller(ws, ws / '.thetaide')
+    installer = HubInstaller(workspace(ws), ws / '.thetaide')
     local.archive_authored(component, installer)
     package = Path(local.state()['records']['fork']['package'])
     config = cfg(ws) / 'model/fork/default.yaml'
@@ -417,7 +418,7 @@ def test_trash_failure_restores_all_owned_locations(model_workspace, monkeypatch
     local = LocalComponents(ws)
     local.deep_copy(config, 'fork')
     component = local.entries()[0]
-    installer = HubInstaller(ws, ws / '.thetaide')
+    installer = HubInstaller(workspace(ws), ws / '.thetaide')
     paths, _ = local.deletion_details(component, installer)
     monkeypatch.setattr(QFile, 'moveToTrash', lambda path: (False, ''))
     with pytest.raises(OSError, match='Trash'):
@@ -448,7 +449,7 @@ def test_retained_edits_remain_protected_after_reinstall(model_workspace):
     component = local.entries()[0]
     implementation = ws / workspace_layout('models', 'fork/model.py')
     implementation.write_text(implementation.read_text().replace('return 1', 'return 82'))
-    installer = HubInstaller(ws, ws / '.thetaide')
+    installer = HubInstaller(workspace(ws), ws / '.thetaide')
     local.archive_authored(component, installer)
     local.restore_authored(component)
     assert runtime(ws, 'fork') == '82'
@@ -475,7 +476,7 @@ def test_install_release_then_copy_saved_implementation(model_workspace, tmp_pat
     component.releases = {component.version: ReleaseInfo(component.version, archive.as_uri(), digest)}
     ws = tmp_path / 'active'
     ws.mkdir()
-    installer = HubInstaller(ws, ws / '.thetaide')
+    installer = HubInstaller(workspace(ws), ws / '.thetaide')
     assert installer.install(component)
     from src.app.core.provider_catalog import ProviderCatalog
     installed, capability = ProviderCatalog(installer.paths).resolve('model', 'parent')
@@ -509,7 +510,7 @@ def test_declared_asset_directory_keeps_its_new_ownership(model_workspace):
     local.snapshot(ws/workspace_layout('models', 'fork/configs/model/fork/default.yaml'),source='local')
     package=Path(local.state()['records']['fork']['package'])
     assert (package/'resources/rules/two.txt').read_text()=='two'
-    assert not (package/workspace_layout('research')).exists()
+    assert not any((package/workspace_layout(kind)).exists() for kind in ('model','algorithm','package'))
 
 
 def test_copy_preserves_hydra_directive_and_model_child_identity(model_workspace, monkeypatch):
@@ -541,7 +542,7 @@ def test_code_only_model_can_edit_copy_uninstall_and_reinstall(model_workspace):
     meta.pop('parameter_schema')
     manifest.write_text(json.dumps(meta))
     local = LocalComponents(ws)
-    installer = HubInstaller(ws, ws / '.thetaide')
+    installer = HubInstaller(workspace(ws), ws / '.thetaide')
     component = HubComponent.from_dict(meta)
     assert local.installed_config(component, installer) == manifest
     assets, context = local.context(manifest)

@@ -1,13 +1,44 @@
 import math
 import re
-from PyQt6.QtCore import Qt, QEvent, QRect, QRectF, QSize, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QDoubleValidator, QPainter, QPen, QSyntaxHighlighter, QTextCharFormat, QTextOption
+from PyQt6.QtCore import Qt, QEvent, QRect, QRectF, QSize, QTimer, pyqtProperty, pyqtSignal
+from PyQt6.QtGui import QColor, QDoubleValidator, QFont, QFontMetrics, QPainter, QPen, QSyntaxHighlighter, QTextCharFormat, QTextOption
 from PyQt6.QtWidgets import (
     QWidget, QLabel, QVBoxLayout, QHBoxLayout, QFrame, QAbstractButton,
     QComboBox, QDoubleSpinBox, QSpinBox, QTableWidgetItem, QScrollArea,
     QToolButton, QMenu, QInputDialog, QAbstractSpinBox, QTextEdit, QSizePolicy, QLineEdit, QLayout,
+    QStyledItemDelegate, QTableWidget,
 )
 from .theme import theme_color
+
+
+class _MetricCellDelegate(QStyledItemDelegate):
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        if self.parent().comparisonTypography:
+            option.displayAlignment = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            if hasattr(QFont, "setFeature"):
+                font = option.font
+                font.setFeature(QFont.Tag("tnum"), 1)
+                option.font = font
+                option.fontMetrics = QFontMetrics(font)
+
+
+class MetricComparisonTable(QTableWidget):
+    """A comparison table whose body cells contain numeric measurements."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._comparison_typography = False
+        self.setItemDelegate(_MetricCellDelegate(self))
+
+    @pyqtProperty(bool)
+    def comparisonTypography(self):
+        return self._comparison_typography
+
+    @comparisonTypography.setter
+    def comparisonTypography(self, enabled):
+        self._comparison_typography = enabled
+        self.viewport().update()
 
 
 class _WheelNeedsFocus:

@@ -94,8 +94,8 @@ class TextEditorPanel(QWidget):
 
         self.file_explorer = FileExplorer(settings_manager=context.tree_toolbar_store(), is_managed=context.is_managed_file)
         workspace = context.workspace_paths()
-        if workspace.research.is_dir():
-            self.file_explorer.open_root(workspace.research)
+        if workspace.root.is_dir():
+            self.file_explorer.open_root(workspace.root)
         self.component_tree = self.file_explorer.source_tree
         self.file_explorer.fileActivated.connect(self.open_file)
         self.file_explorer.pathTrashed.connect(lambda _path: context.notify_config_files_changed())

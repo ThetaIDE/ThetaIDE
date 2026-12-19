@@ -52,7 +52,7 @@ runs one seed at a time unless the site's scheduler allows more. Recovery (`reco
 
 ## Component files
 
-An objective is a package under `src/usr/objectives/<name>/` holding the scoring code (`<name>.py`), a descriptor
+An objective is a package under `objectives/<name>/` holding the scoring code (`<name>.py`), a descriptor
 (`<name>.json`) and a manifest. The bundled `final_metric` and `learning_curve` in `src/plugins/components/bundled`
 are working examples. The GUI reads descriptors without importing the Python source.
 
@@ -138,7 +138,7 @@ an early reward peak from sustained late performance.
 ## Results and current boundaries
 
 Each independent sample has its own log/checkpoint version and a worker log
-referenced by the shared execution manifest under `src/usr/results/executions`.
+referenced by the shared execution manifest under `results/executions`.
 The parent version's `execution.json` links to this manifest. The queue and
 monitor follow the individual seed sources while training is in progress;
 completed seeds leave the live monitor while their artifacts remain on disk.
@@ -200,4 +200,4 @@ act before the last seeds start. Pruning with an objective that has no
 intermediate function is rejected before training. The bundled `final_metric`
 (the mean of the latest common observation, used for metric tuning with repeated
 runs) and `learning_curve` declare one, as do the workspace objectives in
-`src/usr/objectives`.
+`objectives`.

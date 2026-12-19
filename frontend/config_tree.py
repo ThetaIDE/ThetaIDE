@@ -4,7 +4,7 @@ import shutil
 from pathlib import Path
 
 import yaml
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import Qt, pyqtProperty, pyqtSignal
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -113,6 +113,18 @@ class ComponentConfigTree(QTreeWidget):
         self.move_handler = None
         self.move_many_handler = None
         self.last_click_button = Qt.MouseButton.LeftButton
+        self._compact_typography = False
+
+    @pyqtProperty(bool)
+    def compactTypography(self):
+        return self._compact_typography
+
+    @compactTypography.setter
+    def compactTypography(self, enabled):
+        if enabled != self._compact_typography:
+            self._compact_typography = enabled
+            self.scheduleDelayedItemsLayout()
+            self.viewport().update()
 
     def mouseReleaseEvent(self, event):
         # itemClicked does not say which button clicked; middle-click opens a new tab.
@@ -342,9 +354,9 @@ class ConfigTreeWidget(FileTreeWidget):
     delete_toolbar_group = "row2_right"
     archive_toolbar_group = "row2_right"
 
-    def __init__(self, root_dir=None, parent=None, mode="all", settings_manager=None):
+    def __init__(self, root_dir=None, parent=None, mode="all", settings_manager=None, *, workspace_open=True):
         super().__init__(parent)
-        self.root_dir = Path(root_dir) if root_dir else find_config_root()
+        self.root_dir = (Path(root_dir) if root_dir else find_config_root()) if workspace_open else None
         self.mode = mode  # "all", "experiments", "components"
         self.settings_manager = settings_manager
         self.current_rel_path = None
@@ -359,7 +371,10 @@ class ConfigTreeWidget(FileTreeWidget):
         self._profile_activity = None
         self._populated = False
         self._init_ui()
-        self.populate()
+        if workspace_open:
+            self.populate()
+        else:
+            self.setEnabled(False)
 
     def _toolbar_groups(self) -> dict[str, list[DraggableToolButton]]:
         if self.mode == "components":

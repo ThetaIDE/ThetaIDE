@@ -20,7 +20,7 @@ def test_fresh_editable_sb3_runs_selected_model_and_reloads(tmp_path):
         pytest.skip('DNN source fixture is not installed')
     workspace = tmp_path / 'workspace'
     package = workspace / workspace_layout('algorithms', 'sb3-dev')
-    shutil.copytree(project / 'tests/fixtures/base_usr/algorithms/sb3-dev', package, ignore=shutil.ignore_patterns('__pycache__'))
+    shutil.copytree(project / 'tests/fixtures/base_workspace/algorithms/sb3-dev', package, ignore=shutil.ignore_patterns('__pycache__'))
     config = workspace / workspace_layout('config')
     shutil.copytree(project / 'src/app/config_defaults', config)
     model = workspace / workspace_layout('models', 'dnn-test-dev')

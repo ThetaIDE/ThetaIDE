@@ -5,6 +5,7 @@ from src.app.pipeline.validation import _validate_tuning as _validate_in_workspa
 from src.app.workspace import WorkspacePaths
 from component_fixtures import install_fixture
 from src.app.workspace import workspace_layout
+from workspace_helpers import workspace_paths
 
 _WORKSPACE = None
 
@@ -14,7 +15,7 @@ def tuner_workspace(tmp_path_factory):
     """A workspace with the test tuner and an SB3 PPO agent profile."""
     global _WORKSPACE
     root = tmp_path_factory.mktemp("sweep-preflight")
-    paths = WorkspacePaths(root / "workspace")
+    paths = workspace_paths(root / "workspace")
     install_fixture(paths, "search-tuner", root / "archives")
     agent = paths.root / workspace_layout("config", "agent/sb3/ppo.yaml")
     agent.parent.mkdir(parents=True)

@@ -48,7 +48,7 @@ def mark_fields(host):
         if bool(message) == bool(caption.property("problem")):
             continue
         if message:
-            caption.setProperty("plainToolTip", caption.toolTip())
+            caption.setProperty("plainToolTip", caption.detail_tooltip)
             caption.setToolTip(message)
             caption.setObjectName("configError")
         else:

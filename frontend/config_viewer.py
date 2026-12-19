@@ -224,6 +224,7 @@ class ConfigViewer(QWidget):
 
         self.group_badge = TitleLabel("")
         self.group_badge.setObjectName("heading")
+        self.group_badge.setProperty("typographyRole", "breadcrumb")
         self.group_badge.setToolTip("Group (click to rename)")
         self.group_badge.clicked.connect(self._start_group_edit)
         self.group_badge.double_clicked.connect(self._start_group_edit)
@@ -232,9 +233,6 @@ class ConfigViewer(QWidget):
 
         self.group_editor = QLineEdit()
         self.group_editor.setObjectName("groupEditor")
-        self.group_editor.setStyleSheet(
-            "font-size: 20px; font-weight: 600; padding: 2px 8px; border-radius: 4px;"
-        )
         self.group_editor.setMinimumWidth(120)
         self.group_editor.setMaximumWidth(300)
         self.group_editor.hide()
@@ -244,10 +242,12 @@ class ConfigViewer(QWidget):
 
         self.breadcrumb_sep = QLabel(" / ")
         self.breadcrumb_sep.setObjectName("heading")
+        self.breadcrumb_sep.setProperty("typographyRole", "breadcrumb")
         self.breadcrumb_sep.hide()
         self.title_layout.addWidget(self.breadcrumb_sep)
 
         self.file_title = TitleLabel("No config loaded")
+        self.file_title.setProperty("typographyRole", "document")
         self.file_title.clicked.connect(self._start_title_edit)
         self.file_title.double_clicked.connect(self._start_title_edit)
 
@@ -255,9 +255,6 @@ class ConfigViewer(QWidget):
 
         self.title_editor = QLineEdit()
         self.title_editor.setObjectName("titleEditor")
-        self.title_editor.setStyleSheet(
-            "font-size: 20px; font-weight: 600; padding: 2px 8px; border-radius: 4px;"
-        )
         self.title_editor.setMinimumWidth(200)
         self.title_editor.setMaximumWidth(400)
         self.title_editor.hide()

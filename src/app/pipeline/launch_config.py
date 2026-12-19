@@ -16,7 +16,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from src.app.workspace import CONFIG_SNAPSHOT_ENV
+from src.app.workspace import CONFIG_SNAPSHOT_ENV, workspace_layout
 
 STALE_SECONDS = 7 * 24 * 3600
 """Snapshots left by launches that were killed outright are removed after this long."""
@@ -42,7 +42,7 @@ def frozen_config(paths):
         from src.app.components.transactions import workspace_lock, write_json, machine_id
         with workspace_lock(paths, wait=True):
             write_json(launch / "owner.json", {"pid": os.getpid(), "machine": machine_id()})
-            source = paths.research / "config"
+            source = paths.root / workspace_layout("config")
             if source.exists():
                 shutil.copytree(source, target)
             else:

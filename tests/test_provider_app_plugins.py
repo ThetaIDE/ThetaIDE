@@ -13,6 +13,7 @@ from frontend.settings import SettingsManager
 from src.app.components.installer import HubInstaller
 from src.app.components.models import HubComponent, ReleaseInfo
 from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 
 def test_config_tree_fallback_uses_selected_workspace(tmp_path, monkeypatch):
@@ -42,7 +43,7 @@ class Panel(Plugin):
     def deactivate(self): pass
 ''')
     component=HubComponent.from_dict(meta);component.releases={'1.0.0':ReleaseInfo('1.0.0',archive.as_uri(),'')}
-    installer=HubInstaller(tmp_path/'workspace',tmp_path/'state');installer.install(component,install_dependencies=False)
+    installer=HubInstaller(workspace(tmp_path/'workspace'),tmp_path/'state');installer.install(component,install_dependencies=False)
     logs=[]
     window=SimpleNamespace(log=logs.append,store=SimpleNamespace(root=installer.paths.data_dir),command_registry=CommandRegistry(),extension_slots=ExtensionSlotRegistry())
     settings=SettingsManager(installer.paths.data_dir)

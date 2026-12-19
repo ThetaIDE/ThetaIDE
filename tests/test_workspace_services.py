@@ -8,6 +8,7 @@ from src.app.workspace import WorkspacePaths
 from src.app.services import catalog, executions
 from src.app.services.result_rename import rename_results
 from src.app.pipeline.experiment_snapshot import save_run_config, save_experiment_snapshot
+from workspace_helpers import workspace_paths
 
 
 def make_run(paths, value):
@@ -50,7 +51,7 @@ def test_execution_and_snapshot_services_do_not_infer_launch_directory(tmp_path,
     unrelated = tmp_path / 'launch'
     unrelated.mkdir()
     monkeypatch.chdir(unrelated)
-    paths = WorkspacePaths(tmp_path / 'workspace')
+    paths = workspace_paths(tmp_path / 'workspace')
     cfg = OmegaConf.create({'group': 'g', 'experiment_id': 'run', 'seed': 7})
     save_experiment_snapshot(cfg, {'workspace': paths, 'experiment_yaml': b'seed: 7\n'})
     save_run_config(cfg, paths=paths)
@@ -65,8 +66,7 @@ def test_execution_and_snapshot_services_do_not_infer_launch_directory(tmp_path,
 
 def test_local_coordinator_passes_selected_workspace_to_each_boundary(tmp_path, monkeypatch):
     from src.app.pipeline import local_runner, datasets
-    paths = WorkspacePaths(tmp_path / 'workspace')
-    paths.root.mkdir()
+    paths = workspace_paths(tmp_path / 'workspace')
     unrelated = tmp_path / 'launch'
     unrelated.mkdir()
     monkeypatch.chdir(unrelated)

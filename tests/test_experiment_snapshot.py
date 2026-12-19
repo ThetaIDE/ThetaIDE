@@ -1,7 +1,7 @@
 from omegaconf import OmegaConf
 
 from src.app.pipeline.experiment_snapshot import save_experiment_snapshot
-from src.app.workspace import workspace_layout
+from src.app.workspace import PROJECT_ROOT, workspace_layout
 
 
 def test_snapshots_preserve_original_recipe_across_recoveries(tmp_path, monkeypatch):
@@ -43,7 +43,7 @@ def test_run_snapshot_with_actual_composed_hydra_config(tmp_path, monkeypatch):
 
     GlobalHydra.instance().clear()
     try:
-        with initialize_config_dir(version_base=None, config_dir=str(WorkspacePaths(tmp_path, application=WorkspacePaths().application).framework_config)):
+        with initialize_config_dir(version_base=None, config_dir=str(WorkspacePaths(tmp_path, application=PROJECT_ROOT).framework_config)):
             cfg = compose(config_name="config", return_hydra_config=True)
     finally:
         GlobalHydra.instance().clear()

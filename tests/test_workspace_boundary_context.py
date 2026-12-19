@@ -6,6 +6,7 @@ from src.app.workspace import WorkspacePaths
 from src.app.pipeline.datasets import resolve_dataset_for_method
 from src.app.workspace_inventory import inventory
 from src.app.workspace import workspace_layout
+from workspace_helpers import workspace_paths
 
 
 def test_a_relative_dataset_path_is_anchored_to_its_workspace(tmp_path, monkeypatch):
@@ -24,7 +25,7 @@ def test_a_relative_dataset_path_is_anchored_to_its_workspace(tmp_path, monkeypa
 
 
 def test_dataset_path_is_the_only_dataset_home(tmp_path):
-    paths = WorkspacePaths(tmp_path / "workspace")
+    paths = workspace_paths(tmp_path / "workspace")
     (paths.datasets).mkdir(parents=True)
     (paths.datasets / "iris.npz").write_bytes(b"x")
     with pytest.raises(FileNotFoundError, match="set the experiment's dataset_path"):
@@ -32,14 +33,14 @@ def test_dataset_path_is_the_only_dataset_home(tmp_path):
 
 
 def test_explicit_external_input_is_preserved(tmp_path):
-    paths = WorkspacePaths(tmp_path / "workspace")
+    paths = workspace_paths(tmp_path / "workspace")
     external = tmp_path / "external.npz"
     external.write_bytes(b"external sentinel")
     assert resolve_dataset_for_method("method", {}, {"dataset_path": str(external)}, paths=paths) == external
 
 
 def test_inventory_preserves_ignored_bytes_modes_and_external_references(tmp_path):
-    paths = WorkspacePaths(tmp_path / "workspace", application=tmp_path / "application")
+    paths = workspace_paths(tmp_path / "workspace", application=tmp_path / "application")
     dataset = paths.datasets / "ignored.npz"
     dataset.parent.mkdir(parents=True)
     dataset.write_bytes(b"ignored local input")
@@ -56,6 +57,19 @@ def test_inventory_preserves_ignored_bytes_modes_and_external_references(tmp_pat
     assert first["dataset_references"] == [{"file": workspace_layout("config", "experiment/ignored.yaml"), "field": "dataset_path",
                                                "value": "/external/data.npz", "external": True}]
     assert dataset.read_bytes() == b"ignored local input"
+
+
+def test_inventory_anchors_installed_files_to_the_shared_store(tmp_path):
+    paths = WorkspacePaths(tmp_path / "workspace", application=tmp_path / "app", store=tmp_path / "store")
+    paths.root.mkdir()
+    package_file = paths.installed_components / "example" / "component.py"
+    package_file.parent.mkdir(parents=True)
+    package_file.write_text("value = 42\n")
+    report = inventory(paths)
+    assert report["store"] == str(paths.store)
+    [(origin, relative)] = [(item["origin"], item["path"]) for item in report["files"]]
+    assert origin == "store"
+    assert relative == package_file.relative_to(paths.store).as_posix()
 
 
 def test_plot_and_component_export_consume_effective_profiles_from_two_workspaces(tmp_path, monkeypatch):
@@ -116,7 +130,7 @@ def test_plotters_receive_the_workspace_explicitly(tmp_path):
 
 def test_plot_worker_environment_uses_explicit_workspace(tmp_path, monkeypatch):
     from src.app.pipeline.runtime import get_subprocess_env, get_pythonpath_entries
-    first, second = WorkspacePaths(tmp_path / 'one'), WorkspacePaths(tmp_path / 'two')
+    first, second = workspace_paths(tmp_path / 'one'), workspace_paths(tmp_path / 'two')
     monkeypatch.setenv('THETA_WORKSPACE', str(first.root))
     env = get_subprocess_env(paths=second)
     assert env['THETA_WORKSPACE'] == str(second.root)

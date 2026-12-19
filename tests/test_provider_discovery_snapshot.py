@@ -8,6 +8,7 @@ from src.app.core.provider_catalog import get_catalog
 from src.app.core.provider_discovery import current_snapshot, provider_discovery_snapshot
 from src.app.core.provider_loader import invalidate
 from src.app.workspace import WorkspacePaths
+from workspace_helpers import workspace_paths
 
 
 def package(root, name="toy"):
@@ -25,7 +26,7 @@ def package(root, name="toy"):
 
 @pytest.fixture
 def paths(tmp_path):
-    return WorkspacePaths(tmp_path / "workspace", application=tmp_path / "application")
+    return workspace_paths(tmp_path / "workspace", application=tmp_path / "application")
 
 
 def test_one_walk_and_catalog_check_per_operation(paths, monkeypatch):
@@ -82,12 +83,12 @@ def test_external_edits_additions_removals_and_atomic_replacement(paths):
 
 def test_workspace_state_application_and_extra_roots_are_isolated(paths, tmp_path):
     package(paths.user("model") / "toy")
-    other = WorkspacePaths(tmp_path / "other", application=paths.application)
+    other = workspace_paths(tmp_path / "other", application=paths.application)
     package(other.user("model") / "other", "other")
     extra = tmp_path / "extra"
     package(extra / "addon", "addon")
     alternate_state = WorkspacePaths(paths.root, tmp_path / "state", paths.application)
-    alternate_state.data_dir.mkdir()
+    alternate_state.data_dir.mkdir(exist_ok=True)
     (alternate_state.data_dir / "provider_overrides.json").write_text('{"model:toy": "other"}')
     alternate_app = WorkspacePaths(paths.root, application=tmp_path / "other-app")
     package(alternate_app.bundled_components / "bundled", "bundled")
@@ -119,7 +120,7 @@ def test_overrides_inventory_and_plugin_metadata_refresh(paths):
     plugin.write_text('{"label": "After change"}')
     with provider_discovery_snapshot():
         assert get_catalog(paths).resolve("plugin", "panel")[1].metadata["label"] == "After change"
-    paths.data_dir.mkdir()
+    paths.data_dir.mkdir(exist_ok=True)
     (paths.data_dir / "provider_overrides.json").write_text('{"plugin:panel": "toy"}')
     with provider_discovery_snapshot():
         assert get_catalog(paths).overrides == {"plugin:panel": "toy"}

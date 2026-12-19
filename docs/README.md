@@ -114,7 +114,7 @@ Completed development plans, kept for their decisions and reasoning. Each starts
 
 ## What belongs here
 
-Everything in `docs/` ships publicly and describes Theta for any user, with neutral examples. Keep notes about your own research, data, accounts and clusters in your workspace: `src/usr/docs/`, or a `docs/` folder inside the component they describe. Git ignores all of `src/usr`.
+Everything in `docs/` ships publicly and describes Theta for any user, with neutral examples. Keep notes about your own research, data, accounts and clusters in your workspace: its `docs/` folder, or a `docs/` folder inside the component they describe.
 
 ## Assets and placement
 

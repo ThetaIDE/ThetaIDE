@@ -43,13 +43,12 @@ _COMPOSE_CACHE_LOCK = threading.Lock()
 
 
 def _authored_sources(paths):
-    """Python sources and manifests in the research folder; run output in `paths.results` is never walked."""
+    """Python sources and manifests in the workspace; run output, data and local state are never walked."""
     import fnmatch
     import os
-    found = []
-    for directory, children, names in os.walk(paths.research):
-        if Path(directory) == paths.results.parent:
-            children[:] = [name for name in children if Path(directory, name) != paths.results]
+    found, skipped = [], set(paths.unauthored)
+    for directory, children, names in os.walk(paths.root):
+        children[:] = [name for name in children if not name.startswith(".") and Path(directory, name) not in skipped]
         found.extend(Path(directory, name) for name in names
                      if fnmatch.fnmatch(name, "*.py") or name in (".theta_component.json", "plugin.json"))
     return sorted(found)

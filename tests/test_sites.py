@@ -14,8 +14,9 @@ from src.app.sites import execution, transfer
 from src.app.sites import bundle
 from bundle_fixtures import fake_selection
 from src.app.sites.storage import digest, read_json, safe_path, workspace_id, write_json
-from src.app.workspace import WorkspacePaths
+from src.app.workspace import LAYOUT_VERSION, WorkspacePaths
 from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 
 @pytest.fixture(autouse=True)
@@ -171,7 +172,7 @@ def project(root):
     (root / workspace_layout('config')).mkdir(parents=True)
     (root / workspace_layout('config', 'config.yaml')).write_text('defaults: [{site: local}]\n')
     (root / 'run_pipeline.py').write_text('# runner\n')
-    workspace_id(root)
+    workspace(root)
     from component_fixtures import install_fixture
     # Cluster contracts run through an installed scheduler; the test one runs no commands.
     install_fixture(root, 'batch-scheduler', root.parent / (root.name + '-archives'))
@@ -273,7 +274,6 @@ def test_path_traversal_rejected(tmp_path, relative):
 
 
 def test_destination_symlink_rejected(tmp_path):
-    (tmp_path / workspace_layout('research')).mkdir(parents=True)
     (tmp_path / workspace_layout('results')).symlink_to(tmp_path.parent)
     with pytest.raises(ValueError): safe_path(tmp_path, workspace_layout('results', 'file'))
 
@@ -282,7 +282,7 @@ def test_sync_metrics_then_results_is_idempotent(tmp_path, monkeypatch):
     remote_root, local_root = tmp_path / 'cluster', tmp_path / 'local'
     value, logs, ckpt = record(remote_root)
     local_root.mkdir()
-    write_json(local_root / '.thetaide/workspace.json', {'id': value['project_id']})
+    write_json(local_root / workspace_layout('identity'), {'id': value['project_id'], 'layout': LAYOUT_VERSION})
     fake_pull(monkeypatch, remote_root, local_root)
     messages = []
     monkeypatch.setattr(transfer.transfer_output, 'emit', messages.append)
@@ -305,7 +305,7 @@ def test_changed_during_transfer_never_published(tmp_path, monkeypatch):
     remote_root, local_root = tmp_path / 'cluster', tmp_path / 'local'
     value, logs, _ = record(remote_root, 'running')
     local_root.mkdir()
-    write_json(local_root / '.thetaide/workspace.json', {'id': value['project_id']})
+    write_json(local_root / workspace_layout('identity'), {'id': value['project_id'], 'layout': LAYOUT_VERSION})
     monkeypatch.setattr(transfer, 'refresh_status', lambda root, value: value)
     fake_pull(monkeypatch, remote_root, local_root)
     listing = transfer.index(remote_root, 'metrics')
@@ -322,10 +322,10 @@ def test_remote_identity_and_local_collision_protection(tmp_path, monkeypatch):
     remote_root, local_root = tmp_path / 'cluster', tmp_path / 'local'
     value, logs, _ = record(remote_root)
     local_root.mkdir()
-    workspace_id(local_root)
+    workspace(local_root)
     fake_pull(monkeypatch, remote_root, local_root)
     with pytest.raises(ValueError, match='identity'): transfer.sync(local_root, 'cluster')
-    write_json(local_root / '.thetaide/workspace.json', {'id': value['project_id']})
+    write_json(local_root / workspace_layout('identity'), {'id': value['project_id'], 'layout': LAYOUT_VERSION})
     collision = local_root / (logs / 'metrics.csv').relative_to(remote_root)
     collision.parent.mkdir(parents=True)
     collision.write_text('my local output')
@@ -337,7 +337,7 @@ def test_cleanup_requires_all_verified_artifacts(tmp_path, monkeypatch):
     remote_root, local_root = tmp_path / 'cluster', tmp_path / 'local'
     value, _, checkpoint = record(remote_root)
     local_root.mkdir()
-    write_json(local_root / '.thetaide/workspace.json', {'id': value['project_id']})
+    write_json(local_root / workspace_layout('identity'), {'id': value['project_id'], 'layout': LAYOUT_VERSION})
     fake_pull(monkeypatch, remote_root, local_root)
     transfer.sync(local_root, 'cluster', 'metrics')
     with pytest.raises(FileNotFoundError): transfer.clean(local_root, 'cluster', value['execution_id'])
@@ -417,7 +417,7 @@ def test_repeat_results_sync_discovers_new_post_run_plot(tmp_path, monkeypatch):
     remote_root, local_root = tmp_path / 'cluster', tmp_path / 'local'
     value, logs, _ = record(remote_root)
     local_root.mkdir()
-    write_json(local_root / '.thetaide/workspace.json', {'id': value['project_id']})
+    write_json(local_root / workspace_layout('identity'), {'id': value['project_id'], 'layout': LAYOUT_VERSION})
     fake_pull(monkeypatch, remote_root, local_root)
     transfer.sync(local_root, 'cluster', 'results')
     plot = remote_root / workspace_layout('results', 'plots') / value['group'] / value['result_experiment_id'] / 'late.png'

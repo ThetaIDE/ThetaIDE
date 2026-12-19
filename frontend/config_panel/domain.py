@@ -13,7 +13,7 @@ from typing import Any, Mapping
 import yaml
 from PyQt6.QtCore import QTimer
 
-from src.app.workspace import PROJECT_ROOT, workspace_layout
+from src.app.workspace import workspace_layout
 from src.app.telemetry.selection import SECTIONS as METRIC_SECTIONS
 from src.app.verifier.language import selection_name, settings_of
 
@@ -606,7 +606,7 @@ def _component_parameter_schema(self, path: tuple[str, ...]) -> dict[str, Any]:
 
         spec = self._effective_objective_spec(self.raw_data, self._get_resolved_defaults()) or {}
         tree = self.tree
-        workspace = tree.workspace.root if tree else PROJECT_ROOT
+        workspace = tree.workspace.root if tree else WorkspacePaths.for_process().root
         try:
             schema = load_objective(spec["component"], workspace).metadata.get("schema", {})
         except (ValueError, KeyError, OSError):

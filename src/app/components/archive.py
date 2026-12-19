@@ -128,8 +128,8 @@ def validate_native_package(meta, source):
             key = (kind_name(cap["kind"]), selector.casefold())
             if key in selectors: raise ValueError(f"Duplicate capability selector: {key}")
             selectors.add(key)
-    from src.app.workspace import WorkspacePaths
-    protected = ('src/app/', 'frontend/', WorkspacePaths().results_relative + '/')
+    from src.app.workspace import workspace_layout
+    protected = ('src/app/', 'frontend/', workspace_layout('results') + '/')
     for path in source.rglob("*"):
         if any(part in ("node_modules", "__pycache__", ".git") for part in path.relative_to(source).parts): continue
         if path.is_symlink(): raise ValueError(f"Package contains symlink: {path}")

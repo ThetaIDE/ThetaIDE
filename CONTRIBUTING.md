@@ -89,13 +89,12 @@ src/app/                 # Framework
   services/              # Run catalog, metrics and job store used by the IDE
   data/                  # Offline replay data modules
 src/plugins/             # Bundled and managed research providers and app plugins
-src/usr/                 # Your private workspace (gitignored): components, rules, datasets, notes
-src/usr/config/          # Your Hydra configs and overrides: experiment/, agent/, model/, env/, paradigms/, plot/
 scripts/                 # Tools for maintaining Theta: packaging checks and benchmarks
 tests/                   # pytest suite
 ```
 
-Managed packages under `src/plugins/{components,app}/installed/` and everything under `src/usr/` are gitignored. Put
+Managed packages under `src/plugins/{components,app}/installed/` are gitignored. Your research lives in a separate
+workspace folder (`theta workspace init PATH`), never in the checkout. Put
 the tests and docs of your own components in their `tests/` and `docs/` folders. Component authors develop native packages separately and install built archives for verification.
 
 ## Common contributions
@@ -146,4 +145,4 @@ Use [Conventional Commits](https://www.conventionalcommits.org/), with a scope w
 - Type checker: [mypy](https://mypy-lang.org/), configured in `pyproject.toml`.
 - Keep code compatible with Python 3.11, the version exercised in CI.
 
-Provider implementations belong in `src/plugins/{components,app}/bundled`; managed local payloads belong in the matching `installed` roots, and authored code stays in `src/usr`. Follow [the storage contract](docs/reference/PLUGIN_STORAGE.md) for package manifests, exports, headless discovery and lifecycle operations. See [provider integration checks](docs/development/PLUGIN_NATIVE_INTEGRATION.md) for targeted verification.
+Provider implementations belong in `src/plugins/{components,app}/bundled`; managed local payloads belong in the matching `installed` roots, and authored code stays in the workspace. Follow [the storage contract](docs/reference/PLUGIN_STORAGE.md) for package manifests, exports, headless discovery and lifecycle operations. See [provider integration checks](docs/development/PLUGIN_NATIVE_INTEGRATION.md) for targeted verification.

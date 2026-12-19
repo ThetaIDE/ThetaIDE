@@ -4,6 +4,7 @@ The fixture plugin imports only ``src.app.api``; it never touches the host
 window. Its module records every import in a marker file so tests can prove
 that refused activation and headless discovery execute no plugin code.
 """
+from workspace_helpers import workspace
 import json
 import subprocess
 import sys
@@ -99,7 +100,7 @@ def install_fixture(tmp_path, *, sdk=">=3.0,<4", plugin_id="lattice_notes"):
         bundle.writestr("__init__.py", PLUGIN_SOURCE)
     component = HubComponent.from_dict(meta)
     component.releases = {"0.3.0": ReleaseInfo("0.3.0", archive.as_uri(), "")}
-    installer = HubInstaller(tmp_path / "workspace", tmp_path / "state")
+    installer = HubInstaller(workspace(tmp_path / "workspace"), tmp_path / "state")
     installer.install(component, install_dependencies=False)
     return installer.paths, installer.resolve_target_dir(component)
 

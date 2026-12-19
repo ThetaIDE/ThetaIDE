@@ -16,6 +16,8 @@ Cmd/Ctrl-click and Shift-click stay with the tree's multi-selection. The tree em
 
 ## Tabs and panes
 
+Each pane shows its tab bar when it contains two or more tabs.
+
 - **Active pane:** the pane last clicked or focused. Tree clicks open there. Inactive panes dim their current tab through the `activePane` tab bar property.
 - **Tab menu:** Pin/Unpin, Close, Close Others (keeps pinned tabs), Split Right, Split Down. Double-clicking a tab toggles its pin. Middle-clicking a tab closes it.
 - **Splitting:** a split shows the tab's file in a new pane. When a viewer of a file saves, the file's other clean tabs reload.

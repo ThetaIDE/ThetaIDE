@@ -2596,7 +2596,7 @@ def test_absent_tuner_hides_new_controls_and_preserves_saved_recipe(viewer):
     from PyQt6.QtTest import QTest
     from src.app.workspace import WorkspacePaths
     widget, _, root = viewer
-    widget._loader_paths = lambda: WorkspacePaths(root / 'absent-workspace', application=root / 'empty-application')
+    widget._loader_paths = lambda: WorkspacePaths(root / 'absent-workspace', application=root / 'empty-application', store=root / 'empty-store')
     widget = load(viewer, {'methods': {'params': {'batch_size': 32}}})
     assert not any(a.text() == 'Hyperparameter Sweep' for a in widget.btn_add_block.menu().actions())
     widget.add_block('tuning')

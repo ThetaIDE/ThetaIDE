@@ -66,7 +66,7 @@ A sync's listing grows with new work, not with history. Each sync tells the clus
 
 The listing protocol changes with the cluster's Theta code. When a sync reports that the code on a site predates it, push or launch an experiment there to update the code, then sync again.
 
-For managed execution, login helpers read manifests and precomputed hashes. They never walk scratch, hash checkpoints, or back up live SQLite. Missing immutable objects download into resumable local staging, are checksum-verified, and reconstruct the normal `src/usr/results/…` layout atomically. A second unchanged sync transfers zero payload. Local monitor HTML is generated after newly retrieved complete snapshots; collection no longer reloads all historical arrays to regenerate HTML each time.
+For managed execution, login helpers read manifests and precomputed hashes. They never walk scratch, hash checkpoints, or back up live SQLite. Missing immutable objects download into resumable local staging, are checksum-verified, and reconstruct the normal `results/…` layout atomically. A second unchanged sync transfers zero payload. Local monitor HTML is generated after newly retrieved complete snapshots; collection no longer reloads all historical arrays to regenerate HTML each time.
 
 An open desktop follows these terminal syncs. Every pull ends by recording itself in `.thetaide/site_sync.json`, and the desktop watches that file with filesystem notifications, not a timer. When another process records a sync, the desktop reloads its runs as its own Sync controls do: Results refresh, and Monitor appears while a synced remote job is still queued or running. Each recorded sync reloads the runs once, whether the notification or a control's own completion arrives first.
 

@@ -19,6 +19,7 @@ from src.app.sites.publication import Publisher, sqlite_export
 from src.app.sites.bundle import extract
 from src.app.sites.storage import read_json, workspace_id, write_json
 from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 
 def test_archive_refuses_links_and_traversal_before_writing(tmp_path):
@@ -68,7 +69,7 @@ def test_executions_share_one_stored_copy_of_their_inputs(tmp_path):
 
 def publisher_fixture(tmp_path):
     runtime, work = tmp_path / 'runtime', tmp_path / 'work'
-    runtime.mkdir(); work.mkdir()
+    workspace(runtime); work.mkdir()
     from component_fixtures import install_fixture, search_plan
     # The receipt names the test tuner's plan; its study snapshot runs through the installed provider.
     install_fixture(runtime, 'search-tuner', tmp_path / 'archives')
@@ -222,7 +223,7 @@ def test_cancel_transfer_stops_only_transfer_process(tmp_path):
 def test_collection_serializes_with_submission_and_preserves_foreign_leases(tmp_path):
     from src.app.sites.maintenance import collect
     from src.app.sites.storage import transfer_lock
-    workspace_id(tmp_path)
+    workspace(tmp_path)
     foreign = tmp_path / workspace_layout('results', 'sites/.sync') / ('c' * 32)
     write_json(foreign / '.theta-managed.json', {'project_id': 'different-project', 'expires_at': 0})
     with transfer_lock(tmp_path):
@@ -377,7 +378,7 @@ def test_a_transfer_lease_keeps_only_the_objects_it_offered_from_collection(tmp_
     """A sync that died holding its lease no longer stops a running job from collecting stale objects."""
     runtime, work, record, logs = publisher_fixture(tmp_path)
     control = tmp_path / 'control'
-    workspace_id(control)
+    workspace(control)
     record = {**record, 'control_root': str(control)}
     clock = [0]
     publisher = Publisher(runtime, work, record, {**DEFAULTS, 'chunk_bytes': 16, 'tick_bytes': 4096, 'metrics_seconds': 1},

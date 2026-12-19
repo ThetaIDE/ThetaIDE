@@ -8,7 +8,7 @@ python run_pipeline.py workflow "Examples/Online vs Offline"
 
 ## The document
 
-A workflow is `src/usr/config/workflow/<group>/<name>.yaml`; its path is its identity.
+A workflow is `config/workflow/<group>/<name>.yaml`; its path is its identity.
 
 ```yaml
 description: DQN trains online; CQL learns offline from its experience.
@@ -103,4 +103,4 @@ In Results, a workflow run's stamp folder is one row: selecting it selects every
 
 ## Plot nodes
 
-A plot node writes an ordinary Discussion figure, `src/usr/discussion/<group>/<name>/<stamp>/<label>.yaml`. Its `sources` hold one entry per method of each connected node from this run, such as `{target: "Workflows Dev/Online vs Offline/<stamp>/online", method: DQN}`. The engine builds the figure's spec once, so a figure that cannot draw fails the node, and saves it as `results/plots/<group>/<name>/<stamp>/<label>.vl.json`, the workflow run's combined result beside its node folders: the Vega-Lite spec with its data. The pipeline draws nothing; the desktop draws the spec when it is opened, in the Results preview or as the Discussion figure.
+A plot node writes an ordinary Discussion figure, `discussion/<group>/<name>/<stamp>/<label>.yaml`. Its `sources` hold one entry per method of each connected node from this run, such as `{target: "Workflows Dev/Online vs Offline/<stamp>/online", method: DQN}`. The engine builds the figure's spec once, so a figure that cannot draw fails the node, and saves it as `results/plots/<group>/<name>/<stamp>/<label>.vl.json`, the workflow run's combined result beside its node folders: the Vega-Lite spec with its data. The pipeline draws nothing; the desktop draws the spec when it is opened, in the Results preview or as the Discussion figure.

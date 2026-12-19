@@ -116,9 +116,7 @@ def install(installer, component, version=None, progress_callback=None, install_
                         if file_hash(owner.resource(declared)) != file_hash(staged / relative):
                             raise ValueError(f"Config profile collision {selector}: owned by {owner.id}")
                 with FileTransaction(paths, "install", component.id) as transaction:
-                    transaction.protect([target, paths.root / ".thetaide/workspace.json"])
-                    from src.app.components.transactions import write_json
-                    write_json(paths.root / ".thetaide/workspace.json", {"id": paths.identity})
+                    transaction.protect([target])
                     if retained_package is not None:
                         transaction.protect([retained_package])
                         if not retained_package.exists():

@@ -15,6 +15,7 @@ from src.app.components.development import ComponentDevelopment
 from src.app.components.installer import HubInstaller
 from src.app.workspace import WorkspacePaths
 from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 HEADLESS = '''import importlib.abc, runpy, sys
@@ -44,8 +45,8 @@ def cli(root, *arguments):
 
 @pytest.fixture
 def installed_model(tmp_path):
-    root = tmp_path / "research checkout with spaces"
-    source = root / workspace_layout("installed_components", "original")
+    root = workspace(tmp_path / "research checkout with spaces")
+    source = WorkspacePaths(root).installed_components / "original"
     source.mkdir(parents=True)
     (source / "__init__.py").write_text("from .model import Example\n")
     (source / "model.py").write_text('''from src.app.api.models import register_model

@@ -9,6 +9,7 @@ from src.app.sites import bundle, transfer
 from src.app.sites.storage import read_json, write_json
 from src.app.workspace import WorkspacePaths
 from src.app.workspace import workspace_layout
+from src.app.workspace import APPLICATION_STORE, STORE_LAYOUT
 
 TUNED = """# @package _global_
 defaults:
@@ -27,10 +28,10 @@ tuning:
 def workspace(tmp_path_factory):
     """The fixture workspace with the test tuner installed, an unrelated authored package and a tuned recipe."""
     from conftest import build_fixture_workspace
-    from component_fixtures import install_fixture
+    from component_fixtures import install_privately
     base = tmp_path_factory.mktemp('bundles')
     root = build_fixture_workspace(base / 'workspace')
-    install_fixture(root, 'search-tuner', base / 'archives')
+    store = install_privately(root, 'search-tuner', base / 'archives', base / 'store')
     unrelated = root / workspace_layout('models', 'unrelated-models')
     shutil.copytree(root / workspace_layout('models', 'test-models'), unrelated)
     manifest = read_json(unrelated / '.theta_component.json')
@@ -69,13 +70,16 @@ def workspace(tmp_path_factory):
     dataset = WorkspacePaths(root).datasets / 'big.npz'
     dataset.parent.mkdir(parents=True, exist_ok=True)
     dataset.write_bytes(b'data')
-    return root
+    return root, store
 
 
 @pytest.fixture
 def selected(workspace, monkeypatch):
-    monkeypatch.setenv('THETA_WORKSPACE', str(workspace))
-    return workspace
+    from component_fixtures import share_store
+    root, store = workspace
+    share_store(store)
+    monkeypatch.setenv('THETA_WORKSPACE', str(root))
+    return root
 
 
 def providers(manifest):
@@ -93,7 +97,7 @@ def test_bundle_holds_what_the_experiment_selects(selected, tmp_path):
     assert 'run_pipeline.py' in files and 'src/app/workspace.py' in files
     assert not any(name.startswith(('frontend/', 'src/plugins/app/')) for name in files)
     assert not any(name.startswith((workspace_layout('results'), workspace_layout('datasets'), workspace_layout('models', 'unrelated-models'),
-                                    workspace_layout('installed_components', 'search-tuner'))) for name in files)
+                                    f"{APPLICATION_STORE}/{STORE_LAYOUT['installed_components']}/search-tuner")) for name in files)
     assert workspace_layout('config', 'experiment/thetaide/cartpole_ppo_reference.yaml') in files
     assert workspace_layout('config', 'experiment/thetaide/_base.yaml') in files
     assert workspace_layout('config', 'experiment/thetaide/tuned.yaml') not in files  # Other experiments stay home.
@@ -111,7 +115,7 @@ def test_bundle_holds_what_the_experiment_selects(selected, tmp_path):
 def test_selected_installed_tuner_travels_with_the_bundle(selected, tmp_path):
     manifest = bundle.prepare(selected, 'thetaide/tuned', [], tmp_path / 'bundle')
     tuner = next(item for item in manifest['providers'] if item['id'] == 'search-tuner')
-    assert tuner['path'] == workspace_layout('installed_components', 'search-tuner') and tuner['digest']
+    assert tuner['path'] == f"{APPLICATION_STORE}/{STORE_LAYOUT['installed_components']}/search-tuner" and tuner['digest']
 
 
 def test_a_differently_named_tuner_is_selected_the_same_way(selected, tmp_path):

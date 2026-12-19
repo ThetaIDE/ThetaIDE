@@ -44,14 +44,10 @@ pip install -e ".[dev,gui]"
 
 ## Run your first experiment
 
-1. Start the IDE from the repository root:
+1. Run `theta-ide` and choose **File → Open Workspace…**. Pick an empty folder outside the checkout and confirm creation.
 
    ```bash
-   # macOS (automatically creates and opens the app bundle)
-   venv/bin/python -m frontend
-
-   # Windows/Linux:
-   python -m frontend
+   theta-ide
    ```
 
 2. In the **Components** tab, open the Hub (the globe button at the top) and install **Theta Validation Suite**.
@@ -78,32 +74,34 @@ of silently converting them.
 ## Command line
 
 The IDE and the command line run the same pipeline. Experiments are named `<group>/<experiment>`, after their
-YAML file under `src/usr/config/experiment/`:
+YAML file under `config/experiment/`. Run these commands in your workspace.
 
 ```bash
 # Train an experiment (install its components from the Hub first)
-python run_pipeline.py theta_validation/success/online_smoke
+theta theta_validation/success/online_smoke
 
 # Hydra overrides go after the name
-python run_pipeline.py theta_validation/success/online_smoke total_timesteps=2000 seed=1
+theta theta_validation/success/online_smoke total_timesteps=2000 seed=1
 
 # Validate the config without training
-python run_pipeline.py theta_validation/success/online_smoke dry_run=true
+theta validate theta_validation/success/online_smoke
+
+# Inspect saved results
+theta runs list
 ```
 
 Command-line runs that use the same result ID replace that run's artifacts. Pass `experiment_id=<new name>`
 to keep a separate result. Repeated-seed runs get their own stamped folder automatically. In the IDE,
 enable **Timestamp experiment** to save each launch in a separate folder.
 
-`python run_pipeline.py --help` lists the orchestration overrides (`plot_only`, `no_plot`,
-`no_online`, `no_offline` and more).
+`theta --help` lists the commands. `theta launch --help` lists the common orchestration overrides.
 
 Component development also works without the desktop app:
 
 ```bash
-python run_pipeline.py component inspect blendrl
-python run_pipeline.py component copy blendrl my_blendrl
-python run_pipeline.py component inspect my_blendrl
+theta component inspect blendrl
+theta component copy blendrl my_blendrl
+theta component inspect my_blendrl
 ```
 
 The copy is editable in the existing research directories. Use its returned profile paths with
@@ -132,7 +130,7 @@ plot_overrides:
 `data_module` and `evaluator` also accept a registered name as a string. `plots` selects figures as a list or mapping; `plot_overrides` adjusts a figure's parameters without changing that selection. Existing `plots.<figure>` options still work. Evaluators can implement Lightning's `Callback`, the `evaluate(model, data_source, cfg)` protocol, or the evaluation hook methods `on_eval_start`, `evaluate_step`, and `on_eval_end`. Evaluator parameters can include `enabled: false`; `frequency: 2` runs evaluation hooks every second validation epoch.
 
 Plots and reports are generated at the end of a run when plotting is enabled. To regenerate them for a
-stamped save, pass the run's full path relative to `src/usr/results/logs/` and the recipe name. See the
+stamped save, pass the run's full path relative to `results/logs/` and the recipe name. See the
 [saved result layout](docs/reference/RESULT_STORAGE.md).
 
 ```bash

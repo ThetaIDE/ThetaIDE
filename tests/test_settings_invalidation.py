@@ -28,6 +28,58 @@ def settings(tmp_path, monkeypatch):
     app.processEvents()
 
 
+def test_preferences_are_shared_and_editor_sessions_are_local(settings, tmp_path):
+    from PyQt6.QtTest import QTest
+    other = SettingsManager(tmp_path / "second")
+    observed = []
+    other.changed.connect(lambda: observed.append(other.theme))
+    try:
+        assert settings.settings_path == other.settings_path
+        assert settings.session_path != other.session_path
+        # A previously saved workspace file still supplies its editor session.
+        _write_toml_file(other.session_path, {
+            "appearance": {"theme": "Paper"}, "session": {"active_pane": "results"},
+        })
+        other._on_file_changed(str(other.session_path))
+        settings.persist_key("session", "active_pane", "config")
+        settings.set("appearance", "theme", "Nord")
+        for _ in range(50):
+            if other.theme == "Nord":
+                break
+            QTest.qWait(20)
+        assert observed[-1] == "Nord"
+        assert settings.get("session", "active_pane") == "config"
+        assert other.get("session", "active_pane") == "results"
+        assert "session" not in _parse_toml_file(settings.settings_path)
+    finally:
+        other.deleteLater()
+
+
+def test_custom_themes_are_visible_and_updates_are_serialized(settings):
+    from PyQt6.QtTest import QTest
+    from frontend.theme import BUILTINS, ThemeManager
+    from src.app.user_settings import user_themes_path
+
+    first = ThemeManager(user_themes_path())
+    second = ThemeManager(user_themes_path())
+    try:
+        first.commit({"name": "First", "colors": BUILTINS["Nord"]["colors"]})
+        second.commit({"name": "Second", "colors": BUILTINS["Paper"]["colors"]})
+        assert first.select_by_name("Second")
+        assert second.select_by_name("First")
+        assert {"First", "Second"} <= first.themes().keys()
+        colors = dict(BUILTINS["Paper"]["colors"], accent="#123456")
+        first.commit({"name": "First", "colors": colors})
+        for _ in range(75):
+            if second.active["colors"]["accent"] == "#123456":
+                break
+            QTest.qWait(20)
+        assert second.active["colors"]["accent"] == "#123456"
+    finally:
+        first.deleteLater()
+        second.deleteLater()
+
+
 def test_developer_reload_preference_persists_and_footer_button_invokes_reload(settings):
     from frontend.app import Window
 
@@ -40,7 +92,7 @@ def test_developer_reload_preference_persists_and_footer_button_invokes_reload(s
     assert hidden_button.isHidden()
     view.reload_button_toggle.setChecked(True)
     assert settings.show_reload_button
-    assert _parse_toml_file(settings.workspace_settings_path)["appearance"]["show_reload_button"] is True
+    assert _parse_toml_file(settings.settings_path)["appearance"]["show_reload_button"] is True
     visible_button = Window._make_reload_button(host)
     assert not visible_button.isHidden()
     visible_button.click()
@@ -65,9 +117,9 @@ def test_batch_persists_once_and_notifies_complete_state(settings, monkeypatch):
     settings.set("hotkeys", "bindings", {"config": "Action + T"})
     assert writer.call_count == len(observed) == 1
     assert observed[0]["panes"] == ["none"] * 10
-    assert _parse_toml_file(settings.workspace_settings_path)["hotkeys"] == observed[0]
+    assert _parse_toml_file(settings.settings_path)["hotkeys"] == observed[0]
     # Watcher notifications for our own atomic write must be harmless.
-    settings._on_file_changed(str(settings.workspace_settings_path))
+    settings._on_file_changed(str(settings.settings_path))
     assert len(observed) == 1
 
 
@@ -105,10 +157,10 @@ def test_unrelated_settings_preserve_multiple_forms(settings, monkeypatch):
     for render in renders:
         assert render.call_count == 1
     # External atomic replacement also updates relevant preferences once.
-    data = _parse_toml_file(settings.workspace_settings_path)
+    data = _parse_toml_file(settings.settings_path)
     data["appearance"]["show_resolved_defaults"] = True
-    _write_toml_file(settings.workspace_settings_path, data)
-    settings._on_file_changed(str(settings.workspace_settings_path))
+    _write_toml_file(settings.settings_path, data)
+    settings._on_file_changed(str(settings.settings_path))
     for viewer, render in zip(viewers, renders):
         assert render.call_count == 2
         assert viewer.view_mode == "resolved" and viewer.chk_view_mode.isChecked()

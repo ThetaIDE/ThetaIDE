@@ -6,11 +6,11 @@ Slurm support is the `slurm` scheduler component. Install **Slurm scheduler** fr
 
 ## Set up a site
 
-Each cluster is a site package you author in the workspace, under `src/usr/sites/SITE`; the Slurm component ships no site profiles. Create one with `run_pipeline.py site configure SITE --scheduler slurm --host ALIAS --remote-root PATH`, then edit its profiles (`site/SITE/_defaults.yaml` and variants such as `site/SITE/cpu.yaml`). The examples below use a site named `cluster` with a CPU variant `cluster/cpu`.
+Each cluster is a site package you author in the workspace, under `sites/SITE`; the Slurm component ships no site profiles. Create one with `run_pipeline.py site configure SITE --scheduler slurm --host ALIAS --remote-root PATH`, then edit its profiles (`site/SITE/_defaults.yaml` and variants such as `site/SITE/cpu.yaml`). The examples below use a site named `cluster` with a CPU variant `cluster/cpu`.
 
 Set `resources.partition`, `resources.gpus`, and any other allocation defaults in each profile. For example, set `gpus: 0` in a CPU profile and `gpus: 1` in a GPU profile, using the partition names your administrator provides.
 
-Keep the remote workspace and its Python environment in home storage. `connection.remote_root` is that workspace, for example `/home/USER/ThetaIDE`. Helpers resolve its interpreter to an absolute path. Do not configure `/scratch` as the remote project directory or create the environment under `/work`.
+Keep the remote workspace and its Python environment in home storage. `connection.remote_root` is that workspace, for example `/home/USER/ThetaIDE`. Helpers resolve its interpreter to an absolute path. Do not configure `/scratch` as the remote project directory or create the environment under `/work`. A remote root keeps the workspace layout it was created with (`layout` in its `.thetaide/workspace.json`); a push or launch refuses a remote root in another layout, so point `connection.remote_root` at a new directory after a layout change.
 
 If the training interpreter is available only on compute nodes, set `connection.control_python` in the site profile to a Python executable that runs on the login node. It can be an absolute path or relative to `connection.remote_root`. Sync, status, and other login helpers use this interpreter. Interactive allocation steps use `connection.python`. If `control_python` is omitted, the login helpers also use `connection.python`.
 
@@ -60,11 +60,11 @@ Datasets are excluded by default. Declare only required input copies in the site
 ```yaml
 execution:
   inputs:
-    - source: src/usr/datasets/pilot.csv
-      target: src/usr/datasets/pilot.csv
+    - source: datasets/pilot.csv
+      target: datasets/pilot.csv
 ```
 
-Sources are control-project-relative, links/traversal are rejected, and targets must be below `src/usr/datasets/`. Every push and launch uploads the declared input sources to control storage (a missing source stops the push), and the bundle check accepts a dataset the experiment reads from a declared input target. `site push SITE EXPERIMENT --include-datasets` uploads every dataset instead. Submission stages only declared inputs to work, then the allocation copies them to scratch. Input byte/file/free-space limits apply. Relative runtime paths resolve from scratch.
+Sources are control-project-relative, links/traversal are rejected, and targets must be below `datasets/`. Every push and launch uploads the declared input sources to control storage (a missing source stops the push), and the bundle check accepts a dataset the experiment reads from a declared input target. `site push SITE EXPERIMENT --include-datasets` uploads every dataset instead. Submission stages only declared inputs to work, then the allocation copies them to scratch. Input byte/file/free-space limits apply. Relative runtime paths resolve from scratch.
 
 ## Launch
 
@@ -116,7 +116,7 @@ An accepted ticket shows the outer Slurm job ID. The batch script processes its 
 
 ### Interactive Slurm allocations
 
-For a site that already has a local allocation helper, add `interactive_allocation` to its private site profile. Set `command` to the helper's local argv prefix. The Slurm component appends one shell-quoted argument string containing the allocation flags and an `srun` command. The helper must pass that string to `salloc` as command-line text. An optional `prepare` argv runs locally first, for example to make the network available for the upload. Keep personal site settings in an ignored workspace override under `src/usr/config/site/`.
+For a site that already has a local allocation helper, add `interactive_allocation` to its private site profile. Set `command` to the helper's local argv prefix. The Slurm component appends one shell-quoted argument string containing the allocation flags and an `srun` command. The helper must pass that string to `salloc` as command-line text. An optional `prepare` argv runs locally first, for example to make the network available for the upload. Keep personal site settings in an ignored workspace override under `config/site/`.
 
 **Run** prepares the connection, stages the upload through the login node, then calls the helper. On the compute node, `srun` verifies and activates that upload with the configured Python before starting Theta. Theta checks the Slurm allocation and bundle identity before preparing the receipt, scratch runtime and result publication. Keep the terminal connected through the run because closing the shell can end an interactive allocation. The site requires a scratch execution policy.
 
@@ -165,7 +165,7 @@ venv/bin/python run_pipeline.py site status cluster/cpu
 
 The CLI metrics mode defaults to scalars/status/logs; add `--diagnostics` for monitor arrays. Monitor Sync and the file-tree icon always request full results. Results retrieves every owned published artifact. The cluster applies the `--execution`, `--experiment` and `--launch` filters, so a scoped sync never lists unrelated history. Scheduler queries are batched and briefly cached; known terminal states are not queried again.
 
-Cluster Python stderr is retained in `src/usr/results/sites/<execution_id>/pipeline.err` and in Slurm stderr; `pipeline.log` remains the combined stdout/stderr history. Nested training workers also retain a sibling `.err` file and forward stderr separately, preserving original dependency tracebacks. Error files are published with other metrics/logs and preview as text in Results → Files. Opening a failed run selects a nonempty Python error log, scheduler error preview, or legacy combined pipeline log without requiring a local job ID. Final publication failures are also written to Slurm stderr so they remain diagnosable when payload publication cannot finish.
+Cluster Python stderr is retained in `results/sites/<execution_id>/pipeline.err` and in Slurm stderr; `pipeline.log` remains the combined stdout/stderr history. Nested training workers also retain a sibling `.err` file and forward stderr separately, preserving original dependency tracebacks. Error files are published with other metrics/logs and preview as text in Results → Files. Opening a failed run selects a nonempty Python error log, scheduler error preview, or legacy combined pipeline log without requiring a local job ID. Final publication failures are also written to Slurm stderr so they remain diagnosable when payload publication cannot finish.
 
 ## Continue a study
 

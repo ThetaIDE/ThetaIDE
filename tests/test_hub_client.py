@@ -11,6 +11,8 @@ from unittest.mock import patch
 from io import BytesIO
 
 from hub_test_support import native_component
+from src.app.workspace import WorkspacePaths
+from workspace_helpers import workspace
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
@@ -30,9 +32,8 @@ except ImportError:
 class TestHubClientAndInstaller(unittest.TestCase):
     def setUp(self):
         self.temp_dir = Path(tempfile.mkdtemp(prefix="theta_test_hub_"))
-        self.workspace_dir = self.temp_dir / "workspace"
+        self.workspace_dir = workspace(self.temp_dir / "workspace")
         self.data_dir = self.temp_dir / "data"
-        self.workspace_dir.mkdir(parents=True)
         self.data_dir.mkdir(parents=True)
 
         self.client = HubClient(
@@ -148,8 +149,8 @@ class TestHubClientAndInstaller(unittest.TestCase):
     def test_target_directory_resolution_by_kind(self):
         for kind in ("plugin", "method", "model", "env"):
             component = HubComponent(id="example", name="Example", kind=kind, version="1.0.0")
-            family = "app" if kind == "plugin" else "components"
-            expected = self.workspace_dir / "src/plugins" / family / "installed/example"
+            paths = WorkspacePaths(self.workspace_dir)
+            expected = (paths.installed_app if kind == "plugin" else paths.installed_components) / "example"
             self.assertEqual(self.client.installer.resolve_target_dir(component), expected.resolve())
             self.assertFalse(self.client.installer.resolve_target_dir(component).is_relative_to(self.data_dir.resolve()))
 

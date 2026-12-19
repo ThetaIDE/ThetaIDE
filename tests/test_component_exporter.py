@@ -14,17 +14,19 @@ from src.app.services.component_exporter import (
     ComponentExportResult,
 )
 from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
+from src.app.workspace import WorkspacePaths
 
 
 @pytest.fixture
 def sample_component_workspace(tmp_path):
-    ws = tmp_path / "workspace"
+    ws = workspace(tmp_path / "workspace")
     cfg_dir = ws / workspace_layout("config") / "model"
     cfg_dir.mkdir(parents=True)
     cfg_file = cfg_dir / "dueling_resnet.yaml"
     cfg_file.write_text("name: dueling_resnet\ntype: dueling_resnet\n", encoding="utf-8")
 
-    code_dir = ws / "src" / "usr" / "models" / "dueling_resnet"
+    code_dir = ws / workspace_layout("models") / "dueling_resnet"
     code_dir.mkdir(parents=True)
     (code_dir / "model.py").write_text("class Model: pass\n", encoding="utf-8")
     (code_dir / ".theta_component.json").write_text(
@@ -135,9 +137,8 @@ def test_hub_installer_can_install_exported_component(tmp_path, sample_component
     assert res.success is True
 
     # Setup isolated target workspace
-    target_ws = tmp_path / "client_workspace"
-    target_ws.mkdir()
-    installer = HubInstaller(workspace_dir=target_ws, data_dir=tmp_path / ".thetaide")
+    target_ws = workspace(tmp_path / "client_workspace")
+    installer = HubInstaller(workspace_dir=workspace(target_ws), data_dir=tmp_path / ".thetaide")
 
     # Install the exported archive
     from src.app.components.models import HubComponent, ReleaseInfo, AuthorInfo
@@ -155,13 +156,13 @@ def test_hub_installer_can_install_exported_component(tmp_path, sample_component
 
     # Check installed assets
     profile = installer.paths.resolve_config("model/dueling_resnet.yaml")
-    assert profile == target_ws / workspace_layout("installed_components", "dueling_resnet/configs/model/dueling_resnet.yaml")
-    assert (target_ws / workspace_layout("installed_components", "dueling_resnet")).is_dir()
-    assert (target_ws / workspace_layout("installed_components", "dueling_resnet") / ".theta_component.json").is_file()
+    assert profile == WorkspacePaths(target_ws).installed_components / "dueling_resnet/configs/model/dueling_resnet.yaml"
+    assert (WorkspacePaths(target_ws).installed_components / "dueling_resnet").is_dir()
+    assert (WorkspacePaths(target_ws).installed_components / "dueling_resnet" / ".theta_component.json").is_file()
 
 
 def test_export_plotter_component_zip(tmp_path):
-    ws = tmp_path / "workspace"
+    ws = workspace(tmp_path / "workspace")
     plot_dir = ws / workspace_layout("plotters", "pareto")
     plot_dir.mkdir(parents=True)
     cfg_dir = ws / workspace_layout("config") / "plot"
@@ -210,13 +211,13 @@ def test_export_plotter_component_zip(tmp_path):
 
 
 def test_export_namespaced_component(tmp_path):
-    ws = tmp_path / "workspace"
+    ws = workspace(tmp_path / "workspace")
     cfg_dir = ws / workspace_layout("config") / "model" / "basics"
     cfg_dir.mkdir(parents=True)
     cfg_file = cfg_dir / "mlp.yaml"
     cfg_file.write_text("name: mlp\ntype: mlp\n", encoding="utf-8")
 
-    code_dir = ws / "src" / "usr" / "models" / "basics" / "mlp"
+    code_dir = ws / workspace_layout("models") / "basics" / "mlp"
     code_dir.mkdir(parents=True)
     (code_dir / "mlp_model.py").write_text("class MLP: pass\n", encoding="utf-8")
     (code_dir/'profiles').mkdir()

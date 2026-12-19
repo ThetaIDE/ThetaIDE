@@ -10,6 +10,7 @@ import pytest
 from src.app.core.provider_catalog import DuplicateProvider
 from src.app.pipeline.compose import compose_experiment
 from src.app.workspace import WorkspacePaths
+from workspace_helpers import workspace_paths
 
 
 def provider(paths, package_id, value, *, origin="user", selector="fixture/net"):
@@ -41,7 +42,7 @@ def recipe(paths):
 def test_one_profile_owner_in_gui_cli_and_worker(tmp_path, monkeypatch, origin):
     from frontend.config_model import ConfigTree
     from src.app.verifier.components import component
-    paths = WorkspacePaths(tmp_path / "workspace")
+    paths = workspace_paths(tmp_path / "workspace")
     provider(paths, "independent", 17, origin=origin)
     recipe(paths)
     unrelated = tmp_path / "unrelated"
@@ -86,7 +87,7 @@ def test_ambiguity_and_explicit_selection_share_profile_and_schema(tmp_path):
     recipe(paths)
     with pytest.raises(DuplicateProvider, match="Ambiguous"):
         compose_experiment("probe", workspace=paths)
-    paths.data_dir.mkdir()
+    paths.data_dir.mkdir(exist_ok=True)
     (paths.data_dir / "provider_overrides.json").write_text(json.dumps({"model:fixture/net": "second"}))
     resolved = paths.config_resolver().resolve("model/fixture/net.yaml")
     assert resolved.package.id == "second"
@@ -207,7 +208,7 @@ def test_usr_only_workspace_and_root_override_use_framework_defaults(tmp_path):
 
 def test_override_rejects_symlinked_user_destination(tmp_path):
     from src.app.components.configuration import ConfigurationFiles
-    paths = WorkspacePaths(tmp_path / "workspace")
+    paths = workspace_paths(tmp_path / "workspace")
     provider(paths, "independent", 17)
     outside = tmp_path / "outside"
     outside.mkdir()

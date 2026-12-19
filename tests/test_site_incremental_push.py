@@ -11,12 +11,12 @@ from src.app.sites import transfer
 from src.app.sites.bundle import extract
 from bundle_fixtures import fake_bundles
 from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 
 def remote_project(tmp_path, monkeypatch):
     """A local project, a remote directory, and push transport that uses real rsync without SSH."""
-    local, remote = tmp_path / 'local', tmp_path / 'remote'
-    local.mkdir()
+    local, remote = workspace(tmp_path / 'local'), tmp_path / 'remote'
     remote.mkdir()
     (local / 'src/app').mkdir(parents=True)
     component = local / 'src/app/component.py'

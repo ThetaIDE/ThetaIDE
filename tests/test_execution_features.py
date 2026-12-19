@@ -12,10 +12,11 @@ from src.app.pipeline.engine import runner_supports_episode_outcomes
 from src.app.services.resource_budget import GIB, ResourceBudget, workload_estimate, uses_accelerator
 from src.app.workspace import WorkspacePaths
 from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 
 def provider(tmp_path, *, features=None, hints=None, hooks=False):
-    root = tmp_path / workspace_layout('packages', 'independent')
+    root = workspace(tmp_path) / workspace_layout('packages', 'independent')
     root.mkdir(parents=True)
     capability = {'id': 'probe/learn', 'kind': 'algorithm', 'entry_point': 'adapter.py:execute',
                   'execution_contract': 1, 'backend': 'unfamiliar-engine',

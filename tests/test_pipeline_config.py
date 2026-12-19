@@ -4,6 +4,7 @@ import pytest
 import yaml
 
 from src.app.pipeline.config import normalize_agent_name
+from workspace_helpers import workspace_paths
 
 
 class TestNormalizeAgentName:
@@ -468,7 +469,7 @@ class TestParseMethodsDict:
         from src.app.pipeline.config import parse_methods_dict
         from src.app.workspace import WorkspacePaths
 
-        paths = WorkspacePaths(tmp_path / "workspace")
+        paths = workspace_paths(tmp_path / "workspace")
         study_dir = paths.results / "checkpoints" / "probe" / "tune" / "learner"
         study_dir.mkdir(parents=True)
         (study_dir / "best_params.yaml").write_text(yaml.dump({

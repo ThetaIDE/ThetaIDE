@@ -1,4 +1,5 @@
 """Unit and integration tests for ThetaIDE Plugin System."""
+from workspace_helpers import workspace
 import json
 import os
 import shutil
@@ -62,7 +63,7 @@ class TestPluginSystem(unittest.TestCase):
         # Install a dynamic fixture plugin as a native package, as the Hub would.
         self.plugin_id = "sample_plugin"
         self.workspace = Path(self.temp_dir) / "workspace"
-        self.workspace.mkdir(parents=True, exist_ok=True)
+        workspace(self.workspace)
         self._install_sample()
 
         self.window = Window(data_dir=self.temp_dir, workspace=self.workspace)
@@ -156,7 +157,7 @@ class TestPluginSystem(unittest.TestCase):
 
         # Enable and verify disk write to settings.toml
         manager.enable_plugin("sample_plugin")
-        settings_file = self.window.settings_manager.workspace_settings_path
+        settings_file = self.window.settings_manager.settings_path
         self.assertTrue(settings_file.exists())
         self.assertIn("sample_plugin", self.window.settings_manager.plugins_enabled)
 

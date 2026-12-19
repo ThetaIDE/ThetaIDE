@@ -101,7 +101,7 @@ def test_discard_models_deletes_reported_checkpoints_but_keeps_training_state_an
                  {"path": str(tmp_path / "dataset"), "kind": "dataset"}]
     kept = discard_models(artifacts, tmp_path)
     assert [a["kind"] for a in kept] == ["checkpoint", "dataset"] and kept[0]["role"] == "training_state"
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["execution.json", "ppo_training.pt"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".thetaide", "execution.json", "ppo_training.pt"]
     with pytest.raises(ValueError, match="outside"):
         discard_models([{"path": str(tmp_path.parent / "x.zip"), "kind": "checkpoint"}], tmp_path)
 
@@ -111,4 +111,4 @@ def test_discard_models_keeps_records_when_the_artifact_directory_itself_is_repo
     (tmp_path / "best_model.ckpt").write_text("b")
     (tmp_path / "execution.json").write_text("{}")
     assert discard_models([{"path": str(tmp_path), "kind": "checkpoint", "format": "lightning"}], tmp_path) == []
-    assert [p.name for p in tmp_path.iterdir()] == ["execution.json"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".thetaide", "execution.json"]

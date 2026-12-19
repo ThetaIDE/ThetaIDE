@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
@@ -39,6 +40,7 @@ def setUpModule():
         return
 
     _SHARED_TMP = tempfile.TemporaryDirectory()
+    workspace(_SHARED_TMP.name)
     root = Path(_SHARED_TMP.name) / workspace_layout("config")
 
     # Paradigms

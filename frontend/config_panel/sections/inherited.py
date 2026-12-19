@@ -77,6 +77,7 @@ def _add_rows(host, box, inheritance, values):
     # The experiment's own parents first, then the profiles they select.
     for source, rows in sorted(by_source.items(), key=lambda item: not item[0].startswith("experiment/")):
         heading = label(source, "muted")
+        heading.setProperty("typographyRole", "provenance")
         heading.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         block = IndentedHierarchyBlock()
         for path, value in rows:
@@ -92,7 +93,10 @@ def _add_rows(host, box, inheritance, values):
             row = _parameter_row(text, remove=override, expand=True)
             if override is not None:
                 _reveal_remove_on_row_hover(row, override)
-            block.form_layout.add_parameter(("inherited", *path), ".".join(path), row)
+            caption = ParameterLabel(".".join(path))
+            caption.setProperty("typographyRole", "literal")
+            caption.setAccessibleDescription(caption.text())
+            block.form_layout.add_parameter(("inherited", *path), caption, row)
         form.add_parameter(("inherited", source), None, heading, children=block)
     box.add_layout(form)
 

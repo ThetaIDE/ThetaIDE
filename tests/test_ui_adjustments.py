@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import yaml
 from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
@@ -38,7 +39,7 @@ class TestUIAdjustments(unittest.TestCase):
         from frontend.config_panel.catalogs import set_config_tree
 
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.tmp_root = Path(self.temp_dir.name)
+        self.tmp_root = workspace(self.temp_dir.name)
 
         # A real workspace layout: the config tree resolves profiles through the workspace.
         config_dir = self.tmp_root / workspace_layout("config")

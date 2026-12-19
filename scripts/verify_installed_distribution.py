@@ -28,25 +28,24 @@ import json, pathlib, sys
 assert sys.prefix != sys.base_prefix
 assert not any('site-packages' in p and not pathlib.Path(p).resolve().is_relative_to(pathlib.Path(sys.prefix).resolve()) for p in sys.path)
 from src.app.workspace import WorkspacePaths
+from src.app.workspace_setup import init
 from src.app.workspace_inventory import inventory
 from src.app.core.provider_catalog import get_catalog
 from src.app.services.config_service import config_schema
 from frontend.config_model import ConfigTree
-paths = WorkspacePaths(pathlib.Path.cwd() / 'workspace')
-paths.root.mkdir()
+paths = WorkspacePaths(init(pathlib.Path.cwd() / 'workspace'))
 assert pathlib.Path(paths.application).is_relative_to(pathlib.Path(sys.prefix).resolve()), paths.application
 before = inventory(paths)
 assert config_schema(workspace=paths)['base_experiment'] is None
 assert ConfigTree(paths.config, workspace=paths) is not None
 assert inventory(paths) == before
-assert not list(paths.root.iterdir()), 'read-only discovery mutated clean workspace'
 assert not any(name.startswith(('PyQt6', 'optuna', 'sqlalchemy')) for name in sys.modules)
 # Exercise installed GUI metadata, coordinator and real worker discovery in two independent workspaces.
 import os, subprocess
 from src.app.pipeline.compose import compose_experiment
 agreement = []
 for width, name in enumerate(('one', 'two'), 31):
-    selected = WorkspacePaths(pathlib.Path.cwd() / name)
+    selected = WorkspacePaths(init(pathlib.Path.cwd() / name))
     provider = selected.user('package') / 'distribution-probe'
     (provider / 'configs/model').mkdir(parents=True)
     (provider / 'provider.py').write_text("raise AssertionError('metadata imported provider code')\n")
@@ -57,7 +56,6 @@ for width, name in enumerate(('one', 'two'), 31):
         'capabilities': [{'id': 'probe', 'kind': 'model', 'entry_point': 'provider.py:Model'}],
         'payload': {'implementations': ['provider.py'], 'resources': [],
                     'configs': {'model/probe.yaml': 'configs/model/probe.yaml'}}}))
-    (selected.config / 'experiment').mkdir(parents=True)
     (selected.config / 'experiment/probe.yaml').write_text('# @package _global_\ndefaults: [override /model: probe]\n')
     before_selected = inventory(selected)
     assert ConfigTree(selected.config, workspace=selected).models['probe'].parameters['width'] == width
@@ -82,7 +80,8 @@ archive = pathlib.Path.cwd() / 'checkpoint.zip'
 with zipfile.ZipFile(archive, 'w') as bundle:
     bundle.writestr('.theta_component.json', json.dumps(checkpoint_meta))
     bundle.writestr('model.py', 'class Model: value = 7\n')
-installer = HubInstaller(pathlib.Path.cwd() / 'checkpoint-before', pathlib.Path.cwd() / 'checkpoint-before/.thetaide')
+checkpoint = WorkspacePaths(init(pathlib.Path.cwd() / 'checkpoint-before'))
+installer = HubInstaller(checkpoint.root, checkpoint.data_dir)
 component = HubComponent.from_dict(checkpoint_meta)
 component.releases = {'1.0.0': ReleaseInfo('1.0.0', archive.as_uri(), '')}
 installer.install(component, install_dependencies=False)
@@ -148,27 +147,49 @@ def hub_archive(hub, component_id):
 def installed_launch(python, hub, directory, environment):
     """The installed commands against an external workspace that is their working directory."""
     bin_dir = python.absolute().parent
-    workspace = Path(directory) / 'external'
-    workspace.mkdir()
+    workspace = Path(directory).resolve() / 'external'
 
-    def run(*args, timeout=900, env=None):
-        result = subprocess.run([str(a) for a in args], cwd=workspace, env=env or environment,
+    def run(*args, timeout=900, env=None, cwd=workspace):
+        result = subprocess.run([str(a) for a in args], cwd=cwd, env=env or environment,
                                 capture_output=True, text=True, timeout=timeout)
         if result.returncode:
             raise RuntimeError(f'{args[0]} {args[1:4]} failed:\n{result.stdout[-4000:]}\n{result.stderr[-4000:]}')
         return result
 
-    run(bin_dir / 'theta', '--help')
+    run(bin_dir / 'theta', 'workspace', 'init', workspace, cwd=directory)
+    help_text = run(bin_dir / 'theta', '--help').stdout
+    assert 'validate' in help_text and 'runs metrics' in help_text
+    guide = (workspace / 'THETA.md').read_text()
+    assert 'theta launch' in guide and 'theta link plot' in guide
+    assert 'THETA.md' in (workspace / 'AGENTS.md').read_text()
+    assert 'THETA.md' in (workspace / 'CLAUDE.md').read_text()
+    docs = Path(run(bin_dir / 'theta', 'docs', 'path').stdout.strip())
+    assert (docs / 'reference' / 'SDK.md').is_file()
+    assert (docs / 'guides' / 'COMPONENT_DEVELOPMENT.md').is_file()
     for component in ('dnn', 'gym_classic_control', 'sb3-suite'):
         run(bin_dir / 'theta', 'component', 'install', hub_archive(hub, component))
-    recipe = workspace / 'src/usr/config/experiment/installed/smoke.yaml'
+    layout = run(python.absolute(), '-I', '-c',
+                 'import json; from src.app.workspace import WorkspacePaths; '
+                 'paths = WorkspacePaths.for_process(); print(json.dumps([str(paths.config), str(paths.results)]))')
+    config, results = map(Path, json.loads(layout.stdout))
+    recipe = config / 'experiment/installed/smoke.yaml'
     recipe.parent.mkdir(parents=True)
     recipe.write_text(RECIPE)
+    nested = workspace / 'docs'
+    validation = json.loads(run(bin_dir / 'theta', 'validate', 'installed/smoke', cwd=nested).stdout)
+    assert validation['valid'], validation
     started = time.monotonic()
-    run(bin_dir / 'theta', 'installed/smoke')
-    results = workspace / 'src/usr/results'
+    run(bin_dir / 'theta', 'launch', 'installed/smoke', cwd=nested)
     cli_metrics = sorted(str(p.relative_to(workspace)) for p in (results / 'logs/installed/cli_smoke').rglob('metrics.csv'))
-    assert cli_metrics, 'the CLI run wrote no metrics under src/usr/results'
+    assert cli_metrics, 'the CLI run wrote no metrics in the workspace results'
+    runs = json.loads(run(bin_dir / 'theta', 'runs', 'list', cwd=nested).stdout)
+    [saved] = [row for row in runs if row['group'] == 'installed'
+               and row['experiment_id'].split('/')[0] == 'cli_smoke']
+    run_id = f"{saved['group']}/{saved['experiment_id']}"
+    metrics = json.loads(run(bin_dir / 'theta', 'runs', 'metrics', run_id, 'cpu', cwd=nested).stdout)
+    assert metrics['total_rows'] > 0, metrics
+    link = run(bin_dir / 'theta', 'link', 'plot', metrics['source'], cwd=nested).stdout.strip()
+    assert link.startswith('thetaide://open/v1/plot?'), link
     cli_seconds = round(time.monotonic() - started, 1)
     desktop_env = {**environment, 'QT_QPA_PLATFORM': 'offscreen', 'THETAIDE_DIRECT': '1'}
     run(bin_dir / 'theta-ide', '--workspace', workspace, '--startup-diagnostics', Path(directory) / 'desktop',
@@ -176,9 +197,10 @@ def installed_launch(python, hub, directory, environment):
     launch = json.loads(run(python.absolute(), '-I', '-c', DESKTOP_LAUNCH, env=desktop_env).stdout.strip().splitlines()[-1])
     assert launch['status'] == 'completed', launch
     desktop_metrics = sorted(str(p.relative_to(workspace)) for p in (results / 'logs/installed/desktop_smoke').rglob('metrics.csv'))
-    assert desktop_metrics, 'the desktop launch wrote no metrics under src/usr/results'
-    assert not any(workspace.glob('results')) and not (workspace / 'in').exists()
+    assert desktop_metrics, 'the desktop launch wrote no metrics in the workspace results'
+    assert not (workspace / 'src').exists() and not (workspace / 'in').exists()
     return {'entry_points': ['theta', 'theta-ide'], 'components': ['dnn', 'gym_classic_control', 'sb3-suite'],
+            'agent_guidance': True, 'recipe_validated': True, 'plot_link_created': True,
             'cli_run': {'metrics': cli_metrics, 'seconds': cli_seconds}, 'desktop_opened': True,
             'desktop_launch': {**launch, 'metrics': desktop_metrics}}
 
@@ -200,11 +222,13 @@ def main():
         assert not any(name.startswith(rooted) or any(part in name for part in anywhere) for name in files)
         assert 'src/plugins/inventory.json' in files
         assert 'src/app/config_defaults/config.yaml' in files
+        assert 'docs/guides/INSTALL.md' in files and 'docs/reference/CONFIG_LANGUAGE.md' in files
         assert 'frontend/icons/play.svg' in files or any(n.startswith('frontend/icons/') for n in files)
         # The distribution ships no user payload.
         assert not [n for n in files if n.startswith('src/usr/') and Path(n).suffix]
     environment = {k: v for k, v in os.environ.items() if not k.startswith(('PYTHON', 'THETA_'))}
     with tempfile.TemporaryDirectory(prefix='theta-installed-probe-') as directory:
+        environment['THETA_STORE'] = str(Path(directory) / 'store')
         run = subprocess.run([str(args.python.absolute()), '-I', '-c', PROBE], cwd=directory,
                              env=environment, capture_output=True, text=True)
         if run.returncode:

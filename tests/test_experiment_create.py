@@ -72,7 +72,8 @@ class TestGroupDiscovery(unittest.TestCase):
     def test_groups_includes_directories_without_experiments(self):
         with tempfile.TemporaryDirectory() as tmp:
             from src.app.workspace import WorkspacePaths
-            root = WorkspacePaths(Path(tmp)).config
+            from workspace_helpers import workspace_paths
+            root = workspace_paths(Path(tmp)).config
             (root / "experiment" / "empty_group").mkdir(parents=True)
             self.assertIn("empty_group", ConfigTree(root).groups)
 

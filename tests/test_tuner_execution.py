@@ -14,6 +14,7 @@ from src.app.sites.publication import Publisher
 from src.app.sites.policy import DEFAULTS
 from src.app.workspace import WorkspacePaths
 from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 FIXTURE = Path(__file__).parent / 'fixtures/portable_tuner'
 
@@ -21,7 +22,7 @@ FIXTURE = Path(__file__).parent / 'fixtures/portable_tuner'
 def install(root):
     target = root / workspace_layout('tuners', 'fixture-grid')
     shutil.copytree(FIXTURE, target)
-    return WorkspacePaths(root)
+    return WorkspacePaths(workspace(root))
 
 
 def test_remote_contract_is_explicit(tmp_path, monkeypatch):

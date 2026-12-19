@@ -10,6 +10,7 @@ from src.app.components.models import HubComponent, ReleaseInfo
 from src.app.pipeline.compose import compose_experiment
 from src.app.workspace import WorkspacePaths
 from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 
 def authored_model(workspace):
@@ -40,7 +41,7 @@ def test_v3_export_install_resolve_override_and_uninstall(tmp_path):
     assert meta["storage_version"] == 3
     assert set(meta["payload"]["configs"]) == {"model/roundtrip/default.yaml"}
 
-    installer = HubInstaller(tmp_path / "workspace", tmp_path / "state")
+    installer = HubInstaller(workspace(tmp_path / "workspace"), tmp_path / "state")
     component = HubComponent.from_dict(meta)
     component.releases = {"1.0.0": ReleaseInfo("1.0.0", archive.as_uri(), "")}
     assert installer.install(component, install_dependencies=False)
@@ -70,7 +71,7 @@ def test_storage_2_archives_are_rejected(tmp_path):
         bundle.writestr(".theta_component.json", json.dumps(meta))
         bundle.writestr("model.py", "class Model: pass\n")
         bundle.writestr("configs/model/old.yaml", "architecture: old\n")
-    installer = HubInstaller(tmp_path / "workspace", tmp_path / "state")
+    installer = HubInstaller(workspace(tmp_path / "workspace"), tmp_path / "state")
     component = HubComponent.from_dict(meta)
     component.releases = {"1.0.0": ReleaseInfo("1.0.0", archive.as_uri(), "")}
     with pytest.raises(ValueError, match="storage_version: 3"):

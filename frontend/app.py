@@ -16,12 +16,13 @@ startup_mark("app_import_start")
 if sys.platform == "darwin" and "QTWEBENGINE_CHROMIUM_FLAGS" not in os.environ:
     os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = "--disable-gpu"
 
-from PyQt6.QtCore import QByteArray, QSize, Qt, QTimer, QUrl
+from PyQt6.QtCore import QByteArray, QEventLoop, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QAction, QDesktopServices, QFont, QIcon, QKeySequence
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
     QDockWidget,
+    QGridLayout,
     QHBoxLayout,
     QLineEdit,
     QMainWindow,
@@ -38,6 +39,7 @@ from PyQt6.QtWidgets import (
 
 from src.app.pipeline.result_paths import EXPERIMENT_STAMP_FORMAT, format_run_path, saved_run_id
 from src.app.services.config_service import LaunchError
+from src.app.user_settings import user_themes_path
 
 from . import wheel_guard
 from .about import AboutDialog
@@ -97,6 +99,20 @@ PERSIST_SECONDS = 5.0  # how often a training run's growing record is saved to t
 
 # Panes the default and restored sidebar leave hidden. Workflows run locally only, node by node.
 HIDDEN_BY_DEFAULT = {"workflows", "monitor"}
+
+# Tab labels and icons shared by both states of the frontend.
+PANELS = {
+    "components": ("Components", "components", "Components"),
+    "config": ("Experiment", "config", "Experiment"),
+    "workflows": ("Workflows", "workflow", "Workflows"),
+    "monitor": ("Training monitor", "monitor", "Monitor"),
+    "results": ("Results browser", "results", "Results"),
+    "discussion": ("Discussion", "discussion", "Discussion"),
+    "knowledge": ("Knowledge Base", "knowledge", "Knowledge"),
+    "terminal": ("Terminal", "terminal", "Terminal"),
+    "console": ("Console", "console", "Console"),
+}
+
 
 
 def normalize_menu_shortcut(shortcut_str: str) -> str:
@@ -198,6 +214,9 @@ def _profile_exists(tree, selector):
 
 
 class Window(QMainWindow):
+    workspace_requested = pyqtSignal(object)
+    closed_without_workspace = pyqtSignal()
+
     def __init__(self, data_dir, progress=None, workspace=None):
         """`progress(message, fraction)` reports startup steps (the splash screen shows them)."""
         def step(message, fraction):
@@ -207,11 +226,14 @@ class Window(QMainWindow):
         startup_mark("window_construct_start")
         super().__init__()
         self._initializing = True
-        self._startup_validation_pending = True
-        self.setWindowTitle("ThetaIDE")
         self.resize(1480, 940)
         self.setMinimumSize(1080, 720)
         self.setDockNestingEnabled(True)
+        self.has_workspace = data_dir is not None
+        if not self.has_workspace:
+            self.make_empty_frontend()
+            return
+        self._startup_validation_pending = True
         self.store = Store(data_dir)
 
         # --- Unified settings (must be first; everything else reads from it) ---
@@ -224,10 +246,12 @@ class Window(QMainWindow):
         self.zoom_percent_label = None
 
         self.theme_manager = ThemeManager(
-            Path(data_dir) / ".appearance.json",
+            user_themes_path(),
             self,
             initial_theme=self.settings_manager.theme,
             initial_zoom=self.zoom_factor,
+            typography_preview=self.settings_manager.typography_preview,
+            typography=self.settings_manager.typography,
         )
         self.pane_sliders = {}
         self.plugin_sliders = {}
@@ -237,6 +261,7 @@ class Window(QMainWindow):
         paths = WorkspacePaths(workspace or WorkspacePaths.for_process().root, ide_data_dir)
         self.workspace_paths = paths
         workspace_dir = paths.root
+        self.setWindowTitle(f"{workspace_dir.name or workspace_dir} · ThetaIDE")
         os.environ.update(paths.process_environment())
         from src.app.services import configure_workspace
         configure_workspace(paths)
@@ -275,7 +300,7 @@ class Window(QMainWindow):
             project_root=workspace_dir,
             logs_dir=WorkspacePaths(workspace_dir, ide_data_dir).results / "logs",
             store_path=paths.jobs / "jobs.db",
-            settings_path=self.settings_manager.workspace_settings_path,
+            settings_path=self.settings_manager.settings_path,
             enabled_plugins_provider=lambda: list(self.plugin_manager.instances),
             defer_telemetry=True,
             async_snapshots=True,
@@ -401,30 +426,82 @@ class Window(QMainWindow):
         button.clicked.connect(callback)
         return button
 
-    def make_center(self):
-        self.tabs = SideTabs()  # its gear opens Settings
+    def _create_sidebar(self):
+        self.tabs = SideTabs()
         self.setCentralWidget(self.tabs)
+
+    def _add_panel(self, name, widget):
+        self.tabs.addTab(widget, *PANELS[name], tab_id=name)
+
+    def _create_experiment_panel(self, *, workspace_open=True):
+        self.config_panel = QWidget()
+        layout = QVBoxLayout(self.config_panel)
+        layout.setContentsMargins(18, 14, 18, 14)
+        layout.setSpacing(0)
+        self.config_splitter = QSplitter(Qt.Orientation.Horizontal)
+        layout.addWidget(self.config_splitter, 1)
+        self.config_tree = ConfigTreeWidget(
+            mode="experiments", settings_manager=getattr(self, "settings_manager", None),
+            workspace_open=workspace_open,
+        )
+        self.config_splitter.addWidget(self.config_tree)
+
+    def _set_experiment_editor(self, widget):
+        self.config_splitter.addWidget(widget)
+        self.config_splitter.setStretchFactor(0, 0)
+        self.config_splitter.setStretchFactor(1, 1)
+        self.config_splitter.setSizes([270, 1000])
+
+    def make_empty_frontend(self):
+        self.setWindowTitle("ThetaIDE")
+        self.settings_manager = SettingsManager(None)
+        self.theme_manager = ThemeManager(
+            user_themes_path(), self, initial_theme=self.settings_manager.theme,
+            initial_zoom=self.settings_manager.zoom,
+            typography_preview=self.settings_manager.typography_preview,
+            typography=self.settings_manager.typography,
+        )
+        self.settings_manager.changed.connect(self._sync_theme_settings)
+        self._create_sidebar()
+        self._create_experiment_panel(workspace_open=False)
+        open_action = self.make_menus()
+
+        editor = QWidget()
+        layout = QGridLayout(editor)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.config_workspace = ConfigWorkspace(parent=self, workspace_open=False)
+        layout.addWidget(self.config_workspace, 0, 0)
+        shortcut = open_action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
+        hint = label(f"{shortcut} to open or create workspace", "muted")
+        layout.addWidget(hint, 0, 0, Qt.AlignmentFlag.AlignCenter)
+        self._set_experiment_editor(editor)
+
+        for name, (title, _, _) in PANELS.items():
+            self._add_panel(name, self.config_panel if name == "config" else QWidget())
+            button = self.tabs.tabs[name]["button"]
+            if name != "config":
+                button.setEnabled(False)
+                button.setToolTip(f"Open a workspace to use {title}")
+            if name in HIDDEN_BY_DEFAULT:
+                self.tabs.set_tab_visible(name, False)
+        self.tabs.settings_button.setEnabled(False)
+        self.tabs.setCurrentWidget(self.config_panel)
+        self.statusBar().setSizeGripEnabled(False)
+        self.statusBar().addPermanentWidget(label("No workspace open", "muted"))
+
+    def make_center(self):
+        self._create_sidebar()
 
         # 1. Components Panel
         self.components_panel = ComponentsPanel(hub_client=self.hub_client, log_fn=self.log, parent=self, lazy=True)
-        self.tabs.addTab(self.components_panel, "Components", "components", "Components", tab_id="components")
+        self._add_panel("components", self.components_panel)
 
         # 2. Experiment (Config) Panel
-        config_panel = QWidget()
-        config_layout = QVBoxLayout(config_panel)
-        config_layout.setContentsMargins(18, 14, 18, 14)
-        config_layout.setSpacing(0)
-
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-        self.config_splitter = splitter
-
-        # 1. Config Tree (mirrors the experiment config group) - extends to top!
-        self.config_tree = ConfigTreeWidget(mode="experiments", settings_manager=getattr(self, "settings_manager", None))
+        self._create_experiment_panel()
         self.config_tree.file_selected.connect(self.on_config_file_selected)
         self.config_tree.file_open_requested.connect(self.on_config_file_open_requested)
         self.config_tree.file_deleted.connect(self.on_config_file_deleted)
         self.config_tree.dir_deleted.connect(self.on_config_dir_deleted)
-        splitter.addWidget(self.config_tree)
         from .site_sync import ExperimentSiteSyncControl, SiteSyncRecords
         # Syncs from any Sync control or a terminal `site sync` reload the runs once each.
         self.site_sync_records = SiteSyncRecords(self.workspace_paths, self)
@@ -511,57 +588,53 @@ class Window(QMainWindow):
         preview_splitter.setSizes([1000, 0])
         right_layout.addWidget(preview_splitter, 1)
 
-        splitter.addWidget(right_panel)
-        splitter.setStretchFactor(0, 0)
-        splitter.setStretchFactor(1, 1)
-        splitter.setSizes([270, 1000])
-        config_layout.addWidget(splitter, 1)
-        self.config_panel = config_panel
-        self.tabs.addTab(self.config_panel, "Experiment", "config", "Experiment", tab_id="config")
+        self._set_experiment_editor(right_panel)
+        self._add_panel("config", self.config_panel)
 
         # 3. Workflows Panel (String Diagrams)
         self.workflows_panel = WorkflowsPanel(log_fn=self.log, parent=self, paths=self.workspace_paths,
                                               settings_manager=self.settings_manager)
         self.workflows_panel.run_requested.connect(self.run_workflow)
-        self.tabs.addTab(self.workflows_panel, "Workflows", "workflow", "Workflows", tab_id="workflows")
+        self._add_panel("workflows", self.workflows_panel)
 
         # 4. Training Monitor Panel
         self.monitor = MonitorPanel(self)
         for name in MonitorPanel.EXPOSED:  # existing code and tests reach these through the window
             setattr(self, name, getattr(self.monitor, name))
         self.monitor_panel = self.monitor
-        self.tabs.addTab(self.monitor_panel, "Training monitor", "monitor", "Monitor", tab_id="monitor")
+        self._add_panel("monitor", self.monitor_panel)
 
         # 4. Results Browser Panel: every metric of the ticked runs
         self.results_view = ResultsPanel(self.backend, self.settings_manager, load_config=self.load_results_config)
         self.results_view.external_listing.connect(self._results_files_changed)
         self.results_view.artifact_link_failed.connect(lambda message: self.statusBar().showMessage(message, 10000))
         self.results_panel = self.results_view
-        self.tabs.addTab(self.results_panel, "Results browser", "results", "Results", tab_id="results")
+        self._add_panel("results", self.results_panel)
 
         from .discussion.panel import DiscussionPanel
         self.discussion_panel = DiscussionPanel(self.workspace_paths, self.settings_manager, backend=self.backend)
-        self.tabs.addTab(self.discussion_panel, "Discussion", "discussion", "Discussion", tab_id="discussion")
+        self._add_panel("discussion", self.discussion_panel)
 
         from .knowledge_panel import KnowledgePanel
         self.knowledge_panel = KnowledgePanel(self.tabs, docs_dir=self.workspace_paths.root / "docs",
                                               settings_manager=self.settings_manager,
                                               archive_dir=self.workspace_paths.knowledge_archive)
         self.knowledge_panel.paths_restored.connect(self._refresh_restored_archive_paths)
-        self.tabs.addTab(self.knowledge_panel, "Knowledge Base", "knowledge", "Knowledge", tab_id="knowledge")
+        self._add_panel("knowledge", self.knowledge_panel)
         self.results_view.explorer.add_figure_requested.connect(self.open_discussion_figure_picker)
 
         # 8. Terminal Panel
         command, cwd, env = self.terminal_config()
         self.terminal_panel = TerminalPanel(
             cwd=cwd, parent=self, command=command, env=env, lazy=True,
+            startup_command=self.settings_manager.terminal_startup_command,
             show_shell_sidebar=self.settings_manager.terminal_show_shell_sidebar,
         )
-        self.tabs.addTab(self.terminal_panel, "Terminal", "terminal", "Terminal", tab_id="terminal")
+        self._add_panel("terminal", self.terminal_panel)
 
         # 9. Console Panel
         self.console_panel = self.make_console()
-        self.tabs.addTab(self.console_panel, "Console", "console", "Console", tab_id="console")
+        self._add_panel("console", self.console_panel)
 
         self.settings_panel = self.make_settings()
         self.tabs.set_settings_widget(self.settings_panel)
@@ -804,16 +877,24 @@ class Window(QMainWindow):
         from .terminal.pty_session import parse_shell_command, venv_environment
 
         sm = getattr(self, "settings_manager", None)
+        workspace = self.workspace_paths
         if sm is None:
-            return None, str(Path.cwd()), {}
+            return None, str(workspace.root), {}
         command = parse_shell_command(sm.terminal_shell)
         if sm.terminal_shell and command is None:
             self.log(f"[terminal] Shell '{sm.terminal_shell}' not found; using the default shell.")
-        cwd = sm.terminal_cwd
-        if not cwd or not Path(cwd).expanduser().is_dir():
-            cwd = str(Path.cwd())
-        env = venv_environment(REPO_ROOT / "venv") if sm.terminal_activate_venv else {}
-        return command, str(Path(cwd).expanduser()), env
+        cwd = workspace.root / Path(sm.terminal_cwd).expanduser()
+        if not cwd.is_dir():
+            cwd = workspace.root
+        env = venv_environment(Path(sys.prefix)) if sm.terminal_activate_venv and sys.prefix != sys.base_prefix else {}
+        return command, str(cwd), env
+
+    def _sync_theme_settings(self):
+        settings = self.settings_manager
+        new_theme = settings.theme
+        if new_theme != self.theme_manager.active.get("name") and not self.theme_manager.select_by_name(new_theme):
+            self.log(f"[settings] Unknown theme '{new_theme}' in settings.toml; keeping current theme.")
+        self.theme_manager.set_typography(settings.typography_preview, settings.typography)
 
     def _on_settings_changed(self):
         """Called when settings.toml changes on disk (or when the app mutates it).
@@ -835,13 +916,11 @@ class Window(QMainWindow):
             command, cwd, env = self.terminal_config()
             self.terminal_panel.configure(
                 command=command, cwd=cwd, env=env,
+                startup_command=self.settings_manager.terminal_startup_command,
                 show_shell_sidebar=self.settings_manager.terminal_show_shell_sidebar,
             )
 
-        # --- Theme hot-reload ---
-        new_theme = self.settings_manager.theme
-        if new_theme != self.theme_manager.active.get("name") and not self.theme_manager.select_by_name(new_theme):
-            self.log(f"[settings] Unknown theme '{new_theme}' in settings.toml; keeping current theme.")
+        self._sync_theme_settings()
 
         # --- Sidebar visibility hot-reload ---
         known_set = set(self.settings_manager.sidebar_order)
@@ -878,7 +957,8 @@ class Window(QMainWindow):
 
         # --- Zoom factor hot-reload ---
         new_zoom = self.settings_manager.zoom
-        if abs(new_zoom - getattr(self, "zoom_factor", 1.0)) > 1e-4:
+        zoom_timer = getattr(self, "_zoom_persist_timer", None)
+        if (zoom_timer is None or not zoom_timer.isActive()) and abs(new_zoom - self.zoom_factor) > 1e-4:
             self.set_zoom(new_zoom, persist=False)
 
         # --- Menu Shortcuts hot-reload ---
@@ -891,7 +971,9 @@ class Window(QMainWindow):
                 norm = normalize_menu_shortcut(sc)
                 if norm:
                     seq = QKeySequence(norm)
-                    if aid == "zoom_in":
+                    if seq in QKeySequence.keyBindings(QKeySequence.StandardKey.Open):
+                        action.setShortcut(QKeySequence(default_sc))
+                    elif aid == "zoom_in":
                         shortcuts = [seq]
                         if norm.endswith("+"):
                             shortcuts.append(QKeySequence(norm[:-1] + "="))
@@ -1399,12 +1481,31 @@ class Window(QMainWindow):
 
     def make_menus(self):
         from .deep_links import prompt_for_link
+        from .workspaces import add_workspace_actions, open_in_new_process
 
         self.menu_actions = {}
+        if os.name != "nt":
+            theta_menu = self.menuBar().addMenu("Theta")
+            theta_menu.addAction("Install 'theta' Command…", self.install_theta_command)
         file_menu = self.menuBar().addMenu("File")
+
+        if not self.has_workspace:
+            action = add_workspace_actions(self, file_menu, self.workspace_requested.emit)
+            file_menu.addSeparator()
+            file_menu.addAction("Quit", QKeySequence.StandardKey.Quit, self.quit_app)
+            view = self.menuBar().addMenu("View")
+            for name, (title, _, _) in PANELS.items():
+                pane = view.addAction(title)
+                pane.setEnabled(name == "config")
+                if name == "config":
+                    pane.triggered.connect(lambda: self.tabs.setCurrentWidget(self.config_panel))
+            return action
+        add_workspace_actions(self, file_menu, lambda root: open_in_new_process(self, root),
+                              current=self.workspace_paths.root)
+        file_menu.addSeparator()
         for aid, title, default_sc, callback in (
             ("new_experiment", "New", "Ctrl+N", lambda: self._editor_action("new", self.new_experiment)),
-            ("open_text_file", "Open text file…", "Ctrl+O", self.open_text_file),
+            ("open_text_file", "Open text file…", "Ctrl+Shift+O", self.open_text_file),
             ("open_theta_link", "Open Theta Link…", "", lambda: prompt_for_link(self)),
             ("scaffold_plugin", "Scaffold New Component Plugin…", "Ctrl+Shift+P", self.scaffold_plugin),
             ("reload_components", "Reload Component Code", "Ctrl+Alt+R", self.reload_components),  # Ctrl+Shift+R is the queue's
@@ -1420,7 +1521,10 @@ class Window(QMainWindow):
             sc = self.settings_manager.get("shortcuts", aid, default=default_sc) if hasattr(self, "settings_manager") else default_sc
             sc_norm = normalize_menu_shortcut(sc)
             if sc_norm:
-                action.setShortcut(QKeySequence(sc_norm))
+                seq = QKeySequence(sc_norm)
+                if seq in QKeySequence.keyBindings(QKeySequence.StandardKey.Open):
+                    seq = QKeySequence(default_sc)
+                action.setShortcut(seq)
             action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
             action.triggered.connect(callback)
             file_menu.addAction(action)
@@ -1511,9 +1615,24 @@ class Window(QMainWindow):
         self.addAction(action)
         self.menu_actions["open_docs"] = action
 
+    def install_theta_command(self):
+        from src.app.cli import install_command
+        import shutil
+
+        try:
+            path = install_command(Path.home() / ".local" / "bin")
+        except OSError as exc:
+            QMessageBox.warning(self, "Install 'theta' Command", str(exc))
+            return
+        message = f"Installed the command at {path}."
+        selected = shutil.which("theta")
+        if selected is None or Path(selected).resolve() != path.resolve():
+            message += f"\nPut {path.parent} on your shell's PATH to use `theta` from any folder."
+        QMessageBox.information(self, "Install 'theta' Command", message)
+
     def open_settings_file(self):
-        """Open the workspace settings.toml through Theta's default editor provider."""
-        path = self.settings_manager.workspace_settings_path
+        """Open the shared settings.toml through Theta's default editor provider."""
+        path = self.settings_manager.settings_path
         if self.editor_service.open_file(path):
             self.statusBar().showMessage(f"Opened {path.name} — changes apply automatically on save.", 6000)
 
@@ -1741,7 +1860,8 @@ class Window(QMainWindow):
 
     def showEvent(self, event):
         super().showEvent(event)
-        apply_title_bar(self, self.theme_manager.active["colors"])  # the native window exists once shown
+        if getattr(self, "has_workspace", True):
+            apply_title_bar(self, self.theme_manager.active["colors"])  # the native window exists once shown
         startup_mark("window_shown")
         if getattr(self, "_startup_validation_pending", False):
             QTimer.singleShot(0, self._start_initial_validation)
@@ -3246,6 +3366,10 @@ class Window(QMainWindow):
         QApplication.quit()
 
     def closeEvent(self, event):
+        if not getattr(self, "has_workspace", True):
+            event.accept()
+            self.closed_without_workspace.emit()
+            return
         if self._shutting_down:
             event.accept()
             return
@@ -3334,8 +3458,8 @@ class Window(QMainWindow):
 
 def main():
     parser = argparse.ArgumentParser(description="ThetaIDE PyQt frontend proof of concept")
-    from src.app.workspace import WorkspacePaths
-    parser.add_argument("--workspace", type=Path, default=WorkspacePaths.for_process().root)
+    from src.app.workspace import NotAWorkspace, WorkspacePaths, read_identity
+    parser.add_argument("--workspace", type=Path, help="The workspace folder to open (defaults to the last opened workspace)")
     parser.add_argument("--data-dir", type=Path)
     parser.add_argument("--open-link", help="Open a Theta viewer link on launch")
     parser.add_argument("--startup-diagnostics", type=Path, help="Write startup profiles and UI latency diagnostics")
@@ -3344,15 +3468,24 @@ def main():
     parser.add_argument("--install-desktop-entry", action="store_true",
                         help="Linux: add ThetaIDE (with its icon) to the application menu and exit")
     args = parser.parse_args()
-    if args.data_dir is None:
-        state_dir = WorkspacePaths(args.workspace).data_dir
-        args.data_dir = state_dir / "runs" if state_dir.name == ".thetaide" else state_dir
     if args.install_desktop_entry:
         entry, icon = install_desktop_entry()
         print(f"Installed {entry}\nInstalled {icon}")
         return 0
-    from . import error_log
-    error_log.install(WorkspacePaths(args.workspace).data_dir)  # a raising slot must not abort the desktop
+    from .workspaces import desktop_lock, last_workspace, remember_workspace
+
+    explicit_workspace = args.workspace is not None or bool(os.environ.get("THETA_WORKSPACE"))
+    try:
+        if args.workspace is not None:
+            args.workspace = args.workspace.expanduser().resolve()
+            read_identity(args.workspace)
+        elif explicit_workspace:
+            args.workspace = WorkspacePaths.for_process().root
+        else:
+            args.workspace = last_workspace()
+    except NotAWorkspace as exc:
+        print(f"theta-ide: {exc}", file=sys.stderr)
+        return 2
     set_windows_app_id()  # before any window: the taskbar then shows ThetaIDE's icon, not python.exe's
     if sys.platform == "darwin":
         try:
@@ -3387,18 +3520,57 @@ def main():
     if ICON_PATH.is_file():
         app.setWindowIcon(window_icon())  # default icon inherited by top-level windows
 
-    from .splash import SplashScreen, splash_theme
+    empty = None
+    lock = desktop_lock(args.workspace) if args.workspace is not None else None
+    if lock is not None and not lock.tryLock():
+        if explicit_workspace:
+            print(f"theta-ide: Workspace is already open or unavailable: {args.workspace}", file=sys.stderr)
+            return 2
+        lock = None
 
-    splash = SplashScreen(splash_theme(args.data_dir))
-    splash.show()
-    app.processEvents()  # paint it now: the event loop doesn't run until the window is built
+    if lock is None:
+        args.workspace = None
+        app.setQuitOnLastWindowClosed(False)
+        empty = Window(None)
+        wait_for_workspace = QEventLoop()
+        empty.closed_without_workspace.connect(wait_for_workspace.quit)
+
+        def select_workspace(root):
+            nonlocal lock
+            candidate = desktop_lock(root)
+            if not candidate.tryLock():
+                empty.statusBar().showMessage(f"Workspace is already open or unavailable: {root}", 5000)
+                return
+            lock = candidate
+            args.workspace = root
+            empty.setEnabled(False)
+            wait_for_workspace.quit()
+
+        empty.workspace_requested.connect(select_workspace)
+        empty.show()
+        if sys.platform == "darwin" and QApplication.platformName() == "cocoa":
+            QTimer.singleShot(0, lambda: activate_macos_window(empty))
+        wait_for_workspace.exec()
+        if args.workspace is None:
+            return 0
+
+    paths = WorkspacePaths(args.workspace)
+    app.aboutToQuit.connect(lock.unlock)
+    from src.app.workspace_guidance import refresh_guidance
+    refresh_guidance(paths)
+    if args.data_dir is None:
+        args.data_dir = paths.data_dir / "runs" if paths.data_dir.name == ".thetaide" else paths.data_dir
+    from . import error_log
+    error_log.install(paths.data_dir)
+
     try:
-        window = Window(args.data_dir, progress=splash.set_progress, workspace=args.workspace)
+        window = Window(args.data_dir, workspace=args.workspace)
     except OSError as exc:
-        splash.close()
-        QMessageBox.critical(None, "Workspace unavailable", f"Could not open local run storage:\n{exc}")
+        QMessageBox.critical(empty, "Workspace unavailable", f"Could not open local run storage:\n{exc}")
         return 1
-    splash.set_progress("Opening window…", 0.88)
+    window.release_workspace = lock.unlock
+    if QApplication.platformName() != "offscreen":
+        remember_workspace(paths.root)
 
     def report_error(message, path):
         window.log(f"Unexpected error: {message}. Details: {path}")
@@ -3408,11 +3580,12 @@ def main():
     app.aboutToQuit.connect(lambda: error_log.set_reporter(None))
     window.setWindowIcon(window_icon())
     window.show()
-    splash.finish(window)
+    if empty is not None:
+        empty.close()
     if args.startup_diagnostics:
         from .startup_diagnostics import attach
         attach(app, window, args.diagnostics_exit_after)
-    if sys.platform == "darwin":
+    if sys.platform == "darwin" and QApplication.platformName() == "cocoa":
         # QApplication.setWindowIcon alone does not reliably supply the Dock icon
         # for a Python-launched Qt app; set it on the native top-level window too.
         native_window = window.windowHandle()

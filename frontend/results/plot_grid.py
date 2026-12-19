@@ -208,6 +208,7 @@ class PlotGrid(QScrollArea):
             heading.clicked.connect(lambda _=False, g=group: self.toggle_group(g))
         else:
             heading = label(title, "eyebrow")
+            heading.setProperty("typographyRole", "section")
         heading.setProperty("metricGroup", group)
         if not first or self.toolbar is None:
             return heading

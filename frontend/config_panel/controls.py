@@ -1,11 +1,12 @@
 """Shared parameter presentation. Section builders supply values and capabilities."""
 
 import json
+import re
 import weakref
 from typing import Any
 
 from PyQt6 import sip
-from PyQt6.QtCore import QByteArray, QEvent, QMimeData, QObject, QPoint, QRect, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QByteArray, QEvent, QMimeData, QObject, QPoint, QRect, QSize, Qt, QTimer, pyqtProperty, pyqtSignal
 from PyQt6.QtGui import QColor, QCursor, QDrag, QIcon, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractSpinBox,
@@ -29,7 +30,7 @@ from PyQt6.QtWidgets import (
 from ..sidetabs import svg_icon
 from ..theme import theme_color
 from ..widgets import ComboBox as BaseComboBox
-from ..widgets import label
+from ..widgets import ElidedLabel, label
 
 CONTENT_WIDTH = 960
 # Margins and spacing of a page of ConfigBox cards (Experiment, Discussion, Workflows).
@@ -363,7 +364,7 @@ def _parameter_row(widget, **kwargs):
 def _parameter_title(title):
     """Create the shared title used by configuration parameter boxes."""
     title_widget = label(title, "heading")
-    title_widget.setStyleSheet("font-size: 23px; font-weight: 600;")
+    title_widget.setProperty("typographyRole", "section")
     return title_widget
 
 
@@ -403,6 +404,7 @@ def _collapsible_parameter_label(title, children, *, expanded=True, on_toggled=N
         children.hide()
     row.addWidget(button)
     caption = ParameterLabel(title)
+    caption.setProperty("typographyRole", "parentParameter")
     row.addWidget(caption, 1)
     return container
 
@@ -414,6 +416,8 @@ def _parameter_header(title, *, add=None, remove=None, heading=True, leading=Non
     if leading is not None:
         row.addWidget(leading)
     title_widget = _parameter_title(title) if heading else label(title, "muted")
+    if not heading:
+        title_widget.setProperty("typographyRole", "subsection")
     row.caption = title_widget
     row.addWidget(title_widget)
     if add is not None:
@@ -427,6 +431,36 @@ def _parameter_header(title, *, add=None, remove=None, heading=True, leading=Non
 
 class ParameterLabel(QLabel):
     """Clip long labels; reveal overflow above the editor on label hover only."""
+
+    def __init__(self, text):
+        super().__init__(text)
+        self._caption = text
+        self.detail_tooltip = ""
+        self._friendly_caption = False
+
+    @pyqtProperty(bool)
+    def friendlyCaption(self):
+        return self._friendly_caption
+
+    @friendlyCaption.setter
+    def friendlyCaption(self, enabled):
+        self._friendly_caption = enabled
+        readable = (
+            self._caption.replace("_", " ").capitalize()
+            if enabled and self.property("typographyRole") != "literal"
+            and re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+", self._caption)
+            else self._caption
+        )
+        if self.text() != readable:
+            self._hide_overflow()
+            self.setText(readable)
+        self.setToolTip(self.detail_tooltip)
+
+    def setToolTip(self, text):
+        self.detail_tooltip = text
+        if self.text() != self._caption:
+            text = f"{self._caption}\n{text}" if text else self._caption
+        super().setToolTip(text)
 
     def setWordWrap(self, enabled):
         super().setWordWrap(False)
@@ -521,6 +555,8 @@ class ParameterForm(QFormLayout):
             if isinstance(items[1], QHBoxLayout) and item and item.widget():
                 items[1]._parameter_caption = weakref.ref(item.widget())
             editor = getattr(items[1], "editor", items[1])
+            if isinstance(editor, (QLineEdit, QComboBox, QAbstractSpinBox)):
+                editor.setProperty("parameterEditor", True)
             if isinstance(editor, QWidget) and not editor.accessibleName() and item and item.widget():
                 editor.setAccessibleName(_caption_text(item.widget()))
         elif len(items) == 1:
@@ -934,7 +970,7 @@ class _SectionMoveControls(QWidget):
             self.hide()
 
 
-class TitleLabel(QLabel):
+class TitleLabel(ElidedLabel):
     """Clickable heading label that emits clicked and double_clicked on click."""
 
     clicked = pyqtSignal()
@@ -942,8 +978,29 @@ class TitleLabel(QLabel):
 
     def __init__(self, text="", parent=None):
         super().__init__(text, parent)
+        self._elide_title = False
         self.setObjectName("heading")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    @pyqtProperty(bool)
+    def elideTitle(self):
+        return self._elide_title
+
+    @elideTitle.setter
+    def elideTitle(self, enabled):
+        if self._elide_title != enabled:
+            self._elide_title = enabled
+            self.updateGeometry()
+            self.update()
+
+    def minimumSizeHint(self):
+        return super().minimumSizeHint() if self._elide_title else QLabel.minimumSizeHint(self)
+
+    def paintEvent(self, event):
+        if self._elide_title:
+            super().paintEvent(event)
+        else:
+            QLabel.paintEvent(self, event)
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):

@@ -459,7 +459,7 @@ def experiment_ids(project_root):
     yield make
     for experiment_id in created:
         for kind in ("logs", "checkpoints", "plots", "tensorboard"):
-            shutil.rmtree(project_root / workspace_layout("results") / kind / "thetaide" / experiment_id, ignore_errors=True)
+            shutil.rmtree(WorkspacePaths.for_process().results / kind / "thetaide" / experiment_id, ignore_errors=True)
 
 
 def real_overrides(experiment_id, total_timesteps):

@@ -15,13 +15,14 @@ import pytest
 from src.app.sites import execution, transfer
 from src.app.sites.__main__ import main
 from src.app.sites.storage import read_json, results_root, workspace_id, write_json
-from src.app.workspace import workspace_layout
+from src.app.workspace import LAYOUT_VERSION, workspace_layout
+from workspace_helpers import workspace
 
 
 def project(root):
     (root / workspace_layout('config')).mkdir(parents=True)
     (root / workspace_layout('config', 'config.yaml')).write_text('defaults: [{site: local}]\n')
-    workspace_id(root)
+    workspace(root)
     from component_fixtures import install_fixture
     install_fixture(root, 'batch-scheduler', root.parent / (root.name + '-archives'))
     return root
@@ -56,7 +57,7 @@ def site(tmp_path, monkeypatch):
     """A remote project reached through the real site command line, and a local workspace."""
     remote, local = project(tmp_path / 'remote'), tmp_path / 'local'
     local.mkdir()
-    write_json(local / '.thetaide/workspace.json', {'id': workspace_id(remote)})
+    write_json(local / workspace_layout('identity'), {'id': workspace_id(remote), 'layout': LAYOUT_VERSION})
     transfer.configure(local, 'cluster', 'fake-cluster', '/unused')
     calls = []
 
@@ -172,7 +173,7 @@ def test_a_cleaned_record_never_overwrites_downloaded_manifests(site):
 
 
 def test_an_outdated_site_asks_for_a_push(tmp_path, monkeypatch):
-    write_json(tmp_path / '.thetaide/workspace.json', {'id': 'x'})
+    write_json(tmp_path / workspace_layout('identity'), {'id': 'x', 'layout': LAYOUT_VERSION})
     monkeypatch.setattr(transfer, 'connection', lambda *_: {'host': 'cluster', 'remote_root': '/project'})
     def remote(*_args, **_kwargs):
         raise RuntimeError('usage: __main__.py _index\n__main__.py: error: unrecognized arguments: --known')

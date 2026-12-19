@@ -18,6 +18,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from frontend.config_model import deletion_blocked_reason, rename_experiment_text  # noqa: E402
 from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 try:
     from PyQt6.QtWidgets import QApplication
@@ -111,7 +112,7 @@ class TestTreeDeleteAndRename(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        root = Path(self.tmp.name) / workspace_layout("config")
+        root = workspace(self.tmp.name) / workspace_layout("config")
         group = root / "experiment" / "demo"
         group.mkdir(parents=True)
         (group / "_base.yaml").write_text(BASE)

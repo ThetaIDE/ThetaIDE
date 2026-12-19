@@ -14,6 +14,7 @@ from src.app.pipeline.validation import _validate_tuning
 from src.app.pipeline.exceptions import ConfigurationError
 from src.app.workspace import WorkspacePaths
 from src.app.workspace import workspace_layout
+from workspace_helpers import workspace_paths
 
 
 def provider(tmp_path, *, features=None, intermediate=True, query="return cfg.get('stop_early', False)"):
@@ -38,7 +39,7 @@ def provider(tmp_path, *, features=None, intermediate=True, query="return cfg.ge
             'payload': {'implementations': ['run.py'], 'resources': [], 'configs': {}}}
     (runner / '.theta_component.json').write_text(json.dumps(data))
     (runner / 'run.py').write_text('raise AssertionError("metadata must not execute runner")')
-    return WorkspacePaths(tmp_path, application=tmp_path / 'empty-app')
+    return workspace_paths(tmp_path, application=tmp_path / 'empty-app')
 
 
 def config(**extra):

@@ -95,7 +95,7 @@ def build(self, data, resolved, tree, paradigm, is_base):
         p_header = QHBoxLayout()
         p_header.setSpacing(8)
         lbl_shared = label("Shared Parameters", "cardTitle")
-        lbl_shared.setStyleSheet("font-size: 16px; font-weight: 600;")
+        lbl_shared.setProperty("typographyRole", "methodGroup")
         p_header.addWidget(lbl_shared)
 
         curr_params = (
@@ -208,12 +208,12 @@ def build(self, data, resolved, tree, paradigm, is_base):
 
             m_title = TitleLabel(m_name)
             m_title.setObjectName("cardTitle")
+            m_title.setProperty("typographyRole", "methodGroup")
             m_title.setToolTip(f"{m_name}\n(Click to rename)")
             title_row.addWidget(m_title)
 
             m_edit = InlineTitleEditor(m_name)
             m_edit.setObjectName("methodEditor")
-            m_edit.setStyleSheet("font-size: 16px; font-weight: 600; padding: 2px 6px; border-radius: 4px;")
             m_edit.hide()
             title_row.addWidget(m_edit)
 
@@ -698,7 +698,6 @@ def build(self, data, resolved, tree, paradigm, is_base):
                 p_edit.setPlaceholderText(f"Method name (e.g. {def_name})...")
             else:
                 p_edit.setPlaceholderText("Method name...")
-            p_edit.setStyleSheet("font-size: 16px; font-weight: 600; padding: 2px 6px; border-radius: 4px;")
             p_title_row.addWidget(p_edit)
             p_title_row.addStretch()
 

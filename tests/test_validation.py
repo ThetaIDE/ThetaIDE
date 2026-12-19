@@ -2,6 +2,8 @@ import pytest
 
 from src.app.pipeline.exceptions import ConfigurationError
 from src.app.pipeline.validation import check_experiment, list_paradigms
+from workspace_helpers import workspace_paths
+from src.app.workspace import workspace_layout
 
 
 def check(cfg):
@@ -65,7 +67,7 @@ def _declare_test_providers(tmp_path, monkeypatch):
     """Preflight exercises real native declarations rather than registry side effects."""
     import json
     from src.app.workspace import WorkspacePaths
-    paths=WorkspacePaths(tmp_path/'providers')
+    paths=workspace_paths(tmp_path/'providers')
     for kind, names in [('algorithm',['ppo','cql','iql','cew','unsupported_algo']),('model',['dnn','mlp_classifier']),('env',['cartpole','mimic'])]:
         for name in names:
             root=paths.user(kind)/name;root.mkdir(parents=True)
@@ -222,7 +224,7 @@ def test_algorithm_declares_its_own_paradigms(tmp_path, monkeypatch):
     from src.app.core.requirements import compatibility
     from src.app.workspace import WorkspacePaths
 
-    method_dir = tmp_path / "src" / "usr" / "algorithms" / "custom_agent"
+    method_dir = tmp_path / workspace_layout("algorithms") / "custom_agent"
     method_dir.mkdir(parents=True, exist_ok=True)
     (method_dir / ".theta_component.json").write_text(json.dumps({"id":"custom_agent","name":"Custom agent","kind":"algorithm","version":"1.0.0","storage_version":3,"api_version":1,"capabilities":[{"id":"custom_agent","kind":"algorithm","entry_point":"agent.py:Agent","requires":[{"level":"warn","config":"paradigm","in":["offline_rl"],"message":"Only tested offline."}]}],"payload":{"implementations":["agent.py"],"resources":[],"configs":{}}}), encoding="utf-8")
     (method_dir / "agent.py").write_text("class Agent: pass\n")

@@ -19,6 +19,7 @@ from src.app.services.plugin_scaffolder import PluginScaffolder, ScaffoldOptions
 
 from hub_test_support import native_component
 from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 
 @pytest.fixture(scope="session")
@@ -44,7 +45,7 @@ def test_find_component_assets_multi_config_package(tmp_path):
         "env/atari/pong.yaml": "name: pong\n",
         "env/atari/breakout.yaml": "name: breakout\n",
     })
-    installer = HubInstaller(ws, tmp_path / "state")
+    installer = HubInstaller(workspace(ws), tmp_path / "state")
     installer.install(component, install_dependencies=False)
     source = installer.resolve_target_dir(component)
     first = installer.paths.resolve_config("env/atari/pong.yaml")
@@ -156,7 +157,7 @@ def test_config_viewer_component_buttons(qapp, tmp_path):
 
 def test_components_panel_integration(qapp, tmp_path, monkeypatch):
     """Test ComponentsPanel wiring for editor opening, auto-save on navigation, and component export/deletion."""
-    ws = tmp_path / "ws"
+    ws = workspace(tmp_path / "ws")
     monkeypatch.setenv("THETA_WORKSPACE", str(ws))
     monkeypatch.setenv("THETA_DATA_DIR", str(ws / ".thetaide"))
     result = PluginScaffolder(ws).scaffold(ScaffoldOptions(name="sample_mlp", kind="model"))

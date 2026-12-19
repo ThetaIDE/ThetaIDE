@@ -19,8 +19,8 @@ except Exception:
 PROJECT_ROOT = Path(__file__).parent.parent
 SRC_DIR = PROJECT_ROOT / "src"
 TEST_WORKSPACE_CONFIG = Path(__file__).parent / "fixtures" / "workspace_config"
-TEST_WORKSPACE_USR = Path(__file__).parent / "fixtures" / "workspace_usr"
-BASE_WORKSPACE_USR = Path(__file__).parent / "fixtures" / "base_usr"
+TEST_WORKSPACE_EXTRAS = Path(__file__).parent / "fixtures" / "workspace_extras"
+BASE_WORKSPACE_FILES = Path(__file__).parent / "fixtures" / "base_workspace"
 
 for p in [
     str(PROJECT_ROOT),
@@ -32,34 +32,9 @@ for p in [
 
 
 
-_RESULT_KINDS = ("logs", "checkpoints", "plots", "executions", "analysis")
-
-
-def _checkout_result_groups():
-    from src.app.workspace import WorkspacePaths
-    results = WorkspacePaths(PROJECT_ROOT).results
-    return {f"{kind}/{group.name}" for kind in _RESULT_KINDS
-            for group in (results / kind).glob("*") if group.is_dir()}
-
-
-def pytest_sessionstart(session):
-    session.config._theta_result_groups = _checkout_result_groups()
-
-
-def pytest_sessionfinish(session, exitstatus):
-    """Fail a run whose tests wrote results into the checkout instead of their own workspace."""
-    leaked = sorted(_checkout_result_groups() - session.config._theta_result_groups)
-    if leaked:
-        reporter = session.config.pluginmanager.get_plugin("terminalreporter")
-        if reporter is not None:
-            reporter.write_line("Tests wrote results into the checkout: " + ", ".join(
-                f"{workspace_layout('results')}/{name}" for name in leaked), red=True)
-        session.exitstatus = pytest.ExitCode.TESTS_FAILED
-
-
 @functools.cache
 def base_workspace():
-    """The workspace every test runs in unless it builds its own: ``tests/fixtures/base_usr``.
+    """The workspace every test runs in unless it builds its own: ``tests/fixtures/base_workspace``.
 
     It never reads the developer's research folder, installed packages, ignored recipes or
     ``.thetaide`` state. The fixture packages (``sb3-dev``, ``d3rlpy-dev``,
@@ -69,15 +44,28 @@ def base_workspace():
     """
     import atexit
     import tempfile
+    from src.app.workspace import create_identity
     root = Path(tempfile.mkdtemp(prefix="theta-test-workspace-"))
     atexit.register(shutil.rmtree, root, ignore_errors=True)
-    shutil.copytree(BASE_WORKSPACE_USR, root / workspace_layout("research"),
+    shutil.copytree(BASE_WORKSPACE_FILES, root / workspace_layout("research"), dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    create_identity(root)
     return root
+
+
+def empty_store():
+    """A new, empty package store: tests never read or write the application's installed packages."""
+    import atexit
+    import tempfile
+    store = Path(tempfile.mkdtemp(prefix="theta-test-store-"))
+    atexit.register(shutil.rmtree, store, ignore_errors=True)
+    return store
 
 
 # Selected at import, so module-level catalog lookups during collection see it too.
 os.environ["THETA_WORKSPACE"] = str(base_workspace())
+os.environ["THETA_STORE"] = str(empty_store())
+os.environ["XDG_CONFIG_HOME"] = str(empty_store())
 os.environ.pop("THETA_DATA_DIR", None)
 
 
@@ -91,8 +79,8 @@ def _session_workspace():
 
 
 @pytest.fixture(autouse=True)
-def tracked_workspace(_session_workspace, monkeypatch):
-    """Select the base workspace as every test's process workspace.
+def tracked_workspace(_session_workspace, monkeypatch, tmp_path_factory, request):
+    """Select the base workspace as every test's process workspace, with an empty package store.
 
     ``WorkspacePaths.for_process()``, ``get_catalog()``, Hydra composition and worker
     subprocesses then never resolve the developer's own research folder, installed packages or
@@ -101,6 +89,12 @@ def tracked_workspace(_session_workspace, monkeypatch):
     """
     root = base_workspace()
     monkeypatch.setenv("THETA_WORKSPACE", str(root))
+    monkeypatch.setenv("THETA_STORE", str(tmp_path_factory.mktemp("store")))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("preferences")))
+    if "tmp_path" in request.fixturenames:
+        # Every test's tmp_path is an empty workspace; a test that needs a plain folder uses a subfolder.
+        from src.app.workspace import create_identity
+        create_identity(request.getfixturevalue("tmp_path"))
     monkeypatch.delenv("THETA_DATA_DIR", raising=False)
     return root
 
@@ -136,7 +130,7 @@ def build_fixture_workspace(root):
     from src.app.workspace import WorkspacePaths
     root = Path(root)
     shutil.copytree(base_workspace(), root, dirs_exist_ok=True)
-    shutil.copytree(TEST_WORKSPACE_USR, root / workspace_layout("research"), dirs_exist_ok=True)
+    shutil.copytree(TEST_WORKSPACE_EXTRAS, root / workspace_layout("research"), dirs_exist_ok=True)
     shutil.copytree(TEST_WORKSPACE_CONFIG, WorkspacePaths(root).config, dirs_exist_ok=True)
     return root
 
@@ -152,11 +146,10 @@ def fixture_workspace(tmp_path, monkeypatch):
 
 @pytest.fixture(scope="session")
 def _tuner_workspace_root(tmp_path_factory):
-    from component_fixtures import install_fixture
+    from component_fixtures import install_privately
     base = tmp_path_factory.mktemp("tuner-workspace")
     root = build_fixture_workspace(base / "workspace")
-    install_fixture(root, "search-tuner", base / "archives")
-    return root
+    return root, install_privately(root, "search-tuner", base / "archives", base / "store")
 
 
 @pytest.fixture
@@ -165,7 +158,9 @@ def tuner_workspace(_tuner_workspace_root, monkeypatch):
 
     Built once per session: tests using it must not change its files.
     """
-    root = _tuner_workspace_root
+    from component_fixtures import share_store
+    root, store = _tuner_workspace_root
+    share_store(store)
     monkeypatch.setenv("THETA_WORKSPACE", str(root))
     monkeypatch.delenv("THETA_DATA_DIR", raising=False)
     try:
