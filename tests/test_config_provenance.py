@@ -25,7 +25,7 @@ def provider(paths, package_id, value, *, origin="user", selector="fixture/net")
         "capabilities": [{"id": selector, "kind": "model", "entry_point": "provider.py:Network"}],
         "payload": {"implementations": ["provider.py"], "resources": [],
                     "configs": {destination: "configs/model/fixture/net.yaml"}},
-        "parameter_schema": {"type": "object", 
+        "parameter_schema": {"type": "object",
                              "properties": {"width": {"type": "integer", "maximum": value}}},
     }))
     return root
