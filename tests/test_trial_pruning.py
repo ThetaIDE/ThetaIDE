@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from omegaconf import OmegaConf
+from src.app.workspace import workspace_layout
 
 from src.app.objectives.api import (
     ObjectiveProgress, RunResult, TrialResults, load_objective, validate_objective,
@@ -76,7 +77,7 @@ def package(root, package_id, kind, files, capability):
 
 def workspace(tmp_path, *, body=PROGRESS_BODY, intermediate=True):
     """A pruning tuner with objective and repeated-run support, and a progress-scoring objective."""
-    tuner = tmp_path / "src/usr/packages/grid"
+    tuner = tmp_path / workspace_layout("packages", "grid")
     shutil.copytree(Path(__file__).parent / "fixtures/portable_tuner", tuner)
     (tuner / "component.py").write_text((tuner / "component.py").read_text() + MONITOR)
     manifest = json.loads((tuner / ".theta_component.json").read_text())
@@ -87,7 +88,7 @@ def workspace(tmp_path, *, body=PROGRESS_BODY, intermediate=True):
     descriptor = {"api_version": 1, "source": "progress.py"}
     if intermediate:
         descriptor["intermediate_function"] = "intermediate"
-    package(tmp_path / "src/usr/packages/progress", "progress", "objective",
+    package(tmp_path / workspace_layout("packages", "progress"), "progress", "objective",
             {"progress.py": PROGRESS_OBJECTIVE.format(body=body), "progress.json": json.dumps(descriptor)},
             {"id": "progress", "kind": "objective", "entry_point": "progress.json"})
 
@@ -130,7 +131,7 @@ def trial_workspace(tmp_path, monkeypatch):
 
 
 def manifest_statuses(root):
-    [path] = (root / "src/usr/results/executions/g/e").glob("*/manifest.json")
+    [path] = (root / workspace_layout("results", "executions/g/e")).glob("*/manifest.json")
     return [run["status"] for run in json.loads(path.read_text())["runs"]]
 
 

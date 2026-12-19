@@ -116,7 +116,7 @@ class ProviderCatalog:
                                     for item in self.distribution_inventory) else "unknown"
         if any(root.is_relative_to(p.resolve()) for p in self.paths.managed_roots):
             return meta.get("origin") if meta.get("origin") in ("hub", "local_archive") else "local_archive"
-        if root.is_relative_to(self.paths.research) or any(root.is_relative_to(p.resolve()) for p in self.extra_app_roots): return "user"
+        if root.is_relative_to(self.paths.root) or any(root.is_relative_to(p.resolve()) for p in self.extra_app_roots): return "user"
         return "unknown"
 
     def _discover(self, manifests=None):

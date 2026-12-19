@@ -19,6 +19,7 @@ from hydra import compose, initialize
 
 from src.app.pipeline.validation import find_missing_components
 from src.app.services.config_service import compose_report
+from src.app.workspace import workspace_layout
 
 
 @pytest.fixture(scope="session")
@@ -129,7 +130,7 @@ def test_preflight_blocks_supervised_without_dataset():
     """A component-free supervised config reports a missing dataset path."""
     config = {
         "paradigm": "supervised",
-        "dataset_path": "src/usr/datasets/nonexistent_data.npz",
+        "dataset_path": workspace_layout("datasets", "nonexistent_data.npz"),
         "methods": {"test": {"model": "mlp_classifier"}},
     }
     missing = find_missing_components(config)

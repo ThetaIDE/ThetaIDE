@@ -1,5 +1,7 @@
 """Model schema adapter; ordinary rows and nesting use the shared tree renderer."""
 
+from src.app.verifier.language import COMPONENT_KEYS
+
 from ..catalogs import config_tree
 from ..controls import _make_param_adder_button, _make_subtle_tool_button, _parameter_row
 from ..rendering import ParameterNode, ParameterRows
@@ -51,7 +53,9 @@ def _render_method_model_parameters(
                 picker = self._schema_widget(
                     selected,
                     selected_schema,
-                    lambda name, p=path: self._on_method_child_model_changed(method_name, model_name, p, name or ""),
+                    # A required slot offers no empty choice: choosing it keeps the selection.
+                    lambda name, p=path, r=required: None if r and not name else
+                    self._on_method_child_model_changed(method_name, model_name, p, name or ""),
                     action_path=identity,
                 )
                 child_defaults = tree.model_parameters(selected) if tree and selected else {}
@@ -59,7 +63,7 @@ def _render_method_model_parameters(
                 candidates = [
                     k
                     for k in (tree.model_parameter_keys(selected) if tree and selected else [])
-                    if k not in child_values and k not in ("name", "architecture", "type")
+                    if k not in child_values and k not in COMPONENT_KEYS
                 ]
                 add = (
                     _make_param_adder_button(

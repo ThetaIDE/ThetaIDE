@@ -48,7 +48,7 @@ def get_datamodule_class(dm_name):
 
 
 def auto_discover_datamodules() -> None:
-    """Auto-discover data modules in src/usr/data/, src/app/data/, and plugin entrypoints."""
+    """Auto-discover data modules in the workspace's data/, src/app/data/, and plugin entrypoints."""
     from src.app.core.provider_loader import discover_kind
     discover_kind("datamodule")
     _register_builtins()

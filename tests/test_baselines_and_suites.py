@@ -13,13 +13,15 @@ from src.app.core.env_vectorized import VectorizedBaseEnv
 from src.app.components.installer import HubInstaller
 from src.app.components.models import AuthorInfo, HubComponent, ReleaseInfo
 from component_fixtures import LocalHub
+from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 
 def test_benchmark_engine_resolution():
     """Runner selection is data driven by each method profile's entrypoint."""
     for path in (
-        "src/usr/algorithms/sb3-suite/sb3_runner.py",
-        "src/usr/algorithms/d3rlpy-suite/d3rlpy_runner.py",
+        workspace_layout("algorithms", "sb3-suite/sb3_runner.py"),
+        workspace_layout("algorithms", "d3rlpy-suite/d3rlpy_runner.py"),
     ):
         from src.app.pipeline.exceptions import ConfigurationError
         with pytest.raises(ConfigurationError, match="Removed execution fields"):
@@ -30,7 +32,7 @@ def test_gym_classic_control_environments(tmp_path):
     """The released gym_classic_control environments instantiate and step cleanly."""
     from src.app.core.provider_catalog import get_catalog
     from src.app.core.provider_loader import load_module
-    installer = HubInstaller(workspace_dir=tmp_path / "workspace", data_dir=tmp_path / "data")
+    installer = HubInstaller(workspace_dir=workspace(tmp_path / "workspace"), data_dir=tmp_path / "data")
     LocalHub().install(installer, "gym_classic_control")
     package = get_catalog(installer.paths).package("gym_classic_control")
     VectorizedEnv = load_module(package, "env_vectorized.py", paths=installer.paths).VectorizedEnv
@@ -55,7 +57,7 @@ def test_gym_classic_control_environments(tmp_path):
 def test_suite_installation_and_modular_uninstallation(tmp_path):
     """A suite installs independently owned packages whose profiles resolve from the packages."""
     from src.app.core.provider_catalog import get_catalog
-    installer = HubInstaller(workspace_dir=tmp_path / "workspace", data_dir=tmp_path / "data")
+    installer = HubInstaller(workspace_dir=workspace(tmp_path / "workspace"), data_dir=tmp_path / "data")
     hub = LocalHub()
     suite = hub.install(installer, "basic_suite")
     paths = installer.paths
@@ -137,7 +139,8 @@ def test_missing_component_run_guard(tmp_path):
     assert any("algorithm: sb3/ppo" in m or "agent: sb3/ppo" in m for m in missing)
     assert any("model: basics/dnn" in m for m in missing)
 
-    # Test update_launch_state disables button and sets missing component tooltip & text
+    # The window keeps the verifier result from its last composition.
+    win._launch_missing = missing
     Window.update_launch_state(win)
     mock_btn.setEnabled.assert_called_with(False)
     assert "Missing component" in mock_btn.setToolTip.call_args[0][0]
@@ -145,7 +148,7 @@ def test_missing_component_run_guard(tmp_path):
 
     # Named model mappings must be checked by their value, not the key "name". A package
     # declaring basics/dnn makes the model available; a profile alone would not.
-    shutil.copytree(Path(__file__).parent / "fixtures/workspace_usr/models/test-models",
+    shutil.copytree(Path(__file__).parent / "fixtures/workspace_extras/models/test-models",
                     mock_tree.workspace.user("model") / "test-models")
     mock_viewer.raw_data["methods"]["my_ppo"]["model"] = {
         "name": "basics/dnn", "hidden_sizes": [64, 64]
@@ -162,7 +165,7 @@ def test_component_run_guard_uses_composed_inherited_environment(tmp_path, monke
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
     monkeypatch.delenv("THETA_DATA_DIR", raising=False)
-    config_root = tmp_path / "src/usr/config"
+    config_root = tmp_path / workspace_layout("config")
     for group in ("agent", "model", "env"):
         (config_root / group).mkdir(parents=True)
     (config_root / "agent" / "fixture_agent.yaml").write_text("algorithm: fixture_agent\n", encoding="utf-8")
@@ -170,7 +173,7 @@ def test_component_run_guard_uses_composed_inherited_environment(tmp_path, monke
     (config_root / "env" / "fixture_env.yaml").write_text("env_id: CartPole-v1\n", encoding="utf-8")
     # Profiles alone do not establish provider availability. Declare native
     # providers without relying on imports or the developer's installed Hub.
-    provider = tmp_path / "src/usr/models/fixture"
+    provider = tmp_path / workspace_layout("models", "fixture")
     provider.mkdir(parents=True)
     (provider / "provider.py").write_text("raise AssertionError('UI executed provider')\n")
     (provider / ".theta_component.json").write_text(json.dumps({
@@ -210,7 +213,7 @@ def test_component_run_guard_uses_composed_inherited_environment(tmp_path, monke
 def test_dl_basics_suite_and_mnist_package_install_and_uninstall(tmp_path):
     """dl_basics_suite installs mlp, transformer, lstm and autoencoder; mnist installs and uninstalls on its own."""
     from src.app.core.provider_catalog import get_catalog
-    installer = HubInstaller(workspace_dir=tmp_path / "workspace", data_dir=tmp_path / "data")
+    installer = HubInstaller(workspace_dir=workspace(tmp_path / "workspace"), data_dir=tmp_path / "data")
     hub = LocalHub()
     suite = hub.install(installer, "dl_basics_suite")
     resolver = installer.paths.config_resolver()
@@ -232,7 +235,7 @@ def test_nsfr_and_neumann_packages(tmp_path):
     """nsfr and neumann install as independent packages; neumann loads NSFR helpers through declared exports."""
     from src.app.core.provider_catalog import get_catalog
     from src.app.core.provider_loader import provider_export
-    installer = HubInstaller(workspace_dir=tmp_path / "workspace", data_dir=tmp_path / "data")
+    installer = HubInstaller(workspace_dir=workspace(tmp_path / "workspace"), data_dir=tmp_path / "data")
     hub = LocalHub()
     for package_id in ("nsfr", "neumann"):
         hub.install(installer, package_id)

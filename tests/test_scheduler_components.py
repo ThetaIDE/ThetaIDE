@@ -7,6 +7,8 @@ from src.app.core.provider_catalog import get_catalog
 from src.app.core.contributions import ContributionRegistry
 from src.app.sites.scheduler_api import get_scheduler
 from component_fixtures import install_fixture
+from src.app.workspace import workspace_layout
+from workspace_helpers import workspace_paths
 
 
 def test_clean_distribution_has_no_tuner_or_scheduler_providers(tmp_path):
@@ -26,7 +28,7 @@ def test_installed_scheduler_status_cancel_disable_and_uninstall(tmp_path):
     from src.app.components.lifecycle import uninstall
     from src.app.sites.storage import write_json
     from src.app.sites.execution import receipt_path, cancel
-    paths = WorkspacePaths(tmp_path / 'workspace')
+    paths = workspace_paths(tmp_path / 'workspace')
     install_fixture(paths, 'batch-scheduler', tmp_path / 'archives')
     cfg = {'site': {'scheduler': 'batch', 'connection': {'host': 'fixture', 'remote_root': '/scratch/fixture'}}}
     provider = get_scheduler(cfg=cfg, paths=paths)
@@ -53,7 +55,7 @@ def test_uninstalling_a_site_package_preserves_the_users_override(tmp_path):
     from src.app.components.configuration import ConfigurationFiles
     from src.app.components.installer import HubInstaller
     from src.app.components.lifecycle import uninstall
-    paths = WorkspacePaths(tmp_path / 'workspace')
+    paths = workspace_paths(tmp_path / 'workspace')
     install_fixture(paths, 'template-site', tmp_path / 'archives')
     override = ConfigurationFiles(paths).create_override('site/lattice/_defaults')
     override.write_text('# @package site\nscheduler: batch\nconnection: {host: user-edited}\n')
@@ -80,7 +82,7 @@ def test_independent_scheduler_uses_the_same_dispatch(tmp_path):
 def test_site_profiles_are_nested_and_a_bare_name_selects_default(tmp_path):
     from src.app.sites import profiles
     from src.app.sites.catalog import create, defaults_path, load, normalize, all_profiles
-    paths = WorkspacePaths(tmp_path / 'workspace')
+    paths = workspace_paths(tmp_path / 'workspace')
     from component_fixtures import cluster_site
     cluster_site(paths)
     available = all_profiles(paths)
@@ -101,7 +103,7 @@ def test_new_site_records_only_an_explicit_scheduler(tmp_path):
     from src.app.sites.catalog import create, load
     root = tmp_path / 'workspace'
     create(root, 'unset')
-    defaults = (root / 'src/usr/sites/unset/configs/site/unset/_defaults.yaml').read_text()
+    defaults = (root / workspace_layout('sites', 'unset/configs/site/unset/_defaults.yaml')).read_text()
     assert 'installed scheduler component' in defaults and yaml.safe_load(defaults)['scheduler'] is None
     with pytest.raises(ValueError, match='must name a scheduler capability'):
         scheduler({'site': load(root, 'unset/default')})

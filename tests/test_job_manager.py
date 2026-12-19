@@ -23,6 +23,7 @@ from frontend.model import BASE_EXPERIMENT, Config, metric_points  # noqa: E402
 from src.app.workspace import WorkspacePaths  # noqa: E402
 from src.app.services.config_service import LaunchError  # noqa: E402
 from src.app.services.job_store import JobStore  # noqa: E402
+from src.app.workspace import workspace_layout
 
 app = QApplication.instance() or QApplication(sys.argv[:1])
 
@@ -458,7 +459,7 @@ def experiment_ids(project_root):
     yield make
     for experiment_id in created:
         for kind in ("logs", "checkpoints", "plots", "tensorboard"):
-            shutil.rmtree(project_root / "src/usr/results" / kind / "thetaide" / experiment_id, ignore_errors=True)
+            shutil.rmtree(WorkspacePaths.for_process().results / kind / "thetaide" / experiment_id, ignore_errors=True)
 
 
 def real_overrides(experiment_id, total_timesteps):

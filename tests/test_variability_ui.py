@@ -23,6 +23,11 @@ def test_variability_editor_preserves_evaluation_default(tmp_path):
     seeds.setText("4, 5")
     seeds.editingFinished.emit()
     assert viewer.raw_data["variability"]["training_seeds"] == [4, 5]
+    assert "training_runs" not in viewer.raw_data["variability"]
+    seeds = viewer.findChild(QLineEdit, "variabilityTrainingSeeds")
+    seeds.setText("4, 4")
+    seeds.editingFinished.emit()
+    assert viewer.raw_data["variability"]["training_seeds"] == [4, 5]  # the verifier refuses repeated seeds
     viewer.remove_block("variability")
     assert "variability" not in viewer.raw_data
     viewer.close()

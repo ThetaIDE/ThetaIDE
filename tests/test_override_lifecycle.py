@@ -10,6 +10,7 @@ from src.app.components.installer import HubInstaller
 from src.app.components.models import HubComponent, ReleaseInfo
 from src.app.components.transactions import FileTransaction, workspace_lock
 from src.app.workspace import WorkspacePaths
+from workspace_helpers import workspace_paths
 
 
 def release(tmp_path, version, width, *, name='boundary-net'):
@@ -33,7 +34,7 @@ def release(tmp_path, version, width, *, name='boundary-net'):
 
 
 def test_override_survives_update_failed_replacement_conflict_and_uninstall(tmp_path, monkeypatch):
-    paths = WorkspacePaths(tmp_path / 'workspace')
+    paths = workspace_paths(tmp_path / 'workspace')
     installer = HubInstaller(paths.root, paths.data_dir)
     installer.install(release(tmp_path, '1.0.0', 17), install_dependencies=False)
     files = ConfigurationFiles(paths)
@@ -64,7 +65,7 @@ def test_override_survives_update_failed_replacement_conflict_and_uninstall(tmp_
 
 
 def test_next_lifecycle_recovers_interrupted_override_transaction(tmp_path):
-    paths = WorkspacePaths(tmp_path / 'workspace')
+    paths = workspace_paths(tmp_path / 'workspace')
     installer = HubInstaller(paths.root, paths.data_dir)
     installer.install(release(tmp_path, '1.0.0', 17), install_dependencies=False)
     override = ConfigurationFiles(paths).create_override('model/boundary')
@@ -87,7 +88,7 @@ def test_next_lifecycle_recovers_interrupted_override_transaction(tmp_path):
 
 def test_development_inspection_and_read_use_effective_provider_profiles(tmp_path):
     from src.app.components.development import ComponentDevelopment
-    paths = WorkspacePaths(tmp_path / 'workspace')
+    paths = workspace_paths(tmp_path / 'workspace')
     installer = HubInstaller(paths.root, paths.data_dir)
     installer.install(release(tmp_path, '1.0.0', 17), install_dependencies=False)
     files = ConfigurationFiles(paths)

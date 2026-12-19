@@ -21,13 +21,15 @@ app = QApplication.instance() or QApplication(sys.argv[:1])
 
 from frontend.config_tree import ConfigTreeWidget, DraggableToolButton, TreeHeaderWidget
 from frontend.tree_tools import FileTreeItem, FileTreeWidget
+from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 
 class TestFileTreeToolbar(unittest.TestCase):
     def setUp(self):
         QSettings("ThetaIDE", "ThetaIDE").clear()
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp_dir.name) / "src/usr/config"
+        self.root = workspace(self.temp_dir.name) / workspace_layout("config")
         (self.root / "experiment" / "cartpole").mkdir(parents=True)
         (self.root / "experiment" / "cartpole" / "exp1.yaml").write_text("experiment_id: exp1\n", encoding="utf-8")
         self.tree_exp = ConfigTreeWidget(root_dir=self.root, mode="experiments")

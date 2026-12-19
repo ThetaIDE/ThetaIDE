@@ -4,7 +4,7 @@ import shutil
 from pathlib import Path
 
 import yaml
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import Qt, pyqtProperty, pyqtSignal
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -27,6 +27,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from src.app.components.yaml_edit import edit_yaml
 from src.app.core.provider_discovery import provider_discovery_snapshot
 from src.app.services.file_activity import NO_ACTIVITY, directory_activity, invalidate_activity, latest, path_activity
 from src.app.services.knowledge_archive import ArchiveMove, copy_entry, move_entry
@@ -55,6 +56,7 @@ from .tree_tools import (
     style_tool_button,
 )
 from .widgets import label
+from src.app.workspace import workspace_layout
 
 TREE_GEAR_COLORS = {
     (QIcon.Mode.Normal, QIcon.State.Off): "secondary",
@@ -111,6 +113,18 @@ class ComponentConfigTree(QTreeWidget):
         self.move_handler = None
         self.move_many_handler = None
         self.last_click_button = Qt.MouseButton.LeftButton
+        self._compact_typography = False
+
+    @pyqtProperty(bool)
+    def compactTypography(self):
+        return self._compact_typography
+
+    @compactTypography.setter
+    def compactTypography(self, enabled):
+        if enabled != self._compact_typography:
+            self._compact_typography = enabled
+            self.scheduleDelayedItemsLayout()
+            self.viewport().update()
 
     def mouseReleaseEvent(self, event):
         # itemClicked does not say which button clicked; middle-click opens a new tab.
@@ -324,7 +338,7 @@ def find_config_root():
 
 
 class ConfigTreeWidget(FileTreeWidget):
-    """File tree over src/usr/config and package profiles that allows selecting, duplicating,
+    """File tree over the workspace config tree and package profiles that allows selecting, duplicating,
 
     and creating experiments in groups.
     """
@@ -340,9 +354,9 @@ class ConfigTreeWidget(FileTreeWidget):
     delete_toolbar_group = "row2_right"
     archive_toolbar_group = "row2_right"
 
-    def __init__(self, root_dir=None, parent=None, mode="all", settings_manager=None):
+    def __init__(self, root_dir=None, parent=None, mode="all", settings_manager=None, *, workspace_open=True):
         super().__init__(parent)
-        self.root_dir = Path(root_dir) if root_dir else find_config_root()
+        self.root_dir = (Path(root_dir) if root_dir else find_config_root()) if workspace_open else None
         self.mode = mode  # "all", "experiments", "components"
         self.settings_manager = settings_manager
         self.current_rel_path = None
@@ -357,7 +371,10 @@ class ConfigTreeWidget(FileTreeWidget):
         self._profile_activity = None
         self._populated = False
         self._init_ui()
-        self.populate()
+        if workspace_open:
+            self.populate()
+        else:
+            self.setEnabled(False)
 
     def _toolbar_groups(self) -> dict[str, list[DraggableToolButton]]:
         if self.mode == "components":
@@ -688,7 +705,7 @@ class ConfigTreeWidget(FileTreeWidget):
             self._cancel_inline_group(self._active_inline_item)
         self.tree.clear()
         if not self.root_dir.exists():
-            item = QTreeWidgetItem(self.tree, ["src/usr/config (not found)"])
+            item = QTreeWidgetItem(self.tree, [f"{workspace_layout('config')} (not found)"])
             item.setToolTip(0, f"Directory not found: {self.root_dir}")
             return
 
@@ -1143,7 +1160,7 @@ class ConfigTreeWidget(FileTreeWidget):
             component = selector.split('/')[0]
             if component not in groups:
                 node = FileTreeItem(heading, [component], folder=True)
-                node.setData(0, Qt.ItemDataRole.UserRole, {'type': 'dir', 'path': str(paths.root / 'src/usr/sites' / component), 'rel_path': 'site/' + component, 'is_group': True, 'dir_loaded': True})
+                node.setData(0, Qt.ItemDataRole.UserRole, {'type': 'dir', 'path': str(paths.user('site') / component), 'rel_path': 'site/' + component, 'is_group': True, 'dir_loaded': True})
                 node.setExpanded('site/' + component in expanded)
                 groups[component] = node
             self._add_file_node(groups[component], path, custom_display_name='Defaults' if Path(selector).name == '_defaults' else Path(selector).name)
@@ -1973,7 +1990,7 @@ class ConfigTreeWidget(FileTreeWidget):
                 parsed = yaml.safe_load(raw_text)
                 if isinstance(parsed, dict) and "experiment_id" in parsed:
                     parsed["experiment_id"] = new_name.replace(".yaml", "")
-                    new_text = yaml.safe_dump(parsed, sort_keys=False)
+                    new_text = edit_yaml(raw_text, parsed)
                 else:
                     new_text = raw_text
             except Exception:

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from src.app.workspace import WorkspacePaths
+from src.app.workspace import WorkspacePaths, workspace_layout
 
 from .installer import HubInstaller
 
@@ -30,7 +30,7 @@ class ConfigurationFiles:
                     raise ValueError(f"Not an effective workspace profile: {candidate}")
                 path = candidate
         else:
-            value = candidate.as_posix().removeprefix("src/usr/config/")
+            value = candidate.as_posix().removeprefix(workspace_layout("config") + "/")
             path = self.paths.resolve_config(value)
         text = path.read_text(encoding="utf-8")
         data = yaml.safe_load(text)
@@ -102,8 +102,10 @@ class ConfigurationFiles:
         requests return the existing editable copy and never replace user edits.
         """
         import json
+
         from src.app.config_resolution import selector_path
         from src.app.core.provider_catalog import file_hash
+
         from .transactions import FileTransaction, workspace_lock, write_json
 
         relative = selector_path(selector)

@@ -20,7 +20,7 @@ def test_upload_rejects_apple_openrsync_before_network_or_staging(tmp_path, monk
     with pytest.raises(ValueError, match='brew install rsync'):
         transfer.push(tmp_path, 'cluster/cpu', 'g/e')
     assert calls == [['rsync', '--version']]
-    assert not (tmp_path / '.thetaide').exists()
+    assert [p.name for p in (tmp_path / '.thetaide').iterdir()] == ['workspace.json']  # nothing staged
 
 
 def test_preflight_honors_explicit_modern_rsync_path(monkeypatch):

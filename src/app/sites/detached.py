@@ -12,6 +12,7 @@ import uuid
 from src.app.workspace import WorkspacePaths
 from . import bundle, transfer
 from .storage import digest, read_json, record_lock, safe_path, transfer_lock, workspace_id, write_json
+from src.app.workspace import workspace_layout
 
 REMOTE = '.thetaide/site-launch'
 
@@ -48,15 +49,18 @@ def freeze(root, directory, site, experiment, overrides=()):
     workspace_id(root)
     shadow = directory / 'workspace'
     packages = get_catalog(paths).packages
-    trees = [(paths.config, 'src/usr/config'), (paths.framework_config, 'src/app/config_defaults')]
+    trees = [(paths.config, workspace_layout('config')), (paths.framework_config, 'src/app/config_defaults')]
     sources = {}
     for package in packages:
         if package.origin == 'python_distribution':
             continue
-        base = paths.application if package.origin == 'bundled' else paths.root
-        if not package.root.is_relative_to(base) or any(package.root.is_relative_to(p) for p in paths.app_roots):
+        if any(package.root.is_relative_to(p) for p in paths.app_roots):
             continue
-        relative = package.root.relative_to(base).as_posix()
+        if package.origin == 'bundled':
+            if not package.root.is_relative_to(paths.application): continue
+            relative = package.root.relative_to(paths.application).as_posix()
+        else:
+            relative = bundle.remote_package_path(paths, package)
         sources[relative] = str(package.root)
         trees.append((package.root / 'configs', relative + '/configs'))
         # Package profiles may live anywhere named by the component manifest.
@@ -75,10 +79,10 @@ def freeze(root, directory, site, experiment, overrides=()):
             target = shadow / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
-    for name in bundle.WORKSPACE_STATE:
-        source = paths.data_dir / name if name != 'workspace.json' else root / '.thetaide' / name
+    for source, relative in [*((paths.data_dir / name, '.thetaide/' + name) for name in bundle.WORKSPACE_STATE),
+                             (paths.root / workspace_layout('identity'), workspace_layout('identity'))]:
         if source.exists():
-            target = shadow / '.thetaide' / name
+            target = shadow / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
     request = dict(site=site, selected_site=selected_site, experiment=experiment, overrides=list(overrides),
@@ -102,7 +106,7 @@ def prepare(root, directory, upload):
         elif source.is_file():
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
-    selection = bundle.select(shadow, request['experiment'], request['overrides'], paths=WorkspacePaths(shadow, application=shadow))
+    selection = bundle.select(shadow, request['experiment'], request['overrides'], paths=bundle.tree_paths(shadow))
     with tempfile.TemporaryDirectory() as temporary:
         stage = Path(temporary)
         manifest = bundle.build(selection, stage)
@@ -167,6 +171,7 @@ def stage_batch(root, directories):
         batch_dir = upload / batch
         batch_dir.mkdir()
         write_json(batch_dir / 'batch.json', items)
+        write_json(batch_dir / 'layout.json', {'site_records': workspace_layout('results', 'sites')})
         shutil.copyfile(Path(__file__).with_name('submission_batch.py'), batch_dir / 'submit.py')
         script = batch_dir / 'submit.sh'
         script.write_text('#!/bin/bash\ncd ' + shlex.quote(config['remote_root']) + ' || exit 1\nexec ' +

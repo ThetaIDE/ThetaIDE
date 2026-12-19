@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from PyQt6.QtCore import QDir, QFile, QObject, QSize, QSortFilterProxyModel, QThreadPool, QTimer, Qt, pyqtSignal
+from PyQt6.QtCore import QDir, QFile, QObject, QSize, QSortFilterProxyModel, Qt, QThreadPool, QTimer, pyqtSignal
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -24,14 +24,18 @@ except ImportError:
     from PyQt6.QtWidgets import QFileSystemModel
 
 from src.app.api.desktop import (
+    NO_ACTIVITY,
     DraggableToolButton,
     FileTreeWidget,
     current_theme,
+    directory_activity,
+    invalidate_activity,
+    latest,
+    path_activity,
     refresh_tool_icons,
     style_tool_button,
     svg_icon,
 )
-from src.app.services.file_activity import NO_ACTIVITY, directory_activity, invalidate_activity, latest, path_activity
 
 _GENERATED_DIRECTORIES = {"__pycache__", ".git", ".venv", "venv", "node_modules", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 
@@ -136,7 +140,6 @@ class FileExplorer(FileTreeWidget):
         self.mode = "text_editor"
         self._expanded_toolbar_groups = None
         self.setObjectName("editorFileExplorer")
-        self.setMinimumWidth(218)
         self.root: Path | None = None
         self._related_paths: tuple[Path, ...] = ()
         self._owned_paths: tuple[Path, ...] = ()
@@ -218,6 +221,7 @@ class FileExplorer(FileTreeWidget):
         self.root_label = QLabel()
         self.root_label.setObjectName("explorerRoot")
         self.root_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.root_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         source_layout.addWidget(self.root_label)
         self.source_tree = self._tree(self.source_filter)
         source_layout.addWidget(self.source_tree, 1)
@@ -541,9 +545,5 @@ class FileExplorer(FileTreeWidget):
             f"QWidget#editorFileExplorer {{ background: {colors['panel']}; border-radius: 6px; }}"
             f"QLabel#explorerHeading {{ color: {colors['muted']}; font-size: 10px; font-weight: 600; letter-spacing: 1px; }}"
             f"QLabel#explorerRoot {{ color: {colors['text']}; font-weight: 600; padding: 4px; }}"
-            f"QTreeView {{ background: {colors['panel']}; color: {colors['text']}; border: none; outline: none; }}"
-            "QTreeView::item { min-height: 24px; padding: 1px 3px; border-radius: 4px; }"
-            f"QTreeView::item:hover {{ background: {colors['surface']}; }}"
-            f"QTreeView::item:selected {{ background: {colors['border']}; color: {colors['text']}; }}"
             f"QSplitter::handle {{ background: {colors['panel']}; }}"
         )

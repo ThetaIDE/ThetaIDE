@@ -37,7 +37,8 @@ def provider_snapshot(paths=None):
 def _workspace_resources(paths):
     """Digests of the workspace resource directories packages declare."""
     from src.app.core.workspace_resources import workspace_directories
-    return {(Path("src/usr") / directory.name / file.relative_to(directory)).as_posix(): file_hash(file)
+    from src.app.workspace import workspace_layout
+    return {workspace_layout(directory.name, file.relative_to(directory).as_posix()): file_hash(file)
             for directory in workspace_directories(paths) for file in directory.rglob('*')
             if file.is_file() and '__pycache__' not in file.parts}
 

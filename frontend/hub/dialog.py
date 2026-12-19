@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMenu,
     QMessageBox,
     QProgressBar,
@@ -30,6 +31,14 @@ from src.app.components.models import HubComponent
 # Uninstall/remove are destructive in every theme, so they keep one red (with white text, which
 # reads on it at 4.9:1) rather than borrowing a theme role that is orange or purple in some palettes.
 DANGER, DANGER_HOVER, ON_DANGER = "#cc241d", "#e0352b", "#ffffff"
+
+_KIND_LABELS = {
+    "experiment": "Experiments", "suite": "Suites", "package": "Packages", "plugin": "Plugins",
+    "method": "Algorithms", "algorithm": "Algorithms", "model": "Models", "env": "Environments",
+    "datamodule": "Data loaders", "evaluator": "Evaluators", "monitor": "Monitors",
+    "plotter": "Plotters", "tuner": "Tuners", "objective": "Objectives",
+}
+
 
 def _luminance(color: str) -> float:
     def channel(c):
@@ -121,8 +130,10 @@ class HubComponentCard(QFrame):
         hidden = self.client.local_components.hidden(self.component.id)
         self.btn_visibility.setText("Unhide" if hidden else "Hide")
         source = "Local" if self.component.extra.get("local_source") == "local" else "Hub"
-        retained = ""
-        self.source_label.setText(source + retained + (" · Hidden" if hidden else " · Visible"))
+        if self.component.is_installed and not self.component.is_managed:
+            source += {"user": " · your source in the workspace", "bundled": " · bundled with ThetaIDE"}.get(
+                self.component.installed_origin, f" · owned by {self.component.installed_origin}")
+        self.source_label.setText(source + (" · Hidden" if hidden else ""))
         self.btn_edit.setEnabled(self.component.is_installed)
         self.btn_deep_copy.setEnabled(self.component.is_installed)
 
@@ -273,10 +284,7 @@ class HubComponentCard(QFrame):
             self.members = QWidget()
             member_layout = QVBoxLayout(self.members)
             member_layout.setContentsMargins(12, 4, 0, 0)
-            ids = set(self.component.provides)
-            dependencies = self.component.extra.get("dependencies", {})
-            if isinstance(dependencies, dict):
-                ids.update(dependencies.get("components", []))
+            ids = {*self.component.provides, *self.component.dependency_ids}
             children = []
             visited = {self.component.id}
 
@@ -286,11 +294,7 @@ class HubComponentCard(QFrame):
                         continue
                     visited.add(child.id)
                     if child.kind.lower() in ("suite", "package"):
-                        deps = child.extra.get("dependencies", {})
-                        nested_ids = set(child.provides)
-                        if isinstance(deps, dict):
-                            nested_ids.update(deps.get("components", []))
-                        collect(child, nested_ids)
+                        collect(child, {*child.provides, *child.dependency_ids})
                     else:
                         children.append(child)
 
@@ -362,20 +366,24 @@ class HubComponentCard(QFrame):
         else:
             self.btn_action.setText("Install")
             self.btn_action.setObjectName("actionInstall")
-        self.btn_action.setVisible(not (self.is_bundle and self.component.is_installed and not self.component.has_update))
+        unmanaged = self.component.is_installed and not self.component.is_managed
+        self.btn_action.setVisible(not unmanaged and not (
+            self.is_bundle and self.component.is_installed and not self.component.has_update))
         self.btn_action.setEnabled(True)
         if self.has_members:
             self.btn_members.setVisible(self.component.is_installed)
             if not self.component.is_installed:
                 self.btn_members.setChecked(False)
                 self.members.hide()
-        self.btn_uninstall_update.setVisible(bool(not self.is_bundle and self.component.is_installed and self.component.has_update))
+        self.btn_uninstall_update.setVisible(bool(
+            not unmanaged and not self.is_bundle and self.component.is_installed and self.component.has_update))
         self.btn_uninstall_update.setEnabled(True)
         self._style_action_button()
         busy = self._bulk_current is not None
         if self.has_members:
             self.btn_install_all.setVisible(any(not child.is_installed for child, _ in self.child_rows.values()))
-            self.btn_uninstall_all.setVisible(any(child.is_installed for child, _ in self.child_rows.values()))
+            self.btn_uninstall_all.setVisible(any(child.is_installed and child.is_managed
+                                                  for child, _ in self.child_rows.values()))
             self.btn_install_all.setEnabled(not busy)
             self.btn_uninstall_all.setEnabled(not busy)
             self.btn_action.setEnabled(not busy)
@@ -384,6 +392,7 @@ class HubComponentCard(QFrame):
             child = (self.client.get_component(child_id) or child) if self.client is not None else child
             self.child_rows[child_id] = (child, button)
             button.setText("Uninstall" if child.is_installed else "Install")
+            button.setVisible(not child.is_installed or child.is_managed)
             button.setEnabled(not busy)
             color = DANGER if child.is_installed else theme_color("primary")
             button.setStyleSheet(_filled_button_css(color, DANGER_HOVER if child.is_installed else theme_color("primary_hover"), ON_DANGER if child.is_installed else _text_on(color)))
@@ -394,7 +403,8 @@ class HubComponentCard(QFrame):
             self.progress_bar.show()
 
     def _start_bulk(self, install):
-        children = [child for child, _ in self.child_rows.values() if child.is_installed != install]
+        children = [child for child, _ in self.child_rows.values()
+                    if child.is_installed != install and (install or child.is_managed)]
         if not children or self._bulk_current is not None:
             return
         if not install and UninstallComponentDialog(
@@ -521,7 +531,7 @@ class UninstallComponentDialog(QDialog):
         desc = QLabel(
             "The installed package, including its default profiles, will be removed. Hub "
             "components will be downloaded from the Hub when installed again. Your files in "
-            "src/usr/config, including overrides of this package's profiles, are kept."
+            "the workspace config tree, including overrides of this package's profiles, are kept."
         )
         desc.setWordWrap(True)
         desc.setStyleSheet(f"color: {theme_color('muted')}; font-size: 12px; line-height: 1.4;")
@@ -627,58 +637,27 @@ class HubView(QWidget):
         top_bar = QHBoxLayout()
         top_bar.setSpacing(6)
 
-        self.pills = {}
-        if self.mode == "components":
-            kind_options = [
-                ("experiment", "Experiments"),
-                ("suite", "Suites"),
-                ("method", "Algorithms"),
-                ("model", "Models"),
-                ("env", "Environments"),
-                ("data", "Data Loaders"),
-                ("eval", "Evaluators"),
-                ("monitor", "Monitors"),
-                ("plot", "Plotters"),
-                ("all", self.all_label),
-            ]
-            if self.include_plugins:
-                kind_options.insert(0, ("plugin", "Plugins"))
-        elif self.mode == "plugins":
-            kind_options = [
-                ("plugin", "All Plugins"),
-            ]
-        else:
-            kind_options = [
-                ("experiment", "Experiments"),
-                ("plugin", "Plugins"),
-                ("suite", "Suites"),
-                ("method", "Algorithms"),
-                ("model", "Models"),
-                ("env", "Environments"),
-                ("data", "Data Loaders"),
-                ("eval", "Evaluators"),
-                ("monitor", "Monitors"),
-                ("plot", "Plotters"),
-                ("all", "All"),
-            ]
+        # Kinds come from the registry, so every listed kind is reachable and none is empty.
+        self.kind_combo = QComboBox(self)
+        self.kind_combo.setToolTip("Component kind")
+        self.kind_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.kind_combo.currentIndexChanged.connect(self._kind_changed)
+        top_bar.addWidget(self.kind_combo)
+        self._kind_choices = None
 
-        for kind_id, label_text in kind_options:
-            btn = QPushButton(label_text)
-            btn.setCheckable(True)
-            default_kind = "plugin" if self.mode == "plugins" else "all"
-            if (self.active_kind or default_kind) == kind_id:
-                btn.setChecked(True)
-            btn.clicked.connect(lambda chk, k=kind_id: self._select_kind(k))
-            self.pills[kind_id] = btn
-            top_bar.addWidget(btn)
+        self.search_input = QLineEdit(self)
+        self.search_input.setPlaceholderText("Search name, description, tag or author")
+        self.search_input.setClearButtonEnabled(True)
+        self.search_input.setMinimumWidth(160)
+        self.search_input.textChanged.connect(self._apply_filters)
+        top_bar.addWidget(self.search_input, 1)
 
         self.show_hidden = QCheckBox("Show hidden")
         self.show_hidden.toggled.connect(self._apply_filters)
         top_bar.addWidget(self.show_hidden)
-        self.local_only = QCheckBox("Local")
+        self.local_only = QCheckBox("Local only")
         self.local_only.toggled.connect(self._apply_filters)
         top_bar.addWidget(self.local_only)
-        top_bar.addStretch()
 
         # Keep the combo as the sort state API used by HubDialog callers.
         self.sort_combo = QComboBox(self)
@@ -731,24 +710,22 @@ class HubView(QWidget):
         self.scroll_area.setWidget(self.card_container)
         main_layout.addWidget(self.scroll_area, 1)
 
-        # The embedded Component Hub uses the panel controls to switch views,
-        # so it omits the dialog footer entirely.
-        self.status_label = None
+        # The status line is always shown; the embedded hub switches views with the
+        # panel controls, so only the dialog adds a close button.
+        footer = QHBoxLayout()
+        self.status_label = QLabel("Loading the registry…")
+        self.status_label.setWordWrap(True)
+        footer.addWidget(self.status_label, 1)
         self.btn_close = None
         if self.show_footer:
-            footer = QHBoxLayout()
-            self.status_label = QLabel("Loading community registry…")
-            footer.addWidget(self.status_label, 1)
-
             self.btn_close = QPushButton(self.close_button_text)
             self.btn_close.clicked.connect(self.close_requested.emit)
             footer.addWidget(self.btn_close)
-
-            main_layout.addLayout(footer)
+        main_layout.addLayout(footer)
 
     def _set_status(self, text: str):
-        if self.status_label is not None:
-            self.status_label.setText(text)
+        notice = self.client.registry_notice
+        self.status_label.setText(f"{text} · {notice}" if notice else text)
 
     def _wire_client(self):
         self.client.indexLoaded.connect(self._on_index_loaded)
@@ -758,28 +735,50 @@ class HubView(QWidget):
         self.client.uninstallFinished.connect(self._on_uninstall_finished)
 
     def _select_kind(self, kind_id: str):
-        if kind_id not in self.pills:
-            return
-        if self.mode == "plugins":
-            self.active_kind = "plugin"
-        else:
-            self.active_kind = None if kind_id == "all" else kind_id
+        """Select a kind by ID ("all" for every kind). Before the registry loads, the
+        request is kept and applied when the kinds are known."""
+        self.active_kind = None if kind_id == "all" else kind_id
+        for index in range(self.kind_combo.count()):
+            kinds = self.kind_combo.itemData(index)
+            if (kind_id == "all" and kinds is None) or (kinds and kind_id in kinds):
+                self.kind_combo.setCurrentIndex(index)
+                return
 
-        for kid, btn in self.pills.items():
-            btn.blockSignals(True)
-            btn.setChecked(kid == kind_id)
-            btn.blockSignals(False)
+    def _kind_changed(self, index):
+        kinds = self.kind_combo.itemData(index)
+        self.active_kind = kinds[0] if kinds else None
         self._apply_filters()
 
+    def _rebuild_kind_choices(self):
+        """One entry per kind label in the listed components, keeping the selection."""
+        groups = {}
+        for comp in self.client.components:
+            if self._matches_mode(comp):
+                label = _KIND_LABELS.get(comp.kind.lower(), comp.kind.title() + "s")
+                groups.setdefault(label, set()).add(comp.kind.lower())
+        choices = [(label, tuple(sorted(kinds))) for label, kinds in sorted(groups.items())]
+        if choices == self._kind_choices:
+            return
+        self._kind_choices = choices
+        selected = self.active_kind
+        self.kind_combo.blockSignals(True)
+        self.kind_combo.clear()
+        self.kind_combo.addItem(self.all_label, None)
+        for label, kinds in choices:
+            self.kind_combo.addItem(label, kinds)
+        self.kind_combo.setCurrentIndex(0)
+        self.kind_combo.blockSignals(False)
+        self.kind_combo.setVisible(len(choices) > 1)
+        if selected:
+            self._select_kind(selected)
+        self.active_kind = self.kind_combo.currentData()[0] if self.kind_combo.currentData() else None
+
     def _on_index_loaded(self, components: List[HubComponent]):
-        filtered = [c for c in components if self._matches_mode(c)]
-        item_name = "plugins" if self.mode == "plugins" else "components"
-        self._set_status(f"Registry ready · {len(filtered)} {item_name} available")
         self._populate_cards(components)
 
     def _on_fetch_failed(self, error: str):
-        self._set_status(f"Using local cache (Network notice: {error})")
         self._populate_cards(self.client.components)
+        self._set_status(f"Registry error: {error}")
 
     def _populate_cards(self, components: List[HubComponent]):
         wanted = {c.id: c for c in components if self._matches_mode(c)}
@@ -804,16 +803,19 @@ class HubView(QWidget):
             # Insert before the trailing stretch spacer
             self.card_layout.insertWidget(self.card_layout.count() - 1, card)
 
+        self._rebuild_kind_choices()
         self._apply_filters()
 
     def _apply_filters(self):
-        query = self.search_input.text() if self.search_input is not None else ""
-        target_kind = "plugin" if self.mode == "plugins" else self.active_kind
-        matched = list(self.client.search(query=query, kind=target_kind, show_hidden=self.show_hidden.isChecked(), local_only=self.local_only.isChecked()))
+        query = self.search_input.text()
+        kinds = self.kind_combo.currentData()
+        matched = [c for c in self.client.search(query=query, show_hidden=self.show_hidden.isChecked(),
+                                                 local_only=self.local_only.isChecked())
+                   if kinds is None or c.kind.lower() in kinds]
         # Enforce mode filter
         matched = [c for c in matched if self._matches_mode(c)]
 
-        sort_mode = self.sort_combo.currentData() if hasattr(self, "sort_combo") else "default"
+        sort_mode = self.sort_combo.currentData()
         if sort_mode == "uninstalled_first":
             matched.sort(key=lambda c: (c.is_installed, c.name.lower()))
         elif sort_mode == "installed_first":
@@ -910,42 +912,3 @@ class HubDialog(QDialog):
         )
         self.hub_view.close_requested.connect(self.accept)
         layout.addWidget(self.hub_view)
-
-    @property
-    def client(self):
-        return self.hub_view.client
-
-    @property
-    def cards(self):
-        return self.hub_view.cards
-
-    @property
-    def pills(self):
-        return self.hub_view.pills
-
-    @property
-    def sort_combo(self):
-        return self.hub_view.sort_combo
-
-    @property
-    def card_layout(self):
-        return self.hub_view.card_layout
-
-    @property
-    def search_input(self):
-        return self.hub_view.search_input
-
-    @property
-    def _on_index_loaded(self):
-        return self.hub_view._on_index_loaded
-
-    def _populate_cards(self, components: List[HubComponent]):
-        return self.hub_view._populate_cards(components)
-
-    def _apply_filters(self):
-        return self.hub_view._apply_filters()
-
-    def __getattr__(self, name):
-        if name == "hub_view" or "hub_view" not in self.__dict__:
-            raise AttributeError(name)
-        return getattr(self.hub_view, name)

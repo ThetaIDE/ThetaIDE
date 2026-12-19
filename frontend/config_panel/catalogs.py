@@ -5,6 +5,7 @@ from pathlib import Path
 import yaml
 
 from src.app.core.provider_discovery import discovery_cached
+from src.app.verifier.language import COMPONENT_KEYS, TRAINING
 
 from ..config_model import ConfigTree
 
@@ -43,15 +44,8 @@ def _get_component_kind(rel_path: str) -> tuple[str, str]:
     return (parts[0].capitalize() if parts else "Component", "secondary")
 
 
-TRAINING_HYPERPARAMETERS = (
-    "lr",
-    "batch_size",
-    "gamma",
-    "epochs",
-    "eval_every_n_epochs",
-    "weight_decay",
-    "from_study",
-)
+TRAINING_HYPERPARAMETERS = (*TRAINING, "from_study")
+"""Method settings the panel groups as training settings. The verifier decides which a method takes."""
 
 
 def get_agent_candidate_hyperparameters(
@@ -72,7 +66,7 @@ def get_agent_candidate_hyperparameters(
             if key not in agent_keys:
                 agent_keys.append(key)
         for k in agent_keys:
-            if k not in ("algorithm", "name", "type", "enabled") and k not in TRAINING_HYPERPARAMETERS:
+            if k not in COMPONENT_KEYS and k != "enabled" and k not in TRAINING_HYPERPARAMETERS:
                 if k not in current_keys and k not in candidates:
                     candidates.append(k)
     return candidates
@@ -90,16 +84,29 @@ def get_model_candidate_hyperparameters(
     candidates: list[str] = []
     if tree:
         for k in tree.model_parameter_keys(model_name):
-            if k not in ("architecture", "type", "lightning_module", "name", "enabled"):
+            if k not in COMPONENT_KEYS and k not in ("lightning_module", "enabled"):
                 if k not in current_keys and k not in candidates:
                     candidates.append(k)
     return candidates
 
 
-def get_training_candidate_hyperparameters(current_keys: set[str] | None = None) -> list[str]:
-    """Candidate general training hyperparameters for a method."""
+def get_training_candidate_hyperparameters(
+    current_keys: set[str] | None = None, agent_name: str | None = None, tree: ConfigTree | None = None
+) -> list[str]:
+    """Training hyperparameters the method's algorithm takes: every one for the core runner."""
     current_keys = current_keys or set()
-    return [k for k in TRAINING_HYPERPARAMETERS if k not in current_keys]
+    keys = [k for k in TRAINING_HYPERPARAMETERS if k not in current_keys]
+    if not agent_name or tree is None:
+        return keys
+    from src.app.core.provider_discovery import provider_discovery_snapshot
+    from src.app.verifier.components import component, uses_core_runner
+
+    with provider_discovery_snapshot():
+        if uses_core_runner(agent_name, tree.workspace):
+            return keys
+        found = component("algorithm", agent_name, tree.workspace)
+    declared = found.schema["properties"] if found else {}
+    return [k for k in keys if k == "from_study" or k in declared]
 
 
 def get_method_candidate_hyperparameters(
@@ -113,10 +120,7 @@ def get_method_candidate_hyperparameters(
     candidates: list[str] = []
 
     # 1. Base training parameters
-    agent_defaults = tree.agent_hyperparameters(agent_name) if tree and agent_name else {}
-    for p in get_training_candidate_hyperparameters(current_keys):
-        if agent_defaults and p in ("lr", "batch_size", "gamma") and p not in agent_defaults:
-            continue
+    for p in get_training_candidate_hyperparameters(current_keys, agent_name, tree):
         if p not in candidates:
             candidates.append(p)
 
@@ -141,7 +145,7 @@ def _dataset_workspace():
 
 
 def discover_datasets(env_name: str | None = None, *, paths=None) -> list[str]:
-    """Discover available dataset files and folders in src/usr/datasets and results/datasets."""
+    """Discover available dataset files and folders in the workspace datasets/ and results/datasets."""
     found = []
     paths = paths or _dataset_workspace()
     base_dirs = [paths.datasets, paths.results / "datasets"]
@@ -192,39 +196,16 @@ def run_logger_switch(backend_id: str) -> tuple[str, ...]:
 DEFAULT_CHECKPOINTS = 10
 
 
-FIXED_BOX_KEYS = frozenset(
-    {
-        "defaults",
-        "paradigm",
-        "experiment_id",
-        "seed",
-        "total_timesteps",
-        "eval_episodes",
-        "epochs",
-        "eval_every_n_epochs",
-        "methods",
-        "data_module",
-        "env",
-        "site",
-        "trainer",
-        "resources",
-        "no_plot",
-        "save_dataset",
-        "recover",
-        # Dataset values are rendered in the inputs card; Hydra settings are not
-        # experiment parameters.
-        "hydra",
-        "dataset_path",
-        "description",
-        "eval_freq_steps",
-        "eval_freq",
-        "checkpoint_every_steps",
-        "num_checkpoints",
-        "save_models",
-        "checkpoint",  # the Checkpoint Settings box
-        "experiment_id",
-    }
-)
+# Top-level experiment settings the experiment card draws with its own controls. Every other
+# setting an experiment sets is drawn as a generic row or section, so no set value is hidden.
+DEDICATED_KEYS = frozenset({
+    "paradigm", "description", "env", "site", "trainer", "resources", "dataset_path", "data_module",
+    "seed", "total_timesteps", "eval_episodes", "epochs", "eval_every_n_epochs", "eval_freq_steps",
+    *CHECKPOINT_KEYS, "checkpoint", "save_models", "save_dataset", "recover", "no_plot", "run_in_parallel",
+    "parallel_eval", "one_job_per_method", "timestamp_experiment", "methods", "plots", "tuning",
+})
+FIXED_BOX_KEYS = DEDICATED_KEYS | {"defaults", "hydra"}
+"""Keys the generic sections skip: drawn by their own card, or Hydra's rather than settings."""
 
 
 _CONFIG_TREE = None
@@ -267,19 +248,6 @@ def config_tree(force_reload: bool = False, *, workspace=None):
         except (FileNotFoundError, OSError):
             _CONFIG_TREE = None
     return _CONFIG_TREE
-
-
-def _read_group_base(tree, group):
-    """The group's _base.yaml as plain data, or {} when there is none."""
-    if tree is None or not group:
-        return {}
-    path = tree.workspace.resolve_config(f"experiment/{group}/_base.yaml")
-    if not path.is_file():
-        return {}
-    try:
-        return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError):
-        return {}
 
 
 @discovery_cached

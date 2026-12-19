@@ -1,6 +1,7 @@
 from omegaconf import OmegaConf
 
 from src.app.pipeline.experiment_snapshot import save_experiment_snapshot
+from src.app.workspace import PROJECT_ROOT, workspace_layout
 
 
 def test_snapshots_preserve_original_recipe_across_recoveries(tmp_path, monkeypatch):
@@ -8,7 +9,7 @@ def test_snapshots_preserve_original_recipe_across_recoveries(tmp_path, monkeypa
     cfg = OmegaConf.create({"group": "group", "experiment_id": "run"})
     save_experiment_snapshot(cfg, {"experiment_yaml": b"seed: 1\n"})
     save_experiment_snapshot(cfg, {"experiment_yaml": b"seed: 2\n"})
-    directory = tmp_path / "src/usr/results/logs/group/run"
+    directory = tmp_path / workspace_layout("results", "logs/group/run")
     assert (directory / "experiment.yaml").read_bytes() == b"seed: 1\n"
     assert [p.read_bytes() for p in directory.glob("experiment_*.yaml")] == [b"seed: 2\n"]
 
@@ -26,7 +27,7 @@ def test_run_snapshot_handles_hydra_runtime_interpolation(tmp_path, monkeypatch)
         "hydra": {"job": {"num": "???"}, "sweep": {"subdir": "${hydra.job.num}"}},
     })
     save_run_config(cfg)
-    saved = yaml.safe_load((tmp_path / "src/usr/results/logs/group/run/config.yaml").read_text())
+    saved = yaml.safe_load((tmp_path / workspace_layout("results", "logs/group/run/config.yaml")).read_text())
     assert saved["env"]["seed"] == 42
     assert saved["tuning"] == {"n_trials": 10}
     assert "hydra" not in saved
@@ -42,7 +43,7 @@ def test_run_snapshot_with_actual_composed_hydra_config(tmp_path, monkeypatch):
 
     GlobalHydra.instance().clear()
     try:
-        with initialize_config_dir(version_base=None, config_dir=str(WorkspacePaths(tmp_path, application=WorkspacePaths().application).framework_config)):
+        with initialize_config_dir(version_base=None, config_dir=str(WorkspacePaths(tmp_path, application=PROJECT_ROOT).framework_config)):
             cfg = compose(config_name="config", return_hydra_config=True)
     finally:
         GlobalHydra.instance().clear()
@@ -50,7 +51,7 @@ def test_run_snapshot_with_actual_composed_hydra_config(tmp_path, monkeypatch):
     cfg.experiment_id = "run"
     monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
     save_run_config(cfg)
-    saved = yaml.safe_load((tmp_path / "src/usr/results/logs/group/run/config.yaml").read_text())
+    saved = yaml.safe_load((tmp_path / workspace_layout("results", "logs/group/run/config.yaml")).read_text())
     assert "hydra" not in saved
     assert saved["group"] == "group"
 
@@ -68,7 +69,7 @@ def test_local_launch_reaches_methods_with_hydra_runtime_placeholder(tmp_path, m
     monkeypatch.setattr(local_runner, "run_methods", lambda cfg, context: calls.append("methods"))
     local_runner.run_local_training(cfg, {})
     assert calls == ["methods"]
-    assert (tmp_path / "src/usr/results/logs/group/run/config.yaml").is_file()
+    assert (tmp_path / workspace_layout("results", "logs/group/run/config.yaml")).is_file()
 
 
 def test_a_launch_job_keeps_the_launch_snapshot_and_writes_only_its_method(tmp_path, monkeypatch):

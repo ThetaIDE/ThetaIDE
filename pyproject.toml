@@ -86,6 +86,7 @@ include = [
     "src", "src.app", "src.app.*", "src.plugins", "src.plugins.components", "src.plugins.components.bundled", "src.plugins.components.bundled.*",
     "src.plugins.app", "src.plugins.app.bundled", "src.plugins.app.bundled.*",
     "frontend", "frontend.*", "hydra_plugins", "hydra_plugins.*",
+    "docs.guides", "docs.guides.*", "docs.reference", "docs.reference.*",
 ]
 exclude = ["*.installed", "*.installed.*", "*.node_modules", "*.node_modules.*"]
 
@@ -94,9 +95,11 @@ exclude = ["*.installed", "*.installed.*", "*.node_modules", "*.node_modules.*"]
 "src.app" = ["config_defaults/**/*.yaml"]
 "src.plugins.components.bundled" = ["*/.theta_component.json", "**/*.json", "**/*.yaml"]
 "src.plugins.app.bundled" = ["**/*.json", "**/*.svg", "**/*.html", "**/*.js", "**/*.css", "**/*.png", "**/*.md", "**/*.txt", "**/*.mjs"]
-"frontend" = ["icons/*.svg", "icons/*.png"]
+"frontend" = ["icons/*.svg", "icons/*.png", "fonts/*.ttf", "fonts/*.txt"]
 "frontend.discussion" = ["vega.html", "vendor/*.js", "vendor/*.txt"]
 "frontend.terminal" = ["terminal.html", "vendor/*.js", "vendor/*.ttf", "vendor/*.txt"]
+"docs.guides" = ["**/*.md"]
+"docs.reference" = ["**/*.md"]
 
 # ── Ruff (linting + formatting) ─────────────────────────────
 [tool.ruff]

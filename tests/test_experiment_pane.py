@@ -1,5 +1,5 @@
 """Unit tests for the overhauled Experiment Pane in Theta-IDE:
-- ConfigTreeWidget mirroring src/usr/config/
+- ConfigTreeWidget mirroring the workspace config tree
 - Boxed ConfigViewer with real-time updates and saving
 - On-demand Hydra YAML preview (hidden by default)
 - Experiment creation and duplication
@@ -13,6 +13,8 @@ from unittest.mock import patch
 
 import pytest
 import yaml
+from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
@@ -26,6 +28,7 @@ try:
     from frontend.config_tree import ConfigTreeWidget
     from frontend.config_panel.controls import ConfigBox
     from frontend.config_viewer import ConfigViewer
+    from frontend.theme import DEFAULT, stylesheet
     HAS_PYQT6 = True
 except ImportError:
     HAS_PYQT6 = False
@@ -35,8 +38,8 @@ except ImportError:
 class TestConfigTree(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp_dir.name) / "src/usr/config"
-        # Create mock src/usr/config structure
+        self.root = workspace(self.temp_dir.name) / workspace_layout("config")
+        # Create a mock workspace config tree
         (self.root / "experiment" / "cartpole").mkdir(parents=True)
         (self.root / "agent").mkdir(parents=True)
         (self.root / "env").mkdir(parents=True)
@@ -119,8 +122,8 @@ class TestConfigTree(unittest.TestCase):
         from PyQt6.QtWidgets import QLabel
         labels_exp = tree_exp.findChildren(QLabel)
         labels_comp = tree_comp.findChildren(QLabel)
-        self.assertFalse(any("src/usr/config" in lbl.text() for lbl in labels_exp))
-        self.assertFalse(any("src/usr/config" in lbl.text() for lbl in labels_comp))
+        self.assertFalse(any(workspace_layout("config") in lbl.text() for lbl in labels_exp))
+        self.assertFalse(any(workspace_layout("config") in lbl.text() for lbl in labels_comp))
         tree_exp.close()
         tree_comp.close()
 
@@ -532,29 +535,49 @@ class TestConfigViewer(unittest.TestCase):
         self.assertIn("Total Timesteps", budget_labels)
         self.assertIn("Random Seed", budget_labels)
 
-    def test_redundant_params_stripped_from_experiment_yamls(self):
-        exp_file = Path(self.temp_dir.name) / "custom_exp.yaml"
-        exp_file.write_text(
-            "experiment_id: custom_exp\n"
-            "group: cartpole\n"
-            "seed: 42\n"
-            "total_timesteps: 10000\n",
-            encoding="utf-8"
-        )
-        viewer = ConfigViewer()
-        viewer.auto_save = True
-        viewer.load_file(exp_file, "experiment/cartpole/custom_exp.yaml")
+    def test_opening_and_saving_never_changes_a_file(self):
+        """Settings that repeat a default are the author's choice: a nearer parent may set them differently."""
+        text = ("# @package _global_\nexperiment_id: custom_exp\ngroup: cartpole\n"
+                "seed: 42  # reproduces run 7\nsave_models: true\nsave_dataset: false\nrecover: false\n"
+                "env: ${variants.${variant}.env}\nresources: {}\nmethods: {}\n")
+        for name in ("custom_exp.yaml", "_base.yaml"):
+            exp_file = Path(self.temp_dir.name) / name
+            exp_file.write_text(text, encoding="utf-8")
+            viewer = ConfigViewer()
+            self.addCleanup(viewer.close)
+            viewer.auto_save = True
+            viewer.load_file(exp_file, f"experiment/cartpole/{name}")
+            self.assertEqual(viewer.raw_data, yaml.safe_load(text))
+            self.assertEqual(exp_file.read_text(encoding="utf-8"), text)  # opening alone
+            self.assertTrue(viewer.save_to_disk())
+            self.assertEqual(exp_file.read_text(encoding="utf-8"), text)
+            viewer._on_field_edited("seed", 43)
+            viewer.flush_pending_save()
+            self.assertEqual(exp_file.read_text(encoding="utf-8"), text.replace("seed: 42", "seed: 43"))
 
-        self.assertNotIn("experiment_id", viewer.raw_data)
-        self.assertNotIn("group", viewer.raw_data)
+    def test_a_file_that_cannot_be_read_is_never_overwritten(self):
+        broken = Path(self.temp_dir.name) / "broken.yaml"
+        broken.write_text("seed: [1\n", encoding="utf-8")
+        self.viewer.auto_save = True
+        self.viewer.load_file(broken, "experiment/broken.yaml")
+        self.assertEqual(self.viewer.raw_data, {})  # nothing of the file open before
+        self.viewer._on_field_edited("seed", 5)
+        self.assertFalse(self.viewer.save_to_disk())
+        self.assertEqual(broken.read_text(encoding="utf-8"), "seed: [1\n")
+        broken.write_text("seed: 1\n", encoding="utf-8")
+        self.viewer.is_dirty = False
+        self.viewer.load_file(broken, "experiment/broken.yaml")
+        self.assertEqual(self.viewer.raw_data, {"seed": 1})
 
-        viewer.save_to_disk()
-        saved_text = exp_file.read_text(encoding="utf-8")
-        saved_data = yaml.safe_load(saved_text)
-        self.assertNotIn("experiment_id", saved_data)
-        self.assertNotIn("group", saved_data)
-        self.assertEqual(saved_data.get("seed"), 42)
-        self.assertEqual(saved_data.get("total_timesteps"), 10000)
+    def test_editing_a_method_leaves_methods_sharing_its_anchor_alone(self):
+        shared = Path(self.temp_dir.name) / "shared.yaml"
+        shared.write_text("methods:\n  A:\n    model: &net\n      name: dnn\n      size: 8\n  B:\n    model: *net\n",
+                          encoding="utf-8")
+        self.viewer.load_file(shared, "experiment/shared.yaml")
+        self.viewer.raw_data["methods"]["B"]["model"]["size"] = 16
+        self.assertTrue(self.viewer.save_to_disk())
+        methods = yaml.safe_load(shared.read_text(encoding="utf-8"))["methods"]
+        self.assertEqual((methods["A"]["model"]["size"], methods["B"]["model"]["size"]), (8, 16))
 
     def test_redundant_params_filtered_in_generic_boxes(self):
         agent_file = Path(self.temp_dir.name) / "agent_test.yaml"
@@ -715,7 +738,8 @@ class TestConfigViewer(unittest.TestCase):
         self.assertNotIn("lr", self.viewer.raw_data.get("methods", {}).get("params", {}))
 
     def test_methods_and_shared_params_title_sizes(self):
-        """Verify method box title matches experiment title size (23px heading) and shared params matches method titles (16px cardTitle)."""
+        """The standard theme gives method sections and cards their original title sizes."""
+        self.viewer.setStyleSheet(stylesheet(DEFAULT))
         self.viewer._add_universal_param("lr", 0.001)
 
         # Method box title "Methods"
@@ -726,7 +750,7 @@ class TestConfigViewer(unittest.TestCase):
         self.assertEqual(len(methods_labels), 1)
         methods_lbl = methods_labels[0]
         self.assertEqual(methods_lbl.objectName(), "heading")
-        self.assertIn("23px", methods_lbl.styleSheet())
+        self.assertEqual(methods_lbl.font().pixelSize(), 23)
         self.assertEqual(self.viewer.file_title.objectName(), "heading")
 
         # Shared params title "Shared Parameters"
@@ -737,7 +761,7 @@ class TestConfigViewer(unittest.TestCase):
         self.assertEqual(len(shared_labels), 1)
         shared_lbl = shared_labels[0]
         self.assertEqual(shared_lbl.objectName(), "cardTitle")
-        self.assertIn("16px", shared_lbl.styleSheet())
+        self.assertEqual(shared_lbl.font().pixelSize(), 16)
 
     def test_method_hyperparameter_crud(self):
         # Adding hyperparameter to method
@@ -856,7 +880,7 @@ class TestConfigViewer(unittest.TestCase):
         import json
         import textwrap
         from src.app.workspace import WorkspacePaths
-        paths = WorkspacePaths(Path(self.temp_dir.name))
+        paths = WorkspacePaths(workspace(Path(self.temp_dir.name)))
         provider = paths.research / "tuners/other"
         provider.mkdir(parents=True)
         (provider / "provider.py").write_text(textwrap.dedent(inspect.getsource(OtherTuner)))
@@ -1063,9 +1087,9 @@ app.exec()
 class TestComponentsPanel(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        # The real layout, <workspace>/src/usr/config: the panel takes the workspace (and the Hub's
+        # The real layout, the workspace config tree: the panel takes the workspace (and the Hub's
         # .thetaide) from three levels up, which for a bare temp dir is "/" on Linux and unwritable
-        self.root = Path(self.temp_dir.name) / "src/usr/config"
+        self.root = workspace(self.temp_dir.name) / workspace_layout("config")
         (self.root / "experiment" / "cartpole").mkdir(parents=True)
         (self.root / "agent").mkdir(parents=True)
         (self.root / "env").mkdir(parents=True)

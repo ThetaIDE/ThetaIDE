@@ -37,7 +37,7 @@ methods:
         shared_features: false
       symbolic:
         rules: mountaincar/monitoring_default
-        type: nsfr
+        name: nsfr
       symbolic_state:
         name: blendrl-dev/symbolic_state
         feature_count: 2

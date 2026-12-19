@@ -112,9 +112,7 @@ New execution rejects unselected tuning, including dashboard-only requests; choo
 the intended installed capability in the form or set `tuning.component` in YAML.
 No recipe files are rewritten automatically to add a historical default.
 
-Tuner field metadata supports `when`, `required_when`, `optional` and `legacy_flat`.
-`legacy_flat` opts a field into reading/removing historical flat tuning overrides;
-new writes use namespaced options. The provider declares these compatibility rules.
+Tuner field metadata supports `when`, `required_when` and `optional`.
 The shared parameter controls render fields and conditional children; host code does
 not branch on a tuner package ID. Readiness-changing edits rebuild dependent controls.
 Floating hover controls leave the host tree when their owning rows are destroyed.
@@ -151,8 +149,5 @@ The independent fixtures in `tests/fixtures/contribution_provider` and
 `tests/fixtures/contribution_tuner` exercise generic site/command/setup slots and
 non-Optuna configuration and monitor behavior respectively.
 
-This is not the optional-component acceptance gate: Slurm setup, execution commands
-and scheduler monitors still need migration to contributions; legacy app-plugin
-settings still use their existing hosts. Optuna remains bundled.
-Physical extraction, optional installation, full desktop lifecycle wiring and the
-versioned app host facade remain outstanding.
+The Slurm component declares `settings.site`, `commands.site` and `monitor.scheduler` contributions; see the
+[scheduler contract](SCHEDULER_CONTRACT.md#manifest).

@@ -18,8 +18,8 @@ connection:
   host: null
   remote_root: null
   python: venv/bin/python3
-  ssh_config: src/usr/sites/local/ssh_config
+  ssh_config: sites/local/ssh_config
   rsync_executable: rsync
   remote_rsync: rsync
 shortcuts:
-  directory: src/usr/sites/local/bin
+  directory: sites/local/bin

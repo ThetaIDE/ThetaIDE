@@ -11,37 +11,42 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QByteArray, QEvent, QRectF, Qt, QUrl
+from PyQt6.QtCore import QByteArray, QEvent, QRectF, QSignalBlocker, QSize, Qt, QUrl
 from PyQt6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPixmap, QTextDocument
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import (
-    QComboBox,
     QDialog,
     QFrame,
-    QHBoxLayout,
     QLabel,
     QLineEdit,
-    QPushButton,
     QScrollArea,
     QSplitter,
     QTextBrowser,
     QTextEdit,
-    QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from src.app.api.desktop import current_theme, label, svg_icon, theme_color
+from src.app.api.desktop import (
+    DraggableToolButton,
+    FileTreeItem,
+    FileTreeWidget,
+    current_theme,
+    label,
+    refresh_tool_icons,
+    style_tool_button,
+    svg_icon,
+    theme_color,
+)
 
 from .content import ARTICLES, DocArticle, search_articles
 
 if TYPE_CHECKING:
     from src.app.api.desktop import PluginContext
 
-_BUTTON_ICON_COLORS = {(QIcon.Mode.Normal, QIcon.State.Off): "text"}
-_SEARCH_ICON_COLORS = {(QIcon.Mode.Normal, QIcon.State.Off): "muted"}
+_OUTLINE_ICON_COLORS = {(QIcon.Mode.Normal, QIcon.State.Off): "text"}
 _CODE_BLOCK = re.compile(r"<pre><code>(.*?)</code></pre>", re.DOTALL)
 _SECTION = re.compile(r"<h3>(.*?)</h3>", re.DOTALL)
 _LEADING_H2 = re.compile(r"^\s*<h2>.*?</h2>", re.DOTALL)
@@ -181,6 +186,49 @@ class DiagramDialog(QDialog):
         self.resize(width + 40, height)
 
 
+class DocumentationOutline(FileTreeWidget):
+    """Read-only article navigation with Theta's shared tree controls."""
+
+    mode = "documentation"
+    sort_toolbar_group = None
+    delete_toolbar_group = None
+    archive_toolbar_group = None
+
+    def __init__(self, context: PluginContext | None = None):
+        super().__init__()
+        self.settings_manager = context.tree_toolbar_store() if context is not None else None
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        self.btn_collapse = style_tool_button(DraggableToolButton("collapse_all"), "collapse_all", "Collapse all")
+        self.btn_collapse.clicked.connect(self.collapse_all)
+        self.btn_expand = style_tool_button(DraggableToolButton("expand_all"), "expand_all", "Expand all")
+        self.btn_expand.clicked.connect(self.expand_all)
+        self.btn_search = style_tool_button(DraggableToolButton("search"), "search", "Search documentation")
+        self._init_tree_toolbar(layout)
+
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search documentation…")
+        self.search.setClearButtonEnabled(True)
+        self.watch_search()
+        layout.addWidget(self.search)
+
+        self.tree = QTreeWidget()
+        self.tree.setAccessibleName("Documentation contents")
+        self.tree.setHeaderHidden(True)
+        self.tree.setIndentation(20)
+        self.tree.setIconSize(QSize(20, 20))
+        self.tree.setExpandsOnDoubleClick(False)
+        self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.tree.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self._connect_file_tree(self.tree)
+        layout.addWidget(self.tree, 1)
+
+    def _toolbar_groups(self):
+        return {"row1_left": [self.btn_collapse, self.btn_expand, self.btn_search]}
+
+
 class DocumentationPanel(QWidget):
     """Main documentation browser panel in Theta-IDE."""
 
@@ -197,7 +245,6 @@ class DocumentationPanel(QWidget):
         self._last_heading_scroll: float | None = None
         self._active_section: str | None = None
         self._init_ui()
-        self._populate_categories()
         self._apply_theme()
         self._populate_articles()
         self._fit_contents_width()
@@ -208,79 +255,16 @@ class DocumentationPanel(QWidget):
         root.setContentsMargins(18, 14, 18, 14)
         root.setSpacing(12)
 
-        # ── Top Toolbar ─────────────────────────────────────────────────────────
-        toolbar = QHBoxLayout()
-        toolbar.setSpacing(10)
-
-        self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("Search documentation, topics, or keywords…")
-        self.search_action = self.search_input.addAction(QIcon(), QLineEdit.ActionPosition.LeadingPosition)
-        self.search_input.setClearButtonEnabled(True)
-        self.search_input.setMinimumWidth(260)
-        self.search_input.textChanged.connect(self._on_search_changed)
-        toolbar.addWidget(self.search_input, 1)
-
-        self.cat_combo = QComboBox()
-        self.cat_combo.setMinimumWidth(160)
-        self.cat_combo.currentIndexChanged.connect(self._on_filter_changed)
-        toolbar.addWidget(self.cat_combo)
-
-        self.btn_hotkeys = QPushButton("Hotkeys")
-        self.btn_hotkeys.setToolTip("Open Settings › Hotkeys")
-        self.btn_hotkeys.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_hotkeys.clicked.connect(self._open_hotkeys)
-        toolbar.addWidget(self.btn_hotkeys)
-
-        self.btn_hub = QPushButton("Community Hub")
-        self.btn_hub.setToolTip("Explore Community Hub components")
-        self.btn_hub.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_hub.clicked.connect(self._open_hub)
-        toolbar.addWidget(self.btn_hub)
-
-        root.addLayout(toolbar)
-
-        # ── Main Splitter ────────────────────────────────────────────────────────
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setHandleWidth(10)
         splitter.setChildrenCollapsible(False)
 
-        # Left: the outline
-        left_container = QWidget()
-        left_layout = QVBoxLayout(left_container)
-        left_layout.setContentsMargins(0, 0, 0, 0)
-        left_layout.setSpacing(6)
-        contents_row = QHBoxLayout()
-        contents_row.setContentsMargins(0, 0, 0, 0)
-        contents_row.setSpacing(2)
-        contents_row.addWidget(label("CONTENTS", "eyebrow"))
-        contents_row.addStretch()
-        self.btn_expand_all = QToolButton()
-        self.btn_expand_all.setText("Expand all")
-        self.btn_expand_all.setToolTip("Unfold every category and article")
-        self.btn_expand_all.clicked.connect(lambda: self.set_all_expanded(True))
-        self.btn_collapse_all = QToolButton()
-        self.btn_collapse_all.setText("Collapse all")
-        self.btn_collapse_all.setToolTip("Fold every category and article")
-        self.btn_collapse_all.clicked.connect(lambda: self.set_all_expanded(False))
-        for button in (self.btn_expand_all, self.btn_collapse_all):
-            button.setObjectName("docOutlineAction")
-            button.setAutoRaise(True)
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            contents_row.addWidget(button)
-        left_layout.addLayout(contents_row)
-
-        self.toc = QTreeWidget()
-        self.toc.setObjectName("docOutline")
-        self.toc.setHeaderHidden(True)
-        self.toc.setIndentation(14)
-        self.toc.setExpandsOnDoubleClick(False)  # one click on a header toggles it
-        self.toc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.toc.setTextElideMode(Qt.TextElideMode.ElideRight)
-        self.toc.itemClicked.connect(self._on_outline_clicked)
-        self.toc.itemExpanded.connect(lambda item: self._remember_expansion(item, expanded=True))
-        self.toc.itemCollapsed.connect(lambda item: self._remember_expansion(item, expanded=False))
-        left_layout.addWidget(self.toc, 1)
-        splitter.addWidget(left_container)
+        self.outline = DocumentationOutline(self.context)
+        self.outline.search.textChanged.connect(self._on_search_changed)
+        self.outline.tree.itemClicked.connect(self._on_outline_clicked)
+        self.outline.tree.itemExpanded.connect(lambda item: self._remember_expansion(item, expanded=True))
+        self.outline.tree.itemCollapsed.connect(lambda item: self._remember_expansion(item, expanded=False))
+        splitter.addWidget(self.outline)
 
         # Right: the article as one page (header over text), no box around each part
         self.page = QFrame()
@@ -339,9 +323,10 @@ class DocumentationPanel(QWidget):
 
     def _fit_contents_width(self, cap: int = 360):
         """Open the outline wide enough for the longest article title (up to `cap` px)."""
-        metrics = self.toc.fontMetrics()
+        tree = self.outline.tree
+        metrics = tree.fontMetrics()
         longest = max((metrics.horizontalAdvance(art.title) for art in ARTICLES), default=200)
-        chrome = 2 * self.toc.frameWidth() + 2 * self.toc.indentation() + 24 + 16  # indent, padding, scrollbar
+        chrome = 2 * tree.frameWidth() + 2 * tree.indentation() + tree.iconSize().width() + 24 + 16
         self.splitter.setSizes([min(cap, longest + chrome), 900])
 
     # ── Theme ───────────────────────────────────────────────────────────────────
@@ -361,20 +346,7 @@ class DocumentationPanel(QWidget):
         """Colors for the panel's own widgets, all from the current theme."""
         self._styled_for = _theme_key()
         border, accent = theme_color("border"), theme_color("accent")
-        self.toc.setStyleSheet(
-            f"QTreeWidget#docOutline {{ background: transparent; border: 0; outline: 0; }} "
-            "QTreeWidget#docOutline::item { padding: 5px 4px; border: 0; border-radius: 4px; } "
-            f"QTreeWidget#docOutline::item:hover {{ background: {theme_color('surface')}; }} "
-            f"QTreeWidget#docOutline::item:selected {{ background: {theme_color('raised')}; color: {accent}; }}"
-        )
-        # Quiet text buttons; set on each button, since they sit beside the outline, not inside it
-        action_css = (
-            f"QToolButton#docOutlineAction {{ color: {theme_color('muted')}; font-size: 11px; padding: 1px 6px; "
-            "border: 0; border-radius: 4px; background: transparent; } "
-            f"QToolButton#docOutlineAction:hover {{ color: {theme_color('text')}; background: {theme_color('surface')}; }}"
-        )
-        self.btn_expand_all.setStyleSheet(action_css)
-        self.btn_collapse_all.setStyleSheet(action_css)
+        refresh_tool_icons(self.outline)
         self.page.setStyleSheet(
             f"QFrame#docPage {{ background: {theme_color('base')}; border: 1px solid {border}; border-radius: 10px; }} "
             f"QLabel#docBreadcrumb {{ background: transparent; color: {accent}; font-size: 11px; font-weight: 600; "
@@ -385,9 +357,6 @@ class DocumentationPanel(QWidget):
             "QWidget#docHeader { background: transparent; } "
             "QTextBrowser#docText { background: transparent; border: 0; padding: 0; font-size: 13px; }"
         )
-        self.btn_hotkeys.setIcon(svg_icon("hotkeys", _BUTTON_ICON_COLORS, size=16))
-        self.btn_hub.setIcon(svg_icon("hub", _BUTTON_ICON_COLORS, size=16))
-        self.search_action.setIcon(svg_icon("search", _SEARCH_ICON_COLORS, size=16))
 
     def _article_css(self) -> str:
         """Styles for an article. Qt rich text supports a CSS subset (no border-radius, no rgba,
@@ -413,73 +382,58 @@ class DocumentationPanel(QWidget):
 
     # ── Outline ─────────────────────────────────────────────────────────────────
 
-    def _populate_categories(self):
-        self.cat_combo.clear()
-        self.cat_combo.addItem("All Categories", "all")
-        for cat in self._categories(ARTICLES):
-            self.cat_combo.addItem(cat, cat)
-
-    @staticmethod
-    def _categories(articles) -> list[str]:
-        """Categories in the order their first article appears (the docs' reading order)."""
-        seen: list[str] = []
-        for art in articles:
-            if art.category not in seen:
-                seen.append(art.category)
-        return seen
-
     def _populate_articles(self):
-        """Rebuild the outline: category → article → section, for the articles matching the filters."""
-        query = self.search_input.text().strip()
-        cat = self.cat_combo.currentData()
-        matched = search_articles(query)
-        if cat and cat != "all":
-            matched = [art for art in matched if art.category == cat]
+        """Rebuild the outline from articles matching the search, in reading order."""
+        query = self.outline.search.text().strip()
+        categories: dict[str, list[DocArticle]] = {}
+        for article in search_articles(query):
+            categories.setdefault(article.category, []).append(article)
 
-        self.toc.blockSignals(True)
-        self.toc.clear()
-        category_font = _resized(self.toc.font(), 0.88)
+        tree = self.outline.tree
+        folder_icon = svg_icon("folder", _OUTLINE_ICON_COLORS)
+        file_icon = svg_icon("file", _OUTLINE_ICON_COLORS)
+        category_font = _resized(tree.font(), 0.88)
         category_font.setBold(True)
         category_font.setCapitalization(QFont.Capitalization.AllUppercase)
         category_font.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 106)
-        section_font = _resized(self.toc.font(), 0.95)
+        section_font = _resized(tree.font(), 0.95)
         muted, section_color = QColor(theme_color("muted")), QColor(theme_color("comment"))
 
-        for category in self._categories(matched):
-            cat_item = QTreeWidgetItem([category])
-            cat_item.setData(0, Qt.ItemDataRole.UserRole, (CATEGORY, None, None))
-            cat_item.setFont(0, category_font)
-            cat_item.setForeground(0, muted)
-            cat_item.setFlags(Qt.ItemFlag.ItemIsEnabled)  # a header: toggles, isn't selected
-            self.toc.addTopLevelItem(cat_item)
-            for art in (a for a in matched if a.category == category):
-                art_item = QTreeWidgetItem([art.title])
-                art_item.setData(0, Qt.ItemDataRole.UserRole, (ARTICLE, art.id, None))
-                art_item.setToolTip(0, f"{art.title}\n{art.summary}")
-                cat_item.addChild(art_item)
-                for i, section in enumerate(article_sections(art)):
-                    sec_item = QTreeWidgetItem([section])
-                    sec_item.setData(0, Qt.ItemDataRole.UserRole, (SECTION, art.id, f"sec-{i}"))
-                    sec_item.setFont(0, section_font)
-                    sec_item.setForeground(0, section_color)
-                    sec_item.setToolTip(0, section)
-                    art_item.addChild(sec_item)
-                art_item.setExpanded(art.id in self._expanded_articles)
-            # Searching shows every match; otherwise headers stay as the user left them
-            cat_item.setExpanded(bool(query) or category not in self._collapsed_categories)
+        with QSignalBlocker(tree):
+            tree.clear()
+            for category, articles in categories.items():
+                cat_item = FileTreeItem(tree, [category], folder=True)
+                cat_item.setData(0, Qt.ItemDataRole.UserRole, (CATEGORY, None, None))
+                cat_item.setFont(0, category_font)
+                cat_item.setForeground(0, muted)
+                cat_item.setIcon(0, folder_icon)
+                cat_item.setFlags(Qt.ItemFlag.ItemIsEnabled)  # toggle the header without selecting it
+                for art in articles:
+                    art_item = FileTreeItem(cat_item, [art.title])
+                    art_item.setData(0, Qt.ItemDataRole.UserRole, (ARTICLE, art.id, None))
+                    art_item.setIcon(0, file_icon)
+                    art_item.setToolTip(0, f"{art.title}\n{art.summary}")
+                    for i, section in enumerate(article_sections(art)):
+                        sec_item = FileTreeItem(art_item, [section])
+                        sec_item.setData(0, Qt.ItemDataRole.UserRole, (SECTION, art.id, f"sec-{i}"))
+                        sec_item.setFont(0, section_font)
+                        sec_item.setForeground(0, section_color)
+                        sec_item.setToolTip(0, section)
+                    art_item.setExpanded(art.id in self._expanded_articles)
+                # Searching shows every match without recording temporary expansion.
+                cat_item.setExpanded(bool(query) or category not in self._collapsed_categories)
 
-        if self.toc.topLevelItemCount() == 0:
-            empty = QTreeWidgetItem(["No matching topics found"])
-            empty.setFlags(Qt.ItemFlag.NoItemFlags)
-            self.toc.addTopLevelItem(empty)
-        self.toc.blockSignals(False)
+            if not categories:
+                empty = FileTreeItem(tree, ["No matching topics found"])
+                empty.setFlags(Qt.ItemFlag.NoItemFlags)
         self._mark_current_article()
 
     def article_items(self) -> list[QTreeWidgetItem]:
         """The outline's article entries, in order."""
+        tree = self.outline.tree
         items = []
-        for i in range(self.toc.topLevelItemCount()):
-            cat_item = self.toc.topLevelItem(i)
+        for i in range(tree.topLevelItemCount()):
+            cat_item = tree.topLevelItem(i)
             items.extend(cat_item.child(j) for j in range(cat_item.childCount()))
         return items
 
@@ -490,20 +444,13 @@ class DocumentationPanel(QWidget):
         elif kind == ARTICLE:
             (self._expanded_articles.add if expanded else self._expanded_articles.discard)(article_id)
 
-    def set_all_expanded(self, expanded: bool):
-        """Expand all / Collapse all: every category and every article."""
-        for i in range(self.toc.topLevelItemCount()):
-            cat_item = self.toc.topLevelItem(i)
-            cat_item.setExpanded(expanded)  # the expand/collapse signals record each change
-            for j in range(cat_item.childCount()):
-                cat_item.child(j).setExpanded(expanded)
-
     def _mark_current_article(self):
         """Select the open article in the outline. Expansion is left as the user set it."""
+        tree = self.outline.tree
         for item in self.article_items():
             if item.data(0, Qt.ItemDataRole.UserRole)[1] == self.current_article_id:
-                self.toc.setCurrentItem(item)
-                self.toc.scrollToItem(item)
+                tree.setCurrentItem(item)
+                tree.scrollToItem(item)
                 break
         self._active_section = None
         self._sync_outline_to_scroll()
@@ -582,10 +529,10 @@ class DocumentationPanel(QWidget):
         target = next((article.child(j) for j in range(article.childCount())
                        if article.child(j).data(0, Qt.ItemDataRole.UserRole)[2] == anchor), article)
         if not target.isHidden() and (target is article or article.isExpanded()):
-            self.toc.setCurrentItem(target)
-            self.toc.scrollToItem(target)
+            self.outline.tree.setCurrentItem(target)
+            self.outline.tree.scrollToItem(target)
         else:
-            self.toc.setCurrentItem(article)  # its sections are folded away: the article stands for them
+            self.outline.tree.setCurrentItem(article)  # its sections are folded away: the article stands for them
 
     def _on_outline_clicked(self, item: QTreeWidgetItem, _column: int = 0):
         kind, article_id, anchor = item.data(0, Qt.ItemDataRole.UserRole) or (None, None, None)
@@ -601,20 +548,9 @@ class DocumentationPanel(QWidget):
                 self.select_article(article_id)
             self.browser.scrollToAnchor(anchor)
 
-    def _first_article_id(self):
-        items = self.article_items()
-        return items[0].data(0, Qt.ItemDataRole.UserRole)[1] if items else None
-
-    def _on_search_changed(self, text: str):
+    def _on_search_changed(self, _text: str):
         self._populate_articles()
-        self._open_a_match()
-
-    def _on_filter_changed(self, index: int):
-        self._populate_articles()
-        self._open_a_match()
-
-    def _open_a_match(self):
-        """Keep the open article if it still matches the search and filter; otherwise open the first match."""
+        # Keep the open article if it matches. Otherwise open the first match.
         ids = [item.data(0, Qt.ItemDataRole.UserRole)[1] for item in self.article_items()]
         if ids and self.current_article_id not in ids:
             self.select_article(ids[0])
@@ -667,14 +603,6 @@ class DocumentationPanel(QWidget):
         return dialog
 
     # ── IDE navigation ──────────────────────────────────────────────────────────
-
-    def _open_hotkeys(self):
-        if self.context and hasattr(self.context, "open_settings"):
-            self.context.open_settings("hotkeys")
-
-    def _open_hub(self):
-        if self.context and hasattr(self.context, "open_component_hub"):
-            self.context.open_component_hub()
 
     def _navigate_ide(self, pane_id: str):
         if pane_id == "settings" and self.context and hasattr(self.context, "open_settings"):

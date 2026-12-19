@@ -3,6 +3,8 @@
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QVBoxLayout
 
+from src.app.verifier.language import COMPONENT_KEYS
+
 from ...config_model import component_selection
 from ...widgets import ToggleSlider, label
 from ..catalogs import (
@@ -36,7 +38,9 @@ from ..editors import number_field
 
 def build(self, data, resolved, tree, paradigm, is_base):
     # --- BOX 2 / 3: METHODS & AGENT ARCHITECTURES ---
-    methods_dict = data.get("methods", {})
+    methods_dict = data.get("methods") or {}
+    inherited_methods = {name: spec for name, spec in (resolved.get("methods") or {}).items()
+                         if name != "params" and isinstance(spec, dict)}
     # Pickers and status lines judge candidates against the experiment composed so far.
     draft = self._compatibility_draft()
     box_methods = ConfigBox("Methods", "Configured agents, policies, and hyperparameter overrides")
@@ -77,8 +81,9 @@ def build(self, data, resolved, tree, paradigm, is_base):
         inherited_label.setTextFormat(Qt.TextFormat.PlainText)
         inherited_label.setWordWrap(True)
         m_layout.addWidget(inherited_label)
-        self._inherited_methods_label = inherited_label
-        self.set_composed_methods(self._composed_method_names)
+        inherited_names = [name for name in inherited_methods if name not in methods_dict]
+        inherited_label.setText("Inherited methods: " + ", ".join(inherited_names) if inherited_names else "")
+        inherited_label.setVisible(bool(inherited_names))
 
     if show_params:
         p_card = QFrame()
@@ -90,7 +95,7 @@ def build(self, data, resolved, tree, paradigm, is_base):
         p_header = QHBoxLayout()
         p_header.setSpacing(8)
         lbl_shared = label("Shared Parameters", "cardTitle")
-        lbl_shared.setStyleSheet("font-size: 16px; font-weight: 600;")
+        lbl_shared.setProperty("typographyRole", "methodGroup")
         p_header.addWidget(lbl_shared)
 
         curr_params = (
@@ -172,6 +177,11 @@ def build(self, data, resolved, tree, paradigm, is_base):
                 continue
             # Render nested algorithm overrides through the existing method
             # controls; edits still target their original YAML container.
+            for kind in ("agent", "model"):  # an override of an inherited method keeps its components
+                own = m_spec.get(kind)
+                name, _ = component_selection(inherited_methods.get(m_name, {}).get(kind))
+                if name and not component_selection(own)[0]:
+                    m_spec = {**m_spec, kind: {"name": name, **own} if isinstance(own, dict) else name}
             _, agent_inner = component_selection(m_spec.get("agent"))
             m_spec = {**agent_inner, **m_spec}
             sub_card = QFrame()
@@ -198,22 +208,18 @@ def build(self, data, resolved, tree, paradigm, is_base):
 
             m_title = TitleLabel(m_name)
             m_title.setObjectName("cardTitle")
+            m_title.setProperty("typographyRole", "methodGroup")
             m_title.setToolTip(f"{m_name}\n(Click to rename)")
             title_row.addWidget(m_title)
 
             m_edit = InlineTitleEditor(m_name)
             m_edit.setObjectName("methodEditor")
-            m_edit.setStyleSheet("font-size: 16px; font-weight: 600; padding: 2px 6px; border-radius: 4px;")
             m_edit.hide()
             title_row.addWidget(m_edit)
 
-            cand_train = get_training_candidate_hyperparameters(set(m_spec.keys()))
             selected_agent, _ = component_selection(m_spec.get("agent"))
+            cand_train = get_training_candidate_hyperparameters(set(m_spec.keys()), selected_agent, tree)
             agent_defaults = tree.agent_hyperparameters(selected_agent) if tree and selected_agent else {}
-            if agent_defaults:
-                cand_train = [
-                    key for key in cand_train if key not in ("lr", "batch_size", "gamma") or key in agent_defaults
-                ]
             btn_add_tp = None
             if cand_train:
                 btn_add_tp = _make_param_adder_button(
@@ -355,7 +361,7 @@ def build(self, data, resolved, tree, paradigm, is_base):
                     agent_param_keys = (
                         set(agent_defaults.keys())
                         - set(TRAINING_HYPERPARAMETERS)
-                        - {"algorithm", "name", "type", "enabled"}
+                        - COMPONENT_KEYS - {"enabled"}
                     )
 
                     # 1. Overridden keys in m_spec
@@ -524,7 +530,7 @@ def build(self, data, resolved, tree, paradigm, is_base):
                 model_defs = dict(tree.model_parameters(model_name)) if tree else {}
                 model_keys = set(tree.model_parameter_keys(model_name)) if tree else set(model_defs)
                 model_keys.update(model_inner.keys() if isinstance(model_inner, dict) else ())
-                model_keys -= {"architecture", "type", "lightning_module", "name"}
+                model_keys -= COMPONENT_KEYS | {"lightning_module"}
 
                 model_values = {}
                 for key in model_keys:
@@ -570,22 +576,21 @@ def build(self, data, resolved, tree, paradigm, is_base):
 
             # --- TRAINING PARAMETERS SECTION (UNINDENTED, NO HEADER) ---
             train_rows = []
-            u_params = self.raw_data.get("methods", {}).get("params", {})
-            base_def_name, base_def_spec = self._get_group_default_method()
-            base_def_spec = base_def_spec or {}
+            effective = self._effective_method(m_name)
+            effective = {**agent_defaults, **component_selection(effective.get("agent"))[1], **effective}
 
             from ..editors import value_editor
 
             training = [
-                ("lr", "Learning Rate (lr)", 0.0003, {"type": "number", "exclusiveMinimum": 0}),
-                ("batch_size", "Batch Size", 64, {"type": "integer", "minimum": 1}),
-                ("gamma", "Discount Factor (γ)", 0.99, {"type": "number", "minimum": 0, "maximum": 1}),
+                ("lr", "Learning Rate (lr)", {"type": "number", "exclusiveMinimum": 0}),
+                ("batch_size", "Batch Size", {"type": "integer", "minimum": 1}),
+                ("gamma", "Discount Factor (γ)", {"type": "number", "minimum": 0, "maximum": 1}),
             ]
-            for key, title, default, schema in training:
+            for key, title, schema in training:
                 present = key in m_spec
-                if not present and not show_all_defs:
+                value = m_spec[key] if present else effective.get(key)
+                if not present and (not show_all_defs or value is None):
                     continue
-                value = m_spec.get(key, u_params.get(key, base_def_spec.get(key, default)))
                 field = value_editor(
                     value, schema, lambda value, mn=m_name, k=key: self._on_method_param_edited(mn, k, value)
                 )
@@ -693,7 +698,6 @@ def build(self, data, resolved, tree, paradigm, is_base):
                 p_edit.setPlaceholderText(f"Method name (e.g. {def_name})...")
             else:
                 p_edit.setPlaceholderText("Method name...")
-            p_edit.setStyleSheet("font-size: 16px; font-weight: 600; padding: 2px 6px; border-radius: 4px;")
             p_title_row.addWidget(p_edit)
             p_title_row.addStretch()
 

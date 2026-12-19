@@ -11,6 +11,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
@@ -38,7 +40,8 @@ def setUpModule():
         return
 
     _SHARED_TMP = tempfile.TemporaryDirectory()
-    root = Path(_SHARED_TMP.name) / "src/usr/config"
+    workspace(_SHARED_TMP.name)
+    root = Path(_SHARED_TMP.name) / workspace_layout("config")
 
     # Paradigms
     (root / "paradigms").mkdir(parents=True, exist_ok=True)
@@ -84,21 +87,21 @@ def setUpModule():
     exp_dir = root / "experiment"
     (exp_dir / "cartpole").mkdir(parents=True, exist_ok=True)
     (exp_dir / "cartpole" / "_base.yaml").write_text(
-        "paradigm: online_rl\nenv: cartpole\neval_episodes: 10\n",
+        "# @package _global_\nparadigm: online_rl\nenv: cartpole\neval_episodes: 10\n",
         encoding="utf-8",
     )
     (exp_dir / "cartpole" / "demo.yaml").write_text(
-        "experiment_id: cp_demo\ntotal_timesteps: 10000\n",
+        "# @package _global_\ndefaults: [/experiment/cartpole/_base, _self_]\nexperiment_id: cp_demo\ntotal_timesteps: 10000\n",
         encoding="utf-8",
     )
 
     (exp_dir / "mimic").mkdir(parents=True, exist_ok=True)
     (exp_dir / "mimic" / "_base.yaml").write_text(
-        "paradigm: offline_rl\nenv: mimic\neval_episodes: 0\n",
+        "# @package _global_\nparadigm: offline_rl\nenv: mimic\neval_episodes: 0\n",
         encoding="utf-8",
     )
     (exp_dir / "mimic" / "demo.yaml").write_text(
-        "experiment_id: mimic_demo\n",
+        "# @package _global_\ndefaults: [/experiment/mimic/_base, _self_]\nexperiment_id: mimic_demo\n",
         encoding="utf-8",
     )
 
@@ -118,7 +121,7 @@ def tearDownModule():
 def an_experiment_in(group):
     """Any experiment in `group`, as (path, rel_path)."""
     if _SHARED_TMP is not None:
-        directory = Path(_SHARED_TMP.name) / "src/usr/config/experiment" / group
+        directory = Path(_SHARED_TMP.name) / workspace_layout("config", "experiment") / group
         for path in sorted(directory.glob("*.yaml")):
             if not path.name.startswith("_"):
                 return path, f"experiment/{group}/{path.name}"
@@ -173,7 +176,7 @@ class ConfigViewerConstraintTest(unittest.TestCase):
 @unittest.skipIf(not HAS_PYQT6, "PyQt6 not installed in current environment")
 class TestConfigTreeAvailable(unittest.TestCase):
     def test_config_tree_is_discoverable(self):
-        self.assertIsNotNone(config_tree(), "frontend must find src/usr/config from a checkout")
+        self.assertIsNotNone(config_tree(), "frontend must find the workspace config tree")
 
     def test_config_tree_is_cached(self):
         self.assertIs(config_tree(), config_tree())
@@ -378,7 +381,7 @@ class TestTreeToolbar(unittest.TestCase):
     def setUp(self):
         from frontend.config_tree import ConfigTreeWidget
 
-        self.widget = ConfigTreeWidget(root_dir=Path(_SHARED_TMP.name) / "src/usr/config", mode="experiments")
+        self.widget = ConfigTreeWidget(root_dir=Path(_SHARED_TMP.name) / workspace_layout("config"), mode="experiments")
         self.addCleanup(self.widget.close)
 
     def test_icon_buttons_have_icons_not_unrenderable_glyphs(self):

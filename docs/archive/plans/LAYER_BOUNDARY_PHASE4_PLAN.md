@@ -1,8 +1,8 @@
 # Phase 4 implementation plan: retire `in/` and every compatibility adapter
 
-> Completed with the layer boundary closeout. Archived 2026-12-04 from `docs/plans/`. Current behavior: [implementation status](../../development/LAYER_BOUNDARY_IMPLEMENTATION_STATUS.md).
+> Completed with the layer boundary closeout. Archived 2026-12-04 from `docs/plans/`. Current behavior: [implementation status](../LAYER_BOUNDARY_IMPLEMENTATION_STATUS.md).
 
-Status: units 4a–4g implemented 2026-11-14 (Hub releases prepared, not published); the close-out is unit 4h of the [layer boundary plan](LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md#4h--close-out). This plan expands phase 4 of that plan; where they differ, its [confirmed decisions](LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md#confirmed-decisions) win. Track progress in the [implementation status](../../development/LAYER_BOUNDARY_IMPLEMENTATION_STATUS.md).
+Status: units 4a–4g implemented 2026-11-14 (Hub releases prepared, not published); the close-out is unit 4h of the [layer boundary plan](LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md#4h--close-out). This plan expands phase 4 of that plan; where they differ, its [confirmed decisions](LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md#confirmed-decisions) win. Track progress in the [implementation status](../LAYER_BOUNDARY_IMPLEMENTATION_STATUS.md).
 
 ## Goal
 
@@ -113,7 +113,7 @@ The method is free (decision 5). Use a one-off script kept in the session scratc
 
 ### 4g — Hub republish preparation (no publication)
 
-- **Reconcile the clones first.** Your local `../theta-hub` tracks the CameronEgb fork, has releases that production lacks (e.g. "Publish SB3 suite 1.0.3"), and has uncommitted feed changes. Agree with the user on the authoritative set before building.
+- **Reconcile the clones first.** Your local `../theta-hub` tracks a fork, has releases that production lacks (e.g. "Publish SB3 suite 1.0.3"), and has uncommitted feed changes. Agree with the user on the authoritative set before building.
 - **Build on a branch** of a fresh clone of production `ThetaIDE/ThetaHub`:
   - make the validator accept only storage 3 and add the `tuner` and `scheduler` kinds;
   - rebuild all 39 entries, plus Optuna and Slurm, as v3 archives with new versions, replacing the v2 entries in the single feed;

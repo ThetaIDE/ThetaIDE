@@ -2,10 +2,13 @@
 
 The framework owns contracts, registries, execution and all four base paradigms.
 Bundled providers resolve from the application distribution. Installed packages
-resolve from the selected workspace under `src/plugins/components/installed/<id>`
-or `src/plugins/app/installed/<id>`. Authored packages live under `src/usr`.
-`src/usr/config` holds the user's configurations and explicit overrides of package
-profiles, `src/usr/datasets` holds input data, and `results` holds run output. A custom data directory holds state, never implementations.
+belong to the application, not to a workspace: they resolve from its package store,
+`src/plugins/components/installed/<id>` or `src/plugins/app/installed/<id>` in the
+application unless `THETA_STORE` names another store (`<store>/components/installed`,
+`<store>/app/installed`). Every workspace sees the same installed packages. Authored
+packages live in the workspace's component folders (`models/`, `algorithms/`, …). The
+workspace's `config/` holds the user's configurations and explicit overrides of package
+profiles, `datasets/` holds input data, and `results/` holds run output. A custom data directory holds state, never implementations.
 
 Use `THETA_WORKSPACE` and optionally `THETA_DATA_DIR` consistently in desktop,
 CLI and workers. `WorkspacePaths` supplies the shared policy. The installer
@@ -79,8 +82,7 @@ from the distribution inventory, never `core: true` in a third-party manifest.
 
 Store packaged profiles under `configs/<group>/<profile>.yaml` and declare each one in
 `payload.configs`, keyed by its `<group>/<profile>.yaml` selector. Profiles resolve
-from the package and are never copied into the workspace. Resolution order is a
-`src/usr/config` file, then installed and bundled package profiles, then the
+from their package. Theta checks the workspace's `config/` first, then installed and bundled package profiles, then the
 framework defaults, which always supply the four base paradigms. Runtime
 listings and build validation read declarations without importing provider code.
 Dependencies load when a provider is selected. Preflight verifies selected
@@ -98,7 +100,7 @@ unrelated directories.
 
 Authored files a package reads are [workspace resources](COMPATIBILITY_REQUIREMENTS.md#workspace-resources):
 `workspace_resources: {"rules": {"path": "resources/rules", "depth": 2}}` makes the
-entries under `src/usr/rules` and the package's own `resources/rules` one catalog.
+entries under `rules` and the package's own `resources/rules` one catalog.
 NSFR declares `rules`, owns the shared CartPole rules and exports `resolve_ruleset`
 (environment scoping, symbolic-name lookup and ruleset-owned valuation modules);
 NEUMANN and BlendRL use that export. MIMIC rules belong to the MIMIC experiment package.
@@ -144,7 +146,7 @@ only declared exports of an installed package resolve.
 ## Ownership and lifecycle
 
 Install/update/uninstall stage complete native packages. They never write to
-`src/usr/config`; overrides there survive every update and uninstall. Protected application, bundled and authored roots
+the workspace's `config/`; overrides there survive every update and uninstall. Protected application, bundled and authored roots
 are never installer destinations. Dependencies have independent ownership.
 Suites compose dependency packages instead of embedding duplicate providers.
 Uninstalling a suite leaves its dependency packages installed. Remove dependents

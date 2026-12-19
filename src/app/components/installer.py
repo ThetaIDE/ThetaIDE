@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, Optional, Tuple, Union
 from zipfile import ZipFile
 
 
-from src.app.workspace import COMPONENT_DIRECTORIES, WorkspacePaths
+from src.app.workspace import WorkspacePaths
 
 from .dependencies import (
     check_missing_dependencies,
@@ -101,7 +101,9 @@ class HubInstaller:
         try: owner = get_catalog(self.paths).package(component.id)
         except ValueError as exc:
             component.extra['ownership_error'] = str(exc)
+            component.installed_origin = None
             return False,None
+        component.installed_origin = owner.origin if owner else None
         return (True,owner.version) if owner else (False,None)
 
     def download_and_verify(

@@ -60,10 +60,8 @@ def execute(cfg, context):
     if isinstance(dm_cfg, str):
         dm_name = dm_cfg
     elif hasattr(dm_cfg, "get"):
-        dm_name = dm_cfg.get("name") or dm_cfg.get("class") or dm_cfg.get("type")
-        dm_params = {k: v for k, v in dm_cfg.items() if k not in ("name", "class", "type", "params")}
-        if "params" in dm_cfg and hasattr(dm_cfg["params"], "items"):
-            dm_params.update(dict(dm_cfg["params"]))
+        from src.app.verifier.language import selection_name, settings_of
+        dm_name, dm_params = selection_name(dm_cfg), settings_of(dm_cfg)
 
     DataModuleCls = None
     if dm_name:

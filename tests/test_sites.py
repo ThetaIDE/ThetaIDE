@@ -14,7 +14,9 @@ from src.app.sites import execution, transfer
 from src.app.sites import bundle
 from bundle_fixtures import fake_selection
 from src.app.sites.storage import digest, read_json, safe_path, workspace_id, write_json
-from src.app.workspace import WorkspacePaths
+from src.app.workspace import LAYOUT_VERSION, WorkspacePaths
+from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 
 @pytest.fixture(autouse=True)
@@ -35,7 +37,7 @@ def test_one_batch_job_per_enabled_method(tmp_path, monkeypatch):
         "methods": {"params": {"gamma": .98}, "first method": {"model": "dnn"},
                     "disabled": {"enabled": False, "model": "dnn"}, "second": {"model": "dnn"}},
     })
-    recipe = tmp_path / "src/usr/config/experiment/demo/exp.yaml"
+    recipe = tmp_path / workspace_layout("config", "experiment/demo/exp.yaml")
     recipe.parent.mkdir(parents=True)
     recipe.write_text("methods: {}\n")
     submitted, launches = [], []
@@ -62,7 +64,7 @@ def test_one_batch_job_per_enabled_method(tmp_path, monkeypatch):
     assert [launch["method_dir"] for launch in launches] == ["first method", "second"]
     assert all(launch["methods"] == ["first method", "second"] for launch in launches)
     # The launch's recipe and full configuration are saved there once, at submission.
-    folder = tmp_path / "src/usr/results/logs/demo/exp" / launch_id
+    folder = tmp_path / workspace_layout("results", "logs/demo/exp") / launch_id
     assert (folder / "experiment.yaml").read_text() == "methods: {}\n"
     saved = OmegaConf.load(folder / "config.yaml")
     assert saved.experiment_id == f"exp/{launch_id}" and list(saved.methods) == list(cfg.methods)
@@ -77,7 +79,7 @@ def test_single_job_launch_names_its_result_folder(tmp_path, monkeypatch):
         submit=lambda root, experiment, args, child, *, launch: received.append(launch) or {"job_id": "1"}))
     assert execution.submit(tmp_path, "demo/exp", [], cfg) == {"job_id": "1"}
     assert list(received[0]) == ["id"] and len(received[0]["id"]) == 32
-    assert not (tmp_path / "src/usr/results").exists()
+    assert not (tmp_path / workspace_layout("results")).exists()
 
 
 def test_scheduler_owns_method_split_validation(tmp_path):
@@ -129,7 +131,7 @@ def test_launch_jobs_own_only_their_method(tmp_path):
     """Two jobs of one launch share a result folder; each owns its method folder and seed manifests."""
     project(tmp_path)
     folder = 'exp/' + 'c' * 32
-    results = tmp_path / 'src/usr/results'
+    results = tmp_path / workspace_layout('results')
     records = []
     for index, method in enumerate(('first method', 'second')):
         directory = method
@@ -159,18 +161,18 @@ def test_launch_jobs_own_only_their_method(tmp_path):
     # The site index lists the launch's own files once, for the whole launch.
     listing = transfer.index(tmp_path, 'results')
     launch_paths = [item['path'] for item in listing['files'] if item['path'].endswith(('config.yaml', 'experiment.yaml'))]
-    assert sorted(launch_paths) == [f'src/usr/results/logs/demo/{folder}/config.yaml',
-                                    f'src/usr/results/logs/demo/{folder}/experiment.yaml']
+    assert sorted(launch_paths) == [f'{workspace_layout("results")}/logs/demo/{folder}/config.yaml',
+                                    f'{workspace_layout("results")}/logs/demo/{folder}/experiment.yaml']
     transfer.release(tmp_path, listing['generation'])
 
 
 def project(root):
     (root / 'src/app').mkdir(parents=True)
     (root / 'src/app/worker.py').write_text('print("original")\n')
-    (root / 'src/usr/config').mkdir(parents=True)
-    (root / 'src/usr/config/config.yaml').write_text('defaults: [{site: local}]\n')
+    (root / workspace_layout('config')).mkdir(parents=True)
+    (root / workspace_layout('config', 'config.yaml')).write_text('defaults: [{site: local}]\n')
     (root / 'run_pipeline.py').write_text('# runner\n')
-    workspace_id(root)
+    workspace(root)
     from component_fixtures import install_fixture
     # Cluster contracts run through an installed scheduler; the test one runs no commands.
     install_fixture(root, 'batch-scheduler', root.parent / (root.name + '-archives'))
@@ -186,11 +188,11 @@ def record(root, state='completed'):
              'state': state, 'scheduler_state': state, 'job_id': '123', 'artifacts_finalized': False}
     path = execution.receipt_path(root, execution_id)
     write_json(path, value)
-    logs = root / 'src/usr/results/logs/demo' / value['result_experiment_id'] / 'agent/version_0'
+    logs = root / workspace_layout('results', 'logs/demo') / value['result_experiment_id'] / 'agent/version_0'
     logs.mkdir(parents=True)
     (logs / 'metrics.csv').write_text('step,reward\n1,2\n')
     (logs / 'events.jsonl').write_text('{"type":"metrics"}\n')
-    ckpt = root / 'src/usr/results/checkpoints/demo' / value['result_experiment_id'] / 'model.ckpt'
+    ckpt = root / workspace_layout('results', 'checkpoints/demo') / value['result_experiment_id'] / 'model.ckpt'
     ckpt.parent.mkdir(parents=True)
     ckpt.write_bytes(b'weights')
     if state in execution.TERMINAL: execution.finalize(root, execution_id)
@@ -255,11 +257,11 @@ CLUSTER = OmegaConf.create({'group': 'demo', 'experiment_id': 'test', 'site': {'
 def test_bundle_is_frozen_and_keeps_portable_identity(tmp_path):
     root = project(tmp_path / 'project')
     (root / '.thetaide/site_connections.json').write_text('{"private": true}')
-    (root / 'src/usr/results/logs').mkdir(parents=True)
-    (root / 'src/usr/results/logs/old.csv').write_text('step\n')
+    (root / workspace_layout('results', 'logs')).mkdir(parents=True)
+    (root / workspace_layout('results', 'logs/old.csv')).write_text('step\n')
     manifest = bundle.build(fake_selection(root, 'demo/test', CLUSTER), tmp_path / 'snapshot')
     assert '.thetaide/site_connections.json' not in manifest['files']
-    assert not any(name.startswith('src/usr/results') for name in manifest['files'])
+    assert not any(name.startswith(workspace_layout('results')) for name in manifest['files'])
     (root / 'src/app/worker.py').write_text('changed')
     assert (tmp_path / 'snapshot/src/app/worker.py').read_text() == 'print("original")\n'
     assert manifest['project_id'] == workspace_id(tmp_path / 'snapshot')
@@ -272,16 +274,15 @@ def test_path_traversal_rejected(tmp_path, relative):
 
 
 def test_destination_symlink_rejected(tmp_path):
-    (tmp_path / 'src/usr').mkdir(parents=True)
-    (tmp_path / 'src/usr/results').symlink_to(tmp_path.parent)
-    with pytest.raises(ValueError): safe_path(tmp_path, 'src/usr/results/file')
+    (tmp_path / workspace_layout('results')).symlink_to(tmp_path.parent)
+    with pytest.raises(ValueError): safe_path(tmp_path, workspace_layout('results', 'file'))
 
 
 def test_sync_metrics_then_results_is_idempotent(tmp_path, monkeypatch):
     remote_root, local_root = tmp_path / 'cluster', tmp_path / 'local'
     value, logs, ckpt = record(remote_root)
     local_root.mkdir()
-    write_json(local_root / '.thetaide/workspace.json', {'id': value['project_id']})
+    write_json(local_root / workspace_layout('identity'), {'id': value['project_id'], 'layout': LAYOUT_VERSION})
     fake_pull(monkeypatch, remote_root, local_root)
     messages = []
     monkeypatch.setattr(transfer.transfer_output, 'emit', messages.append)
@@ -304,7 +305,7 @@ def test_changed_during_transfer_never_published(tmp_path, monkeypatch):
     remote_root, local_root = tmp_path / 'cluster', tmp_path / 'local'
     value, logs, _ = record(remote_root, 'running')
     local_root.mkdir()
-    write_json(local_root / '.thetaide/workspace.json', {'id': value['project_id']})
+    write_json(local_root / workspace_layout('identity'), {'id': value['project_id'], 'layout': LAYOUT_VERSION})
     monkeypatch.setattr(transfer, 'refresh_status', lambda root, value: value)
     fake_pull(monkeypatch, remote_root, local_root)
     listing = transfer.index(remote_root, 'metrics')
@@ -321,10 +322,10 @@ def test_remote_identity_and_local_collision_protection(tmp_path, monkeypatch):
     remote_root, local_root = tmp_path / 'cluster', tmp_path / 'local'
     value, logs, _ = record(remote_root)
     local_root.mkdir()
-    workspace_id(local_root)
+    workspace(local_root)
     fake_pull(monkeypatch, remote_root, local_root)
     with pytest.raises(ValueError, match='identity'): transfer.sync(local_root, 'cluster')
-    write_json(local_root / '.thetaide/workspace.json', {'id': value['project_id']})
+    write_json(local_root / workspace_layout('identity'), {'id': value['project_id'], 'layout': LAYOUT_VERSION})
     collision = local_root / (logs / 'metrics.csv').relative_to(remote_root)
     collision.parent.mkdir(parents=True)
     collision.write_text('my local output')
@@ -336,7 +337,7 @@ def test_cleanup_requires_all_verified_artifacts(tmp_path, monkeypatch):
     remote_root, local_root = tmp_path / 'cluster', tmp_path / 'local'
     value, _, checkpoint = record(remote_root)
     local_root.mkdir()
-    write_json(local_root / '.thetaide/workspace.json', {'id': value['project_id']})
+    write_json(local_root / workspace_layout('identity'), {'id': value['project_id'], 'layout': LAYOUT_VERSION})
     fake_pull(monkeypatch, remote_root, local_root)
     transfer.sync(local_root, 'cluster', 'metrics')
     with pytest.raises(FileNotFoundError): transfer.clean(local_root, 'cluster', value['execution_id'])
@@ -399,7 +400,7 @@ def test_status_and_cancellation_dispatch_to_the_receipts_scheduler(tmp_path):
 def test_hydra_inherits_and_overrides_site_group(tmp_path, monkeypatch):
     monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
     from src.app.pipeline.compose import compose_experiment
-    config = tmp_path / 'src/usr/config'
+    config = tmp_path / workspace_layout('config')
     (config / 'experiment/g').mkdir(parents=True)
     (config / 'site').mkdir()
     (config / 'config.yaml').write_text('defaults:\n  - site: local\n  - _self_\ngroup: ungrouped\nexperiment_id: default_exp\nexperiment_name: default_exp\n')
@@ -416,10 +417,10 @@ def test_repeat_results_sync_discovers_new_post_run_plot(tmp_path, monkeypatch):
     remote_root, local_root = tmp_path / 'cluster', tmp_path / 'local'
     value, logs, _ = record(remote_root)
     local_root.mkdir()
-    write_json(local_root / '.thetaide/workspace.json', {'id': value['project_id']})
+    write_json(local_root / workspace_layout('identity'), {'id': value['project_id'], 'layout': LAYOUT_VERSION})
     fake_pull(monkeypatch, remote_root, local_root)
     transfer.sync(local_root, 'cluster', 'results')
-    plot = remote_root / 'src/usr/results/plots' / value['group'] / value['result_experiment_id'] / 'late.png'
+    plot = remote_root / workspace_layout('results', 'plots') / value['group'] / value['result_experiment_id'] / 'late.png'
     plot.parent.mkdir(parents=True)
     plot.write_bytes(b'new plot after completion')
     result = transfer.sync(local_root, 'cluster', 'results')

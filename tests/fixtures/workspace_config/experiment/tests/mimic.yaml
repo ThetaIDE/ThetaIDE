@@ -1,6 +1,5 @@
 # @package _global_
 defaults:
-  - /paradigms: offline_rl
   - /env: mimic
   - _self_
 

@@ -1,7 +1,0 @@
-name: themes-dev/themes_full
-split: all
-max_visits: 6
-figsize:
-- 8
-- 4.5
-dpi: 160

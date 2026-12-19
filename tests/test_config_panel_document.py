@@ -41,8 +41,9 @@ def test_inherited_presence_null_mask_and_remove_override():
 def test_invalid_set_is_atomic(value, schema):
     raw = {}
     changes = []
-    doc = ConfigDocument(raw, on_change=changes.append)
-    assert doc.set(("missing", "value"), value, schema=schema).error
+    from src.app.verifier.verify import value_problem
+    doc = ConfigDocument(raw, on_change=changes.append, check=lambda path, edited: value_problem(edited, schema))
+    assert doc.set(("missing", "value"), value).error
     assert raw == {} and changes == []
 
 
@@ -70,15 +71,13 @@ def test_read_only_required_and_noop_edits_do_not_notify():
     assert raw == {"value": 0} and not changes
 
 
-def test_save_preserves_normalization_order_and_preamble_and_propagates_failure():
-    raw = {"description": "123"}
-    doc = ConfigDocument(raw)
-    calls = []
-    doc.save(calls.append, normalize=(lambda: calls.append("clean"), lambda: calls.append("reconcile")),
-             preamble="# @package _global_\n")
-    assert calls[:2] == ["clean", "reconcile"]
-    assert calls[2].startswith("# @package _global_\n")
-    import yaml
-    assert yaml.safe_load(calls[2])["description"] == "123"
+def test_save_writes_the_source_with_only_the_edit_and_propagates_failure():
+    source = "# @package _global_\nseed: 1  # reproduces run 4\ndescription: '123'\n"
+    doc = ConfigDocument({"seed": 1, "description": "123"}, source=source)
+    written = []
+    doc.save(written.append)
+    doc.set(("seed",), 2)
+    doc.save(written.append)
+    assert written == [source, source.replace("seed: 1", "seed: 2")]
     with pytest.raises(OSError):
         doc.save(lambda _: (_ for _ in ()).throw(OSError("disk full")))

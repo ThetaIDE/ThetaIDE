@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from src.app.core.provider_catalog import DuplicateProvider, get_catalog, owner_selected
+from src.app.core.provider_discovery import current_snapshot
 from src.app.workspace import WorkspacePaths
 
 GROUP_KINDS = {"agent": "algorithm", "model": "model", "env": "env", "data": "datamodule",
@@ -21,9 +22,20 @@ _COMPOSITION_SOURCE = ContextVar("theta_composition_source", default=None)
 _RECORDING = ContextVar("theta_config_recording", default=None)
 
 
+def _resolver(paths, config_root):
+    """Hydra rebuilds its sources several times per composition; one discovery read shares their resolver."""
+    snapshot = current_snapshot()
+    if snapshot is None:
+        return ConfigResolver(paths, config_root=config_root)
+    key = ("config_resolver", paths, str(config_root or ""))
+    if key not in snapshot.values:
+        snapshot.values[key] = ConfigResolver(paths, config_root=config_root)
+    return snapshot.values[key]
+
+
 @contextmanager
 def configuration_context(paths, config_root=None):
-    resolver = ConfigResolver(paths, config_root=config_root)
+    resolver = _resolver(paths, config_root)
     resolver.validate()
     token = _COMPOSITION_SOURCE.set(resolver.search_uri())
     try:
@@ -165,7 +177,7 @@ class ConfigResolver:
 def resolver_from_uri(value):
     context = json.loads(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)))
     config_root = context.pop("config_root", None)
-    return ConfigResolver(WorkspacePaths(**context), config_root=config_root)
+    return _resolver(WorkspacePaths(**context), config_root)
 
 
 def register_results_resolver():

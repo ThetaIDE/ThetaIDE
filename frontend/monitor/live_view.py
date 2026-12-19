@@ -24,7 +24,6 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
-    QTableWidget,
     QTableWidgetItem,
     QTreeWidget,
     QTreeWidgetItem,
@@ -39,7 +38,7 @@ from ..results.inspector import format_value
 from ..results.metrics_catalog import describe
 from ..results.plot_grid import PlotGrid, chart_title
 from ..theme import theme_color
-from ..widgets import label
+from ..widgets import MetricComparisonTable, label
 
 PALETTE = ("#b8bb26", "#83a598", "#fabd2f", "#d3869b", "#8ec07c", "#fe8019")
 COUNTERS = ("transitions", "step", "epoch")  # positions of a row, never charted as metrics
@@ -208,7 +207,7 @@ class PointInspector(QWidget):
         self.caption = label("Hover over any chart to see every metric of every series at that step.", "muted")
         self.caption.setWordWrap(True)
         layout.addWidget(self.caption)
-        self.table = QTableWidget(0, 0)
+        self.table = MetricComparisonTable()
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)

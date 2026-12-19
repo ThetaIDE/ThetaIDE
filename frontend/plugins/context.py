@@ -92,7 +92,7 @@ class PluginContext:
             widget: QWidget to display when tab is selected.
             title: Full display title (and tooltip).
             icon_name: SVG icon name in frontend/icons/ or absolute path to an .svg.
-            short_label: Short text label under the icon in the sidebar (defaults to title).
+            short_label: Short name for launcher searches and panels without an icon (defaults to title).
         """
         resolved_icon = icon_name
         if resolved_icon and hasattr(self._window, "plugin_manager"):

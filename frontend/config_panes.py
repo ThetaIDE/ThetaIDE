@@ -127,6 +127,7 @@ class ConfigPane(QTabWidget):
         super().__init__()
         self.workspace = workspace
         self.setTabBar(ConfigTabBar(self))
+        self.setTabBarAutoHide(True)
         self.setTabsClosable(True)
         self.setMovable(True)
         self.setDocumentMode(True)
@@ -209,7 +210,7 @@ class ConfigWorkspace(QWidget):
     save_requested = pyqtSignal(object)            # the viewer that saved
     config_changed = pyqtSignal()
 
-    def __init__(self, settings_manager=None, parent=None, plugin_manager=None, *, workspace=None):
+    def __init__(self, settings_manager=None, parent=None, plugin_manager=None, *, workspace=None, workspace_open=True):
         super().__init__(parent)
         self.workspace = workspace
         self.settings_manager = settings_manager
@@ -231,6 +232,10 @@ class ConfigWorkspace(QWidget):
         layout.addWidget(self._root)
         self._active = self._new_pane()
         self._root.addWidget(self._active)
+        if not workspace_open:
+            self._active.setAcceptDrops(False)
+            self._active.tabBar().setAcceptDrops(False)
+            return
 
         self._disk_contents: dict[str, bytes] = {}
         self._disk_stamps = {}

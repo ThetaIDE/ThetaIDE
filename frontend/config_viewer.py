@@ -38,7 +38,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from .config_model import COMPONENT_ID_KEYS, ConfigTree, component_selection, default_method_model, is_group_defaults_path
+from .config_model import ConfigTree, component_selection, default_method_model, is_group_defaults_path
 from .config_model import add_method as add_method_to
 from .config_model import remove_method as remove_method_from
 from .sidetabs import svg_icon
@@ -58,6 +58,7 @@ from .config_panel.controls import (
 )
 from .config_panel.document import MISSING, ConfigDocument, lookup
 from .config_panel.bindings import ParameterBinding, component_identity
+from src.app.components.yaml_edit import edit_yaml, load_yaml
 
 
 from .config_panel.controls import (
@@ -65,9 +66,11 @@ from .config_panel.controls import (
 )
 
 
+from src.app.pipeline.inheritance import Inheritance, inherited_config
 from src.app.workspace import WorkspacePaths
 
-from .config_panel.document import _leading_directives, _parse_yaml_value
+from .config_panel.sections.problems import mark_fields, show as show_problems
+from .config_panel.document import _parse_yaml_value
 from .config_panel.catalogs import (
     _get_available_paradigms, _get_component_kind, _dataset_workspace, discover_datasets, invalidate_config_tree, config_tree, _component_profiles, CHECKPOINT_KEYS, DEFAULT_CHECKPOINTS,
 )
@@ -122,8 +125,8 @@ class ConfigViewer(QWidget):
         self.current_path = None
         self.current_rel_path = None
         self.raw_data = {}
-        self._composed_method_names = ()
-        self._inherited_methods_label = None
+        self._inherited_memo = None
+        self._inherited_expanded = None  # the Inherited Settings box; None follows the view mode
         self.is_dirty = False
         self._block_updates = False
         self._is_editing_title = False
@@ -131,7 +134,8 @@ class ConfigViewer(QWidget):
         self._is_editing_group = False
         self._committing_group_rename = False
         self.field_widgets = {}
-        self._preamble = ""
+        self._source_text = ""  # the open file as last read or written
+        self._load_error = None  # why the open file could not be read; it is then never written
         self.auto_save = False
         # While a text or number box is being typed into, edits update the document (and the
         # pipeline check) but are written only when the box is submitted with Enter or loses
@@ -220,6 +224,7 @@ class ConfigViewer(QWidget):
 
         self.group_badge = TitleLabel("")
         self.group_badge.setObjectName("heading")
+        self.group_badge.setProperty("typographyRole", "breadcrumb")
         self.group_badge.setToolTip("Group (click to rename)")
         self.group_badge.clicked.connect(self._start_group_edit)
         self.group_badge.double_clicked.connect(self._start_group_edit)
@@ -228,9 +233,6 @@ class ConfigViewer(QWidget):
 
         self.group_editor = QLineEdit()
         self.group_editor.setObjectName("groupEditor")
-        self.group_editor.setStyleSheet(
-            "font-size: 20px; font-weight: 600; padding: 2px 8px; border-radius: 4px;"
-        )
         self.group_editor.setMinimumWidth(120)
         self.group_editor.setMaximumWidth(300)
         self.group_editor.hide()
@@ -240,10 +242,12 @@ class ConfigViewer(QWidget):
 
         self.breadcrumb_sep = QLabel(" / ")
         self.breadcrumb_sep.setObjectName("heading")
+        self.breadcrumb_sep.setProperty("typographyRole", "breadcrumb")
         self.breadcrumb_sep.hide()
         self.title_layout.addWidget(self.breadcrumb_sep)
 
         self.file_title = TitleLabel("No config loaded")
+        self.file_title.setProperty("typographyRole", "document")
         self.file_title.clicked.connect(self._start_title_edit)
         self.file_title.double_clicked.connect(self._start_title_edit)
 
@@ -251,9 +255,6 @@ class ConfigViewer(QWidget):
 
         self.title_editor = QLineEdit()
         self.title_editor.setObjectName("titleEditor")
-        self.title_editor.setStyleSheet(
-            "font-size: 20px; font-weight: 600; padding: 2px 8px; border-radius: 4px;"
-        )
         self.title_editor.setMinimumWidth(200)
         self.title_editor.setMaximumWidth(400)
         self.title_editor.hide()
@@ -307,6 +308,17 @@ class ConfigViewer(QWidget):
         self.btn_save = None
 
         root_layout.addWidget(self.header_bar)
+
+        self.problems = []
+        self.problems_label = label("", "configError")
+        self.problems_label.setObjectName("configError")
+        self.problems_label.setAccessibleName("Configuration problems")
+        self.problems_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.problems_label.setWordWrap(True)
+        self.problems_label.setContentsMargins(12, 0, 12, 0)
+        self.problems_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.problems_label.hide()
+        root_layout.addWidget(self.problems_label)
 
         # Main Scroll Area holding the boxes
         self.scroll = SmoothScrollArea()
@@ -542,19 +554,9 @@ class ConfigViewer(QWidget):
                 or "methods" in self.raw_data
                 or any("_base" in str(d) for d in self.raw_data.get("defaults", []))
             )
-            for key in ("algorithm", "name", "architecture", "id"):
-                if key in self.raw_data:
-                    self.raw_data[key] = new_title
-
-            if is_experiment:
-                self.raw_data.pop("experiment_id", None)
-                self.raw_data.pop("group", None)
-            elif old_rel and old_rel.startswith("agent/"):
-                self.raw_data["algorithm"] = new_title
-            elif old_rel and old_rel.startswith("env/"):
-                self.raw_data["name"] = new_title
-            elif old_rel and old_rel.startswith("model/"):
-                self.raw_data["architecture"] = new_title
+            # A profile's file is its selector; the keys inside name the implementation it runs.
+            if is_experiment and self.raw_data.get("experiment_id") == old_title:  # a custom ID stays
+                self.raw_data.pop("experiment_id")
 
 
             # Check if methods dict has a method named after old_title
@@ -578,8 +580,9 @@ class ConfigViewer(QWidget):
             self.current_rel_path = new_rel
 
             # Save updated content to disk
-            yaml_str = yaml.safe_dump(self.raw_data, sort_keys=False)
-            self.current_path.write_text(self._preamble + yaml_str, encoding="utf-8")
+            if not self._load_error:
+                self._source_text = self.config_text()
+                self.current_path.write_text(self._source_text, encoding="utf-8")
             self.is_dirty = False
             self._update_dirty_ui()
 
@@ -628,8 +631,16 @@ class ConfigViewer(QWidget):
             self._render_boxes()
 
     @provider_discovery_snapshot()
+    def set_problems(self, problems):
+        """Show what the verifier found wrong with this file (``compose_report`` errors)."""
+        self.problems = list(problems)
+        show_problems(self)
+        mark_fields(self)
+
     def load_file(self, file_path: Path, rel_path: str):
         """Parse YAML file and render visual boxes."""
+        if rel_path != self.current_rel_path:
+            self.set_problems([])
         self._deferred_load = False
         if getattr(self, "auto_save", False) and self.is_dirty:
             if not self.save_to_disk():
@@ -638,22 +649,27 @@ class ConfigViewer(QWidget):
         self._render_timer.stop()
         self._sweep_refresh_timer.stop()
         self._show_empty_shared_params = False
+        self._drafting_training_seeds = False
         self._monitor_group_expanded = {}
         self.current_path = Path(file_path)
         self.current_rel_path = rel_path
         self._choices_stale = False
-        self._composed_method_names = ()
+        self._inherited_expanded = None
         self.is_dirty = False
         self._pending_new_method = False
         self._pending_new_method_spec = {}
 
         try:
             content = self.current_path.read_text(encoding="utf-8")
-            self._preamble = _leading_directives(content)
-            data = yaml.safe_load(content) or {}
+            self._source_text = content
+            data = load_yaml(content) or {}
             self.raw_data = data if isinstance(data, dict) else {"content": data}
-            self._clean_redundant_params()
+            self._load_error = None
         except Exception as exc:
+            # Keep nothing of the previous file: an edit would write it over this one.
+            self.raw_data, self._source_text, self._load_error = {}, "", str(exc)
+            self._render_boxes()
+            self._update_dirty_ui()
             self.file_title.setText(f"Error loading {self.current_path.stem}")
             return
 
@@ -667,18 +683,6 @@ class ConfigViewer(QWidget):
         workspace = tree.workspace if tree else WorkspacePaths.for_process()
         from src.app.components.installer import HubInstaller
         return HubInstaller(workspace.root, workspace.data_dir).is_installed_file(self.current_path)
-
-    def set_composed_methods(self, names):
-        """Show inherited runnable methods using the latest pipeline validation."""
-        self._composed_method_names = tuple(names)
-        if self._inherited_methods_label is None:
-            return
-        authored = self.raw_data.get("methods") or {}
-        inherited = [name for name in self._composed_method_names
-                     if not isinstance(authored, dict) or not isinstance(authored.get(name), dict)]
-        label = self._inherited_methods_label
-        label.setText("Inherited methods: " + ", ".join(inherited) if inherited else "")
-        label.setVisible(bool(inherited))
 
     @provider_discovery_snapshot()
     def _render_boxes(self):
@@ -699,6 +703,7 @@ class ConfigViewer(QWidget):
         self.setUpdatesEnabled(False)
         try:
             self._build_boxes()
+            mark_fields(self)
             for i in range(self.boxes_layout.count()):
                 child = self.boxes_layout.itemAt(i).widget()
                 if child is not None:
@@ -716,7 +721,6 @@ class ConfigViewer(QWidget):
         self._block_updates = True
         self.field_widgets.clear()
         self._rendered_sweeps = set()
-        self._inherited_methods_label = None
 
         # Clear existing layout
         while self.boxes_layout.count():
@@ -730,6 +734,12 @@ class ConfigViewer(QWidget):
                     sw = sub.widget()
                     if sw:
                         self._retire_widget(sw)
+
+        if self._load_error:
+            message = label(f"This file could not be read. Fix it in a text editor:\n{self._load_error}", "configError")
+            message.setWordWrap(True)
+            self.boxes_layout.addWidget(message)
+            return
 
         # Update header
         group = self._group_name()
@@ -892,6 +902,19 @@ class ConfigViewer(QWidget):
         self.view_mode = "resolved" if checked else "overrides"
         self._render_boxes()
 
+    @property
+    def inheritance(self):
+        """What the open file inherits. The core composes it; nothing here works it out."""
+        if not str(self.current_rel_path or "").startswith("experiment/"):
+            return Inheritance()
+        tree = self.tree
+        return inherited_config(self.current_rel_path, self.raw_data.get("defaults"),
+                                workspace=tree.workspace if tree else WorkspacePaths.for_process())
+
+    def _effective_method(self, method_name: str) -> dict:
+        from .config_panel.domain import _effective_method
+        return _effective_method(self, method_name)
+
     def _get_resolved_defaults(self) -> dict:
         from .config_panel.domain import _get_resolved_defaults
         return _get_resolved_defaults(self)
@@ -967,10 +990,6 @@ class ConfigViewer(QWidget):
     def _set_base_env(self, env_name: str | None):
         from .config_panel.domain import _set_base_env
         return _set_base_env(self, env_name=env_name)
-
-    def _clean_redundant_params(self):
-        from .config_panel.domain import _clean_redundant_params
-        return _clean_redundant_params(self)
 
     def _setup_experiment_box_order(self):
         boxes = [self.boxes_layout.itemAt(i).widget() for i in range(self.boxes_layout.count())]
@@ -1214,7 +1233,7 @@ class ConfigViewer(QWidget):
 
     def _add_experiment_site(self, form, data, resolved):
         tree = self.tree
-        inherited = self._site_selection(resolved) or "local/default"
+        inherited = self.inheritance.selections.get("site") or "local/default"
         selected = self._site_selection(data)
         self.combo_site = ComboBox()
         self.combo_site.setObjectName("experimentSiteSelector")
@@ -1327,6 +1346,7 @@ class ConfigViewer(QWidget):
             self.combo_dataset_path.addItem(dataset_path)
         current_path = str(data.get("dataset_path") or resolved.get("dataset_path") or "")
         self.combo_dataset_path.setEditText(current_path)
+        self.field_widgets["dataset_path"] = self.combo_dataset_path
 
         status = QLabel("")
 
@@ -1411,7 +1431,7 @@ class ConfigViewer(QWidget):
         current = [value]
         def update(edited):
             current[0] = edited
-            write(edited)
+            return write(edited)
         field = self._schema_value_widget(value, schema, update)
         if not actions:
             return field
@@ -1500,7 +1520,7 @@ class ConfigViewer(QWidget):
                     pass
             return json.dumps(item)
         text = ", ".join(display(item) for item in items)
-        return draft_field(text, {"type": "array"}, write, parse,
+        return draft_field(text, write, parse,
                            help_text="Comma-separated list; quote strings to preserve their type.")
 
     def _render_remaining_sections(self):
@@ -1570,6 +1590,11 @@ class ConfigViewer(QWidget):
         else:
             widget = self._schema_widget(value, schema, write)
         widget.setProperty("parameterPath", ".".join(path))
+        if not str(self.current_rel_path or "").startswith("experiment/"):
+            # A component's profile has no Problems list: mark a loaded value its declaration rejects.
+            from src.app.verifier.verify import value_problem
+            from .config_panel.editors import set_error
+            set_error(widget, value_problem(value, schema))
         return widget
 
     def _render_generic_dict_contents(self, parent_layout, d: dict, path: tuple[str, ...], level: int = 1, defaults: dict | None = None):
@@ -1648,8 +1673,43 @@ class ConfigViewer(QWidget):
             self.raw_data, resolved,
             read_only=read_only,
             on_change=lambda result: self._mark_dirty(),
-            selector_identity=component_identity,
+            selector_identity=self._selector_identity,
+            source=self._source_text,
+            check=lambda path, value: self._setting_problem(resolved, path, value),
         )
+
+    def _setting_problem(self, resolved, path, value):
+        """The verifier's problem with an edit: in an experiment, judged against the file's effective
+        settings; in a component's profile, against that component's declaration."""
+        from src.app.pipeline.config import deep_merge
+        from src.app.verifier.verify import setting_problem, value_problem
+        tree = self.tree
+        if tree is None:
+            return None
+        rel = str(self.current_rel_path or "")
+        if not rel.startswith("experiment/"):
+            return value_problem(value, self._component_parameter_schema(tuple(path)))
+        if "/methods/" in rel:
+            return None  # a method fragment: only the experiment that includes it tells
+        own = {key: item for key, item in self.raw_data.items() if key != "defaults"}
+        return setting_problem(deep_merge(resolved, own), path, value, tree.workspace)
+
+    def _selector_identity(self, path, value):
+        if tuple(path) == ("env",) and isinstance(self.raw_data.get("env"), str):
+            if "${" in value:
+                raise ValueError(f"The environment is set by {value}; edit the value it refers to.")
+            # Beside overrides, only a selection in defaults composes the environment's own config.
+            self._set_experiment_env(value)
+            return None
+        return component_identity(path, value)
+
+    def _drop_emptied_blocks(self):
+        from .config_panel.domain import _drop_emptied_blocks
+        return _drop_emptied_blocks(self)
+
+    def config_text(self) -> str:
+        """The open file's text with the current edits in it: what saving writes."""
+        return edit_yaml(self._source_text, self.raw_data)
 
     def _binding(self, path):
         return ParameterBinding(self.document, tuple(path), self._component_parameter_schema(path),
@@ -2364,15 +2424,17 @@ class ConfigViewer(QWidget):
         return _add_experiment_param(self, key=key, default_val=default_val, render=render)
 
     def _prompt_add_custom_experiment_param(self):
-        """Prompt user to add an arbitrary top-level experiment parameter."""
-        key, ok = QInputDialog.getText(
-            self,
-            "Add Experiment Parameter",
-            "Enter parameter name (e.g. eval_freq_steps, num_envs):"
-        )
-        if not ok or not key.strip():
+        """Add any experiment setting of the config language that holds a single value."""
+        from src.app.verifier.language import EXPERIMENT
+
+        def single(schema):
+            kinds = schema.get("type", "enum")
+            return not {"object", "array"} & set(kinds if isinstance(kinds, list) else [kinds]) and "anyOf" not in schema
+
+        names = sorted(key for key, schema in EXPERIMENT.items() if key not in self.raw_data and single(schema))
+        key, ok = QInputDialog.getItem(self, "Add Experiment Setting", "Setting:", names, 0, False)
+        if not ok or not key:
             return
-        key = key.strip()
         val_str, ok2 = QInputDialog.getText(
             self,
             "Initial Value",
@@ -2500,17 +2562,13 @@ class ConfigViewer(QWidget):
         from .config_panel.domain import _pin_fields_the_paradigm_forbids
         return _pin_fields_the_paradigm_forbids(self, rules=rules)
 
-    def _reconcile_group_base(self):
-        from .config_panel.domain import _reconcile_group_base
-        return _reconcile_group_base(self)
-
-    def _drop_empty_methods(self):
-        from .config_panel.domain import _drop_empty_methods
-        return _drop_empty_methods(self)
-
     def save_to_disk(self, show_error: bool = False):
         """Save current YAML dictionary back to disk."""
         if not self.current_path:
+            return False
+        if self._load_error:
+            if show_error:
+                QMessageBox.warning(self, "Cannot Save", f"This file could not be read, so it was left as it is:\n{self._load_error}")
             return False
         if self._hub_read_only():
             if show_error:
@@ -2521,12 +2579,12 @@ class ConfigViewer(QWidget):
             from src.app.workspace import WorkspacePaths
             tree = self.tree
             workspace = tree.workspace if tree else WorkspacePaths.for_process()
-            self.document.save(
-                lambda content: ConfigurationFiles(workspace).write(
-                    self.current_path, content, allow_external=True),
-                normalize=(self._clean_redundant_params, self._reconcile_group_base, self._drop_empty_methods),
-                preamble=self._preamble,
-            )
+            def write(content):
+                ConfigurationFiles(workspace).write(self.current_path, content, allow_external=True)
+                self._source_text = content
+
+            self._drop_emptied_blocks()
+            self.document.save(write)
             self.is_dirty = False
             self._update_dirty_ui()
             if self.current_rel_path:

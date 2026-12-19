@@ -175,6 +175,9 @@ class Publisher:
     def discover(self, final=False):
         from .execution import owned_files
         now = self.clock()
+        if not self.pending:
+            # Lag is time with work pending and no bytes read; a run with nothing new to publish has none.
+            self.last_progress = now
         self.deferred = 0
         final = final or self.finalizing
         budget = self.runtime / '.thetaide/diagnostic-budget.json'

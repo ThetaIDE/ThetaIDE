@@ -11,9 +11,7 @@ Aliases and case resolve through the ordinary catalog; plans serialize the
 canonical capability ID. Local command compilation resolves the tuner in its
 explicit workspace, consistent with validation and remote preparation.
 
-The public portable types and helpers are in
-`src.app.pipeline.tuner_execution`. This module does not grant access to other
-pipeline or site internals. The independent native fixture at
+Import the portable types and helpers from `src.app.api.tuning`. The independent native fixture at
 `tests/fixtures/portable_tuner` demonstrates JSON state without Optuna or SQLAlchemy.
 
 ## Plan and lifecycle
@@ -141,7 +139,7 @@ never opened by the generic summary reader.
 
 ## Shared publication helpers
 
-Providers may use these exports from `src.app.pipeline.tuner_execution`:
+Providers may use these exports from `src.app.api.tuning`:
 
 - `commit_artifact(path, position=None)` marks a closed/atomically saved artifact.
 - `request_artifact_snapshot(position=None)` requests a coalesced state snapshot.

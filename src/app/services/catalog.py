@@ -311,7 +311,7 @@ def _read_config_summary(config_file: Path) -> dict[str, Any]:
         "total_timesteps": cfg.get("total_timesteps"),
         "paradigm": cfg.get("paradigm"),
         "methods": {
-            name: {key: settings.get(key) for key in ("agent", "model", "lr", "batch_size", "gamma")}
+            name: {key: settings.get(key) for key in ("agent", "model")}
             for name, settings in methods.items()
             if isinstance(settings, dict)
         },

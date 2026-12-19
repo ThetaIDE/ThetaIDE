@@ -371,6 +371,9 @@ def _close_and_reexec(
 
     cmd = build_reload_command(argv=argv)
     try:
+        release_workspace = getattr(window, "release_workspace", None)
+        if callable(release_workspace):
+            release_workspace()
         os.execv(sys.executable, cmd)
     except Exception as exc:
         try:

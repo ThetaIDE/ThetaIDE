@@ -29,18 +29,19 @@ requires it.
 
 ## Checks
 
-CI runs these. Run the same ones locally:
+CI runs lint, format and type checks, and the whole test suite. Locally, run:
 
 ```bash
-# Lint and format (CI checks src/, plot/ and run_pipeline.py)
-ruff check src/ plot/ run_pipeline.py
-ruff format --check src/ plot/ run_pipeline.py
+# Lint and format
+ruff check src/ run_pipeline.py
+ruff format --check src/ run_pipeline.py
 
 # Type check
-mypy src/app/pipeline/ src/app/core/agent_registry.py
+mypy src/app/pipeline/ src/app/core/agent_registry.py src/app/core/provider_catalog.py \
+  src/app/core/provider_loader.py --ignore-missing-imports --follow-imports=silent
 
-# Tests, as CI runs them
-QT_QPA_PLATFORM=offscreen pytest tests/ --timeout=120 --cov=src --cov=frontend
+# Tests for what you changed
+QT_QPA_PLATFORM=offscreen pytest tests/test_launcher.py
 ```
 
 The pre-commit hooks run ruff (with `--fix`), ruff-format and mypy on the files in each commit. Much of the
@@ -54,10 +55,20 @@ change in an unrelated diff.
 ### Running tests
 
 ```bash
-pytest tests/test_launcher.py           # one file
-pytest tests/ -k hotkeys                # tests whose name matches
-pytest tests/ -m "not slow"             # skip tests that train for real
+pytest tests/test_launcher.py                  # one file
+pytest tests/test_launcher.py -k name          # matching tests in it
+pytest tests/test_launcher.py -m "not slow"    # skip tests that train for real
 ```
+
+Run one file per pytest process. GUI tests share Qt and registry state within a process, so a run over many files can
+fail where each file passes alone. To cover several, loop over them:
+
+```bash
+for f in tests/test_launcher.py tests/test_plugin_system.py; do pytest -q "$f"; done
+```
+
+Tests must be hermetic: read only `tests/fixtures` and temporary folders, never your workspace, installed components or
+sibling checkouts. When a change alters a convention, update the fixture with it.
 
 GUI tests need a display. On a headless machine, set `QT_QPA_PLATFORM=offscreen`. Optional integration tests
 may require Hub components or datasets; use the test's reported skip/failure reason. Core development uses
@@ -78,13 +89,13 @@ src/app/                 # Framework
   services/              # Run catalog, metrics and job store used by the IDE
   data/                  # Offline replay data modules
 src/plugins/             # Bundled and managed research providers and app plugins
-src/usr/                 # User-authored implementations, rules and datasets
-src/usr/config/          # Your Hydra configs and overrides: experiment/, agent/, model/, env/, paradigms/, plot/
+scripts/                 # Tools for maintaining Theta: packaging checks and benchmarks
 tests/                   # pytest suite
 ```
 
-Managed packages under `src/plugins/{components,app}/installed/` and personal profiles under
-`src/usr/config/` are gitignored. Component authors develop native packages separately and install built archives for verification.
+Managed packages under `src/plugins/{components,app}/installed/` are gitignored. Your research lives in a separate
+workspace folder (`theta workspace init PATH`), never in the checkout. Put
+the tests and docs of your own components in their `tests/` and `docs/` folders. Component authors develop native packages separately and install built archives for verification.
 
 ## Common contributions
 
@@ -134,4 +145,4 @@ Use [Conventional Commits](https://www.conventionalcommits.org/), with a scope w
 - Type checker: [mypy](https://mypy-lang.org/), configured in `pyproject.toml`.
 - Keep code compatible with Python 3.11, the version exercised in CI.
 
-Provider implementations belong in `src/plugins/{components,app}/bundled`; managed local payloads belong in the matching `installed` roots, and authored code stays in `src/usr`. Follow [the storage contract](docs/reference/PLUGIN_STORAGE.md) for package manifests, exports, headless discovery and lifecycle operations. See [provider integration checks](docs/development/PLUGIN_NATIVE_INTEGRATION.md) for targeted verification.
+Provider implementations belong in `src/plugins/{components,app}/bundled`; managed local payloads belong in the matching `installed` roots, and authored code stays in the workspace. Follow [the storage contract](docs/reference/PLUGIN_STORAGE.md) for package manifests, exports, headless discovery and lifecycle operations. See [provider integration checks](docs/development/PLUGIN_NATIVE_INTEGRATION.md) for targeted verification.

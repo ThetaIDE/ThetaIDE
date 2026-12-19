@@ -33,6 +33,15 @@ def parse(text):
     return yaml.safe_load(text)
 
 
+def group_with_base(root, text):
+    from src.app.workspace import WorkspacePaths
+    paths = WorkspacePaths(Path(root))
+    base = paths.config / "experiment/demo/_base.yaml"
+    base.parent.mkdir(parents=True)
+    base.write_text(text, encoding="utf-8")
+    return ConfigTree(paths.config, workspace=paths).group("demo")
+
+
 class TestGroupDiscovery(unittest.TestCase):
     def setUp(self):
         self.tree = ConfigTree.discover()
@@ -43,13 +52,8 @@ class TestGroupDiscovery(unittest.TestCase):
 
     def test_group_reads_env_override_from_base(self):
         with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp) / "experiment" / "nested_env"
-            directory.mkdir(parents=True)
-            (directory / "_base.yaml").write_text(
-                "defaults:\n  - override /env: cartpole\n",
-                encoding="utf-8",
-            )
-            self.assertEqual(ExperimentGroup.from_dir(directory).env, "cartpole")
+            group = group_with_base(tmp, "# @package _global_\ndefaults:\n  - override /env: cartpole\n")
+            self.assertEqual(group.env, "cartpole")
 
     def test_group_with_base_is_flagged(self):
         self.assertTrue(self.tree.group("thetaide").has_base)
@@ -61,17 +65,15 @@ class TestGroupDiscovery(unittest.TestCase):
 
     def test_group_without_paradigm_in_base(self):
         with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp) / "experiment" / "no_paradigm"
-            directory.mkdir(parents=True)
-            (directory / "_base.yaml").write_text("env: cartpole\n", encoding="utf-8")
-            group = ExperimentGroup.from_dir(directory)
+            group = group_with_base(tmp, "# @package _global_\nenv: cartpole\n")
             self.assertTrue(group.has_base)
             self.assertIsNone(group.paradigm)
 
     def test_groups_includes_directories_without_experiments(self):
         with tempfile.TemporaryDirectory() as tmp:
             from src.app.workspace import WorkspacePaths
-            root = WorkspacePaths(Path(tmp)).config
+            from workspace_helpers import workspace_paths
+            root = workspace_paths(Path(tmp)).config
             (root / "experiment" / "empty_group").mkdir(parents=True)
             self.assertIn("empty_group", ConfigTree(root).groups)
 
@@ -107,10 +109,7 @@ class TestGroupBaseYaml(unittest.TestCase):
 
     def test_round_trips_through_experiment_group(self):
         with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp) / "newgroup"
-            directory.mkdir()
-            (directory / "_base.yaml").write_text(group_base_yaml("mimic", "offline_rl"))
-            group = ExperimentGroup.from_dir(directory)
+            group = group_with_base(tmp, group_base_yaml("mimic", "offline_rl"))
             self.assertEqual(group.paradigm, "offline_rl")
             self.assertEqual(group.env, "mimic")
             self.assertTrue(group.has_base)
@@ -178,7 +177,8 @@ class TestGeneratedExperimentsMatchParadigmRules(unittest.TestCase):
     def test_every_group_generates_a_compliant_experiment(self):
         tree = ConfigTree.discover()
         checked = 0
-        for name, group in tree.experiment_groups.items():
+        for name in tree.experiment_groups:
+            group = tree.group(name)
             if not group.paradigm:
                 continue
             paradigm = tree.paradigms.get(group.paradigm)
@@ -373,7 +373,8 @@ class TestEveryAgentlessParadigm(unittest.TestCase):
 
     def test_every_group_on_such_a_paradigm_declares_model_only_methods(self):
         checked = 0
-        for group_name, group in self.tree.experiment_groups.items():
+        for group_name in self.tree.experiment_groups:
+            group = self.tree.group(group_name)
             if group.paradigm not in self.agentless or not group.base_methods:
                 continue
             for method_name, spec in group.base_methods.items():
@@ -387,7 +388,7 @@ class TestEveryAgentlessParadigm(unittest.TestCase):
 
 
 class TestUnsupervisedParadigmInThePanel(unittest.TestCase):
-    """The panel reads src/usr/config/paradigms/, so a new paradigm needs no UI change —
+    """The panel reads the workspace config/paradigms/, so a new paradigm needs no UI change —
     this is the test that would fail if that stopped being true."""
 
     def setUp(self):

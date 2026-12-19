@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import yaml
 
+from src.app.verifier.language import profile_identity, selection_name, settings_of
 from src.app.workspace import WorkspacePaths
 from src.app.core.provider_discovery import discovery_cached
 from src.app.core.provider_metadata import profile_values
@@ -35,18 +36,12 @@ def plain(value):
     return OmegaConf.to_container(value, resolve=True) if OmegaConf.is_config(value) else copy.deepcopy(value)
 
 
-def loader_name(value):
-    if hasattr(value, "get"):
-        return value.get("name") or value.get("class") or value.get("type") or ""
-    return value if isinstance(value, str) else ""
-
-
 def merge_loader_selection(base, override):
     """A new provider replaces all old parameters; the same provider inherits."""
     from src.app.pipeline.config import deep_merge
     if override is None:
         return None
-    old, new = loader_name(base), loader_name(override)
+    old, new = selection_name(base), selection_name(override)
     if old and (not new or old == new):
         base = {"name": base} if isinstance(base, str) else plain(base)
         override = {"name": override} if isinstance(override, str) else plain(override)
@@ -71,7 +66,7 @@ def loader_override_args(arguments):
             override = parser.parse_override(argument)
             if not override.is_sweep_override():
                 value = override.value()
-                if (key != slot and value) or (key == slot and loader_name(value)):
+                if (key != slot and value) or (key == slot and selection_name(value)):
                     result.append(f"++{slot}=null")
         result.append(argument)
     return result
@@ -91,18 +86,15 @@ def loader_selection(cfg, slot=SLOT, method=None, *, paths=None):
         paradigm = yaml.safe_load(path.read_text()) if path.is_file() else {}
         value = (paradigm or {}).get("default_data_module")
         source = "paradigm"
-    name = loader_name(value)
+    name = selection_name(value)
     if not name:
         return None, source
     profile = _profile("data", name, paths)
-    provider = profile.get("data_module") or profile.get("name") or name
-    reserved = {"name", "class", "type", "data_module", "params"}
-    params = {k: v for k, v in profile.items() if k not in reserved}
-    params.update(profile.get("params") or {})
+    provider = profile_identity("datamodule", profile) or name
+    params = settings_of(profile)
     if hasattr(value, "items"):
-        params.update({k: plain(v) for k, v in value.items() if k not in reserved})
         from src.app.pipeline.config import deep_merge
-        params = deep_merge(params, plain(value.get("params") or {}))
+        params = deep_merge(params, plain(settings_of(value)))
     return {"name": provider, "params": params}, source
 
 
@@ -115,17 +107,5 @@ def loader_metadata(selection, *, paths=None):
 
 def data_loader_errors(cfg, method=None, *, paths=None):
     """The selected data module is a known provider and its parameters match its schema."""
-    from src.app.core.provider_metadata import BUILTIN_SELECTORS
-    paths = paths or WorkspacePaths.for_process()
-    selection, _ = loader_selection(cfg, SLOT, method, paths=paths)
-    if selection is None:
-        return []
-    metadata = loader_metadata(selection, paths=paths)
-    if not metadata:
-        return [] if selection["name"] in BUILTIN_SELECTORS["datamodule"] else [f"Unknown {SLOT} provider '{selection['name']}'."]
-    schema = metadata.get("parameter_schema")
-    if not schema:
-        return []
-    from jsonschema import Draft202012Validator
-    return list(dict.fromkeys(f"{SLOT} {selection['name']}: {e.message}"
-                              for e in Draft202012Validator(schema).iter_errors(selection["params"])))
+    from src.app.verifier.components import loader_problems
+    return list(dict.fromkeys(map(str, loader_problems(cfg, method, paths or WorkspacePaths.for_process()))))

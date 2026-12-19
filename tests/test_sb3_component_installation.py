@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 import pytest
+from src.app.workspace import workspace_layout
 
 
 @pytest.mark.skipif(importlib.util.find_spec('stable_baselines3') is None, reason='SB3 is optional')
@@ -18,11 +19,11 @@ def test_fresh_editable_sb3_runs_selected_model_and_reloads(tmp_path):
     if dnn is None:
         pytest.skip('DNN source fixture is not installed')
     workspace = tmp_path / 'workspace'
-    package = workspace / 'src/usr/algorithms/sb3-dev'
-    shutil.copytree(project / 'tests/fixtures/base_usr/algorithms/sb3-dev', package, ignore=shutil.ignore_patterns('__pycache__'))
-    config = workspace / 'src/usr/config'
+    package = workspace / workspace_layout('algorithms', 'sb3-dev')
+    shutil.copytree(project / 'tests/fixtures/base_workspace/algorithms/sb3-dev', package, ignore=shutil.ignore_patterns('__pycache__'))
+    config = workspace / workspace_layout('config')
     shutil.copytree(project / 'src/app/config_defaults', config)
-    model = workspace / 'src/usr/models/dnn-test-dev'
+    model = workspace / workspace_layout('models', 'dnn-test-dev')
     model.mkdir(parents=True)
     # Read source to create a distinct editable fixture; never patch an installed payload.
     source = (dnn.root / 'dnn_model.py').read_text().replace('@register_model("dnn")', '@register_model("dnn-test-dev")')
@@ -63,4 +64,4 @@ def test_fresh_editable_sb3_runs_selected_model_and_reloads(tmp_path):
     reload = subprocess.run([sys.executable, '-c', reload_code, str(checkpoint)], cwd=workspace,
                             env=environment, capture_output=True, text=True, timeout=30)
     assert reload.returncode == 0, reload.stdout + reload.stderr
-    assert next(workspace.glob('src/usr/results/logs/g/e/m/*/metrics.csv')).is_file()
+    assert next(workspace.glob(workspace_layout('results', 'logs/g/e/m/*/metrics.csv'))).is_file()

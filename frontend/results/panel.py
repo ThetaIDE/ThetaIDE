@@ -122,9 +122,9 @@ class ResultsPanel(QWidget):
         self.legend.setTextFormat(Qt.TextFormat.RichText)
         self.grid = PlotGrid(show_actions=False)
         self.grid.point_hovered.connect(self._point_hovered)
-        self.inspector = PointInspector()
         self._parking = QWidget(self)  # holds the widgets the current layout leaves out; never shown
         self._parking.hide()
+        self.inspector = PointInspector(self._parking)
         self.tabs.addTab(self.curves_page, "Monitors")
         self.diagnostics_page = QWidget()
         QVBoxLayout(self.diagnostics_page).setContentsMargins(0, 0, 0, 0)
@@ -164,6 +164,7 @@ class ResultsPanel(QWidget):
         self.root.setSpacing(10)
         self.frame: QWidget | None = None
         self.status = label("", "muted")
+        self.status.setProperty("typographyRole", "subtitle")
         self.status.setParent(self._parking)
         self._compose()
 

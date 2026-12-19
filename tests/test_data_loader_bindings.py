@@ -14,7 +14,7 @@ from src.app.pipeline.config import deep_merge, parse_methods_dict
 from src.app.workspace import WorkspacePaths
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = Path(__file__).resolve().parent / 'fixtures/base_usr/models/blendrl-dev'
+SOURCE = Path(__file__).resolve().parent / 'fixtures/base_workspace/models/blendrl-dev'
 
 
 @pytest.fixture

@@ -19,6 +19,7 @@ from src.app.monitoring.measurements import linear_cka
 from src.app.monitoring.runtime import MonitorManager
 from src.app.telemetry.run import Run
 from src.app.telemetry.sinks import MemorySink
+from workspace_helpers import workspace
 
 
 class KnownCircuit(nn.Module):
@@ -276,12 +277,12 @@ def test_monitor_native_export_and_install(tmp_path):
     from src.app.workspace import WorkspacePaths
     component = HubComponent.from_dict(manifest)
     component.releases = {component.version: ReleaseInfo(component.version, result.export_path.as_uri(), file_hash(result.export_path))}
-    isolated = tmp_path / "workspace"
+    isolated = workspace(tmp_path / "workspace")
     installer = HubInstaller(isolated, isolated / ".thetaide")
     installer.install(component, install_dependencies=False)
     installed = ProviderCatalog(WorkspacePaths(isolated)).resolve("monitor", "activation-evolution")
     assert installed is not None
-    assert installed[0].root.is_relative_to(isolated)
+    assert installed[0].root.is_relative_to(WorkspacePaths(isolated).installed_components)
 
 
 def test_monitor_scaffold_has_native_capability_and_exact_output_catalog(tmp_path):

@@ -145,7 +145,7 @@ def test_settings_controls_persist_and_update_runner(runner):
     from frontend.settings_view import SettingsView
 
     settings = SettingsManager(runner.settings_path.parent / 'preferences')
-    runner.settings_path = settings.workspace_settings_path
+    runner.settings_path = settings.settings_path
     view = SettingsView.__new__(SettingsView)
     QWidget.__init__(view)
     view.window = SimpleNamespace(settings_manager=settings)

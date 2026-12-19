@@ -77,11 +77,11 @@ def test_method_card_renders_nested_model_parameters(qapp, tmp_path):
         "  my_method:\n"
         "    agent: ppo\n"
         "    model:\n"
-        "      myfourthmlp:\n"
-        "        hidden_sizes: [64, 64]\n"
-        "        backbone:\n"
-        "          dim: 128\n"
-        "          heads: 4\n",
+        "      name: myfourthmlp\n"
+        "      hidden_sizes: [64, 64]\n"
+        "      backbone:\n"
+        "        dim: 128\n"
+        "        heads: 4\n",
         encoding="utf-8",
     )
 
@@ -90,20 +90,20 @@ def test_method_card_renders_nested_model_parameters(qapp, tmp_path):
 
     # Check method spec in raw_data
     method = viewer.raw_data["methods"]["my_method"]
-    model_cfg = method["model"]["myfourthmlp"]
+    model_cfg = method["model"]
     assert model_cfg["hidden_sizes"] == [64, 64]
     assert model_cfg["backbone"]["dim"] == 128
 
     # Verify editing nested param in method card
     viewer._on_method_nested_param_edited("my_method", "backbone", "dim", 256)
-    assert viewer.raw_data["methods"]["my_method"]["model"]["myfourthmlp"]["backbone"]["dim"] == 256
+    assert viewer.raw_data["methods"]["my_method"]["model"]["backbone"]["dim"] == 256
 
     # Verify removing nested param
     viewer._remove_method_nested_param("my_method", "backbone", "heads")
-    assert "heads" not in viewer.raw_data["methods"]["my_method"]["model"]["myfourthmlp"]["backbone"]
+    assert "heads" not in viewer.raw_data["methods"]["my_method"]["model"]["backbone"]
 
     # Save to disk and verify
     viewer.save_to_disk()
     saved = yaml.safe_load(exp_yaml.read_text(encoding="utf-8"))
-    assert saved["methods"]["my_method"]["model"]["myfourthmlp"]["backbone"]["dim"] == 256
-    assert "heads" not in saved["methods"]["my_method"]["model"]["myfourthmlp"]["backbone"]
+    assert saved["methods"]["my_method"]["model"]["backbone"]["dim"] == 256
+    assert "heads" not in saved["methods"]["my_method"]["model"]["backbone"]

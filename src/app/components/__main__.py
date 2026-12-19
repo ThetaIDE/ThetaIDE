@@ -13,9 +13,8 @@ from .development import ComponentDevelopment
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Inspect, install, copy and configure native Theta packages.")
-    parser.add_argument("--root", type=Path, default=WorkspacePaths.for_process().root,
-                        help="Selected workspace root.")
+    parser = argparse.ArgumentParser(prog="theta component", description="Inspect, install, copy and configure native Theta packages.")
+    parser.add_argument("--root", type=Path, help="Selected workspace root.")
     parser.add_argument("--data-dir", type=Path, help="Selected state directory.")
     commands = parser.add_subparsers(dest="command", required=True)
     inventory = commands.add_parser("inventory", help="Read-only provider/ownership inventory (never imports implementations)")
@@ -46,7 +45,7 @@ def main(argv=None):
     config_commands = config.add_subparsers(dest="config_command", required=True)
     for command in ("show", "validate"):
         config_commands.add_parser(command).add_argument("path")
-    config_commands.add_parser("override", help="Create an editable full profile under src/usr/config").add_argument("selector")
+    config_commands.add_parser("override", help="Create an editable full profile in the workspace config tree").add_argument("selector")
     profile_copy = config_commands.add_parser("copy", help="Copy a YAML profile; implementation remains shared")
     profile_copy.add_argument("source")
     profile_copy.add_argument("destination")
@@ -57,8 +56,11 @@ def main(argv=None):
     validate.add_argument("experiment")
     validate.add_argument("overrides", nargs="*")
     args = parser.parse_args(argv)
-    service = ComponentDevelopment(WorkspacePaths(args.root, args.data_dir))
     try:
+        root = WorkspacePaths.for_process().root if args.root is None else args.root
+        paths = WorkspacePaths(root, args.data_dir)
+        _ = paths.identity
+        service = ComponentDevelopment(paths)
         if args.command in ("install", "update"):
             import tempfile
             from src.app.components.archive import extract

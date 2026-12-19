@@ -18,6 +18,8 @@ from src.app.components.installer import HubInstaller
 from src.app.services.plugin_scaffolder import PluginScaffolder, ScaffoldOptions
 
 from hub_test_support import native_component
+from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 
 @pytest.fixture(scope="session")
@@ -43,7 +45,7 @@ def test_find_component_assets_multi_config_package(tmp_path):
         "env/atari/pong.yaml": "name: pong\n",
         "env/atari/breakout.yaml": "name: breakout\n",
     })
-    installer = HubInstaller(ws, tmp_path / "state")
+    installer = HubInstaller(workspace(ws), tmp_path / "state")
     installer.install(component, install_dependencies=False)
     source = installer.resolve_target_dir(component)
     first = installer.paths.resolve_config("env/atari/pong.yaml")
@@ -63,7 +65,7 @@ def test_find_component_assets_local_scaffolded_component(tmp_path):
     result = PluginScaffolder(ws).scaffold(ScaffoldOptions(name="myfirstmlp", kind="model"))
     assert result.success, result.error
     config = WorkspacePaths(ws).config / "model/myfirstmlp.yaml"
-    code = ws / "src/usr/models/myfirstmlp/myfirstmlp_model.py"
+    code = ws / workspace_layout("models", "myfirstmlp/myfirstmlp_model.py")
     assets = find_component_assets(config, "model/myfirstmlp.yaml", workspace_dir=ws)
     assert assets["is_component"] is True
     assert assets["is_hub_installed"] is False
@@ -76,9 +78,9 @@ def test_find_component_assets_loose_config(tmp_path):
     """Test resolving a standalone config not tied to any component code."""
     ws = tmp_path / "workspace"
     ws.mkdir()
-    (ws / "src/usr/config" / "agent").mkdir(parents=True)
+    (ws / workspace_layout("config") / "agent").mkdir(parents=True)
 
-    cfg = ws / "src/usr/config" / "agent" / "my_custom_loose_agent.yaml"
+    cfg = ws / workspace_layout("config") / "agent" / "my_custom_loose_agent.yaml"
     cfg.write_text("agent: custom\n")
 
     assets = find_component_assets(cfg, "agent/my_custom_loose_agent.yaml", workspace_dir=ws)
@@ -155,7 +157,7 @@ def test_config_viewer_component_buttons(qapp, tmp_path):
 
 def test_components_panel_integration(qapp, tmp_path, monkeypatch):
     """Test ComponentsPanel wiring for editor opening, auto-save on navigation, and component export/deletion."""
-    ws = tmp_path / "ws"
+    ws = workspace(tmp_path / "ws")
     monkeypatch.setenv("THETA_WORKSPACE", str(ws))
     monkeypatch.setenv("THETA_DATA_DIR", str(ws / ".thetaide"))
     result = PluginScaffolder(ws).scaffold(ScaffoldOptions(name="sample_mlp", kind="model"))
@@ -164,7 +166,7 @@ def test_components_panel_integration(qapp, tmp_path, monkeypatch):
     cfg.write_text("architecture: sample_mlp\nhidden_sizes: [64, 64]\n")
     cfg2 = cfg.with_name("another_model.yaml")
     cfg2.write_text("architecture: another_model\n")
-    code_dir = ws / "src/usr/models/sample_mlp"
+    code_dir = ws / workspace_layout("models", "sample_mlp")
     code_file = code_dir / "sample_mlp_model.py"
 
     panel = ComponentsPanel()
@@ -278,11 +280,9 @@ def test_hub_view_modes_include_standalone_plugin_packages(qapp, tmp_path):
     assert "method" in comp_kinds
     assert "env" in comp_kinds
 
-    pills_comp = list(view_comp.pills.keys())
-    assert "experiment" in pills_comp
-    assert "suite" in pills_comp
-    assert "plugin" in pills_comp
-    assert pills_comp == ["plugin", "experiment", "suite", "method", "model", "env", "data", "eval", "monitor", "plot", "all"]
+    combo = view_comp.kind_combo
+    kinds_comp = [combo.itemText(i) for i in range(combo.count())]
+    assert kinds_comp == ["All Components", "Algorithms", "Environments", "Models", "Plugins", "Suites"]
 
     # 2. Community Plugins Hub (mode="plugins")
     view_plug = HubView(client=client, mode="plugins")
@@ -290,12 +290,7 @@ def test_hub_view_modes_include_standalone_plugin_packages(qapp, tmp_path):
     plug_kinds = {c.component.kind for c in view_plug.cards.values()}
     assert plug_kinds == {"plugin"}
 
-    pills_plug = list(view_plug.pills.keys())
-    assert "plugin" in pills_plug
-    assert "suite" not in pills_plug
-    assert "method" not in pills_plug
-    assert "model" not in pills_plug
-    assert "env" not in pills_plug
+    assert view_plug.kind_combo.isHidden()  # plugins are the only kind
 
     view_comp.deleteLater()
     view_plug.deleteLater()

@@ -5,10 +5,11 @@ from src.app.core.hot_reload import reload_component_modules
 from src.app.core.provider_catalog import get_catalog
 from src.app.core.provider_loader import module_prefix
 from src.app.workspace import WorkspacePaths
+from src.app.workspace import workspace_layout
 
 
 def authored_model(workspace, name):
-    root = workspace / "src/usr/models" / name
+    root = workspace / workspace_layout("models") / name
     root.mkdir(parents=True)
     (root / "model.py").write_text("class Model: pass\n")
     (root / ".theta_component.json").write_text(json.dumps({

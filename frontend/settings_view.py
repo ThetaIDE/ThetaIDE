@@ -31,7 +31,10 @@ from src.app.workspace import PROJECT_ROOT
 from .hotkeys import parse_action_key
 from .settings_controls import SettingsSection, settings_page, settings_row
 from .settings import default_hotkey_bindings
-from .theme import theme_color
+from .theme import (
+    TYPOGRAPHY_ROLES, TYPOGRAPHY_SIZE_RANGE, default_typography_family, resolve_typography, theme_color,
+    typography_families,
+)
 from .theme_gallery import ThemeGallery
 from .widgets import SmoothScrollArea, SpinBox as QSpinBox, ToggleSlider, label
 
@@ -327,7 +330,6 @@ class SettingsDetailWindow(QFrame):
         card_layout.setContentsMargins(24, 20, 24, 20)
         card_layout.setSpacing(14)
 
-        # Header: the category's icon, title and subtitle
         header_row = QHBoxLayout()
         header_row.setSpacing(12)
 
@@ -336,14 +338,8 @@ class SettingsDetailWindow(QFrame):
         self.icon_label.setScaledContents(True)
         header_row.addWidget(self.icon_label)
 
-        title_layout = QVBoxLayout()
-        title_layout.setSpacing(2)
         self.title_label = label("Settings", "heading")
-        title_layout.addWidget(self.title_label)
-
-        self.subtitle_label = label("", "muted", wrap=True)
-        title_layout.addWidget(self.subtitle_label)
-        header_row.addLayout(title_layout, 1)
+        header_row.addWidget(self.title_label, 1)
 
         card_layout.addLayout(header_row)
 
@@ -371,9 +367,8 @@ class SettingsDetailWindow(QFrame):
         self.outer_layout.addWidget(self.card, 1)
         self.outer_layout.addStretch(0)
 
-    def set_header(self, title: str, subtitle: str, icon_name: str):
+    def set_header(self, title: str, icon_name: str):
         self.title_label.setText(title)
-        self.subtitle_label.setText(subtitle)
         icon = get_settings_icon(icon_name, 28)
         if not icon.isNull():
             pix = icon.pixmap(28, 28)
@@ -754,6 +749,8 @@ class SettingsView(QWidget):
         zoom.add_layout(zoom_row)
         zoom.add_action("Reset to 100%", self.window.reset_zoom)
         layout.addWidget(zoom)
+
+        layout.addWidget(self._build_typography_section())
 
         sidebar = SettingsSection("Sidebar and layout")
         self.window.settings_button_logo_toggle = ToggleSlider(
@@ -1301,6 +1298,66 @@ class SettingsView(QWidget):
         if hasattr(self.window, "statusBar") and self.window.statusBar():
             self.window.statusBar().showMessage("Restored default application menu shortcuts.", 3000)
 
+    def _build_typography_section(self):
+        section = SettingsSection("Typography")
+        settings = self.window.settings_manager
+        self.typography_preview_toggle = ToggleSlider(checked=settings.typography_preview)
+        self.typography_preview_toggle.setAccessibleName("Preview custom typography")
+        self.typography_preview_toggle.toggled.connect(
+            lambda enabled: settings.set("appearance", "typography_preview", enabled)
+        )
+        section.add_setting("Preview custom typography", self.typography_preview_toggle)
+
+        self.typography_role = QComboBox()
+        self.typography_role.setAccessibleName("Text style")
+        for key, role in TYPOGRAPHY_ROLES.items():
+            self.typography_role.addItem(role.label, key)
+        section.add_setting("Text style", self.typography_role)
+
+        self.typography_font = QComboBox()
+        self.typography_font.setAccessibleName("Font family")
+        self.typography_font.addItem("Default", "")
+        for family in typography_families():
+            self.typography_font.addItem(family, family)
+        self.typography_font.activated.connect(
+            lambda index: settings.set(
+                "appearance", "typography", self.typography_role.currentData(),
+                "family", self.typography_font.itemData(index),
+            )
+        )
+        section.add_setting("Font family", self.typography_font)
+
+        self.typography_size = QSpinBox()
+        self.typography_size.setAccessibleName("Font size")
+        self.typography_size.setRange(*TYPOGRAPHY_SIZE_RANGE)
+        self.typography_size.setSuffix(" px")
+        self.typography_size.setKeyboardTracking(False)
+        self.typography_size.valueChanged.connect(
+            lambda size: settings.set("appearance", "typography", self.typography_role.currentData(), "size", size)
+        )
+        section.add_setting("Font size", self.typography_size, tooltip="Font size at 100% display scale")
+        section.add_action("Reset selected text style", self._reset_typography_role)
+        self.typography_role.currentIndexChanged.connect(self._sync_typography_controls)
+        self._sync_typography_controls()
+        return section
+
+    def _sync_typography_controls(self):
+        settings = self.window.settings_manager
+        key = self.typography_role.currentData()
+        styles = resolve_typography(settings.typography)
+        entry = styles[key]
+        with QSignalBlocker(self.typography_preview_toggle), QSignalBlocker(self.typography_size):
+            self.typography_preview_toggle.setChecked(settings.typography_preview)
+            self.typography_font.setItemText(0, f"{default_typography_family(key, styles)} (default)")
+            self.typography_font.setCurrentIndex(self.typography_font.findData(entry["family"]))
+            self.typography_size.setValue(entry["size"])
+
+    def _reset_typography_role(self):
+        key = self.typography_role.currentData()
+        self.window.settings_manager.set(
+            "appearance", "typography", key, {"family": "", "size": TYPOGRAPHY_ROLES[key].size},
+        )
+
     def sync_from_settings(self):
         """Keep UI in sync with settings_manager without triggering feedback loops."""
         sm = getattr(self.window, "settings_manager", None)
@@ -1310,6 +1367,10 @@ class SettingsView(QWidget):
         if hasattr(self, "terminal_shell_sidebar_slider"):
             with QSignalBlocker(self.terminal_shell_sidebar_slider):
                 self.terminal_shell_sidebar_slider.setChecked(sm.terminal_show_shell_sidebar)
+        if hasattr(self, "terminal_startup_command_edit"):
+            edit = self.terminal_startup_command_edit
+            if not edit.isModified() and edit.text() != sm.terminal_startup_command:
+                edit.setText(sm.terminal_startup_command)
 
         # 1. Terminal precedence
         if hasattr(self, "slider_term") and self.slider_term:
@@ -1364,6 +1425,9 @@ class SettingsView(QWidget):
             self.window.zoom_slider.blockSignals(False)
         if hasattr(self.window, "zoom_percent_label") and self.window.zoom_percent_label:
             self.window.zoom_percent_label.setText(f"{zoom_pct}%")
+
+        if hasattr(self, "typography_preview_toggle"):
+            self._sync_typography_controls()
 
         # Settings sidebar icon
         if hasattr(self.window, "settings_button_logo_toggle") and self.window.settings_button_logo_toggle:
@@ -1438,9 +1502,15 @@ class SettingsView(QWidget):
         self.terminal_shell_status.setWordWrap(True)
         shell.add_widget(self.terminal_shell_status)
 
+        self.terminal_startup_command_edit = QLineEdit(sm.terminal_startup_command)
+        self.terminal_startup_command_edit.setPlaceholderText("Optional")
+        self.terminal_startup_command_edit.editingFinished.connect(self._save_terminal_startup_command)
+        shell.add_setting("Startup command", self.terminal_startup_command_edit, expand=True,
+                          help_text="Run once in each new or restarted interactive shell.")
+
         # Start folder
         self.terminal_cwd_edit = QLineEdit(sm.terminal_cwd)
-        self.terminal_cwd_edit.setPlaceholderText(f"Launch folder ({Path.cwd().name})")
+        self.terminal_cwd_edit.setPlaceholderText("Workspace folder")
         browse = QPushButton("Browse…")
         browse.setCursor(Qt.CursorShape.PointingHandCursor)
         browse.clicked.connect(self._browse_terminal_cwd)
@@ -1505,8 +1575,15 @@ class SettingsView(QWidget):
         self._update_terminal_shell_status(command)
         self.window.settings_manager.set("terminal", "shell", command)
 
+    def _save_terminal_startup_command(self):
+        edit = self.terminal_startup_command_edit
+        command = edit.text().strip()
+        self.window.settings_manager.set("terminal", "startup_command", command)
+        edit.setText(command)
+        edit.setModified(False)
+
     def _browse_terminal_cwd(self):
-        start = self.terminal_cwd_edit.text().strip() or str(Path.cwd())
+        _, start, _ = self.window.terminal_config()
         folder = QFileDialog.getExistingDirectory(self, "Terminal start folder", start)
         if folder:
             self.terminal_cwd_edit.setText(folder)
@@ -1517,7 +1594,8 @@ class SettingsView(QWidget):
         if panel is None:
             return
         command, cwd, env = self.window.terminal_config()
-        panel.configure(command=command, cwd=cwd, env=env)
+        panel.configure(command=command, cwd=cwd, env=env,
+                        startup_command=self.window.settings_manager.terminal_startup_command)
         panel.terminal.restart_session()  # the active shell; other open shells pick it up on restart
         self.window.statusBar().showMessage("Terminal restarted with the new settings.", 4000)
 
@@ -1703,7 +1781,7 @@ class SettingsView(QWidget):
 
         settings_file = SettingsSection("Settings file", "ThetaIDE reloads changes when you save the file.")
         settings_file.add_action("Open settings.toml", self.window.open_settings_file,
-                                 str(self.window.settings_manager.workspace_settings_path))
+                                 str(self.window.settings_manager.settings_path))
         page.layout().addWidget(settings_file)
         return page
 
@@ -1732,9 +1810,8 @@ class SettingsView(QWidget):
 
         spec = next((s for s in ALL_TAB_SPECS if s["id"] == tab_id), None)
         title = spec["title"] if spec else tab_id.title()
-        subtitle = spec["subtitle"] if spec else ""
         icon_name = spec["icon"] if spec else "settings"
-        self.settings_window.set_header(title, subtitle, icon_name)
+        self.settings_window.set_header(title, icon_name)
         self.settings_window.current_tab_id = tab_id
 
         self.settings_window.pages_stack.setCurrentWidget(self.page_widgets[tab_id])
@@ -1844,5 +1921,5 @@ class SettingsView(QWidget):
         if self.active_tab_id:
             spec = next((s for s in ALL_TAB_SPECS if s["id"] == self.active_tab_id), None)
             if spec:
-                self.settings_window.set_header(spec["title"], spec["subtitle"], spec["icon"])
+                self.settings_window.set_header(spec["title"], spec["icon"])
 

@@ -34,8 +34,7 @@ from src.app.api.desktop import (
     style_tool_button,
     svg_icon,
 )
-from src.app.services.file_activity import timestamp
-from src.app.services.knowledge_archive import copy_entry
+from src.app.api.desktop import copy_entry, timestamp
 
 from .library import CollectionSelection, ZoteroError, ZoteroLibrary
 
@@ -389,7 +388,7 @@ class ZoteroPlugin(Plugin):
         self.context = context
         library = ZoteroLibrary(CollectionSelection(context.get_data_dir()))
         self.panel = ZoteroPanel(context, library)
-        context.add_sidebar_tab("zotero", self.panel, "Zotero", icon_name="archive", short_label="Zotero")
+        context.add_sidebar_tab("zotero", self.panel, "Zotero", icon_name="zotero", short_label="Zotero")
         context.add_appearance_listener(self.panel.refresh_icons)
 
     def deactivate(self):

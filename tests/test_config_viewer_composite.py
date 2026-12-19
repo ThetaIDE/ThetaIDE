@@ -17,7 +17,6 @@ from frontend.config_panel.controls import ConfigBox
 COMPOSITE = "blendrl-dev"
 OFFLINE = """# @package _global_
 defaults:
-  - /paradigms: offline_rl
   - /env: mimic
   - _self_
 paradigm: offline_rl
@@ -39,7 +38,6 @@ methods:
 """
 ONLINE = """# @package _global_
 defaults:
-  - /paradigms: online_rl
   - /env: cartpole
   - _self_
 paradigm: online_rl
@@ -141,7 +139,11 @@ def test_scoped_candidate_hyperparameters(qapp):
     assert {"blend_ent_coef", "blend_q_values", "logic_lr"} <= set(blend)
     assert "clip_range" not in blend
 
-    assert {"lr", "batch_size", "gamma", "epochs"} <= set(get_training_candidate_hyperparameters())
+    assert {"lr", "batch_size", "epochs"} <= set(get_training_candidate_hyperparameters())
+    # A menu offers only what the selected algorithm takes: SB3 names its rate learning_rate,
+    # and settings outside the core runner's (gamma) are offered with the algorithm's own.
+    sb3 = get_training_candidate_hyperparameters(set(), "sb3-dev/ppo", tree)
+    assert "lr" not in sb3 and "batch_size" in sb3 and "gamma" not in sb3
 
 
 def test_indented_hierarchy_blocks_in_gui(qapp, tmp_path):
@@ -296,14 +298,14 @@ def test_composite_model_parameters_render_only_when_added(qapp, tmp_path):
 
     # The declared model domain is edited with the generic model selector, which keeps
     # the profile's default (a model this workspace does not provide) visible.
-    selected = viewer.raw_data["methods"][method]["symbolic"]["type"]
+    selected = viewer.raw_data["methods"][method]["symbolic"]["name"]
     selectors = [c for c in viewer.findChildren(ComboBox) if c.currentText() == selected
                  and "basics/dnn" in {c.itemText(i) for i in range(c.count())}]
     assert len(selectors) == 1, "Expected a model selector for the declared model parameter"
     selectors[0].setCurrentText("basics/dnn")
     qapp.processEvents()
     symbolic = viewer.raw_data["methods"][method]["symbolic"]
-    assert symbolic == "basics/dnn" or symbolic.get("type") == "basics/dnn" or symbolic.get("name") == "basics/dnn"
+    assert symbolic == "basics/dnn" or symbolic.get("name") == "basics/dnn"
 
     viewer._on_method_model_parameter_edited(method, COMPOSITE, ("symbolic", "rules"), "custom_rules")
     assert viewer.raw_data["methods"][method]["symbolic"]["rules"] == "custom_rules"

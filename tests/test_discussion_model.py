@@ -7,6 +7,7 @@ from discussion_fixtures import build_discussion_workspace, write_seeded_runs
 from frontend.discussion import model
 from frontend.discussion.model import FigureDoc, FigureError
 from src.app.workspace import RESERVED_RESEARCH_DIRECTORIES, WorkspacePaths
+from src.app.workspace import workspace_layout
 
 
 @pytest.fixture
@@ -22,7 +23,7 @@ def flatten(nodes):
 
 
 def test_discussion_is_a_reserved_workspace_directory(paths):
-    assert paths.discussion == paths.root / "src/usr/discussion"
+    assert paths.discussion == paths.root / workspace_layout("discussion")
     assert "discussion" in RESERVED_RESEARCH_DIRECTORIES
     with pytest.raises(ValueError):
         paths.resource("discussion")
@@ -201,7 +202,7 @@ def test_target_stamp_changes_with_metrics_config_and_sweeps(paths):
     stamp = model.target_stamp(paths, target)
     assert stamp == model.target_stamp(paths, target)
     logs = paths.results / "logs" / target
-    files = {path for path, _, _ in stamp}
+    files = {path for path, *_ in stamp}
     assert str(logs / "ppo/version_0/metrics.csv") in files and str(logs / "config.yaml") in files
     assert str(paths.results / "checkpoints" / target / "ppo/tuning_summary.json") in files
     with (logs / "ppo/version_0/metrics.csv").open("a") as stream:

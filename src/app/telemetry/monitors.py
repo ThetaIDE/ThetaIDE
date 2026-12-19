@@ -242,26 +242,17 @@ def available_monitors(cfg: dict, *, catalog=None, script: str | None = None,
         return (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.is_file() else {}
 
     def component(kind, value):
-        if isinstance(value, str):
-            selector, params = value, {}
-        elif isinstance(value, dict):
-            selector = next((value[key] for key in ("name", "type", "architecture", "algorithm", "component", "class", "base", "algo")
-                             if isinstance(value.get(key), str)), None)
-            params = value
-        else:
-            return {}, None
+        from src.app.verifier.language import profile_identity, selection_name
+        selector = selection_name(value)
+        params = value if isinstance(value, dict) else {}
         if not selector:
             return params, None
         profile = load_config({"algorithm": "agent", "datamodule": "data", "evaluator": "eval"}.get(kind, kind), selector)
         effective = deep_merge(profile, params)
         resolved = catalog.resolve(kind, selector)
-        if resolved is None:
-            for key in ("name", "type", "architecture", "algorithm"):
-                identity = effective.get(key)
-                if isinstance(identity, str):
-                    resolved = catalog.resolve(kind, identity)
-                    if resolved:
-                        break
+        identity = profile_identity(kind, effective)
+        if resolved is None and identity:
+            resolved = catalog.resolve(kind, identity)
         return effective, resolved
 
     specs = {}
