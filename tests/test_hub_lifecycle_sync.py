@@ -4,7 +4,6 @@ from types import SimpleNamespace
 import pytest
 from PyQt6.QtWidgets import QApplication, QLabel
 
-from frontend.config_tree import ComponentDeleteDialog
 from frontend.hub.dialog import UninstallComponentDialog
 from src.app.components.configuration import ConfigurationFiles
 from src.app.components.installer import HubInstaller
@@ -93,8 +92,6 @@ def test_uninstall_by_metadata(environment):
 
 
 def test_dialog_instantiation():
-    delete = ComponentDeleteDialog("env/mock_game", "Mock Game")
-    assert delete.choice == "cancel"
     uninstall = UninstallComponentDialog("Mock Game")
     assert "kept" in " ".join(label.text() for label in uninstall.findChildren(QLabel))
 

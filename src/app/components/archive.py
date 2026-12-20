@@ -120,7 +120,7 @@ def validate_native_package(meta, source):
                 if not any(factory == root or factory.is_relative_to(root) for root in declared):
                     raise ValueError('Contribution factory is outside declared payload')
         from src.app.core.provider_catalog import kind_name
-        if kind_name(cap['kind']) not in {'scheduler','site','monitor','model','algorithm','env','datamodule','evaluator','plotter','tuner','objective','component','plugin','run_logger'}:
+        if kind_name(cap['kind']) not in {'scheduler','site','monitor','model','algorithm','env','datamodule','evaluator','plotter','tuner','objective','component','plugin','telemetry_sink'}:
             raise ValueError(f"Unknown capability kind: {cap['kind']}")
         if file.suffix == '.json' and cap['kind'] != 'objective':
             raise ValueError('Only objective capabilities use JSON entry points')
@@ -160,10 +160,12 @@ def adapt(source, component, staged, *, version=None):
     from src.app.components.sdk_boundary import package_errors
     if errors := package_errors(meta, source):
         raise ValueError("Package code must use the Theta SDK and declared exports: " + "; ".join(errors[:5]))
-    if component.kind != "plugin":
-        for path in source.rglob("plugin.json"):
-            if json.loads(path.read_text()).get("kind", "plugin") == "plugin":
-                raise ValueError("Mixed app/component archive: split into linked packages")
+    # A panel's plugin.json belongs to the package root of a package that declares a plugin capability.
+    panel = any(cap.get("kind") == "plugin" for cap in meta["capabilities"])
+    for path in source.rglob("plugin.json"):
+        if path != source / "plugin.json" or not panel:
+            raise ValueError(f"{path.relative_to(source).as_posix()}: plugin.json belongs at the root of a package "
+                             "that declares a plugin capability")
     shutil.copytree(source, staged, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     # Project declared native profiles into the canonical packaged-default tree.
     # This is a direct mapping, with no directory search or config-name inference.
@@ -178,3 +180,19 @@ def adapt(source, component, staged, *, version=None):
         canonical[dest]=selected
     meta['payload']['configs']=canonical
     return meta, canonical
+
+
+def component_from_archive(archive):
+    """The installable component a local archive holds, released from that file."""
+    import tempfile
+
+    from src.app.components.models import HubComponent, ReleaseInfo
+    from src.app.core.provider_catalog import file_hash
+    archive = Path(archive).expanduser().resolve()
+    with tempfile.TemporaryDirectory(prefix="theta-import-") as temporary:
+        manifest = extract(archive, Path(temporary)) / ".theta_component.json"
+        if not manifest.is_file():
+            raise ValueError("Archive has no package manifest; export it with `theta component export`")
+        component = HubComponent.from_dict(json.loads(manifest.read_text()))
+    component.releases = {component.version: ReleaseInfo(component.version, archive.as_uri(), file_hash(archive))}
+    return component

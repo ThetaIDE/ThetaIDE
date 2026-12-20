@@ -15,6 +15,7 @@ from frontend.config_panel.controls import SUBTLE_ICON_COLORS
 from frontend.components_panel import ComponentsPanel
 from frontend.sidetabs import svg_icon
 from src.app.components.installer import HubInstaller
+from src.app.config_resolution import ConfigResolver
 from src.app.services.plugin_scaffolder import PluginScaffolder, ScaffoldOptions
 
 from hub_test_support import native_component
@@ -57,21 +58,25 @@ def test_find_component_assets_multi_config_package(tmp_path):
     assert assets["comp_name"] == component.name
     assert assets["primary_code_file"] == source / "provider.py"
     # Uninstalling removes only the package; profiles live inside it.
-    assert set(assets["files_to_delete"]) == {source}
+    assert set(assets["owned_paths"]) == {source}
 
 
-def test_find_component_assets_local_scaffolded_component(tmp_path):
+def test_find_component_assets_local_scaffolded_component(tmp_path, monkeypatch):
     ws = tmp_path / "workspace"
     result = PluginScaffolder(ws).scaffold(ScaffoldOptions(name="myfirstmlp", kind="model"))
     assert result.success, result.error
     config = WorkspacePaths(ws).config / "model/myfirstmlp.yaml"
     code = ws / workspace_layout("models", "myfirstmlp/myfirstmlp_model.py")
-    assets = find_component_assets(config, "model/myfirstmlp.yaml", workspace_dir=ws)
+    def no_selector_scan(*_args, **_kwargs):
+        pytest.fail("Looking up one component file must not enumerate every config selector")
+
+    monkeypatch.setattr(ConfigResolver, "selectors", no_selector_scan)
+    assets = find_component_assets(config, workspace_dir=ws)
     assert assets["is_component"] is True
     assert assets["is_hub_installed"] is False
-    assert assets["action_type"] == "delete_component"
+    assert assets["action_type"] is None
     assert assets["primary_code_file"] == code
-    assert set(assets["files_to_delete"]) == {code.parent, config}
+    assert set(assets["owned_paths"]) == {code.parent, config}
 
 
 def test_find_component_assets_loose_config(tmp_path):
@@ -87,16 +92,16 @@ def test_find_component_assets_loose_config(tmp_path):
     assert assets["is_component"] is False
     assert assets["is_hub_installed"] is False
     assert assets["action_type"] == "delete_config"
-    assert assets["files_to_delete"] == [cfg]
+    assert assets["owned_paths"] == [cfg]
 
 
 def test_delete_component_dialog(qapp, tmp_path):
     """Test DeleteComponentDialog interactions."""
     files = [tmp_path / "foo.yaml", tmp_path / "src" / "foo"]
 
-    # Local component: should say "Delete Component"
-    dlg_local = DeleteComponentDialog("myfirstmlp", files, is_component=True, is_hub_installed=False)
-    assert "Delete Component" in dlg_local.windowTitle()
+    # A standalone config has its own delete confirmation.
+    dlg_local = DeleteComponentDialog("myfirstmlp", files)
+    assert dlg_local.windowTitle() == "Delete Configuration"
     assert dlg_local.dont_ask_again is False
     dlg_local.chk_dont_ask.setChecked(True)
     dlg_local._on_confirm()
@@ -104,7 +109,7 @@ def test_delete_component_dialog(qapp, tmp_path):
     dlg_local.deleteLater()
 
     # Hub component: should say "Uninstall Component"
-    dlg_hub = DeleteComponentDialog("Atari", files, is_component=True, is_hub_installed=True)
+    dlg_hub = DeleteComponentDialog("Atari", files, is_hub_installed=True)
     assert "Uninstall Component" in dlg_hub.windowTitle()
     dlg_hub.deleteLater()
 
@@ -157,6 +162,9 @@ def test_config_viewer_component_buttons(qapp, tmp_path):
 
 def test_components_panel_integration(qapp, tmp_path, monkeypatch):
     """Test ComponentsPanel wiring for editor opening, auto-save on navigation, and component export/deletion."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+
     ws = workspace(tmp_path / "ws")
     monkeypatch.setenv("THETA_WORKSPACE", str(ws))
     monkeypatch.setenv("THETA_DATA_DIR", str(ws / ".thetaide"))
@@ -178,22 +186,31 @@ def test_components_panel_integration(qapp, tmp_path, monkeypatch):
     assert panel.viewer.is_component_mode is True
     assert not panel.viewer.btn_edit_code.isHidden()
     assert not panel.viewer.btn_export_component.isHidden()
-    assert not panel.viewer.btn_delete_component.isHidden()
+    assert panel.viewer.btn_delete_component.isHidden()
 
     # Test auto-save when switching components
     panel.viewer.raw_data["hidden_sizes"] = [128, 128]
     panel.viewer.is_dirty = True
-    panel.on_component_selected(cfg2, "model/another_model.yaml")
+    panel.resize(1000, 600)
+    panel.show()
+    tree = panel.components_tree.tree
+    item = panel.components_tree.find_file_item("model/another_model.yaml")
+    tree.scrollToItem(item)
+    qapp.processEvents()
+    pos = tree.visualItemRect(item).center()
+    QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+    assert panel.viewer.current_path == cfg2 and panel.document_tabs.keys() == ["model/another_model.yaml"]
+    QTest.mouseDClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=pos)
     # Verify cfg was automatically saved with the modified hidden_sizes
     assert "128" in cfg.read_text()
+    tabs = panel.document_tabs
+    assert set(tabs.keys()) == {"model/sample_mlp.yaml", "model/another_model.yaml"}
 
-    # Switch back to first component
+    # Switch back from the strip, then reopen from the tree without duplicating the tab.
+    tabs.bar.setCurrentIndex(tabs.keys().index("model/sample_mlp.yaml"))
+    assert panel.viewer.current_path == cfg
     panel.on_component_selected(cfg, "model/sample_mlp.yaml")
-    # Test auto-save when switching to Hub
-    panel.viewer.raw_data["hidden_sizes"] = [256, 256]
-    panel.viewer.is_dirty = True
-    panel.show_hub()
-    assert "256" in cfg.read_text()
+    assert len(tabs.keys()) == 2
 
     # Test open in editor
     opened_targets = []
@@ -212,15 +229,11 @@ def test_components_panel_integration(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr("PyQt6.QtWidgets.QMessageBox.information", lambda *args, **kwargs: None)
     panel.prompt_export_active_component()
 
-    # Test delete component (mock dialog acceptance)
-    from PyQt6.QtWidgets import QDialog
-    monkeypatch.setattr(DeleteComponentDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
-
+    # Calling the removal action directly must also protect authored source.
     panel.prompt_delete_active_component()
 
-    # Verify both config and source files were deleted
-    assert not cfg.exists()
-    assert not code_dir.exists()
+    assert cfg.exists()
+    assert code_file.exists()
 
     panel.deleteLater()
 
@@ -253,8 +266,8 @@ def test_standard_model_actor_critic_wrapper():
     assert torch.allclose(probs.sum(dim=-1), torch.ones(5))
 
 
-def test_hub_view_modes_include_standalone_plugin_packages(qapp, tmp_path):
-    """Verify Component Hub can manage standalone packages and Plugin Hub stays plugin-only."""
+def test_hub_views_split_experiment_components_from_app_plugins(qapp, tmp_path):
+    """Verify both Hub views show the appropriate kinds from the shared registry."""
     from frontend.hub.client import HubClient
     from frontend.hub.dialog import HubView
     from src.app.components.models import HubComponent
@@ -270,27 +283,19 @@ def test_hub_view_modes_include_standalone_plugin_packages(qapp, tmp_path):
         HubComponent(id="basic_suite", name="Basic Suite", kind="suite", version="1.0.0"),
     ]
 
-    # 1. Component Hub (mode="components")
-    view_comp = HubView(client=client, mode="components")
+    # 1. Component Hub: experiment components only
+    view_comp = HubView(client, audience="components")
     view_comp._populate_cards(client.components)
-    comp_kinds = {c.component.kind for c in view_comp.cards.values()}
-    assert "plugin" in comp_kinds
-    assert "suite" in comp_kinds
-    assert "model" in comp_kinds
-    assert "method" in comp_kinds
-    assert "env" in comp_kinds
+    assert {c.component.kind for c in view_comp.cards.values()} == {"suite", "model", "method", "env"}
+    tabs = view_comp.kind_tabs
+    assert [tabs.tabText(i) for i in range(tabs.count())] == [
+        "All kinds", "Algorithms", "Environments", "Models", "Suites"]
 
-    combo = view_comp.kind_combo
-    kinds_comp = [combo.itemText(i) for i in range(combo.count())]
-    assert kinds_comp == ["All Components", "Algorithms", "Environments", "Models", "Plugins", "Suites"]
-
-    # 2. Community Plugins Hub (mode="plugins")
-    view_plug = HubView(client=client, mode="plugins")
+    # 2. Plugin Hub: app plugins only
+    view_plug = HubView(client, audience="plugins")
     view_plug._populate_cards(client.components)
-    plug_kinds = {c.component.kind for c in view_plug.cards.values()}
-    assert plug_kinds == {"plugin"}
-
-    assert view_plug.kind_combo.isHidden()  # plugins are the only kind
+    assert {c.component.kind for c in view_plug.cards.values()} == {"plugin"}
+    assert view_plug.kind_tabs.isHidden()  # plugins are the only kind
 
     view_comp.deleteLater()
     view_plug.deleteLater()

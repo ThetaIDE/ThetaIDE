@@ -81,16 +81,10 @@ def test_independent_identity_direct_save_profiles_context_and_hide(model_worksp
     assets, context = service.context(copied)
     assert assets['code_dir'] == implementation.parent
     assert str(copied) in context.read_text()
-    service.set_hidden('fork')
-    assert LocalComponents(ws).hidden('fork')
-    assert copied in service.hidden_config_paths()
-    assert runtime(ws, 'fork') == '77'
     from frontend.config_model import ConfigTree
     tree = ConfigTree(cfg(ws))
     assert 'fork/default' in tree.models
-    assert 'fork/default' not in tree.model_names
-    service.set_hidden('fork', False)
-    assert 'fork/default' in ConfigTree(cfg(ws)).model_names
+    assert 'fork/default' in tree.model_names
 
 
 def test_uninstall_reinstall_retains_saved_source_and_offline_catalog(model_workspace):
@@ -114,11 +108,8 @@ def test_uninstall_reinstall_retains_saved_source_and_offline_catalog(model_work
     index.write_text(json.dumps({'components': [dict(id='remote', kind='model', name='Remote', version='1.0.0')]}))
     client = HubClient(ws, ws / '.thetaide', registry_url=index.as_uri())
     assert {c.id for c in client.fetch_index_sync()} == {'fork', 'remote'}
-    client.local_components.set_hidden('fork')
-    client.local_components.set_hidden('remote')
-    assert client.search() == []
-    assert {c.id for c in client.search(show_hidden=True)} == {'fork', 'remote'}
-    assert [c.id for c in client.search(local_only=True, show_hidden=True)] == ['fork']
+    assert {c.id for c in client.search()} == {'fork', 'remote'}
+    assert [c.id for c in client.search(local_only=True)] == ['fork']
     assert json.loads(index.read_text())['components'][0]['id'] == 'remote'
 
 
@@ -144,40 +135,6 @@ def test_conflict_and_failed_install_roll_back(model_workspace, monkeypatch):
     assert original == config.read_bytes()
 
 
-def test_delete_moves_only_owned_paths_to_trash(model_workspace, monkeypatch, tmp_path):
-    from PyQt6.QtCore import QFile
-    ws, config = model_workspace
-    service = LocalComponents(ws)
-    service.deep_copy(config, 'fork')
-    component = service.entries()[0]
-    installer = HubInstaller(workspace(ws), ws / '.thetaide')
-    experiment = cfg(ws) / 'experiment/uses_fork.yaml'
-    experiment.parent.mkdir(parents=True)
-    experiment.write_text('model: fork/default\n')
-    shared = ws / workspace_layout('rules', 'shared.txt')
-    shared.parent.mkdir(parents=True)
-    shared.write_text('shared dependency')
-    for cid in ('parent', 'fork'):
-        manifest = ws / f'{workspace_layout("models")}/{cid}/.theta_component.json'
-        data = json.loads(manifest.read_text())
-        data.setdefault('installed_files', []).append(workspace_layout('rules', 'shared.txt'))
-        manifest.write_text(json.dumps(data))
-    paths, references = service.deletion_details(component, installer)
-    assert references == [experiment]
-    trash = tmp_path / 'fake-trash'
-    def move(path):
-        Path(path).rename(trash)
-        return True, str(trash)
-    monkeypatch.setattr(QFile, 'moveToTrash', move)
-    service.delete(component, installer, trash=QFile.moveToTrash)
-    assert trash.is_dir()
-    assert not any(path.exists() for path in paths)
-    assert experiment.exists()
-    assert shared.read_text() == "shared dependency"
-    assert (ws / workspace_layout('models', 'parent/model.py')).exists()
-    assert service.entries() == []
-
-
 def test_abandoned_copy_recovery(model_workspace, monkeypatch):
     ws, config = model_workspace
     service = LocalComponents(ws)
@@ -185,7 +142,7 @@ def test_abandoned_copy_recovery(model_workspace, monkeypatch):
     package = service.root / 'packages/interrupted'
     source.mkdir()
     package.mkdir(parents=True)
-    service._write({'records': {'interrupted': {'source': 'local', 'package': str(package)}}, 'hidden': []})
+    service._write({'records': {'interrupted': {'source': 'local', 'package': str(package)}}})
     journal = service.root / 'operations/interrupted.json'
     journal.parent.mkdir()
     journal.write_text(json.dumps({'id': 'interrupted', 'pid': 99999999, 'paths': [str(source), str(package)]}))
@@ -198,7 +155,7 @@ def test_abandoned_copy_recovery(model_workspace, monkeypatch):
     assert config.exists()
 
 
-def test_hub_hide_controls_and_current_hidden_selector(model_workspace, monkeypatch):
+def test_hub_installed_filter_and_editor_routing(model_workspace, monkeypatch):
     from types import SimpleNamespace
 
     from PyQt6.QtWidgets import QApplication, QComboBox
@@ -212,14 +169,13 @@ def test_hub_hide_controls_and_current_hidden_selector(model_workspace, monkeypa
     ws, config = model_workspace
     local = LocalComponents(ws)
     copied = local.deep_copy(config, 'fork')
+    obsolete_visibility_state = {**local.state(), 'hidden': ['fork']}
+    local.state_path.write_text(json.dumps(obsolete_visibility_state))
     client = HubClient(ws, ws / '.thetaide')
     client.refresh_installed_status()
     view = HubView(client)
-    view._populate_cards(client.components)
-    view.cards['fork'].btn_visibility.click()
-    assert local.hidden('fork')
     assert view.cards['fork'].isHidden()
-    view.show_hidden.setChecked(True)
+    view.show_installed.setChecked(True)
     assert not view.cards['fork'].isHidden()
     monkeypatch.setattr(viewer_module, 'config_tree', lambda *args, **kwargs: ConfigTree(cfg(ws)))
     experiment = cfg(ws) / 'experiment/current.yaml'
@@ -229,8 +185,8 @@ def test_hub_hide_controls_and_current_hidden_selector(model_workspace, monkeypa
     viewer.load_file(experiment, 'experiment/current.yaml')
     assert any(combo.currentText() == 'fork/default' for combo in viewer.findChildren(QComboBox))
     assert viewer.raw_data['methods']['trial']['model'] == 'fork/default'
-    view.cards['fork'].btn_visibility.click()
-    assert not local.hidden('fork')
+    view.show_installed.setChecked(False)
+    assert view.cards['fork'].isHidden()
     routed = []
     editor = EditorService(SimpleNamespace(default_text_editor='test'))
     editor.register('test', 'Test', lambda *args, **kwargs: True,
@@ -336,9 +292,6 @@ print(json.dumps(results))
         env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1]), THETA_WORKSPACE=str(ws))
         return json.loads(subprocess.check_output([sys.executable, '-c', code], cwd=ws, env=env, text=True))
     assert run() == {'parent_run': 1, 'fork_run': 81}
-    local.set_hidden('fork')
-    assert LocalComponents(ws).hidden('fork')
-    assert run() == {'parent_run': 1, 'fork_run': 81}
 
 
 def test_hub_inline_deep_copy_and_edit(model_workspace):
@@ -369,7 +322,7 @@ def test_hub_inline_deep_copy_and_edit(model_workspace):
     host.show()
     view.show()
     app.processEvents()
-    view.cards['parent'].btn_deep_copy.click()
+    view.cards['parent'].act_copy.trigger()
     editor = view.cards['parent'].findChild(QLineEdit, 'componentCopyName')
     assert editor is not None and editor.text() == ''
     assert 'fork' not in client.local_components.state()['records']
@@ -378,11 +331,11 @@ def test_hub_inline_deep_copy_and_edit(model_workspace):
     assert 'private_fork' in view.cards
     assert client.get_component('private_fork').name == 'Private Fork'
     assert client.get_component('private_fork').is_installed
-    view.cards['private_fork'].btn_edit.click()
+    view.cards['private_fork'].act_edit.trigger()
     assert opened[0][0] == ws / workspace_layout('models', 'private_fork')
     assert ws / workspace_layout('models', 'private_fork/configs/model/private_fork/default.yaml') in opened[0][1]['owned_paths']
     client.local_components.archive_authored(client.get_component('private_fork'), client.installer)
-    assert not view.cards['private_fork'].btn_edit.isEnabled()
+    assert not view.cards['private_fork'].act_edit.isEnabled()
     host.deleteLater()
     app.processEvents()
 
@@ -412,22 +365,7 @@ def test_failed_reinstall_rolls_back_and_retains_package(model_workspace, monkey
     assert LocalComponents(ws).entries()[0].id == 'fork'
 
 
-def test_trash_failure_restores_all_owned_locations(model_workspace, monkeypatch):
-    from PyQt6.QtCore import QFile
-    ws, config = model_workspace
-    local = LocalComponents(ws)
-    local.deep_copy(config, 'fork')
-    component = local.entries()[0]
-    installer = HubInstaller(workspace(ws), ws / '.thetaide')
-    paths, _ = local.deletion_details(component, installer)
-    monkeypatch.setattr(QFile, 'moveToTrash', lambda path: (False, ''))
-    with pytest.raises(OSError, match='Trash'):
-        local.delete(component, installer, trash=QFile.moveToTrash)
-    assert all(path.exists() for path in paths)
-    assert LocalComponents(ws).entries()[0].id == 'fork'
-
-
-def test_external_schema_and_visibility_changes_refresh_config_fingerprint(model_workspace):
+def test_external_schema_changes_refresh_config_fingerprint(model_workspace):
     from frontend.config_model import ConfigTree, config_fingerprint
     ws, config = model_workspace
     before = config_fingerprint(cfg(ws))
@@ -438,8 +376,6 @@ def test_external_schema_and_visibility_changes_refresh_config_fingerprint(model
     changed = config_fingerprint(cfg(ws))
     assert changed != before
     assert ConfigTree(cfg(ws)).model_parameter_schema('parent/default')['properties']['width']['maximum'] == 31
-    LocalComponents(ws).set_hidden('parent')
-    assert config_fingerprint(cfg(ws)) != changed
 
 
 def test_retained_edits_remain_protected_after_reinstall(model_workspace):
@@ -491,9 +427,6 @@ def test_install_release_then_copy_saved_implementation(model_workspace, tmp_pat
     fork.write_text(fork.read_text().replace('return 91', 'return 92'))
     assert runtime(ws, 'fork') == '92'
     assert runtime(ws, 'parent') == '91'
-    local.set_hidden('fork')
-    assert LocalComponents(ws).hidden('fork')
-    assert runtime(ws, 'fork') == '92'
     assert hashlib.sha256(archive.read_bytes()).hexdigest() == digest
 
 
@@ -641,6 +574,14 @@ def test_component_tree_copy_names_inline_and_opens_new_parameters(model_workspa
     assert panel.active_path == ws / workspace_layout('models', 'fork/configs/model/fork/default.yaml')
     assert panel.viewer.raw_data['architecture'] == 'fork'
     assert panel.components_tree.current_rel_path == 'model/fork/default.yaml'
+    tabs = panel.document_tabs
+    panel.on_component_selected(config, 'model/parent/default.yaml', new_tab=True)
+    tabs.bar.setCurrentIndex(tabs.keys().index('model/fork/default.yaml'))
+    tabs.bar.setCurrentIndex(tabs.keys().index('model/parent/default.yaml'))
+    assert panel.active_path == config
+    assert not config.is_relative_to(cfg(ws))
+    assert panel.viewer.raw_data['architecture'] == 'parent'
+    assert panel.components_tree.current_rel_path == 'model/parent/default.yaml'
     assert config.exists()
     panel.deleteLater()
     app.processEvents()

@@ -11,6 +11,9 @@ from src.app.workspace import PROJECT_ROOT, WorkspacePaths
 
 from .development import ComponentDevelopment
 
+SCAFFOLD_KINDS = ("telemetry_sink", "plugin", "model", "algorithm", "env", "datamodule", "evaluator", "plotter",
+                  "monitor", "site")
+
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="theta component", description="Inspect, install, copy and configure native Theta packages.")
@@ -25,7 +28,21 @@ def main(argv=None):
     commands.add_parser("uninstall", help="Remove a managed package while retaining edits").add_argument("component")
     commands.add_parser("archive-authored", help="Explicitly archive a user implementation").add_argument("component")
     commands.add_parser("restore-authored", help="Explicitly restore an archived user implementation").add_argument("component")
-    commands.add_parser("list", help="List installed components without importing their Python code")
+    commands.add_parser("list", help="List installed components without importing their Python code; "
+                        "packages that cannot be read are reported on stderr")
+    new = commands.add_parser("new", help="Scaffold a component. telemetry_sink and plugin create a package folder "
+                              "(or add to the package already there); with --path it may be anywhere")
+    new.add_argument("kind", choices=SCAFFOLD_KINDS)
+    new.add_argument("name")
+    new.add_argument("--path", type=Path, help="Package folder for telemetry_sink and plugin (default: the workspace's packages/NAME)")
+    new.add_argument("--author", default="")
+    new.add_argument("--description", default="")
+    commands.add_parser("link", help="Use a package folder outside the workspace as an authored package, read "
+                        "live from where it is").add_argument("folder", type=Path)
+    commands.add_parser("unlink", help="Stop using a linked package (its folder or package ID); the folder is "
+                        "left as it is").add_argument("package")
+    commands.add_parser("check", help="Run the installer's checks on a package folder or archive without installing "
+                        "it; exits 1 when it finds problems").add_argument("folder", type=Path)
     extension = commands.add_parser("extension", help="Inspect or change workspace extension enablement")
     extension.add_argument("action", choices=("status", "enable", "disable"))
     extension.add_argument("kind")
@@ -38,9 +55,11 @@ def main(argv=None):
     copy.add_argument("--name")
     context = commands.add_parser("context", help="Generate development context outside the installed payload")
     context.add_argument("component")
-    export = commands.add_parser("export")
-    export.add_argument("component")
+    export = commands.add_parser("export", help="Write a package's installable archive")
+    export.add_argument("component", help="Package ID or package folder")
     export.add_argument("--out", type=Path, required=True)
+    export.add_argument("--version", help="Release as this version; an authored package's manifest is updated to match")
+    export.add_argument("--author", help="Replace the declared author in the archive")
     config = commands.add_parser("config", help="Manage user YAML and explicitly copy package defaults")
     config_commands = config.add_subparsers(dest="config_command", required=True)
     for command in ("show", "validate"):
@@ -56,23 +75,27 @@ def main(argv=None):
     validate.add_argument("experiment")
     validate.add_argument("overrides", nargs="*")
     args = parser.parse_args(argv)
+    # An author's package folder needs no workspace to be checked or scaffolded into.
+    if args.command == "check" or (args.command == "new" and args.path is not None and args.kind in ("telemetry_sink", "plugin")):
+        try:
+            if args.command == "check":
+                result = ComponentDevelopment.check(args.folder)
+            else:
+                result = ComponentDevelopment(WorkspacePaths(Path.cwd())).new(
+                    args.kind, args.name, args.path, author=args.author, description=args.description)
+        except Exception as exc:
+            print(json.dumps({"error": str(exc), "type": type(exc).__name__}), file=sys.stderr)
+            return 2
+        print(json.dumps(result, indent=2, default=str))
+        return 1 if result.get("problems") else 0
     try:
         root = WorkspacePaths.for_process().root if args.root is None else args.root
         paths = WorkspacePaths(root, args.data_dir)
         _ = paths.identity
         service = ComponentDevelopment(paths)
         if args.command in ("install", "update"):
-            import tempfile
-            from src.app.components.archive import extract
-            from src.app.components.models import HubComponent, ReleaseInfo
-            from src.app.core.provider_catalog import file_hash
-            archive = args.archive.expanduser().resolve()
-            with tempfile.TemporaryDirectory(prefix="theta-import-") as temporary:
-                source = extract(archive, Path(temporary))
-                manifest = source / ".theta_component.json"
-                if not manifest.is_file(): raise ValueError("Archive has no package manifest; export it with an explicit package ID first")
-                component = HubComponent.from_dict(json.loads(manifest.read_text()))
-            component.releases = {component.version: ReleaseInfo(component.version, archive.as_uri(), file_hash(archive))}
+            from src.app.components.archive import component_from_archive
+            component = component_from_archive(args.archive)
             service.installer.install(component, install_dependencies=not args.no_dependencies)
             result = {"id": component.id, "version": component.version, "root": str(service.installer.resolve_target_dir(component)),
                       "origin": "local_archive", "retained_edits": component.extra.get("retained_edits", [])}
@@ -110,25 +133,35 @@ def main(argv=None):
                 args.out.write_text(json.dumps(result, indent=2, default=str) + "\n")
                 result = {"report":str(args.out)}
         elif args.command == "list":
+            from src.app.core.provider_catalog import get_catalog
+            for problem in get_catalog(service.paths).diagnostics:
+                print(problem, file=sys.stderr)
             result = service.list()
+        elif args.command == "new":
+            result = service.new(args.kind, args.name, args.path, author=args.author, description=args.description)
+        elif args.command == "link":
+            result = service.link(args.folder)
+        elif args.command == "unlink":
+            result = service.unlink(args.package)
         elif args.command == "inspect":
             result = service.inspect(args.component)
         elif args.command == "copy":
             path = service.copy(args.component, args.new_id, args.name)
             result = {"config": str(path), "component": service.inspect(args.new_id)}
-        elif args.command in ("context", "export"):
+        elif args.command == "context":
             from src.app.services.local_components import LocalComponents
             info = service.inspect(args.component)
             primary = next((p["path"] for p in info["profiles"] if p["exists"]), info["manifest"])
-            if args.command == "context":
-                _, path = LocalComponents(service.paths).context(primary)
-                result = {"context": str(path)}
-            else:
-                from src.app.services.component_exporter import ComponentExporter, ComponentExportOptions
-                exported = ComponentExporter(service.paths.root).export(Path(primary), ComponentExportOptions(output_path=args.out))
-                if not exported.success:
-                    raise ValueError(exported.error)
-                result = {"archive": str(exported.export_path)}
+            _, path = LocalComponents(service.paths).context(primary)
+            result = {"context": str(path)}
+        elif args.command == "export":
+            from src.app.services.component_exporter import ComponentExporter, ComponentExportOptions
+            exported = ComponentExporter(service.paths).export(args.component, ComponentExportOptions(
+                output_path=args.out, version=args.version, author=args.author))
+            if not exported.success:
+                raise ValueError(exported.error)
+            result = {"archive": str(exported.export_path), "id": exported.manifest["id"],
+                      "version": exported.manifest["version"]}
         elif args.command == "validate-experiment":
             result = service.validate_experiment(args.experiment, args.overrides)
         elif args.config_command == "override":

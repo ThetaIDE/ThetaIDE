@@ -80,37 +80,6 @@ def main(paths, argv):
         # One worker at a time shares the allocation's one training device.
         extra_args += ["++run_in_parallel=false"]
 
-    # Direct CLI component scaffolding
-    if raw_experiment in ("scaffold", "new-plugin"):
-        if len(extra_args) < 2:
-            print("Usage: python run_pipeline.py scaffold <kind> <name> [--author '...'] [--desc '...']")
-            print("Available kinds: model, agent, env, datamodule, evaluator, monitor, site")
-            sys.exit(1)
-        kind = extra_args[0].lower()
-        name = extra_args[1]
-        author = "Theta Researcher"
-        desc = ""
-        for i, a in enumerate(extra_args):
-            if a == "--author" and i + 1 < len(extra_args):
-                author = extra_args[i + 1]
-            elif a == "--desc" and i + 1 < len(extra_args):
-                desc = extra_args[i + 1]
-
-        from src.app.services.plugin_scaffolder import PluginScaffolder, ScaffoldOptions
-
-        scaffolder = PluginScaffolder(workspace_root=paths.root)
-        opts = ScaffoldOptions(name=name, kind=kind, author=author, description=desc)
-        res = scaffolder.scaffold(opts)
-        if res.success:
-            print(f"Successfully scaffolded {kind} plugin '{name}' at {res.target_dir}")
-            print("Generated files:")
-            for f in res.created_files:
-                print(f"  - {f}")
-            sys.exit(0)
-        else:
-            print(f"Scaffolding failed: {res.error}")
-            sys.exit(1)
-
     # Resolve experiment config path
     experiment_arg = resolve_experiment_config_name(raw_experiment)
 

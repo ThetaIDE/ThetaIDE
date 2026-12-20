@@ -1,4 +1,4 @@
-"""Workspace component collection. Visibility never participates in runtime lookup."""
+"""Workspace component collection."""
 from __future__ import annotations
 
 import ast
@@ -96,39 +96,14 @@ class LocalComponents:
 
     def state(self):
         if not self.state_path.exists():
-            return {'records': {}, 'hidden': []}
-        return json.loads(self.state_path.read_text())
+            return {'records': {}}
+        return {'records': json.loads(self.state_path.read_text())['records']}
 
     def _write(self, state):
         self.root.mkdir(parents=True, exist_ok=True)
         temporary = self.state_path.with_suffix('.tmp')
         temporary.write_text(json.dumps(state, indent=2) + '\n')
         temporary.replace(self.state_path)
-
-    def set_hidden(self, component_id, hidden=True):
-        with _LOCK:
-            state = self.state()
-            values = set(state['hidden'])
-            values.add(component_id) if hidden else values.discard(component_id)
-            state['hidden'] = sorted(values)
-            self._write(state)
-
-    def hidden(self, component_id):
-        return component_id in self.state()['hidden']
-
-    def hidden_config_paths(self):
-        """Profile files supplied by hidden packages; user config files are never hidden."""
-        hidden = set(self.state()['hidden'])
-        from src.app.core.provider_catalog import get_catalog
-        return {package.resource(relative) for package in get_catalog(self.paths).packages if package.id in hidden
-                for relative in package.manifest.get('payload', {}).get('configs', {}).values()}
-
-    def hidden_selectors(self):
-        """Config selectors supplied by hidden packages."""
-        hidden = set(self.state()['hidden'])
-        from src.app.core.provider_catalog import get_catalog
-        return {selector for package in get_catalog(self.paths).packages if package.id in hidden
-                for selector in package.manifest.get('payload', {}).get('configs', {})}
 
     def installed_config(self, component, installer):
         from src.app.core.provider_catalog import get_catalog
@@ -141,7 +116,7 @@ class LocalComponents:
         return owner.root / '.theta_component.json'
 
     def owned_paths(self, assets):
-        paths = set(Path(path).resolve() for path in assets['files_to_delete'])
+        paths = set(Path(path).resolve() for path in assets['owned_paths'])
         meta = assets.get('meta') or {}
         for directory in list(paths):
             if directory.is_dir():
@@ -305,56 +280,6 @@ class LocalComponents:
         from src.app.core.provider_loader import invalidate
         invalidate(self.paths,target)
         return True
-
-    def deletion_details(self, component, installer):
-        record = self.state()['records'].get(component.id)
-        if not record or record['source'] != 'local':
-            raise ValueError('Only private local components can be deleted.')
-        paths = [Path(record['package'])]
-        from src.app.core.provider_catalog import get_catalog
-        owner = get_catalog(self.paths).package(component.id)
-        target = owner.root if owner and owner.writable else installer.resolve_target_dir(component)
-        if (target / '.theta_component.json').exists():
-            paths.append(target)
-        references = []
-        for experiment in (self.paths.config / 'experiment').rglob('*.yaml'):
-            if component.id in experiment.read_text():
-                references.append(experiment)
-        return list(dict.fromkeys(paths)), references
-
-    def delete(self, component, installer, *, trash=None):
-        """Stage owned files together, then use the operating system Trash."""
-        from src.app.core.provider_catalog import get_catalog
-        owner = get_catalog(self.paths).package(component.id)
-        if owner and not owner.writable:
-            raise ValueError(f"{component.id} belongs to {owner.origin}; use managed uninstall or create an editable copy")
-        if trash is None:
-            raise ValueError('A system Trash adapter is required to delete a local component.')
-        paths, _ = self.deletion_details(component, installer)
-        staging = Path(tempfile.mkdtemp(prefix='trash-', dir=self.root))
-        moved = []
-        try:
-            for index, path in enumerate(paths):
-                if path.exists():
-                    dest = staging / str(index) / path.name
-                    dest.parent.mkdir()
-                    shutil.move(str(path), dest)
-                    moved.append((path, dest))
-            (staging / 'locations.json').write_text(json.dumps({str(dest.relative_to(staging)): str(path) for path, dest in moved}, indent=2))
-            success, _ = trash(str(staging))
-            if not success:
-                raise OSError('The operating system could not move the component to Trash.')
-        except Exception:
-            for path, dest in reversed(moved):
-                path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(dest), path)
-            shutil.rmtree(staging)
-            raise
-        with _LOCK:
-            state = self.state()
-            state['records'].pop(component.id)
-            state['hidden'] = [cid for cid in state['hidden'] if cid != component.id]
-            self._write(state)
 
     def deep_copy(self, config, new_id, name=None, destination=None):
         if name is not None and not name.strip(): raise ValueError('Display name cannot be empty')

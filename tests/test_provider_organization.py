@@ -130,7 +130,9 @@ def test_archive_escape_and_protected_payload_rejected(tmp_path, payload):
 
 def test_bundled_and_cross_kind_dependency_ownership(tmp_path):
     installer = HubInstaller(workspace(tmp_path / "ws"), tmp_path / "state")
-    component = archive(tmp_path, package_id="my-panel", kind="plugin", capabilities=[],
+    component = archive(tmp_path, package_id="my-panel", kind="plugin",
+                        capabilities=[{"id": "my-panel", "kind": "plugin", "entry_point": "__init__.py:Panel"}],
+                        payload={"implementations": ["__init__.py"], "resources": [], "configs": {}},
                         dependencies={"components": [{"id": "sequential_spec", "version": ">=1.0.0"}]},
                         files={"plugin.json": json.dumps({"id": "my-panel", "entry_point": "Panel", "core": True}),
                                "__init__.py": "class Panel: pass\n"})
