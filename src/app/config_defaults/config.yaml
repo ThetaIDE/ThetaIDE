@@ -23,10 +23,6 @@ dataset_path: null
 consolidate: null
 one_job_per_method: false
 partition: null
-# Optional external training loggers. Providers are discovered from the
-# ``thetaide.run_loggers`` Python entry-point group in the training environment.
-logging:
-  backends: {}
 plot_style: null
 plot_only: false
 # Plotting is opt-in; set no_plot=false to run configured figures and tables.

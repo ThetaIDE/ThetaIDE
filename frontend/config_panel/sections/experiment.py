@@ -342,8 +342,6 @@ def build(self):
         (("timestamp_experiment",), "Timestamp experiment"),
         (("save_models",), "Save models"),
     ]
-    run_loggers = self._run_logger_toggles()
-    OPTIONAL_RUNTIME_FLAGS[0:0] = run_loggers
     ALWAYS_SHOWN = (("run_in_parallel",), ("timestamp_experiment",), ("parallel_eval",), ("one_job_per_method",),
                     ("save_models",))
     # Flags whose unset value is true: unchecking writes false, checking removes the override.
@@ -431,7 +429,6 @@ def build(self):
         runtime_form.addWidget(flag)
 
     self.chk_timestamp_experiment = chk_widgets.get(("timestamp_experiment",))
-    self.run_logger_toggles = {path[2]: chk_widgets[path] for path, _label in run_loggers if path in chk_widgets}
     self.chk_save_ds = chk_widgets.get(("save_dataset",))
     self.chk_recover = chk_widgets.get(("recover",))
     self.chk_no_plot = chk_widgets.get(("no_plot",))
@@ -479,6 +476,7 @@ def build(self):
     # --- ADD CONFIGURATION BLOCK DROPDOWN BUTTON ---
     self._render_metrics_box(data, resolved)
     self._render_monitors_box(data, resolved)
+    self._render_sinks_box(data, resolved)
 
     from .inherited import build as build_inherited, mark_sources
 
@@ -547,6 +545,10 @@ def build(self):
         if isinstance(config.get("telemetry"), dict):
             telemetry.update(config["telemetry"])
     act_monitors.setEnabled(telemetry.get("monitors") is None)
+    act_sinks = add_menu.addAction("Destinations")
+    act_sinks.setToolTip("Send the run's records to installed destinations")
+    act_sinks.triggered.connect(lambda: self.add_block("sinks"))
+    act_sinks.setEnabled(not isinstance(telemetry.get("sinks"), dict))
     self.btn_add_block.setMenu(add_menu)
     btn_add_block_row.addWidget(self.btn_add_block)
 

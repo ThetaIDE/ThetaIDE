@@ -2,7 +2,6 @@
 
 import json
 import math
-import sys
 import time
 import types
 from pathlib import Path
@@ -131,18 +130,8 @@ def test_stream_sink_appends_one_json_record_per_line(tmp_path):
     assert records[1]["data"] == {"eval/reward": None, "losses/total_loss": 0.5}
 
 
-def test_sinks_resolve_from_names_import_paths_and_objects(tmp_path, monkeypatch):
-    module = types.ModuleType("custom_sinks_for_test")
-    module.Collect = MemorySink
-    monkeypatch.setitem(sys.modules, "custom_sinks_for_test", module)
-    assert isinstance(resolve_sink("custom_sinks_for_test:Collect", tmp_path), MemorySink)
-    telemetry.register_sink("collect", MemorySink)
-    try:
-        run = telemetry.Run(tmp_path / "version_0", ["collect"], system_interval=0)
-        assert isinstance(run.sinks[0], MemorySink)
-        run.finish()
-    finally:
-        telemetry.SINKS.pop("collect")
+def test_sinks_resolve_from_host_names_and_objects(tmp_path):
+    assert isinstance(resolve_sink("memory", tmp_path), MemorySink)
     ready = MemorySink()
     assert resolve_sink(ready, tmp_path) is ready
     with pytest.raises(ValueError, match="Unknown telemetry sink"):
@@ -153,8 +142,8 @@ def test_settings_come_from_the_telemetry_config_key():
     from omegaconf import OmegaConf
 
     assert telemetry.settings_from_config(OmegaConf.create({})) == (["csv", "stream"], 2.0)
-    cfg = OmegaConf.create({"telemetry": {"sinks": ["stream"], "system_interval": 0}})
-    assert telemetry.settings_from_config(cfg) == (["stream"], 0.0)
+    cfg = OmegaConf.create({"telemetry": {"sinks": {"other": {}}, "system_interval": 0}})
+    assert telemetry.settings_from_config(cfg) == (["csv", "stream"], 0.0)  # package sinks come from the config
 
 
 def test_records_round_trip_and_unreadable_lines_are_skipped():
@@ -336,8 +325,6 @@ def test_the_lightning_builder_adds_the_stream_beside_csvlogger(tmp_path):
     loggers = setup_loggers(cfg, str(tmp_path))
     assert [type(lg) for lg in loggers] == [CSVLogger, ThetaLogger]
     assert loggers[1].version == "version_0"
-    cfg.telemetry = {"sinks": ["csv"]}  # CSV only: CSVLogger already writes it, so no bridge
-    assert [type(lg) for lg in setup_loggers(cfg, str(tmp_path))] == [CSVLogger]
 
 
 # ── LiveRun ──────────────────────────────────────────────────────────────────

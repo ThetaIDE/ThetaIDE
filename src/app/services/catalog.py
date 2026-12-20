@@ -711,7 +711,7 @@ def _metrics_rows(path: Path, since: int) -> tuple[list[dict[str, str]], list[st
 # ── Run manifest: every artifact a run produced ───────────────────────────────
 
 # Top-level folders of results/ that hold per-run output as <root>/<group>/<experiment_id>/...
-# Run loggers add the categories they declare (see result_categories).
+# Telemetry sinks add the categories they declare (see result_categories).
 RESULT_ROOTS = ("logs", "plots", "checkpoints", "datasets")
 MANIFEST_LIMIT = 5000
 
@@ -750,12 +750,12 @@ def results_dir(*, workspace=None) -> Path:
 
 
 def result_categories(*, workspace=None) -> dict[str, tuple[str, ...]]:
-    """Results categories installed run loggers declare: category -> file name patterns they write."""
+    """Results categories installed telemetry sinks declare: category -> file name patterns they write."""
     from src.app.core.provider_catalog import get_catalog
     categories: dict[str, tuple[str, ...]] = {}
     for package in get_catalog(_workspace(workspace)).packages:
         for capability in package.capabilities:
-            declared = capability.metadata.get("results") if capability.kind == "run_logger" else None
+            declared = capability.metadata.get("results") if capability.kind == "telemetry_sink" else None
             if declared:
                 patterns = categories.get(declared["category"], ())
                 categories[declared["category"]] = tuple(dict.fromkeys((*patterns, *declared["patterns"])))
@@ -887,10 +887,10 @@ def _readable_run_dirs(group: str, experiment_id: str, *, workspace=None):
 
 
 def run_manifest(group: str, experiment_id: str, completed_only: bool = False, *, workspace=None) -> dict[str, Any]:
-    """Every file a run produced across results/{logs,plots,checkpoints,datasets} and run-logger categories.
+    """Every file a run produced across results/{logs,plots,checkpoints,datasets} and telemetry-sink categories.
 
     Each artifact has a `path` relative to results/ (read it with read_run_file), a `kind` (metrics, table,
-    figure, report, config, metadata, checkpoint, cache, log, other, or a run logger's declared results
+    figure, report, config, metadata, checkpoint, cache, log, other, or a telemetry sink's declared results
     category for the files it writes), and the `agent` and
     `version` folders it sits under, when it has them. `agents` maps each agent with logged metrics to its
     version folders, oldest first. Raises FileNotFoundError if the run has no folders.
@@ -949,7 +949,7 @@ def run_manifest(group: str, experiment_id: str, completed_only: bool = False, *
     # large sweep still lists all of its methods, trials and seeds.
     agents: dict[str, set[str]] = {}
     for root, run_dir in dirs.items():
-        # Prune active version directories before walking their files (notably run-logger event files).
+        # Prune active version directories before walking their files (notably telemetry-sink event files).
         for directory, children, files in os.walk(run_dir):
             relative = Path(directory).relative_to(run_dir).parts
             children[:] = sorted(name for name in children if (relative or name not in saved)

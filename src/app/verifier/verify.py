@@ -99,11 +99,25 @@ def language_problems(composed, paths, notices) -> list[Problem]:
     problems += _profile_problems(config, choices, paths)
     for name, method in methods.items():
         problems += _method_problems(name, method, config, paths, notices)
+    problems += _sink_problems(config, paths)
     evaluator = config.get("evaluator")
     if selection_name(evaluator):
         problems += component_problems("evaluator", selection_name(evaluator), _settings(evaluator, "enabled", "frequency"),
                                        ("evaluator",), paths, notices)
     return problems
+
+
+def _sink_problems(config, paths):
+    """Each enabled `telemetry.sinks` instance must name a sink an installed package provides.
+
+    The sink owns its settings, so they are passed through unchecked.
+    """
+    from src.app.core.provider_catalog import get_catalog
+    from src.app.telemetry.sinks import SINK_KIND, sink_instances
+    catalog = get_catalog(paths)
+    return [Problem(f"no installed package provides the sink {component!r}.", ("telemetry", "sinks", instance))
+            for instance, component, _settings in sink_instances(config)
+            if isinstance(component, str) and catalog.resolve(SINK_KIND, component) is None]
 
 
 def _misplaced(key, message, paths):

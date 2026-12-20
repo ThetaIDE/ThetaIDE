@@ -40,8 +40,8 @@
     {
       "id": "tensorboard",
       "root": "src/plugins/app/bundled/tensorboard",
-      "kind": "plugin",
-      "version": "1.0.0"
+      "kind": "package",
+      "version": "2.0.0"
     },
     {
       "id": "text_editor",
@@ -53,12 +53,6 @@
       "id": "zotero",
       "root": "src/plugins/app/bundled/zotero",
       "kind": "plugin",
-      "version": "1.0.0"
-    },
-    {
-      "id": "tensorboard_logger",
-      "root": "src/plugins/components/bundled/tensorboard_logger",
-      "kind": "package",
       "version": "1.0.0"
     }
   ]

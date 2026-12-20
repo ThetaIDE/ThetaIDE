@@ -143,12 +143,12 @@ def _set_experiment_env(self, env_name: str | None):
 
 
 def _get_base_env(self) -> str | None:
-    """The environment configured in a group's _base.yaml defaults."""
+    """The environment this group defaults file selects."""
     return self._get_explicit_env()
 
 
 def _set_base_env(self, env_name: str | None):
-    """Update or insert override /env in the group's _base.yaml defaults."""
+    """Update or insert override /env in this group defaults file."""
     self._set_experiment_env(env_name)
 
 
@@ -298,21 +298,13 @@ def _add_plot_parameter(self, name: str, key: str, default: Any) -> None:
     QTimer.singleShot(0, self._render_boxes)
 
 
-def _run_logger_toggles(self) -> list[tuple[tuple[str, ...], str]]:
-    """``(switch path, label)`` for each run-logger backend whose activating plugin, if declared, is enabled."""
+def _installed_sinks(self) -> dict[str, Any]:
+    """Each installed telemetry sink's capability, by sink ID."""
     from src.app.core.provider_catalog import get_catalog
-    from .catalogs import run_logger_switch
+    from src.app.telemetry.sinks import SINK_KIND
 
-    toggles = {}
-    for package in get_catalog(self._loader_paths()).packages:
-        for capability in package.capabilities:
-            if capability.kind != "run_logger":
-                continue
-            activation = capability.metadata.get("activation_plugin")
-            if activation and not self._plugin_enabled(activation):
-                continue
-            toggles[capability.id] = (run_logger_switch(capability.id), capability.metadata.get("label") or capability.id)
-    return [toggles[key] for key in sorted(toggles)]
+    return {capability.id: capability for package in get_catalog(self._loader_paths()).packages
+            for capability in package.capabilities if capability.kind == SINK_KIND}
 
 
 def _loader_paths(self):
@@ -442,8 +434,6 @@ def _has_experiment_lower_params(self, data: dict, resolved: dict) -> bool:
         return True
     if self.view_mode == "resolved" and any(key in resolved for key in lower_keys):
         return True
-    if any(lookup(data, path) is not MISSING for path, _label in self._run_logger_toggles()):
-        return True
     return any(key not in DEDICATED_KEYS and isinstance(value, (int, float, str, bool)) for key, value in data.items())
 
 
@@ -466,8 +456,6 @@ def _add_experiment_context_param(self, path: str) -> None:
         self.raw_data.setdefault("env", {})[parts[-1]] = default_value
     elif path.startswith("trainer."):
         self.raw_data.setdefault("trainer", {})[parts[-1]] = default_value
-    elif tuple(parts) in {path for path, _label in self._run_logger_toggles()}:
-        self.document.set(tuple(parts), True)
     self._mark_dirty()
     QTimer.singleShot(0, self._render_boxes)
 
@@ -524,9 +512,6 @@ def _experiment_budget_candidates(self, data: dict, resolved: dict, rules) -> li
             if key == "num_checkpoints" and any(k in data for k in CHECKPOINT_KEYS):
                 continue
             candidates.append((key, title, default))
-    for path, title in self._run_logger_toggles():
-        if lookup(data, path) is MISSING:
-            candidates.append((".".join(path), title, True))
     for key, title in (
         ("save_dataset", "Save trajectories"),
         ("recover", "Recover Checkpoint"),
@@ -601,6 +586,18 @@ def _component_parameter_schema(self, path: tuple[str, ...]) -> dict[str, Any]:
         paths = tree.workspace if tree else WorkspacePaths.for_process()
         effective = deep_merge(self._get_resolved_defaults(), self.raw_data)
         return schema_for(path, effective, get_catalog(paths))
+    if path[:2] == ("telemetry", "sinks") and len(path) > 2:
+        # A sink declares its own settings; the host reads only `component` and `enabled`.
+        from src.app.pipeline.config import deep_merge
+        from src.app.telemetry.sinks import sink_instances
+
+        effective = deep_merge(self._get_resolved_defaults(), self.raw_data)
+        component = next((sink for name, sink, _ in sink_instances(effective) if name == path[2]), path[2])
+        capability = self._installed_sinks().get(component)
+        schema = capability.metadata.get("parameter_schema", {}) if capability else {}
+        for key in path[3:]:
+            schema = schema.get("properties", {}).get(key, {}) if isinstance(schema, dict) else {}
+        return schema if isinstance(schema, dict) else {}
     if path[:2] == ("objective", "params"):
         from src.app.objectives.api import load_objective
 
@@ -675,9 +672,11 @@ def duplicate_method(self, name: str) -> str | None:
 
 
 def _get_group_default_method(self) -> tuple[str | None, dict | None]:
-    """The method a new method in this group starts from: the first its group defaults declare."""
-    tree, group = self.tree, self._group_name()
-    for name, spec in (tree.group(group).base_methods if tree and group else {}).items():
+    """The method a new method in this folder starts from: the first its group defaults declare."""
+    parts = Path(str(self.current_rel_path or "")).parts
+    folder = "/".join(parts[1:-1]) if len(parts) > 2 and parts[0] == "experiment" else None
+    tree = self.tree
+    for name, spec in (tree.group(folder).base_methods if tree and folder else {}).items():
         if name != "params" and isinstance(spec, dict):
             return name, copy.deepcopy(spec)
     return None, None
@@ -1040,6 +1039,14 @@ def remove_block(self, block_name: str):
             telemetry.pop("metrics", None)
             if not telemetry:
                 self.raw_data.pop("telemetry", None)
+    elif block_name == "sinks":
+        telemetry = self.raw_data.setdefault("telemetry", {})
+        if (self._get_resolved_defaults().get("telemetry") or {}).get("sinks"):
+            telemetry["sinks"] = None  # mask inherited destinations: an absent box adds none
+        else:
+            telemetry.pop("sinks", None)
+        if not telemetry:
+            self.raw_data.pop("telemetry", None)
     elif block_name == "monitors":
         # The unified box owns standalone instances as well as stream choices.
         if self._get_resolved_defaults().get("monitors"):
@@ -1264,6 +1271,43 @@ def _remove_standalone_monitor(self, identity):
     QTimer.singleShot(0, self._render_boxes)
 
 
+def _add_sink_instance(self, component):
+    """Add an instance of an installed sink, named after it (then `<sink>_2`, ...), with its declared defaults."""
+    from src.app.pipeline.config import deep_merge
+
+    effective = deep_merge(self._get_resolved_defaults(), self.raw_data)
+    existing = (effective.get("telemetry") or {}).get("sinks") or {}
+    name, suffix = component, 2
+    while name in existing:
+        name, suffix = f"{component}_{suffix}", suffix + 1
+    capability = self._installed_sinks().get(component)
+    properties = (capability.metadata.get("parameter_schema", {}) if capability else {}).get("properties", {})
+    settings = {key: copy.deepcopy(schema["default"]) for key, schema in properties.items()
+                if isinstance(schema, dict) and "default" in schema}
+    if name != component:
+        settings = {"component": component, **settings}
+    telemetry = self.raw_data.setdefault("telemetry", {})
+    if not isinstance(telemetry.get("sinks"), dict):
+        telemetry["sinks"] = {}
+    telemetry["sinks"][name] = settings
+    self._mark_dirty()
+    QTimer.singleShot(0, self._render_boxes)
+
+
+def _remove_sink_instance(self, name):
+    """Delete an own instance; turn an inherited one off, keeping its settings."""
+    inherited = ((self._get_resolved_defaults().get("telemetry") or {}).get("sinks") or {})
+    telemetry = self.raw_data.setdefault("telemetry", {})
+    own = telemetry.get("sinks") if isinstance(telemetry.get("sinks"), dict) else {}
+    if name in inherited:
+        own[name] = {**(own.get(name) or {}), "enabled": False}
+        telemetry["sinks"] = own
+    else:
+        own.pop(name, None)
+    self._mark_dirty()
+    QTimer.singleShot(0, self._render_boxes)
+
+
 def _on_recorded_metrics_changed(self, metrics):
     if self._block_updates:
         return
@@ -1321,6 +1365,8 @@ def add_block(self, block_name: str):
         self.raw_data["monitors"] = {}
     elif block_name == "monitors":
         self.raw_data.setdefault("telemetry", {})["monitors"] = {"enabled": True, "disabled": []}
+    elif block_name == "sinks":
+        self.raw_data.setdefault("telemetry", {})["sinks"] = {}
     self._mark_dirty()
     self._render_boxes()
 

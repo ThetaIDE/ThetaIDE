@@ -222,7 +222,7 @@ def execute(cfg: DictConfig, context):
     print(f"\n=== [SB3 Engine] Initializing {algo_name} on {env_id} ===")
     print(f"Group: {group} | Experiment: {exp_id} | Total Timesteps: {total_timesteps}")
 
-    # Telemetry: metrics.csv and the live feed by default; ++telemetry.sinks=[...] picks others
+    # Telemetry: metrics.csv, the live feed and the sinks the experiment turns on under telemetry.sinks
     sinks, system_interval = telemetry.settings_from_config(cfg)
     from src.app.api.tuning import trial_log_version
     logger = telemetry.init(

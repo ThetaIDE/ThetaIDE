@@ -15,7 +15,7 @@ from frontend.app import Window
 from frontend.launcher import collect_items
 from frontend.plugins.commands import Command, CommandRegistry
 from frontend.plugins.context import PluginContext
-from src.plugins.app.bundled.tensorboard import TensorBoardPlugin
+from src.plugins.app.bundled.tensorboard.plugin import TensorBoardPlugin
 from src.plugins.app.bundled.tensorboard.server import TensorBoardServer
 from frontend.plugins.slots import ExtensionSlot, ExtensionSlotRegistry, ExtensionSlotWidget
 from workspace_helpers import workspace

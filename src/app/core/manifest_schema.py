@@ -46,7 +46,6 @@ COMPONENT_MANIFEST_SCHEMA: Dict[str, Any] = {
                            "aliases": {"type": "array", "items": {"type": "string"}},
                            "label": {"type": "string", "minLength": 1},
                            "description": {"type": "string", "minLength": 1},
-                           "activation_plugin": {"type": "string", "minLength": 1},
                            "contribution_api": {"type": "integer", "minimum": 1},
                            "readiness": {"type": "object", "additionalProperties": False, "properties": {
                                "config": {"type": "array", "items": {"type": "string", "minLength": 1}},
@@ -92,7 +91,7 @@ COMPONENT_MANIFEST_SCHEMA: Dict[str, Any] = {
                            "results": {"type": "object", "additionalProperties": False, "required": ["category", "patterns"],
                                "properties": {"category": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
                                               "patterns": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}},
-                               "description": "Run loggers: the results category and file patterns they write."},
+                               "description": "Telemetry sinks: the results category and file patterns they write."},
                            "hooks": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1},
                                      "description": "Monitors: runtime hooks the runner or model must offer."},
                            "monitoring": {"type": "object"},

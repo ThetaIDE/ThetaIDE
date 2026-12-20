@@ -53,8 +53,9 @@ from .parameter_reorder import FlowRows, FormRows, ParameterReorder
 from src.app.core.provider_discovery import discovery_cached, provider_discovery_snapshot
 from src.app.telemetry.selection import SECTIONS as METRIC_SECTIONS
 
+from .breadcrumbs import BreadcrumbButton, BreadcrumbTitle, BreadcrumbChoice, tree_path
 from .config_panel.controls import (
-    CONTENT_WIDTH, PAGE_MARGINS, PAGE_SPACING, NUMBER_FIELD_WIDTH, TEXT_FIELD_WIDTH, ComboBox, ConfigBox, ParameterForm, IndentedHierarchyBlock, _RowHoverReveal, _make_subtle_tool_button, _reveal_remove_on_row_hover, _parameter_row, _parameter_title,
+    BOX_COLUMN_MARGINS, CONTENT_WIDTH, PAGE_SPACING, NUMBER_FIELD_WIDTH, TEXT_FIELD_WIDTH, ComboBox, ConfigBox, ParameterForm, IndentedHierarchyBlock, _RowHoverReveal, _make_subtle_tool_button, _reveal_remove_on_row_hover, _parameter_row, _parameter_title,
 )
 from .config_panel.document import MISSING, ConfigDocument, lookup
 from .config_panel.bindings import ParameterBinding, component_identity
@@ -62,7 +63,7 @@ from src.app.components.yaml_edit import edit_yaml, load_yaml
 
 
 from .config_panel.controls import (
-    CATEGORICAL_CHOICES, _fit_inline_control, _SweepTypePicker, _make_param_adder_button, TitleLabel, _make_categorical_combo,
+    CATEGORICAL_CHOICES, _fit_inline_control, _SweepTypePicker, _make_param_adder_button, _make_categorical_combo,
 )
 
 
@@ -72,7 +73,7 @@ from src.app.workspace import WorkspacePaths
 from .config_panel.sections.problems import mark_fields, show as show_problems
 from .config_panel.document import _parse_yaml_value
 from .config_panel.catalogs import (
-    _get_available_paradigms, _get_component_kind, _dataset_workspace, discover_datasets, invalidate_config_tree, config_tree, _component_profiles, CHECKPOINT_KEYS, DEFAULT_CHECKPOINTS,
+    _get_available_paradigms, _dataset_workspace, discover_datasets, invalidate_config_tree, config_tree, _component_profiles, CHECKPOINT_KEYS, DEFAULT_CHECKPOINTS,
 )
 
 
@@ -106,7 +107,7 @@ class ConfigViewer(QWidget):
             config_tree(force_reload=True)
         return self.tree
 
-    def __init__(self, settings_manager=None, parent=None, plugin_manager=None, *, workspace=None):
+    def __init__(self, settings_manager=None, parent=None, *, workspace=None):
         if isinstance(settings_manager, QWidget) and parent is None:
             parent = settings_manager
             settings_manager = None
@@ -118,9 +119,6 @@ class ConfigViewer(QWidget):
             QComboBox::down-arrow, QComboBox::down-arrow:disabled { image: none; width: 0px; height: 0px; }
         """)
         self.settings_manager = settings_manager
-        self.plugin_manager = plugin_manager
-        if self.plugin_manager is not None:
-            self.plugin_manager.pluginStateChanged.connect(self._on_plugin_state_changed)
         self.is_component_mode = False
         self.current_path = None
         self.current_rel_path = None
@@ -155,7 +153,6 @@ class ConfigViewer(QWidget):
         self.spin_seed = SpinBox()
         self.spin_eval_ep = SpinBox()
         self.txt_description = QLineEdit()
-        self.run_logger_toggles = {}
         self.chk_save_ds = None
         self.chk_recover = None
         self.chk_no_plot = None
@@ -165,19 +162,6 @@ class ConfigViewer(QWidget):
             self.settings_manager.changed.connect(self._on_settings_changed)
 
         self._init_ui()
-
-    def _on_plugin_state_changed(self, plugin_id: str, _enabled: bool) -> None:
-        # A plugin can activate a run logger, which adds or removes its toggle.
-        if not self.is_component_mode:
-            self._render_boxes()
-
-    def _plugin_enabled(self, plugin_id: str) -> bool:
-        if self.plugin_manager is not None:
-            active_check = getattr(self.plugin_manager, "is_plugin_active", None)
-            if callable(active_check):
-                return active_check(plugin_id)
-            return self.plugin_manager.is_plugin_enabled(plugin_id)
-        return True
 
     def _form_settings_snapshot(self):
         sm = self.settings_manager
@@ -217,50 +201,34 @@ class ConfigViewer(QWidget):
         hb_layout.setContentsMargins(12, 6, 12, 6)
         hb_layout.setSpacing(10)
 
-        self.title_layout = QHBoxLayout()
-        self.title_layout.setContentsMargins(0, 0, 0, 0)
-        self.title_layout.setSpacing(0)
-        hb_layout.addLayout(self.title_layout)
-
-        self.group_badge = TitleLabel("")
-        self.group_badge.setObjectName("heading")
-        self.group_badge.setProperty("typographyRole", "breadcrumb")
-        self.group_badge.setToolTip("Group (click to rename)")
+        self.breadcrumb = BreadcrumbTitle()
+        hb_layout.addWidget(self.breadcrumb, 1)
+        self.navigation_tree = None
+        self._breadcrumb_path = None
+        self._breadcrumb_ancestors = None
+        self.group_badge = BreadcrumbButton(parent=self.breadcrumb)
         self.group_badge.clicked.connect(self._start_group_edit)
-        self.group_badge.double_clicked.connect(self._start_group_edit)
         self.group_badge.hide()
-        self.title_layout.addWidget(self.group_badge)
 
-        self.group_editor = QLineEdit()
+        self.group_editor = QLineEdit(self.breadcrumb)
         self.group_editor.setObjectName("groupEditor")
         self.group_editor.setMinimumWidth(120)
         self.group_editor.setMaximumWidth(300)
         self.group_editor.hide()
         self.group_editor.returnPressed.connect(self._commit_group_edit)
         self.group_editor.installEventFilter(self)
-        self.title_layout.addWidget(self.group_editor)
 
-        self.breadcrumb_sep = QLabel(" / ")
-        self.breadcrumb_sep.setObjectName("heading")
-        self.breadcrumb_sep.setProperty("typographyRole", "breadcrumb")
-        self.breadcrumb_sep.hide()
-        self.title_layout.addWidget(self.breadcrumb_sep)
-
-        self.file_title = TitleLabel("No config loaded")
-        self.file_title.setProperty("typographyRole", "document")
+        self.file_title = BreadcrumbButton("No config loaded", self.breadcrumb)
         self.file_title.clicked.connect(self._start_title_edit)
-        self.file_title.double_clicked.connect(self._start_title_edit)
 
-        self.title_layout.addWidget(self.file_title)
-
-        self.title_editor = QLineEdit()
+        self.title_editor = QLineEdit(self.breadcrumb)
         self.title_editor.setObjectName("titleEditor")
         self.title_editor.setMinimumWidth(200)
         self.title_editor.setMaximumWidth(400)
         self.title_editor.hide()
         self.title_editor.returnPressed.connect(self._commit_title_edit)
         self.title_editor.installEventFilter(self)
-        self.title_layout.addWidget(self.title_editor)
+        self.breadcrumb.set_path(["No config loaded"], buttons={0: self.file_title}, editors={0: self.title_editor})
 
         self.paradigm_badge = label("", "badge")
         self.paradigm_badge.hide()
@@ -329,10 +297,11 @@ class ConfigViewer(QWidget):
         self.container = QWidget()
         self.container.setMaximumWidth(CONTENT_WIDTH)
         self.boxes_layout = QVBoxLayout(self.container)
-        self.boxes_layout.setContentsMargins(*PAGE_MARGINS)
+        self.boxes_layout.setContentsMargins(*BOX_COLUMN_MARGINS)
         self.boxes_layout.setSpacing(PAGE_SPACING)
 
         self.scroll.setWidget(self.container)
+        self.scroll.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
         root_layout.addWidget(self.scroll, 1)
 
     def eventFilter(self, obj, event):
@@ -367,6 +336,44 @@ class ConfigViewer(QWidget):
                         self._cancel_group_edit()
                 return False
         return super().eventFilter(obj, event)
+
+    def _update_breadcrumb(self):
+        if not self.current_path or not self.current_rel_path:
+            return
+        parts = Path(self.current_rel_path).parts
+        labels = list(parts[1:-1] if parts[0] == "experiment" else parts[:-1])
+        tree = self.navigation_tree
+        if tree is not None and self._breadcrumb_path != self.current_rel_path:
+            item = tree.find_file_item(self.current_rel_path)
+            self._breadcrumb_ancestors = [row.text(0) for row in tree_path(item)[:-1]] if item else None
+            self._breadcrumb_path = self.current_rel_path if item else None
+        if tree is not None and self._breadcrumb_ancestors is not None:
+            labels = self._breadcrumb_ancestors.copy()
+        group = bool(self._group_name() and labels)
+        labels.append("Group Defaults" if self._is_base_config() else self.current_path.stem)
+        last = len(labels) - 1
+        buttons = {last: self.file_title}
+        editors = {last: self.title_editor}
+        if group:
+            buttons[0] = self.group_badge
+            editors[0] = self.group_editor
+
+        def choices(depth):
+            if not self._hub_read_only():
+                if depth == last:
+                    yield BreadcrumbChoice("Rename file…", self._start_title_edit)
+                elif group and depth == 0:
+                    yield BreadcrumbChoice("Rename group…", self._start_group_edit)
+            yield from tree.breadcrumb_choices(self.current_rel_path, depth)
+
+        self.breadcrumb.set_path(labels, choices if tree is not None else None, buttons=buttons, editors=editors)
+        self.file_title.setToolTip(self.current_rel_path)
+        if getattr(self, "_is_editing_title", False):
+            self.file_title.hide()
+            self.title_editor.show()
+        if group and getattr(self, "_is_editing_group", False):
+            self.group_badge.hide()
+            self.group_editor.show()
 
     def _start_group_edit(self, event=None):
         if self._hub_read_only():
@@ -458,11 +465,9 @@ class ConfigViewer(QWidget):
 
             self._is_editing_group = False
             self.group_editor.hide()
-            self.group_badge.setText(str(new_grp))
-            self.group_badge.show()
-
             self.file_renamed.emit(old_rel, new_rel)
             self.dir_renamed.emit(f"experiment/{old_grp}", f"experiment/{new_grp}")
+            self._update_breadcrumb()
             self.group_renamed.emit(old_grp, new_grp)
             self.config_changed.emit()
         except Exception as exc:
@@ -552,7 +557,6 @@ class ConfigViewer(QWidget):
             is_experiment = (
                 (old_rel and old_rel.startswith("experiment/"))
                 or "methods" in self.raw_data
-                or any("_base" in str(d) for d in self.raw_data.get("defaults", []))
             )
             # A profile's file is its selector; the keys inside name the implementation it runs.
             if is_experiment and self.raw_data.get("experiment_id") == old_title:  # a custom ID stays
@@ -590,7 +594,6 @@ class ConfigViewer(QWidget):
             self._is_editing_title = False
             self.title_editor.hide()
             self.file_title.setText(new_title)
-            self.file_title.setToolTip(f"{new_rel}\n(Click to rename)")
             self.file_title.show()
 
 
@@ -735,45 +738,12 @@ class ConfigViewer(QWidget):
                     if sw:
                         self._retire_widget(sw)
 
+        self._update_breadcrumb()
         if self._load_error:
             message = label(f"This file could not be read. Fix it in a text editor:\n{self._load_error}", "configError")
             message.setWordWrap(True)
             self.boxes_layout.addWidget(message)
             return
-
-        # Update header
-        group = self._group_name()
-        is_base = self._is_base_config()
-        self.title_layout.setSpacing(10 if is_base else 0)
-
-        if is_base:
-            self.group_badge.setText(str(group) if group else "group")
-            self.group_badge.setToolTip(f"{self.current_rel_path}\n(Base configuration for {group})")
-            self.group_badge.show()
-            self.breadcrumb_sep.hide()
-            self.file_title.setText("Group Defaults")
-            self.file_title.setToolTip(f"{self.current_rel_path}\n(Base configuration for {group})")
-        elif group:
-            rel_parts = Path(str(self.current_rel_path or "")).parts
-            if len(rel_parts) > 3:
-                sub_crumbs = " / ".join(rel_parts[2:-1])
-                self.group_badge.setText(f"{group} / {sub_crumbs}")
-            else:
-                self.group_badge.setText(str(group))
-            self.group_badge.setToolTip(f"Group: {group}\n(Click to rename group)")
-            self.group_badge.show()
-            self.breadcrumb_sep.show()
-            self.file_title.setText(self.current_path.stem)
-            self.file_title.setToolTip(f"{self.current_rel_path}\n(Click to rename)")
-        else:
-            self.group_badge.hide()
-            self.breadcrumb_sep.hide()
-            self.file_title.setText(self.current_path.stem if self.current_path else "")
-            self.file_title.setToolTip(f"{self.current_rel_path}\n(Click to rename)")
-
-        if getattr(self, "is_component_mode", False) and self.current_path:
-            component_type, _ = _get_component_kind(str(self.current_rel_path or ""))
-            self.file_title.setText(f"{component_type}: {self.current_path.stem}")
 
         if getattr(self, "is_component_mode", False) and self.current_path:
             self.btn_edit_code.show()
@@ -787,8 +757,7 @@ class ConfigViewer(QWidget):
 
         is_experiment = (
             (self.current_rel_path and self.current_rel_path.startswith("experiment/") and "/methods/" not in self.current_rel_path) or
-            "methods" in self.raw_data or
-            any("_base" in str(d) for d in self.raw_data.get("defaults", []))
+            "methods" in self.raw_data
         )
 
         if self.settings_manager:
@@ -970,8 +939,7 @@ class ConfigViewer(QWidget):
         tree = tree or self.tree
         environment = self._environment_for_name(tree, name)
         exists = environment is not None
-        hidden = exists and environment.name in getattr(tree, "_hidden_names", {}).get("env", set())
-        reason = "hidden" if hidden else (f"incompatible with {paradigm}" if exists and paradigm else "missing")
+        reason = f"incompatible with {paradigm}" if exists and paradigm else "missing"
         combo.addItem(f"{name} ({reason})", name)
         index = combo.count() - 1
         item = combo.model().item(index)
@@ -1141,9 +1109,9 @@ class ConfigViewer(QWidget):
         from .config_panel.domain import _add_plot_parameter
         return _add_plot_parameter(self, name=name, key=key, default=default)
 
-    def _run_logger_toggles(self):
-        from .config_panel.domain import _run_logger_toggles
-        return _run_logger_toggles(self)
+    def _installed_sinks(self):
+        from .config_panel.domain import _installed_sinks
+        return _installed_sinks(self)
 
     def _loader_paths(self):
         from .config_panel.domain import _loader_paths
@@ -2286,6 +2254,18 @@ class ConfigViewer(QWidget):
         from .config_panel.domain import _remove_standalone_monitor
         return _remove_standalone_monitor(self, identity=identity)
 
+    def _add_sink_instance(self, component):
+        from .config_panel.domain import _add_sink_instance
+        return _add_sink_instance(self, component=component)
+
+    def _remove_sink_instance(self, name):
+        from .config_panel.domain import _remove_sink_instance
+        return _remove_sink_instance(self, name=name)
+
+    def _render_sinks_box(self, data, resolved):
+        from .config_panel.sections.sinks import _render_sinks_box
+        return _render_sinks_box(self, data=data, resolved=resolved)
+
     def _render_monitors_box(self, data, resolved):
         from .config_panel.sections.monitors import _render_monitors_box
         return _render_monitors_box(self, data=data, resolved=resolved)
@@ -2629,10 +2609,6 @@ class ConfigViewer(QWidget):
             overrides.append(f"epochs={data['epochs']}")
         if "eval_every_n_epochs" in data:
             overrides.append(f"eval_every_n_epochs={data['eval_every_n_epochs']}")
-        for path, _label in self._run_logger_toggles():
-            enabled = lookup(data, path)
-            if enabled is not MISSING:
-                overrides.append(f"++{'.'.join(path)}={str(bool(enabled)).lower()}")
         if "save_dataset" in data:
             overrides.append(f"save_dataset={str(data['save_dataset']).lower()}")
         if "recover" in data and data["recover"]:

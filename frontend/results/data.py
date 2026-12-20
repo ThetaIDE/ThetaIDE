@@ -197,7 +197,7 @@ ARTIFACT_KINDS = (
     "cache",
     "log",
     "other",
-)  # A run logger's declared results category follows these.
+)  # A telemetry sink's declared results category follows these.
 
 
 @dataclass

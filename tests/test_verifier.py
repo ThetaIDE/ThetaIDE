@@ -95,8 +95,14 @@ def test_every_problem_is_reported_at_once(paths):
 
 
 def test_a_fault_in_a_parent_names_the_parent(paths):
+    write(paths, "parent", "paradigm: online_rl\nnonsense: 1\n")
+    found = problems(paths, "defaults: [/experiment/parent, _self_]\nother: 2\n" + method())
+    assert {(p, source) for p, _, source in found} == {("nonsense", "experiment/parent.yaml"), ("other", "")}
+
+
+def test_a_fault_in_group_defaults_names_their_file(paths):
     write(paths, "_base", "paradigm: online_rl\nnonsense: 1\n")
-    found = problems(paths, "defaults: [/experiment/_base@_global_, _self_]\nother: 2\n" + method())
+    found = problems(paths, "other: 2\n" + method())
     assert {(p, source) for p, _, source in found} == {("nonsense", "experiment/_base.yaml"), ("other", "")}
 
 
@@ -209,3 +215,28 @@ def test_one_setting_is_checked_as_the_whole_config_would_be(paths, path, value,
     config = {"paradigm": "online_rl", "methods": {"a": {"agent": {"name": "learner/base"}, "model": "net/base"}}}
     found = setting_problem(config, path, value, paths)
     assert (found is None) if message is None else message in found
+
+
+def sink(paths, name):
+    root = paths.user("package") / name
+    root.mkdir(parents=True)
+    (root / "sink.py").write_text("raise RuntimeError('the verifier must not import components')\n")
+    (root / ".theta_component.json").write_text(json.dumps({
+        "id": name, "name": name, "kind": "package", "version": "1.0.0", "storage_version": 3, "api_version": 1,
+        "capabilities": [{"id": name, "kind": "telemetry_sink", "entry_point": "sink.py:create_sink"}],
+        "payload": {"implementations": ["sink.py"], "resources": [], "configs": {}}}))
+
+
+def test_a_sink_owns_its_settings_and_must_be_installed(paths):
+    sink(paths, "tracker")
+    base = "paradigm: online_rl\ntotal_timesteps: 10\n" + method()
+    sinks = ("telemetry:\n  sinks:\n    tracker: {projcet: anything, nested: {any: 1}}\n"
+             "    second: {component: tracker, enabled: true}\n    off: {component: missing, enabled: false}\n")
+    assert problems(paths, base + sinks) == []
+    assert problems(paths, base + "telemetry:\n  sinks:\n    absent: {project: p}\n") == [
+        ("telemetry.sinks.absent", "no installed package provides the sink 'absent'.", "")]
+    found = problems(paths, base + "telemetry:\n  sinks: [csv, stream]\n")
+    assert [path for path, _message, _source in found] == ["telemetry.sinks"]
+    found = problems(paths, base + "telemetry:\n  sinks:\n    tracker: {enabled: maybe}\n")
+    assert [path for path, _message, _source in found] == ["telemetry.sinks.tracker.enabled"]
+    assert [p for p, _m, _s in problems(paths, base + "logging: {backends: {}}\n")] == ["logging"]
