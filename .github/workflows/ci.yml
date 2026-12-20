@@ -55,7 +55,8 @@ jobs:
           failed=()
           for file in $(ls tests/test_*.py | awk -v n="$SHARDS" -v i="$SHARD" '(NR - 1) % n == i'); do
             echo "::group::$file"
-            pytest "$file" -q -rfE --tb=short --timeout=120 --timeout-method=thread || failed+=("$file")
+            # Exit code 5: every test in the file skipped (an optional library is not installed).
+            pytest "$file" -q -rfE --tb=short --timeout=120 --timeout-method=thread || [ $? -eq 5 ] || failed+=("$file")
             echo "::endgroup::"
           done
           if [ ${#failed[@]} -gt 0 ]; then
