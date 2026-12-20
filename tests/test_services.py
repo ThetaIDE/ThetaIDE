@@ -7,7 +7,9 @@ import json
 
 import pytest
 
-from frontend.model import BASE_EXPERIMENT, METRIC_COLUMNS, Config, metric_points
+from frontend.model import METRIC_COLUMNS, Config, metric_points
+
+BASE_EXPERIMENT = "thetaide/cartpole_ppo_reference"
 from src.app.pipeline.compose import comparable_config, compose_experiment
 from src.app.services import catalog, config_service
 from src.app.services.metrics import MetricsTail, latest_metrics_csv, read_metrics_rows

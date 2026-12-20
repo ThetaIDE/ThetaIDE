@@ -3,7 +3,7 @@ import io
 import json
 from pathlib import Path
 
-from frontend.model import BASE_EXPERIMENT
+BASE_EXPERIMENT = "thetaide/cartpole_ppo_reference"
 from src.app.workspace import WorkspacePaths
 
 

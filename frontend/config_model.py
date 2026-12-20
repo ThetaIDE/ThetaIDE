@@ -28,14 +28,8 @@ _ALLOW_FLAGS = {
 _GROUPS = ("paradigms", "env", "agent", "model", "site")
 
 def is_group_defaults_path(rel_path: str | Path) -> bool:
-    """Only a base directly inside an experiment group defines group defaults."""
-    path = Path(rel_path)
-    return (
-        len(path.parts) == 3
-        and path.parts[0] in ("experiment", "experiments")
-        and path.stem == "_base"
-        and path.suffix in (".yaml", ".yml")
-    )
+    """A folder's group defaults: ``_base.yaml`` in any folder of the experiment tree."""
+    return is_group_defaults(Path(rel_path).as_posix())
 
 
 def component_selection(value: Any) -> tuple[str | None, dict[str, Any]]:
@@ -65,7 +59,7 @@ def _read_yaml(path: Path) -> dict[str, Any]:
 
 
 def config_fingerprint(config_root: Path, *, workspace=None, memo=None, include_recipes=True) -> int:
-    """Fingerprint configs, component schemas and workspace visibility preferences."""
+    """Fingerprint configs and component schemas."""
     root = Path(config_root)
     candidates = set(root.rglob("*.yaml")) | set(root.rglob("*.yml"))
     from src.app.workspace import WorkspacePaths
@@ -79,7 +73,6 @@ def config_fingerprint(config_root: Path, *, workspace=None, memo=None, include_
     if not include_recipes:
         experiments = root / "experiment"
         candidates = {path for path in candidates if not path.is_relative_to(experiments) or path.stem == "_base"}
-    candidates.add(paths.data_dir / "components/collection.json")
     entries = []
     updated = {}
     for path in sorted(candidates):
@@ -110,6 +103,7 @@ def _yaml_files(directory: Path) -> list[Path]:
     )
 
 
+from src.app.config_resolution import GROUP_DEFAULTS, is_group_defaults
 from src.app.core.requirements import SELECTION_KINDS as _SELECTION_KINDS
 from src.app.pipeline.inheritance import inherited_config
 from src.app.workspace import workspace_layout
@@ -336,15 +330,8 @@ class ConfigTree:
         for rel_name, m in profile_files("model"):
             model_obj = replace(Model.from_file(m), name=rel_name)
             self.models[rel_name] = model_obj
-        from src.app.services.local_components import LocalComponents
-        hidden_selectors = LocalComponents(self.workspace).hidden_selectors()
-        self._hidden_names = {
-            kind: {Path(selector).relative_to(kind).with_suffix("").as_posix()
-                   for selector in hidden_selectors if selector.startswith(kind + "/")}
-            for kind in ("model", "agent", "env", "data", "eval", "plot")
-        }
-        self.model_names = sorted({model.name for model in self.models.values()} - self._hidden_names["model"])
-        self.agent_names = sorted({agent.name for agent in self.agents.values()} - self._hidden_names["agent"])
+        self.model_names = sorted({model.name for model in self.models.values()})
+        self.agent_names = sorted({agent.name for agent in self.agents.values()})
 
         env_dir = self.config_root / "env"
         self.environments = {}
@@ -507,8 +494,7 @@ class ConfigTree:
         return cls(paths.config, workspace=paths)
 
     def visible_environments(self):
-        return {env.name: env for env in self.environments.values()
-                if env.name not in self._hidden_names["env"]}.values()
+        return {env.name: env for env in self.environments.values()}.values()
 
     def candidate_findings(self, key: str, candidate: str, draft: Mapping[str, Any] | None = None,
                            method: Mapping[str, Any] | None = None) -> list:
@@ -534,11 +520,11 @@ class ConfigTree:
                 if not (f.rule and f.capability.startswith(_SELECTION_KINDS[key] + ":")
                         and (str(f.rule.get("config", "")).startswith(own) or pending(f.rule)))]
 
-    def _compatible(self, key, items, hidden, draft, method):
+    def _compatible(self, key, items, draft, method):
         seen: set[str] = set()
         result = []
         for item in items:
-            if item.name in hidden or item.name in seen:
+            if item.name in seen:
                 continue
             seen.add(item.name)
             if not any(f.level == "block" for f in self.candidate_findings(key, item.name, draft, method)):
@@ -551,7 +537,7 @@ class ConfigTree:
         if paradigm not in self.paradigms:
             return []
         draft = {**(draft or {}), "paradigm": paradigm}
-        return self._compatible("agent", self.agents.values(), self._hidden_names["agent"], draft, method)
+        return self._compatible("agent", self.agents.values(), draft, method)
 
     def environments_for(self, paradigm: str, draft: Mapping[str, Any] | None = None) -> list[Environment]:
         if paradigm not in self.paradigms:
@@ -559,12 +545,12 @@ class ConfigTree:
         rules = self.paradigms[paradigm]
         draft = {**(draft or {}), "paradigm": paradigm}
         candidates = [e for e in self.environments.values() if rules.permits_environment(e)]
-        return self._compatible("env", candidates, self._hidden_names["env"], draft, None)
+        return self._compatible("env", candidates, draft, None)
 
     def models_for(self, paradigm: str, draft: Mapping[str, Any] | None = None,
                    method: Mapping[str, Any] | None = None) -> list[Model]:
         draft = {**(draft or {}), "paradigm": paradigm} if paradigm else dict(draft or {})
-        return self._compatible("model", self.models.values(), self._hidden_names["model"], draft, method)
+        return self._compatible("model", self.models.values(), draft, method)
 
     def field_enabled(self, paradigm: str, name: str) -> bool:
         if paradigm not in self.paradigms:
@@ -596,13 +582,16 @@ class ConfigTree:
         self.resolver.invalidate_selectors()
 
     def group(self, name: str) -> ExperimentGroup:
-        """What an experiment starts with in this group, composed from its _base.yaml."""
+        """What a new experiment starts with in this folder (``a`` or ``a/b``), composed from the group
+        defaults of the folder and the folders above it."""
         names = self.experiment_groups
         name = name if name in names else next((known for known in names if known.lower() == name.lower()), name)
-        if not name or not self.workspace.resolve_config(f"experiment/{name}/_base.yaml").is_file():
+        folder = Path("experiment", name) if name else None
+        if folder is None or not any(self.workspace.resolve_config((directory / GROUP_DEFAULTS).as_posix()).is_file()
+                                     for directory in (folder, *folder.parents[:-1])):
             return ExperimentGroup(name=name)
-        inherited = inherited_config(f"experiment/{name}/__new__.yaml", [f"/experiment/{name}/_base", "_self_"],
-                                     workspace=self.workspace)
+        # Any name not starting with "_" is composed as an experiment of the folder would be.
+        inherited = inherited_config((folder / "new experiment.yaml").as_posix(), ["_self_"], workspace=self.workspace)
         env, methods = inherited.values.get("env"), inherited.values.get("methods")
         return ExperimentGroup(
             name=name,
@@ -666,11 +655,11 @@ class ConfigTree:
 
 @dataclass(frozen=True)
 class ExperimentGroup:
-    """An experiment config group (``experiment/<group>/``), described by its _base.yaml.
+    """An experiment folder (``experiment/<group>/...``), described by the group defaults its
+    experiments get: the folder's _base.yaml and those of the folders above it.
 
-    The base is what binds an environment and a paradigm, so every experiment in
-    the group inherits them; individual experiments only choose methods and a
-    training budget.
+    Group defaults usually bind an environment and a paradigm, so individual experiments
+    only choose methods and a training budget.
     """
 
     name: str
@@ -737,7 +726,6 @@ def group_base_yaml(env: str | None, paradigm: str, rules: Paradigm | None = Non
 
 
 def experiment_yaml(
-    group: str,
     experiment_id: str,
     paradigm: Paradigm | None = None,
     agent: str | None = None,
@@ -745,12 +733,10 @@ def experiment_yaml(
     seed: int = 42,
     total_timesteps: int = 10000,
 ) -> str:
-    """A valid experiment for `group`, omitting whatever its paradigm forbids."""
+    """A valid experiment, omitting whatever its paradigm forbids. Its folder's group defaults apply
+    on their own."""
     lines = [
         "# @package _global_",
-        "defaults:",
-        f"  - {group}/_base",
-        "",
         f"experiment_id: {experiment_id}",
         f"seed: {seed}",
         f"total_timesteps: {total_timesteps}",
@@ -891,26 +877,10 @@ def remove_method(data: dict[str, Any], name: str) -> bool:
 
 
 def deletion_blocked_reason(path: Path) -> str | None:
-    """Why deleting this config would break something, or None if it is safe.
-
-    A group's _base.yaml binds the environment and paradigm every experiment in
-    the group inherits. Removing one while experiments remain leaves them
-    pointing at nothing, and Hydra cannot even load the result:
-    "Could not load 'experiment/<group>/_base'".
-    """
+    """Why this config cannot be deleted, or None if it can."""
     path = Path(path)
     if not path.exists():
         return f"{path.name} no longer exists"
-    if path.name != "_base.yaml":
-        return None
-    siblings = [p for p in path.parent.glob("*.yaml") if p.name != "_base.yaml"]
-    if siblings:
-        names = ", ".join(sorted(p.stem for p in siblings)[:4])
-        return (
-            f"{path.parent.name}/_base.yaml defines the environment and paradigm for "
-            f"{len(siblings)} experiment(s) that inherit it ({names}). "
-            f"Delete those first."
-        )
     return None
 
 

@@ -74,33 +74,17 @@ def test_replaced_cards_never_become_windows_while_show_events_are_pending(viewe
         app.removeEventFilter(observer)
 
 
-def test_long_parameter_label_reveals_only_over_its_original_hover_area(viewer):
-    from PyQt6.QtCore import Qt
-    from PyQt6.QtTest import QTest
+def test_long_parameter_label_shows_its_whole_text_beside_the_editor(viewer):
     from frontend.config_panel.controls import ParameterLabel
 
     key = "a_very_long_parameter_name_that_extends_across_the_editor"
     widget = load(viewer, {key: 123}, "model/test.yaml")
     caption = next(w for w in widget.findChildren(ParameterLabel) if w.text() == key)
     field = next(w for w in widget.findChildren(QAbstractSpinBox) if w.property("parameterPath") == key)
-    geometry = field.geometry()
     assert not caption.wordWrap() and not caption.hasHeightForWidth()
-    assert caption.sizeHint().height() <= caption.fontMetrics().height() + 2
-    QTest.mouseMove(field, field.rect().center())
-    app.processEvents()
-    assert getattr(caption, "_hover_overlay", None) is None or caption._hover_overlay.isHidden()
-    QTest.mouseMove(caption, caption.rect().center())
-    app.processEvents()
-    overlay = caption._hover_overlay
-    assert overlay.isVisible() and overlay.text() == key
-    assert overlay.width() > caption.width()
-    assert overlay.height() > caption.contentsRect().height()
-    assert "padding: 3px 5px" in overlay.styleSheet()
-    assert overlay.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-    assert field.geometry() == geometry
-    QTest.mouseMove(field, field.rect().center())
-    app.processEvents()
-    assert overlay.isHidden() and field.value() == 123 and not widget.is_dirty
+    assert caption.width() >= caption.fontMetrics().horizontalAdvance(key)
+    assert caption.mapTo(widget, caption.rect().topRight()).x() < field.mapTo(widget, QPoint()).x()
+    assert field.value() == 123 and not widget.is_dirty
 
 
 def test_hidden_configure_sweep_button_collapses_its_spacing(viewer):
@@ -476,7 +460,7 @@ def test_methods_box_shows_runnable_inherited_methods_without_writing_overrides(
     widget = load(viewer, authored)
     assert widget.findChild(QLabel, "inheritedMethods").isHidden()
     write_base(viewer, {"methods": {"params": {"lr": 1}, "Authored": {"agent": "x"}, "Inherited": {"agent": "x"}}})
-    widget = load(viewer, {"defaults": ["/experiment/demo/_base", "_self_"], **authored})
+    widget = load(viewer, {"defaults": ["_self_"], **authored})
     summary = widget.findChild(QLabel, "inheritedMethods")
     assert summary.text() == "Inherited methods: Inherited"
     assert not summary.isHidden()
@@ -532,9 +516,10 @@ def test_form_load_and_rebuild_share_discovery_only_within_operation(viewer, mon
 
 @pytest.mark.parametrize("rel,title", [
     ("experiment/demo/_base.yaml", "Group Defaults"),
-    ("experiment/demo/nested/_base.yaml", "Experiment"),
+    ("experiment/demo/nested/_base.yaml", "Group Defaults"),
+    ("experiment/demo/nested/trial.yaml", "Experiment"),
 ])
-def test_only_group_bases_use_the_group_defaults_box(viewer, rel, title):
+def test_a_base_in_any_folder_uses_the_group_defaults_box(viewer, rel, title):
     widget = load(viewer, {"paradigm": "online_rl", "seed": 1}, rel=rel)
     labels = [label.text() for label in boxes(widget)[0].findChildren(QLabel)]
     assert title in labels
@@ -696,7 +681,7 @@ def test_sweep_is_inherited_and_can_be_masked_without_a_separate_switch(viewer):
     widget, tree, _ = viewer
     inherited = {"tuning": {"component": "search", "metric": "eval/reward", "direction": "maximize"}}
     base = write_base(viewer, inherited)
-    widget = load(viewer, {"defaults": ["/experiment/demo/_base", "_self_"], "methods": {"m": {"agent": "ppo", "model": "dnn", "tune": {
+    widget = load(viewer, {"defaults": ["_self_"], "methods": {"m": {"agent": "ppo", "model": "dnn", "tune": {
         "agent.lr": {"type": "float", "low": .001, "high": .01}}}}})
     assert "tuning" not in widget.raw_data
     assert not any(w.text().lower() == "sweep" for w in boxes(widget)[0].findChildren(QLabel))
@@ -783,7 +768,7 @@ def test_variability_label_columns_fit_their_text_and_collapse_when_narrow(viewe
     captions = box.findChildren(ParameterLabel)
     assert captions
     for caption in captions:
-        assert caption.width() >= min(240, caption.fontMetrics().horizontalAdvance(caption.text()) + 4)
+        assert caption.width() >= caption.fontMetrics().horizontalAdvance(caption.text())
     widget.resize(450, 900)
     app.processEvents()
     regions = [layout for layout in box.findChildren(QGridLayout) if layout.property("parameterRegion")]
@@ -1163,8 +1148,13 @@ def assert_shared_box(box):
         for row in range(form.rowCount()):
             item = form.itemAt(row, QFormLayout.ItemRole.LabelRole)
             if item and isinstance(item.widget(), QLabel):
-                expected = form.preferred_label_width() if hasattr(form, "preferred_label_width") else label_width
-                assert item.widget().width() == expected
+                caption = item.widget()
+                if getattr(form, "fields_right", False):
+                    # Beside right-justified editors, each label takes its own whole text.
+                    assert caption.width() >= caption.fontMetrics().horizontalAdvance(caption.text())
+                else:
+                    expected = form.preferred_label_width() if hasattr(form, "preferred_label_width") else label_width
+                    assert caption.width() == expected
 
 
 def test_every_ordinary_box_has_title_adder_and_shared_field_widths(viewer):
@@ -1459,7 +1449,7 @@ def test_experiment_description_spans_two_columns_with_environment_children_and_
     env_group = next(group for group in controller.rows.groups if group.caption.text() == env_label)
     assert env_group.parts[1] is block
     form = env_group.parts[0]
-    assert form.itemAt(0, QFormLayout.ItemRole.FieldRole).layout().itemAt(0).widget() is widget.combo_env
+    assert form.itemAt(0, QFormLayout.ItemRole.FieldRole).layout().itemAt(1).widget() is widget.combo_env
     assert widget.combo_paradigm.mapTo(widget, QPoint()).y() == widget.combo_env.mapTo(widget, QPoint()).y()
     assert widget.combo_env.mapTo(widget, QPoint()).x() > widget.combo_paradigm.mapTo(widget, QPoint()).x()
     site = widget.field_widgets["site"]
@@ -1480,7 +1470,8 @@ def test_experiment_description_spans_two_columns_with_environment_children_and_
 
     field = next(w for w in block.findChildren(QAbstractSpinBox) if w.property("parameterPath") == "env.num_envs")
     assert field.mapTo(widget, QPoint()).y() > widget.combo_env.mapTo(widget, widget.combo_env.rect().bottomLeft()).y()
-    assert field.mapTo(widget, QPoint()).x() > widget.combo_env.mapTo(widget, QPoint()).x()
+    # Child editors share their parent's right edge.
+    assert field.mapTo(widget, field.rect().topRight()).x() == widget.combo_env.mapTo(widget, widget.combo_env.rect().topRight()).x()
     field.setValue(3)
     assert widget.raw_data["env"]["num_envs"] == 3
     remove = next(b for b in block.findChildren(QToolButton) if b.property("parameterPath") == "env.num_envs")
@@ -1605,6 +1596,28 @@ def test_environment_and_site_children_do_not_overlap_labels(viewer, rel, width)
                 assert field_rect.right() < block.width()
     assert {"env.num_envs", "env.options.depth", "resources.cores", "resources.memory", "resources.time"} <= paths
     assert not widget.is_dirty
+
+
+def test_two_column_editors_share_their_column_right_edge(viewer):
+    widget = load(viewer, {"paradigm": "online_rl", "env": {"num_envs": 1}, "seed": 3, "total_timesteps": 1000,
+                           "defaults": [{"override /site": "cluster/cpu"}], "methods": {}})
+    widget.resize(1050, 1000)
+    app.processEvents()
+    box = boxes(widget)[0]
+
+    def right(editor):
+        return editor.mapTo(box, editor.rect().topRight()).x()
+
+    num_envs = next(w for w in box.findChildren(QAbstractSpinBox) if w.property("parameterPath") == "env.num_envs")
+    # Site has two actions and Paradigm none; children share their parent's edge.
+    assert right(widget.combo_paradigm) == right(widget.field_widgets["site"]) == right(widget.spin_timesteps)
+    assert right(widget.combo_env) == right(num_envs) == right(widget.spin_seed)
+    assert right(widget.combo_env) > right(widget.combo_paradigm)
+    remove = next(b for b in box.findChildren(QToolButton) if b.property("parameterPath") == "env.num_envs")
+    before = num_envs.mapTo(box, QPoint())
+    remove.show()
+    app.processEvents()
+    assert num_envs.mapTo(box, QPoint()) == before
 
 
 @pytest.mark.parametrize("rel", ["experiment/demo/test.yaml", "experiment/demo/_base.yaml"])
@@ -1784,7 +1797,7 @@ def test_config_box_background_survives_section_identity():
 
 
 def test_monitor_box_is_optional_and_deletion_preserves_other_telemetry(viewer):
-    widget = load(viewer, {"methods": {}, "telemetry": {"sinks": ["csv", "stream"], "metrics": ["eval/"]}})
+    widget = load(viewer, {"methods": {}, "telemetry": {"system_interval": 2, "metrics": ["eval/"]}})
     assert not any(box.property("configSection") == "monitors" for box in boxes(widget))
     action = next(action for action in widget.btn_add_block.menu().actions() if action.text() == "Monitors")
     assert action.isEnabled()
@@ -1798,7 +1811,7 @@ def test_monitor_box_is_optional_and_deletion_preserves_other_telemetry(viewer):
     remove.click()
     app.processEvents()
     assert not any(box.property("configSection") == "monitors" for box in boxes(widget))
-    assert widget.raw_data["telemetry"] == {"sinks": ["csv", "stream"], "metrics": ["eval/"]}
+    assert widget.raw_data["telemetry"] == {"system_interval": 2, "metrics": ["eval/"]}
 
 
 def test_monitor_group_rows_and_header_bypass_preserve_choices(viewer, monkeypatch):

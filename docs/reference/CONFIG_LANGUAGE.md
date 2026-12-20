@@ -19,6 +19,19 @@ The verifier reports every problem at once, with the setting's path and, when a 
 
 Saving is never blocked, so an unfinished experiment can be kept. An invalid experiment cannot run. The config panel asks `setting_problem` before it writes an edit and refuses a value the verifier would reject, such as a negative budget or a string where a component declares a number.
 
+## Where an experiment's settings come from
+
+An experiment file `experiment/<folders>/<name>.yaml` is composed from, lowest first:
+
+1. the framework defaults (`config/config.yaml` and the profiles it selects);
+2. group defaults: the `_base.yaml` of `experiment/` and of every folder down to the experiment's own, nearest last, so the nearest folder wins;
+3. the experiments its `defaults` list names (`- /experiment/<folders>/<name>`), each with its own file's settings only;
+4. the experiment's own settings.
+
+Group defaults apply on their own. A folder has at most one, and naming one in a `defaults` list is an error. Any other file whose name starts with `_` is not read. A `_base.yaml` can select profiles (`- override /env: ...`) and set anything an experiment can. A nearer folder's selection replaces a farther one's.
+
+An experiment the file inherits from does not bring its own folder's group defaults. They would apply after the experiment's nearer ones and undo them. Put settings that several folders share in the group defaults of a folder above them all.
+
 ## Naming a component
 
 The language defines naming in `language.py` (`selection_name`, `profile_identity`, `settings_of`):

@@ -13,8 +13,6 @@ from uuid import uuid4
 from src.app.pipeline.result_paths import format_run_path
 from src.app.workspace import workspace_layout
 
-# Backend experiment every builder config is composed from (the workspace's config/experiment/thetaide/_base.yaml).
-BASE_EXPERIMENT = "thetaide/_base"
 METHOD = "method"
 
 
@@ -29,7 +27,7 @@ class Config:
     total_timesteps: int = 10000
 
     def overrides(self):
-        """Hydra overrides applied to BASE_EXPERIMENT, exactly as typed after `run_pipeline.py`."""
+        """Hydra overrides for this run's settings, exactly as typed after `run_pipeline.py <experiment>`."""
         method = f"++methods.{self.method_name}"
         overrides = [f"++experiment_id='{self.name}'", f"seed={self.seed}", f"total_timesteps={self.total_timesteps}"]
         if self.agent:
@@ -38,16 +36,16 @@ class Config:
             overrides.append(f"{method}.model={self.model}")
         return overrides
 
-    def command(self):
-        return " ".join(["python", "run_pipeline.py", BASE_EXPERIMENT, *self.overrides()])
+    def command(self, experiment):
+        return " ".join(["python", "run_pipeline.py", experiment, *self.overrides()])
 
     def recipe_yaml(self):
-        """A standalone experiment recipe equivalent to BASE_EXPERIMENT + overrides()."""
+        """A standalone experiment recipe with these settings. Saved under experiment/thetaide/, it gets that
+        folder's group defaults (_base.yaml) like every experiment there."""
         return (
             "# @package _global_\n"
             f"# Exported from ThetaIDE. Save under {workspace_layout('config', 'experiment/thetaide')}/ and run:\n"
             "#   python run_pipeline.py thetaide/<file name without .yaml>\n"
-            f"defaults:\n- {BASE_EXPERIMENT}\n\n"
             f"experiment_id: {json.dumps(self.name)}\n"
             f"seed: {self.seed}\ntotal_timesteps: {self.total_timesteps}\n\n"
             f"methods:\n  {self.method_name}:\n"

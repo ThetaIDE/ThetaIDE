@@ -91,7 +91,7 @@ def setUpModule():
         encoding="utf-8",
     )
     (exp_dir / "cartpole" / "demo.yaml").write_text(
-        "# @package _global_\ndefaults: [/experiment/cartpole/_base, _self_]\nexperiment_id: cp_demo\ntotal_timesteps: 10000\n",
+        "# @package _global_\ndefaults: [_self_]\nexperiment_id: cp_demo\ntotal_timesteps: 10000\n",
         encoding="utf-8",
     )
 
@@ -101,7 +101,7 @@ def setUpModule():
         encoding="utf-8",
     )
     (exp_dir / "mimic" / "demo.yaml").write_text(
-        "# @package _global_\ndefaults: [/experiment/mimic/_base, _self_]\nexperiment_id: mimic_demo\n",
+        "# @package _global_\ndefaults: [_self_]\nexperiment_id: mimic_demo\n",
         encoding="utf-8",
     )
 

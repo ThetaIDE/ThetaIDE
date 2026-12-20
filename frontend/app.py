@@ -59,11 +59,11 @@ from .config_tree import ConfigTreeWidget
 from .config_viewer import ConfigViewer
 from .editor_service import EditorService
 from .hub import HubClient, HubDialog
+from .hub.panel import ComponentHubPanel
 from .job_manager import JobManager
 from .live_run import LiveRun, LiveRunCache
 from .local_backend import LocalBackend
 from .model import (
-    BASE_EXPERIMENT,
     FINAL_STATUSES,
     LIVE_STATUSES,
     Config,
@@ -83,7 +83,7 @@ from .run_notifier import RunNotifier
 from .settings import SettingsManager
 from .sidetabs import SideTabs, svg_icon
 from .terminal import TerminalPanel
-from .theme import STYLE, ThemeManager, theme_color
+from .theme import STYLE, TYPOGRAPHY_THEMES, ThemeManager, theme_color
 from .theme_builder import ThemeBuilder
 from .titlebar import apply_title_bar
 from .widgets import ToggleSlider, YamlHighlighter, label
@@ -103,6 +103,7 @@ HIDDEN_BY_DEFAULT = {"workflows", "monitor"}
 # Tab labels and icons shared by both states of the frontend.
 PANELS = {
     "components": ("Components", "components", "Components"),
+    "component_hub": ("Component Hub", "hub", "Component Hub"),
     "config": ("Experiment", "config", "Experiment"),
     "workflows": ("Workflows", "workflow", "Workflows"),
     "monitor": ("Training monitor", "monitor", "Monitor"),
@@ -242,7 +243,6 @@ class Window(QMainWindow):
         self.editor_service = EditorService(self.settings_manager, self)
         self.settings_manager.changed.connect(self._on_settings_changed)
         self.zoom_factor = self.settings_manager.zoom
-        self.zoom_slider = None
         self.zoom_percent_label = None
 
         self.theme_manager = ThemeManager(
@@ -250,8 +250,8 @@ class Window(QMainWindow):
             self,
             initial_theme=self.settings_manager.theme,
             initial_zoom=self.zoom_factor,
-            typography_preview=self.settings_manager.typography_preview,
-            typography=self.settings_manager.typography,
+            typography=self.settings_manager.typography_theme,
+            typography_choices=self.settings_manager.typography,
         )
         self.pane_sliders = {}
         self.plugin_sliders = {}
@@ -458,8 +458,8 @@ class Window(QMainWindow):
         self.theme_manager = ThemeManager(
             user_themes_path(), self, initial_theme=self.settings_manager.theme,
             initial_zoom=self.settings_manager.zoom,
-            typography_preview=self.settings_manager.typography_preview,
-            typography=self.settings_manager.typography,
+            typography=self.settings_manager.typography_theme,
+            typography_choices=self.settings_manager.typography,
         )
         self.settings_manager.changed.connect(self._sync_theme_settings)
         self._create_sidebar()
@@ -495,6 +495,11 @@ class Window(QMainWindow):
         # 1. Components Panel
         self.components_panel = ComponentsPanel(hub_client=self.hub_client, log_fn=self.log, parent=self, lazy=True)
         self._add_panel("components", self.components_panel)
+        self.component_hub_panel = ComponentHubPanel(
+            self.hub_client, self._begin_hub_component_copy, parent=self
+        )
+        self._add_panel("component_hub", self.component_hub_panel)
+        self.components_panel.btn_hub.clicked.connect(self.open_component_hub)
 
         # 2. Experiment (Config) Panel
         self._create_experiment_panel()
@@ -535,7 +540,8 @@ class Window(QMainWindow):
 
         # Config tabs, in panes that split side by side
         self.config_workspace = ConfigWorkspace(
-            self.settings_manager, self, plugin_manager=self.plugin_manager, workspace=self.workspace_paths
+            self.settings_manager, self, workspace=self.workspace_paths,
+            navigation_tree=self.config_tree,
         )
         self.config_workspace.auto_save = True
         self.config_workspace.btn_save = self.btn_save
@@ -711,8 +717,12 @@ class Window(QMainWindow):
             self.discussion_panel.tree.populate()
 
     def close_active_tab(self):
-        if hasattr(self, "config_workspace") and self.config_workspace is not None:
-            self.config_workspace.close_current_tab()
+        panel = self.tabs.currentWidget()
+        if panel is self.config_panel:
+            panel = self.config_workspace
+        close = getattr(panel, "close_current_tab", None)
+        if callable(close):
+            close()
 
     def on_config_tab_switched(self, rel_path, viewer):
         if not viewer or not rel_path:
@@ -751,14 +761,14 @@ class Window(QMainWindow):
             if getattr(self, "builder_status", None) is not None:
                 self.builder_status.setObjectName("muted")
                 self.builder_status.setText(
-                    "Group defaults: inherited by experiments throughout this group."
-                    if is_group_base else "Template configuration: inherited only when explicitly referenced."
+                    "Group defaults: inherited by every experiment in this folder and its subfolders."
+                    if is_group_base else "Not an experiment: files starting with _ are not read."
                 )
                 self.builder_status.setStyle(self.builder_status.style())
             if getattr(self, "preview", None) is not None:
                 if getattr(viewer, "current_path", None) and viewer.current_path.is_file():
-                    description = ("Experiments throughout this group inherit these settings."
-                                   if is_group_base else "Inherited only when explicitly referenced.")
+                    description = ("Every experiment in this folder and its subfolders inherits these settings."
+                                   if is_group_base else "Files starting with _ are not read.")
                     self.preview.setPlainText(f"# {viewer.current_path.name} (Template)\n# {description}\n\n" + viewer.current_path.read_text(encoding="utf-8"))
                 else:
                     self.preview.setPlainText("# Group Defaults" if is_group_base else "# Template Configuration")
@@ -894,7 +904,9 @@ class Window(QMainWindow):
         new_theme = settings.theme
         if new_theme != self.theme_manager.active.get("name") and not self.theme_manager.select_by_name(new_theme):
             self.log(f"[settings] Unknown theme '{new_theme}' in settings.toml; keeping current theme.")
-        self.theme_manager.set_typography(settings.typography_preview, settings.typography)
+        if settings.typography_theme not in TYPOGRAPHY_THEMES:
+            self.log(f"[settings] Unknown typography theme '{settings.typography_theme}' in settings.toml; using Theta.")
+        self.theme_manager.set_typography(settings.typography_theme, settings.typography)
 
     def _on_settings_changed(self):
         """Called when settings.toml changes on disk (or when the app mutates it).
@@ -1065,17 +1077,8 @@ class Window(QMainWindow):
             viewer._render_boxes()
         self.save_layout()
 
-    def _clear_layout(self, layout):
-        if not layout:
-            return
-        while layout.count():
-            item = layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-            elif item.layout():
-                self._clear_layout(item.layout())
-
-    def _create_plugin_row(self, pid: str, manifest, is_core: bool = False):
+    def _create_plugin_card(self, pid: str, manifest):
+        from .config_panel.controls import ConfigBox
         from .settings_controls import settings_row
 
         actions = []
@@ -1105,7 +1108,7 @@ class Window(QMainWindow):
             btn_settings.clicked.connect(lambda _, p=pid: self.open_plugin_settings(p))
             actions.append(btn_settings)
 
-        if not is_core:
+        if not manifest.is_core:
             btn_trash = QToolButton()
             # Themed like the settings button: loaded plainly, its currentColor strokes draw black on dark themes.
             trash = svg_icon("trash", {(QIcon.Mode.Normal, QIcon.State.Off): "text"})
@@ -1118,56 +1121,29 @@ class Window(QMainWindow):
             btn_trash.clicked.connect(lambda _, p=pid: self.uninstall_plugin_from_settings(p))
             actions.append(btn_trash)
 
-        return settings_row(manifest.name, slider, actions=actions, help_text=manifest.description or "",
-                            tooltip=f"{manifest.name} · v{manifest.version}")
+        card = ConfigBox(section=pid)
+        card.add_layout(settings_row(manifest.name, slider, actions=actions,
+                                     help_text=manifest.description or "",
+                                     tooltip=f"{manifest.name} · v{manifest.version}"))
+        return card
 
     def refresh_plugins_ui(self):
         self.plugin_sliders = {}
 
-        has_core = hasattr(self, "core_plugins_grid") and self.core_plugins_grid is not None
-        has_community = hasattr(self, "plugins_grid") and self.plugins_grid is not None
-
-        if not has_core and not has_community:
+        cards = getattr(self, "plugin_cards", None)
+        if cards is None:
             return
 
-        if has_core:
-            self._clear_layout(self.core_plugins_grid)
-        if has_community:
-            self._clear_layout(self.plugins_grid)
+        while cards.count():
+            widget = cards.takeAt(0).widget()
+            widget.hide()
+            widget.deleteLater()
 
-        core_manifests = {}
-        community_manifests = {}
-
-        if hasattr(self, "plugin_manager") and self.plugin_manager.manifests:
-            for pid, manifest in self.plugin_manager.manifests.items():
-                kind = getattr(manifest, "kind", None)
-                if not kind and hasattr(manifest, "extra") and isinstance(manifest.extra, dict):
-                    kind = manifest.extra.get("kind", "plugin")
-                if kind is not None and kind != "plugin":
-                    continue
-
-                if getattr(manifest, "is_core", False):
-                    core_manifests[pid] = manifest
-                else:
-                    community_manifests[pid] = manifest
-
-        # 1. Render Core Plugins
-        if has_core:
-            if core_manifests:
-                for pid, manifest in core_manifests.items():
-                    row = self._create_plugin_row(pid, manifest, is_core=True)
-                    self.core_plugins_grid.addLayout(row)
-            else:
-                self.core_plugins_grid.addWidget(label("No core plugins installed.", "muted"))
-
-        # 2. Render Community Plugins
-        if has_community:
-            if community_manifests:
-                for pid, manifest in community_manifests.items():
-                    row = self._create_plugin_row(pid, manifest, is_core=False)
-                    self.plugins_grid.addLayout(row)
-            else:
-                self.plugins_grid.addWidget(label("No community plugins installed.", "muted"))
+        plugins = sorted(self.plugin_manager.manifests.values(), key=lambda manifest: not manifest.is_core)
+        for manifest in plugins:
+            cards.addWidget(self._create_plugin_card(manifest.id, manifest))
+        if not plugins:
+            cards.addWidget(label("No plugins installed.", "muted"))
 
     def uninstall_plugin_from_settings(self, plugin_id: str):
         if not hasattr(self, "plugin_manager"):
@@ -1274,41 +1250,52 @@ class Window(QMainWindow):
         for control in self.findChildren(SiteSyncControl):
             control.refresh_availability()
 
-        # Non-plugin components (methods, models, envs) are filesystem assets only — no plugin UI to update.
-        if comp and comp.kind != "plugin":
+        # Panels belong to the package's plugin capabilities, whatever kind the package is.
+        from src.app.core.provider_catalog import get_catalog
+        manager = getattr(self, "plugin_manager", None)
+        installed = get_catalog(self.workspace_paths).package(component_id)
+        panels = [c.id for c in installed.capabilities if c.kind == "plugin"] if installed is not None else []
+        if manager is not None:
+            panels += [pid for pid, m in manager.manifests.items()
+                       if isinstance(m.extra, dict) and m.extra.get("package_id") == component_id and pid not in panels]
+        if manager is None or not panels:
             self.statusBar().showMessage(f"Hub {action} finished: {component_id}", 4000)
             return
 
-        if not hasattr(self, "plugin_manager"):
-            return
-
         if action == "uninstall":
-            # Resolve the plugin id from the component's target_path (e.g. "plugins/my_plugin" → "my_plugin").
             # Deactivate any running instance before discover() prunes its manifest.
-            pid = Path(comp.target_path).name if comp and comp.target_path else component_id
-            if pid in self.plugin_manager.instances:
-                self.plugin_manager.disable_plugin(pid)
-            self.plugin_manager.manifests.pop(pid, None)
-            self.plugin_manager.enabled_states.pop(pid, None)
-            self.plugin_manager.save_states()
+            for pid in panels:
+                if pid in manager.instances:
+                    manager.disable_plugin(pid)
+                manager.manifests.pop(pid, None)
+                manager.enabled_states.pop(pid, None)
+            manager.save_states()
 
         # Sync manifests with the current filesystem state.
-        self.plugin_manager.discover()
+        manager.discover()
 
         if action == "install":
             # Auto-enable if the user had it enabled before (e.g. re-installing).
-            pid = Path(comp.target_path).name if comp and comp.target_path else component_id
-            if pid in self.plugin_manager.manifests:
-                if self.plugin_manager.is_plugin_enabled(pid) and pid not in self.plugin_manager.instances:
-                    self.plugin_manager.enable_plugin(pid)
+            for pid in panels:
+                if pid in manager.manifests and manager.is_plugin_enabled(pid) and pid not in manager.instances:
+                    manager.enable_plugin(pid)
 
         self.refresh_plugins_ui()
         self.save_layout()
         self.statusBar().showMessage(f"Hub {action} finished: {component_id}", 4000)
 
-    def open_hub(self, initial_kind: str | None = None, mode: str = "plugins"):
+    def open_component_hub(self):
+        if self.has_workspace:
+            self.tabs.setCurrentWidget(self.component_hub_panel)
+
+    def _begin_hub_component_copy(self, config_path: Path):
+        self.tabs.setCurrentWidget(self.components_panel)
+        self.components_panel.components_tree.begin_deep_copy_component(config_path)
+
+    def open_plugin_hub(self):
+        """App plugins from the Hub; experiment components live in the Component Hub panel."""
         if hasattr(self, "hub_client"):
-            dialog = HubDialog(self.hub_client, initial_kind=initial_kind, mode=mode, parent=self)
+            dialog = HubDialog(self.hub_client, parent=self)
             dialog.exec()
             dialog.deleteLater()  # its view stays connected to the shared client until deleted
 
@@ -1325,26 +1312,29 @@ class Window(QMainWindow):
     def reset_sidebar_layout(self):
         default_order = [
             "components",
+            "component_hub",
             "config",
             "workflows",
             "monitor",
             "results",
             "discussion",
             "knowledge",
-            "tensorboard",
             "terminal",
             "console",
         ]
         self.tabs.clear_bins(emit=False)
         self.tabs.apply_tab_order(default_order)
         # Every tab, not only those with a switch: a plugin's tab must come back too.
+        def shown(pid):
+            entry = self.tabs.tabs.get(pid) or {}
+            return ((pid not in HIDDEN_BY_DEFAULT and entry.get("shown_by_default", True))
+                    or (pid == "monitor" and bool(self._queue_has_active_jobs)))
+
         for pid in list(self.tabs.tabs):
-            self.tabs.set_tab_visible(pid, pid not in HIDDEN_BY_DEFAULT
-                                      or (pid == "monitor" and bool(self._queue_has_active_jobs)))
+            self.tabs.set_tab_visible(pid, shown(pid))
         for pid, slider in self.pane_sliders.items():
             slider.blockSignals(True)
-            slider.setChecked(pid not in HIDDEN_BY_DEFAULT
-                              or (pid == "monitor" and bool(self._queue_has_active_jobs)))
+            slider.setChecked(shown(pid))
             slider.setEnabled(True)
             slider.blockSignals(False)
         self.save_layout()
@@ -1379,9 +1369,9 @@ class Window(QMainWindow):
                 self.tabs.apply_tab_order(order)
             for pid in self.tabs.tab_order:
                 if pid not in known_set:
-                    # Plugin-added tab not yet in settings — leave it visible
-                    # (the user hasn't made a preference yet; save_layout will
-                    # persist it the next time the layout changes)
+                    # Plugin-added tab not yet in settings: it keeps the visibility its plugin
+                    # asked for (the user hasn't chosen yet; save_layout will persist it the
+                    # next time the layout changes)
                     continue
                 is_visible = pid in visible_set or (pid == "monitor" and bool(self._queue_has_active_jobs))
                 self.tabs.set_tab_visible(pid, is_visible)
@@ -1508,6 +1498,7 @@ class Window(QMainWindow):
             ("open_text_file", "Open text file…", "Ctrl+Shift+O", self.open_text_file),
             ("open_theta_link", "Open Theta Link…", "", lambda: prompt_for_link(self)),
             ("scaffold_plugin", "Scaffold New Component Plugin…", "Ctrl+Shift+P", self.scaffold_plugin),
+            ("install_archive", "Install Package from Archive…", "", self.install_package_archive),
             ("reload_components", "Reload Component Code", "Ctrl+Alt+R", self.reload_components),  # Ctrl+Shift+R is the queue's
             ("export_config", "Save As YAML…", "Ctrl+Shift+S", lambda: self._editor_action("save_as", self.export_config)),
             ("save_config", "Save", "Ctrl+S", lambda: self._editor_action("save", self.save_current_config)),
@@ -1584,15 +1575,17 @@ class Window(QMainWindow):
 
         view_menu.addSeparator()
         view_menu.addAction("Components", lambda: self.tabs.setCurrentWidget(self.components_panel))
+        hub_action = view_menu.addAction("Component Hub", self.open_component_hub)
+        hub_action.setEnabled(self.has_workspace)
         view_menu.addAction("Experiment config", lambda: self.tabs.setCurrentWidget(self.config_panel))
         view_menu.addAction("Workflows", lambda: self.tabs.setCurrentWidget(self.workflows_panel))
         view_menu.addAction("Training monitor", lambda: self.tabs.setCurrentWidget(self.monitor_panel))
         view_menu.addAction("Results browser", lambda: self.tabs.setCurrentWidget(self.results_panel))
         view_menu.addAction("Discussion", lambda: self.tabs.setCurrentWidget(self.discussion_panel))
         view_menu.addAction("Knowledge Base", lambda: self.tabs.setCurrentWidget(self.knowledge_panel))
-        if hasattr(self, "tabs") and "tensorboard" in self.tabs.tabs:
-            view_menu.addAction("TensorBoard", self.show_tensorboard)
-        view_menu.addAction("Terminal", lambda: self.tabs.setCurrentWidget(self.terminal_panel))
+        self._plugin_view_anchor = view_menu.addAction("Terminal", lambda: self.tabs.setCurrentWidget(self.terminal_panel))
+        self._plugin_view_actions = []
+        view_menu.aboutToShow.connect(lambda menu=view_menu: self._refresh_plugin_view_actions(menu))
         view_menu.addAction("Console", lambda: self.tabs.setCurrentWidget(self.console_panel))
         view_menu.addAction("Settings", self.show_settings)
         view_menu.addAction("Restore default layout", lambda: self.restoreState(self.default_layout))
@@ -1727,10 +1720,6 @@ class Window(QMainWindow):
                 self._settings_styles_stale = True  # restyled when the Settings tab is next shown
 
         # 6. Update appearance UI zoom controls if built
-        if hasattr(self, "zoom_slider") and self.zoom_slider:
-            self.zoom_slider.blockSignals(True)
-            self.zoom_slider.setValue(int(round(factor * 100)))
-            self.zoom_slider.blockSignals(False)
         if hasattr(self, "zoom_percent_label") and self.zoom_percent_label:
             self.zoom_percent_label.setText(f"{int(round(factor * 100))}%")
 
@@ -1745,9 +1734,20 @@ class Window(QMainWindow):
         if hasattr(self, "settings_manager") and hasattr(self.settings_manager, "persist_key"):
             self.settings_manager.persist_key("appearance", "zoom", self.zoom_factor)
 
-    def show_tensorboard(self):
-        if hasattr(self, "tabs") and "tensorboard" in self.tabs.tabs:
-            self.tabs.setCurrentWidget(self.tabs.tabs["tensorboard"]["widget"])
+    def _refresh_plugin_view_actions(self, menu):
+        """List every panel the enabled plugins contribute, before Terminal, each time the menu opens."""
+        for action in self._plugin_view_actions:
+            menu.removeAction(action)
+        self._plugin_view_actions = []
+        manager = getattr(self, "plugin_manager", None)
+        contexts = manager.contexts.values() if manager is not None else ()
+        for tab_id in (tab for context in contexts for tab in context._registered_tabs):
+            entry = self.tabs.tabs.get(tab_id)
+            if entry:
+                action = QAction(entry["text"].replace("&", "&&"), self)  # a title's "&" is not a mnemonic
+                action.triggered.connect(lambda _, widget=entry["widget"]: self.tabs.setCurrentWidget(widget))
+                menu.insertAction(self._plugin_view_anchor, action)
+                self._plugin_view_actions.append(action)
 
     def tab_changed(self, index):
         if getattr(self, "_initializing", False):
@@ -1986,15 +1986,12 @@ class Window(QMainWindow):
         serial, config = self.compose_serial, self.config()
         exp_target = getattr(self, "current_experiment", None)
         if not exp_target:
-            if hasattr(self, "config_tree") and (self.config_tree.root_dir / f"experiment/{BASE_EXPERIMENT}.yaml").exists():
-                exp_target = BASE_EXPERIMENT
-            else:
-                self.preview.setPlainText("# No experiment currently selected.\n# Select an experiment from the tree or click 'New Experiment' to create one.")
-                self.preview_status.setText("No experiment selected")
-                self.compose_valid = False
-                self.compose_error = None
-                self.update_launch_state()
-                return
+            self.preview.setPlainText("# No experiment currently selected.\n# Select an experiment from the tree or click 'New Experiment' to create one.")
+            self.preview_status.setText("No experiment selected")
+            self.compose_valid = False
+            self.compose_error = None
+            self.update_launch_state()
+            return
         viewer = getattr(self, "config_viewer", None)
         overrides = [] if viewer else config.overrides()
         draft = viewer.config_text() if viewer and viewer.is_dirty else None
@@ -2371,7 +2368,7 @@ class Window(QMainWindow):
         if not has_experiment:
             rel = getattr(self, "active_config_rel_path", "") or ""
             if rel and Path(rel).name.startswith("_"):
-                tip = "Cannot run: Base templates (_base.yaml) cannot be run directly. Select an experiment."
+                tip = "Cannot run: group defaults (_base.yaml) are not an experiment. Select an experiment."
             else:
                 tip = "Cannot run: Select an experiment configuration from the experiment tree."
             btn_text = "No experiment"
@@ -2758,10 +2755,7 @@ class Window(QMainWindow):
         config = self.config()
         exp_target = getattr(self, "current_experiment", None)
         if not exp_target:
-            if hasattr(self, "config_tree") and (self.config_tree.root_dir / f"experiment/{BASE_EXPERIMENT}.yaml").exists():
-                exp_target = BASE_EXPERIMENT
-            else:
-                return refuse("Please select or create an experiment to queue.")
+            return refuse("Please select or create an experiment to queue.")
         is_recover = False
         if hasattr(self, "config_viewer") and getattr(self.config_viewer, "raw_data", None):
             is_recover = bool(self.config_viewer.raw_data.get("recover", False))
@@ -3297,6 +3291,37 @@ class Window(QMainWindow):
             return
         self.log(f"Saved recipe YAML to {path}.")
 
+    def install_package_archive(self):
+        """Install a package archive (``theta component export``) the way the Hub installs a release."""
+        from PyQt6.QtWidgets import QFileDialog
+
+        from src.app.components.archive import component_from_archive
+        if not getattr(self, "has_workspace", False) or not hasattr(self, "hub_client"):
+            QMessageBox.information(self, "Install from archive", "Open a workspace to install packages.")
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Install package from archive", str(Path.home()),
+                                              "Theta package archives (*.zip)")
+        if not path:
+            return
+        try:
+            component = component_from_archive(path)
+        except Exception as exc:
+            QMessageBox.warning(self, "Install from archive", f"{Path(path).name} is not a Theta package archive: {exc}")
+            return
+
+        def finished(component_id, success, message):
+            if component_id != component.id:
+                return
+            self.hub_client.installFinished.disconnect(finished)
+            if success:
+                self.log(f"Installed {component.id} {component.version} from {path}.")
+            else:
+                QMessageBox.warning(self, "Install from archive", f"Could not install {component.id}: {message}")
+
+        self.hub_client.installFinished.connect(finished)
+        self.log(f"Installing {component.id} {component.version} from {path}…")
+        self.hub_client.install_async(component)
+
     def scaffold_plugin(self):
         from .scaffold_dialog import ScaffoldPluginDialog
         dialog = ScaffoldPluginDialog(workspace_root=self.workspace_paths.root, parent=self)
@@ -3411,8 +3436,6 @@ class Window(QMainWindow):
         self.jobs.shutdown()
         if hasattr(self, "plugin_manager") and self.plugin_manager is not None:
             self.plugin_manager.shutdown(check=False)
-        if hasattr(self, "tensorboard_server") and self.tensorboard_server is not None:
-            self.tensorboard_server.stop()
         if hasattr(self, "reloader") and self.reloader is not None:
             self.reloader.stop()
         if hasattr(self, "terminal_panel"):

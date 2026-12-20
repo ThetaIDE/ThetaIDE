@@ -407,7 +407,7 @@ def test_hydra_inherits_and_overrides_site_group(tmp_path, monkeypatch):
     (config / 'site/local.yaml').write_text('scheduler: local\n')
     (config / 'site/cluster.yaml').write_text('scheduler: batch\n')
     (config / 'experiment/g/_base.yaml').write_text('# @package _global_\ndefaults:\n  - override /site: cluster\n  - _self_\n')
-    (config / 'experiment/g/test.yaml').write_text('# @package _global_\ndefaults:\n  - /experiment/g/_base\n  - _self_\n')
+    (config / 'experiment/g/test.yaml').write_text('# @package _global_\ndefaults:\n  - _self_\n')
     composed = compose_experiment('g/test', workspace=WorkspacePaths(tmp_path))
     assert composed.cfg.site.scheduler == 'batch'
     assert compose_experiment('g/test', ['site=local'], workspace=WorkspacePaths(tmp_path)).cfg.site.scheduler == 'local'

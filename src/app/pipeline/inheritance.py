@@ -154,6 +154,7 @@ def _compose(selector, defaults, workspace, files, overrides, *, choices_only):
     from hydra.types import RunMode
     from omegaconf import OmegaConf
 
+    from src.app.config_resolution import group_defaults_candidates, internal_config
     from src.app.pipeline.compose import hydra_session
 
     cfg, loaded = None, []
@@ -172,10 +173,12 @@ def _compose(selector, defaults, workspace, files, overrides, *, choices_only):
                 if not choices_only:
                     cfg = compose(config_name="config", overrides=overrides, return_hydra_config=True)
                     repository = CachingConfigRepository(loader.repository)
-                    loaded = [(f"{entry.config_path}.yaml", loader._load_single_config(entry, repository).config)
-                              for entry in order.defaults]
+                    loaded = [(f"{internal_config(entry.config_path) or entry.config_path}.yaml",
+                               loader._load_single_config(entry, repository).config) for entry in order.defaults]
             finally:
                 files.update(item.file for item in resolved if root not in item.file.parents)
+                # Group defaults added later to one of the file's folders change what it inherits.
+                files.update(workspace.config / candidate for candidate in group_defaults_candidates(f"experiment/{selector}"))
 
     choices = {group: name for group, name in order.overrides.known_choices.items()
                if isinstance(name, str) and not group.startswith("hydra") and group != "experiment"}

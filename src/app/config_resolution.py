@@ -16,6 +16,81 @@ from src.app.core.provider_catalog import DuplicateProvider, get_catalog, owner_
 from src.app.core.provider_discovery import current_snapshot
 from src.app.workspace import WorkspacePaths
 
+# Group defaults: one file per experiment folder, at any depth. An experiment gets the group defaults
+# of its own folder and of every folder above it, nearest last (so nearest wins), before its own
+# defaults list and values. They apply once, for the experiment being composed: an experiment it
+# inherits from contributes its own file only, so a parent never re-applies a farther folder's values
+# over a nearer one's. A group defaults file itself gets those of the folders above it.
+GROUP_DEFAULTS = "_base.yaml"
+# Internal config paths the composer reads them through (see `experiment_config`).
+_GROUP_DEFAULTS_PATH = "_theta_group_defaults"
+_PARENT_PATH = "_theta_parent"
+
+
+def is_group_defaults(selector) -> bool:
+    """Whether a config selector (``experiment/.../_base[.yaml]``) is a folder's group defaults."""
+    path = Path(str(selector))
+    return path.parts[:1] == ("experiment",) and path.name in (GROUP_DEFAULTS, Path(GROUP_DEFAULTS).stem)
+
+
+def group_defaults_candidates(selector):
+    """Where group defaults for the experiment file ``selector`` (``experiment/...``) can be, farthest
+    folder first, whether or not they exist."""
+    path = Path(str(selector))
+    folders = [*reversed(path.parent.parents), path.parent][1:]  # experiment/ and every folder below it
+    if path.stem == Path(GROUP_DEFAULTS).stem:
+        folders = folders[:-1]
+    return [(directory / GROUP_DEFAULTS).as_posix() for directory in folders]
+
+
+def group_defaults_chain(resolver, selector):
+    """The group defaults that apply to the experiment file ``selector``, farthest folder first."""
+    return [candidate for candidate in group_defaults_candidates(selector) if resolver.resolve(candidate) is not None]
+
+
+def internal_config(config_path):
+    """The experiment-tree selector an internal composer path reads, or None for any other path."""
+    head, _, rest = str(config_path).rstrip("/").partition("/")
+    if head in (_GROUP_DEFAULTS_PATH, _PARENT_PATH):
+        return "experiment/" + rest if rest else "experiment"
+    return None
+
+
+def experiment_config(resolver, config_path, config):
+    """An experiment file's config as the composer reads it: what it inherits from read through the
+    internal parent path and, for the file being composed (read as ``experiment/...``), its group
+    defaults first. Naming a group defaults file or another underscore file in a defaults list is
+    refused: group defaults apply on their own."""
+    from omegaconf import OmegaConf
+    head = str(config_path).partition("/")[0]
+    selector = internal_config(config_path) or str(config_path)
+    if head == _GROUP_DEFAULTS_PATH:
+        return config
+    defaults = list(config.get("defaults") or []) if hasattr(config, "get") else []
+    entries = []
+    for entry in defaults:
+        if isinstance(entry, str) and entry.startswith("/experiment/"):
+            target = entry[len("/experiment/"):]
+            if Path(target.partition("@")[0]).name.startswith("_"):
+                raise ValueError(f"{selector}: remove {entry!r} from defaults. A folder's {GROUP_DEFAULTS} applies "
+                                 "to the experiments below it on its own, and other underscore files are not read.")
+            if resolver.resolve("experiment/" + target.partition("@")[0]) is not None:  # else Hydra reports it
+                entry = f"/{_PARENT_PATH}/{target}"
+        entries.append(entry)
+    chain = []
+    name = Path(selector).name.removesuffix(".yaml")
+    if head == "experiment" and (not name.startswith("_") or is_group_defaults(selector)):
+        chain = [f"/{_GROUP_DEFAULTS_PATH}/" + found[len("experiment/"):].removesuffix(".yaml")
+                 for found in group_defaults_chain(resolver, selector)]
+    if chain and "_self_" not in entries:
+        entries.append("_self_")
+    if not chain and entries == defaults:
+        return config
+    config = OmegaConf.create(OmegaConf.to_container(config, resolve=False))
+    config.defaults = [*chain, *entries]
+    return config
+
+
 GROUP_KINDS = {"agent": "algorithm", "model": "model", "env": "env", "data": "datamodule",
                "eval": "evaluator", "plot": "plotter", "site": "site", "tuner": "tuner"}
 _COMPOSITION_SOURCE = ContextVar("theta_composition_source", default=None)
@@ -146,6 +221,25 @@ class ConfigResolver:
             return ResolvedConfig(relative, fallback, "framework", package)
         if required:
             raise FileNotFoundError(f"Configuration profile {relative!r} is unavailable; install/select its provider or create a user override")
+        return None
+
+    def resolve_file(self, file):
+        """Find the effective selector for a file using config roots and declared sources."""
+        file = Path(file).resolve()
+        candidates = {
+            selector for selector, sources in self.profiles.items()
+            if any(source == file for _, source in sources)
+        }
+        if file.suffix in (".yaml", ".yml"):
+            for root in (*self.user_roots, self.paths.framework_config):
+                root = root.resolve()
+                if file.is_relative_to(root):
+                    candidates.add(file.relative_to(root).as_posix())
+
+        for selector in sorted(candidates):
+            resolved = self.resolve(selector)
+            if resolved is not None and resolved.file.resolve() == file:
+                return resolved
         return None
 
     def invalidate_selectors(self):
