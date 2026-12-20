@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QByteArray, QEvent, QRectF, QSignalBlocker, QSize, Qt, QUrl, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPixmap, QTextDocument
+from PyQt6.QtGui import QColor, QDesktopServices, QFont, QIcon, QImage, QPainter, QPixmap, QTextDocument
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import (
     QDialog,
@@ -47,13 +47,13 @@ from src.app.api.desktop import (
     typography_style,
 )
 
-from .content import ARTICLES, DocArticle, search_articles
+from .content import ARTICLES, FIRST_RUN, DocArticle, search_articles
 
 if TYPE_CHECKING:
     from src.app.api.desktop import PluginContext
 
 _OUTLINE_ICON_COLORS = {(QIcon.Mode.Normal, QIcon.State.Off): "text"}
-_CODE_BLOCK = re.compile(r"<pre><code>(.*?)</code></pre>", re.DOTALL)
+_CODE_BLOCK = re.compile(r"<pre><code(?:\s[^>]*)?>(.*?)</code></pre>", re.DOTALL)
 _SECTION = re.compile(r"<h3>(.*?)</h3>", re.DOTALL)
 _LEADING_H2 = re.compile(r"^\s*<h2>.*?</h2>", re.DOTALL)
 _HEADING = re.compile(r"<h([234])>(.*?)</h\1>", re.DOTALL)
@@ -306,7 +306,7 @@ class DocumentationPanel(QWidget):
         self._apply_theme()
         self._populate_articles()
         self._fit_contents_width()
-        self.select_article("overview")
+        self.select_article(FIRST_RUN)
         if context is not None:
             context.add_appearance_listener(self._refresh_appearance)
 
@@ -747,6 +747,8 @@ class DocumentationPanel(QWidget):
             self.open_diagram(url.path())
         elif url_str.startswith("#"):
             self.browser.scrollToAnchor(url_str.lstrip("#"))  # internal anchor in the article
+        elif url.scheme() == "https":
+            QDesktopServices.openUrl(url)
         elif any(art.id == url_str for art in ARTICLES):
             self.select_article(url_str)  # a link to another article
 
@@ -764,7 +766,7 @@ class DocumentationPanel(QWidget):
         if pane_id == "settings" and self.context and hasattr(self.context, "open_settings"):
             self.context.open_settings()  # Settings isn't a sidebar tab
         elif self.context and hasattr(self.context, "select_sidebar_tab"):
-            self.context.select_sidebar_tab(pane_id)
+            self.context.select_sidebar_tab(pane_id, reveal=True)
 
     def cleanup(self):
         """Clean up resources on deactivation."""

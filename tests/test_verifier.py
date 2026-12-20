@@ -8,7 +8,7 @@ from omegaconf import OmegaConf
 from src.app.pipeline.compose import compose_experiment, validate_composed
 from src.app.pipeline.exceptions import ConfigurationError
 from src.app.verifier.verify import verify
-from src.app.verifier.language import EXPERIMENT, is_launcher_key
+from src.app.verifier.language import EXPERIMENT, LAUNCH_SWITCHES, is_launcher_key
 from src.app.workspace import WorkspacePaths
 
 
@@ -145,6 +145,23 @@ def test_the_language_covers_the_framework_defaults():
     defaults = OmegaConf.load(root / "src/app/config_defaults/config.yaml")
     unknown = [key for key in defaults if key not in {*EXPERIMENT, "defaults", "hydra"} and not is_launcher_key(key)]
     assert unknown == []
+    assert LAUNCH_SWITCHES <= set(defaults)  # so key=value needs no `+` on the command line
+
+
+def test_the_site_scheduler_declares_the_allocation_an_experiment_asks_for(paths, tmp_path):
+    from component_fixtures import cluster_site, install_fixture
+    install_fixture(paths, "batch-scheduler", tmp_path.parent / (tmp_path.name + "-archives"))
+    cluster_site(paths.root)
+    on_cluster = "defaults:\n  - override /site: cluster/cpu\n"
+
+    def allocation(text):
+        found = problems(paths, text + METHOD % ("", ""))
+        return {path for path, _, _ in found if path.startswith(("resources", "partition", "consolidate"))}
+
+    assert allocation(on_cluster + "resources: {cores: 8}\nconsolidate: true\n") == set()
+    assert allocation(on_cluster + "resources: {cores: 0, wings: 2}\n") == {"resources.cores", "resources.wings"}
+    # The local site's scheduler reads no allocation, and the core defines none.
+    assert allocation("resources: {cores: 8}\npartition: cpu\n") == {"resources", "partition"}
 
 
 def test_an_env_set_directly_is_checked_against_its_component(paths):

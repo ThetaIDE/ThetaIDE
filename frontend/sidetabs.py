@@ -1,6 +1,6 @@
 """Vertical tab bar with themed SVG icons: a drop-in for the subset of QTabWidget the window uses.
 
-Tabs can be grouped into named bins: drag one tab onto the middle of another (or onto a bin's header) to
+Tabs can be grouped into bins: drag one tab onto the middle of another (or onto a bin's header) to
 group them. A bin's header expands or collapses it on click and renames it on double-click. Dragging a tab
 by the top or bottom edge of another item reorders instead, and dropping it outside a bin takes it out.
 
@@ -137,7 +137,8 @@ class DraggableTabButton(QToolButton):
         menu = QMenu(self)
         bin_id = self.side_tabs.bin_of(self.tab_id)
         if bin_id:
-            menu.addAction(f"Remove from {self.side_tabs.bins[bin_id]['name']}",
+            name = self.side_tabs.bins[bin_id]["name"]
+            menu.addAction(f"Remove from {name or 'group'}",
                            lambda: self.side_tabs.remove_from_bin(self.tab_id))
         menu.addAction("Add to new bin", lambda: self.side_tabs.new_bin([self.tab_id], rename=True))
         menu.exec(event.globalPos())
@@ -153,7 +154,6 @@ class BinHeader(DraggableTabButton):
         self.setObjectName("sideTabBin")
         self.setCheckable(True)  # checked while it hides the open panel (collapsed with an active member)
         self.setAutoRaise(True)
-        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)  # the name gets the full width
         self.setIconSize(QSize(BIN_ICON_SIZE, BIN_ICON_SIZE))
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.clicked.connect(self._on_clicked)
@@ -194,13 +194,17 @@ class BinHeader(DraggableTabButton):
         entry = self.side_tabs.bins.get(self.bin_id)
         if not entry:
             return
+        name = entry["name"]
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon if name
+                                else Qt.ToolButtonStyle.ToolButtonIconOnly)
         room = max(12, self.width() - 6)
-        self.setText(self.fontMetrics().elidedText(entry["name"], Qt.TextElideMode.ElideRight, room))
+        self.setText(self.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, room))
         count = len(entry["members"])
         state = "click to collapse" if entry["expanded"] else "click to expand"
-        self.setToolTip(f"{entry['name']} ({count} panel{'s' if count != 1 else ''}): {state}, "
+        description = name or "Unnamed group"
+        self.setToolTip(f"{description} ({count} panel{'s' if count != 1 else ''}): {state}, "
                         f"double-click to rename")
-        self.setAccessibleName(f"{entry['name']} bin")
+        self.setAccessibleName(f"{name} bin" if name else description)
 
     def contextMenuEvent(self, event):
         entry = self.side_tabs.bins[self.bin_id]
@@ -698,7 +702,7 @@ class SideTabs(QWidget):
         self.entries.insert(self.entries.index(self._top_level_of(tab_ids[0])), marker)
         for t in tab_ids:
             self._detach(t)
-        bin_id = self._make_bin(name or self._default_bin_name(), tab_ids)
+        bin_id = self._make_bin(self._default_bin_name() if name is None else name, tab_ids)
         self.entries[self.entries.index(marker)] = bin_id
         self._rebuild()
         if rename:
@@ -755,7 +759,7 @@ class SideTabs(QWidget):
 
     def rename_bin(self, bin_id, name):
         name = " ".join(str(name).split())[:BIN_NAME_LIMIT]
-        if bin_id in self.bins and name and name != self.bins[bin_id]["name"]:
+        if bin_id in self.bins and name != self.bins[bin_id]["name"]:
             self.bins[bin_id]["name"] = name
             self._rebuild()
 
@@ -796,7 +800,8 @@ class SideTabs(QWidget):
             index = min(self.entries.index(t) for t in members)
             for t in members:
                 self.entries.remove(t)
-            name = " ".join(str(spec.get("name") or "").split())[:BIN_NAME_LIMIT] or self._default_bin_name()
+            name = spec.get("name")
+            name = " ".join(name.split())[:BIN_NAME_LIMIT] if isinstance(name, str) else self._default_bin_name()
             bin_id = self._make_bin(name, members, spec.get("expanded", True))
             self.entries.insert(index, bin_id)
         self._rebuild(emit=False)

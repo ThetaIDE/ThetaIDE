@@ -212,10 +212,14 @@ def collect_items(window) -> list[LaunchItem]:
         items = [it for it in items if it.category != "Settings"]
 
     # Menu commands, with their current shortcuts
+    menu_plugin_commands = set()
     for aid, action in getattr(window, "menu_actions", {}).items():
         if aid == "open_launcher":
             continue
         title = action.text().replace("&", "").rstrip("…").rstrip(".")
+        plugin_command = action.property("_plugin_command")
+        if plugin_command:
+            menu_plugin_commands.add(plugin_command)
         sequence = action.shortcut()
         items.append(LaunchItem(
             key=f"command:{aid}", title=title, category="Command", action=action.trigger,
@@ -226,6 +230,8 @@ def collect_items(window) -> list[LaunchItem]:
     command_reg = getattr(window, "command_registry", None)
     if command_reg is not None:
         for cmd in command_reg.get_commands():
+            if cmd.command_id in menu_plugin_commands:
+                continue  # The menu action carries this command's shortcut.
             items.append(LaunchItem(
                 key=f"cmd:{cmd.command_id}",
                 title=cmd.title,
@@ -245,15 +251,32 @@ def _open_settings(window, tab_id):
     window.settings_view.show_tab(tab_id)
 
 
-def _enable_plugin(window, plugin_id):
+def invoke_plugin_command(window, command_id):
+    """Activate the declared owner on demand and invoke its registered command."""
+    manager = getattr(window, "plugin_manager", None)
+    owner = manager.command_owner(command_id) if manager is not None else None
+    if owner is None:
+        return False
+    if owner not in manager.instances:
+        _enable_plugin(window, owner, show_panel=False)
+    command = window.command_registry.get_command(command_id)
+    if owner not in manager.instances or command is None or command.plugin_id != owner:
+        return False
+    command.callback()
+    return True
+
+
+def _enable_plugin(window, plugin_id, *, show_panel=True):
     manager = window.plugin_manager
     slider = getattr(window, "plugin_sliders", {}).get(plugin_id)
-    if slider is not None:
+    if slider is not None and not slider.isChecked():
         slider.setChecked(True)  # the slider's handler enables it and saves the layout
     elif hasattr(window, "on_plugin_slider_toggled"):
         window.on_plugin_slider_toggled(plugin_id, True)
     else:
         manager.enable_plugin(plugin_id)
+    if not show_panel:
+        return
     context = manager.contexts.get(plugin_id)
     registered = getattr(context, "_registered_tabs", []) if context else []
     if registered and registered[0] in window.tabs.tabs:

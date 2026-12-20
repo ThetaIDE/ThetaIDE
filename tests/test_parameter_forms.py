@@ -83,8 +83,42 @@ def test_long_parameter_label_shows_its_whole_text_beside_the_editor(viewer):
     field = next(w for w in widget.findChildren(QAbstractSpinBox) if w.property("parameterPath") == key)
     assert not caption.wordWrap() and not caption.hasHeightForWidth()
     assert caption.width() >= caption.fontMetrics().horizontalAdvance(key)
-    assert caption.mapTo(widget, caption.rect().topRight()).x() < field.mapTo(widget, QPoint()).x()
+    # Beside its editor, or above it when the column is too narrow for both.
+    assert not QRect(caption.mapTo(widget, QPoint()), caption.size()).intersects(
+        QRect(field.mapTo(widget, QPoint()), field.size()))
     assert field.value() == 123 and not widget.is_dirty
+
+
+def test_focused_editor_grows_left_to_show_its_whole_value_and_returns(viewer):
+    from frontend.config_panel.controls import ParameterLabel
+
+    value = "stable_baselines3.common.policies.ActorCriticPolicy"
+    endless = "x" * 400
+    widget = load(viewer, {"policy": value, "endless": endless, "gamma": 0.99}, "model/test.yaml")
+    editor = next(w for w in widget.findChildren(QLineEdit) if w.text() == value)
+    other = next(w for w in widget.findChildren(QLineEdit) if w.text() == endless)
+
+    def span(w):
+        left = w.mapTo(widget, QPoint()).x()
+        return left, left + w.width()
+
+    before = span(editor)
+    widget.activateWindow()
+    editor.setFocus()
+    app.processEvents()
+    grown = span(editor)
+    assert grown[1] == before[1] and grown[0] < before[0]
+    assert editor.width() >= editor.fontMetrics().horizontalAdvance(value)
+    # A value longer than the room it has stops at its label.
+    other.setFocus()
+    app.processEvents()
+    assert span(editor) == before
+    caption = next(w for w in widget.findChildren(ParameterLabel) if w.text() == "endless")
+    assert span(other)[0] > caption.mapTo(widget, caption.rect().topRight()).x()
+    editor.setFocus()
+    app.processEvents()
+    assert other.maximumWidth() == other.minimumWidth() == before[1] - before[0]
+    assert widget.raw_data["policy"] == value and not widget.is_dirty
 
 
 def test_hidden_configure_sweep_button_collapses_its_spacing(viewer):
@@ -472,9 +506,9 @@ def test_methods_box_shows_runnable_inherited_methods_without_writing_overrides(
     assert widget.findChild(QLabel, "inheritedMethods").isHidden()
 
 
-def test_experiment_launch_and_evaluation_toggles(viewer):
+def test_experiment_launch_toggles(viewer):
     widget = load(viewer, {"paradigm": "online_rl"})
-    for key in ("parallel_eval", "one_job_per_method"):
+    for key in ("one_job_per_method",):
         group = next(item for item in widget.findChildren(QWidget) if item.property("parameterPath") == key)
         toggle = group.findChild(ToggleSlider)
         assert not toggle.isChecked()
@@ -558,7 +592,7 @@ def test_parameter_drag_moves_live_editors_and_persists_without_config_overrides
     controller = parameter_controller(widget, "alpha", "beta", "gamma")
     move_parameter(widget, controller, "alpha", "gamma")
     assert not widget.is_dirty
-    assert [g.caption.text() for g in controller.rows.groups] == ["Description", "beta", "gamma", "alpha"]
+    assert [g.caption.text() for g in controller.rows.groups] == ["beta", "gamma", "alpha"]
     assert field is next(w for w in widget.findChildren(QAbstractSpinBox) if w.property("parameterPath") == "alpha")
     field.setValue(9)
     assert widget.raw_data["alpha"] == 9
@@ -568,7 +602,7 @@ def test_parameter_drag_moves_live_editors_and_persists_without_config_overrides
     other = ConfigViewer(SettingsManager(root / "preferences"))
     other.load_file(widget.current_path, "model/test.yaml")
     assert [g.caption.text() for g in parameter_controller(other, "alpha", "beta").rows.groups] == [
-        "Description", "beta", "gamma", "alpha"]
+        "beta", "gamma", "alpha"]
     assert not other.is_dirty
     other.close()
 
@@ -631,12 +665,12 @@ def test_parameter_mouse_drop_commits_and_outside_release_cancels(viewer):
     QTest.mouseMove(controller.host, point)
     QTest.mouseRelease(controller.host, Qt.MouseButton.LeftButton, pos=point)
     assert controller.dragged is None
-    assert [g.caption.text() for g in controller.rows.groups] == ["Description", "beta", "alpha"]
+    assert [g.caption.text() for g in controller.rows.groups] == ["beta", "alpha"]
     controller.begin(alpha, alpha.caption.mapToGlobal(QPoint(4, 4)))
     outside = widget.header_bar.mapToGlobal(QPoint(5, 5))
     QTest.mouseRelease(controller.host, Qt.MouseButton.LeftButton, pos=controller.host.mapFromGlobal(outside))
     assert controller.dragged is None
-    assert [g.caption.text() for g in controller.rows.groups] == ["Description", "beta", "alpha"]
+    assert [g.caption.text() for g in controller.rows.groups] == ["beta", "alpha"]
 
 
 def test_two_column_and_budget_reordering_preserves_fields(viewer):

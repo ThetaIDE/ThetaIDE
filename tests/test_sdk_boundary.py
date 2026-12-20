@@ -89,6 +89,51 @@ def test_core_and_desktop_name_no_optional_or_authored_package():
     assert found == []
 
 
+def package_dispatch_literals(tree):
+    """Literal package IDs used in comparisons and keyed dispatch."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare):
+            operands = [node.left, *node.comparators]
+        elif isinstance(node, ast.Subscript):
+            operands = [node.slice]
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in {
+            "get", "pop", "setdefault", "package", "resolve", "enable_plugin", "disable_plugin",
+            "is_plugin_active", "is_plugin_enabled", "switch_to_pane",
+        }:
+            operands = node.args[:2] if node.func.attr == "resolve" else node.args[:1]
+        else:
+            continue
+        for operand in operands:
+            items = operand.elts if isinstance(operand, (ast.Tuple, ast.List, ast.Set)) else [operand]
+            for item in items:
+                if isinstance(item, ast.Constant) and isinstance(item.value, str):
+                    yield item.lineno, item.value
+
+
+def test_host_dispatch_uses_no_bundled_package_ids():
+    manifests = [*(ROOT / "src/plugins/components/bundled").glob("*/.theta_component.json"),
+                 *(ROOT / "src/plugins/app/bundled").glob("*/plugin.json")]
+    names = {json.loads(path.read_text())["id"] for path in manifests}
+    found = set()
+    for path in host_files():
+        relative = path.relative_to(ROOT).as_posix()
+        for line, name in package_dispatch_literals(ast.parse(path.read_text())):
+            if name in names:
+                found.add(f"{relative}:{line}: {name!r}")
+    assert not found, sorted(found)
+
+
+def test_bundled_dispatch_check_distinguishes_lookups_from_presentation():
+    tree = ast.parse(
+        'caption = "documentation"\n'
+        'if plugin.id in {"documentation"}:\n    pass\n'
+        'instance = instances["documentation"]\n'
+        'instance = instances.get("documentation")\n'
+        'package = catalog.resolve("plugin", "documentation")\n'
+    )
+    assert [line for line, name in package_dispatch_literals(tree) if name == "documentation"] == [2, 4, 5, 6]
+
+
 CORE_TREES = [ROOT / "src/app", ROOT / "hydra_plugins", ROOT / "run_pipeline.py", ROOT / "frontend/results",
               ROOT / "frontend/config_panel", ROOT / "frontend/config_model.py", ROOT / "frontend/config_viewer.py",
               ROOT / "frontend/parameter_actions.py"]
@@ -194,7 +239,7 @@ def test_sdk_exports_are_canonical_host_objects():
     from src.app.api import config as sdk_config, packages
     from src.app.core import requirements, provider_loader
     from src.app.api import SDK_VERSION
-    assert SDK_VERSION == "3.8"
+    assert SDK_VERSION == "3.9"
     assert sdk_config.compatibility is requirements.compatibility
     assert packages.load_selected is requirements.load_selected
     assert packages.resource_entries is provider_loader.resource_entries

@@ -27,6 +27,19 @@ Receipts record `scheduler_component`; a receipt without one is rejected.
 
 `scheduler_api: 3` is required on the capability, and the loaded object (or instance of the loaded class) must have `api_version = 3`. Version 3 added the launch identity to `submit`; version 2 replaced source snapshots with bundles. An older scheduler is refused. Readiness and contributions follow [extension contributions v1](EXTENSION_CONTRIBUTIONS.md). Site profiles the component owns go in its `configs/site/<site>/…` payload; `_`-prefixed files there are shared defaults and are not offered for selection.
 
+### Allocation settings
+
+The core defines no allocation settings. A scheduler that reads what an experiment asks for, such as its `resources` or whether to put every method into one allocation, declares those keys in the capability's `experiment_settings`:
+
+```json
+"experiment_settings": {
+  "resources": {"type": ["object", "null"], "additionalProperties": false,
+                "properties": {"cores": {"type": ["integer", "null"], "minimum": 1, "default": 4}}},
+  "consolidate": {"type": ["boolean", "null"]}}
+```
+
+The verifier accepts them in every experiment whose site names the scheduler (`site.scheduler`), including the group defaults those experiments inherit. The experiment card offers each declared `resources` key, starting from its `default`, and a new site profile for the scheduler starts with those defaults. A continued study may change these settings, because they schedule a study rather than define it. A scheduler that declares `experiment_settings` needs `"sdk": ">=3.9,<4"`. The site profile's own `resources` are the profile's, so they need no declaration.
+
 ## Runtime methods
 
 | Method | Required | Purpose |

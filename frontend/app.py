@@ -14,7 +14,8 @@ from .startup import mark as startup_mark
 startup_mark("app_import_start")
 
 if sys.platform == "darwin" and "QTWEBENGINE_CHROMIUM_FLAGS" not in os.environ:
-    os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = "--disable-gpu"
+    # --disable-pinch: a trackpad pinch magnifies a web view (the terminal) and crops its edges.
+    os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = "--disable-gpu --disable-pinch"
 
 from PyQt6.QtCore import QByteArray, QEventLoop, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QAction, QDesktopServices, QFont, QIcon, QKeySequence
@@ -41,7 +42,7 @@ from src.app.pipeline.result_paths import EXPERIMENT_STAMP_FORMAT, format_run_pa
 from src.app.services.config_service import LaunchError
 from src.app.user_settings import user_themes_path
 
-from . import wheel_guard
+from . import scrollbar_fade, wheel_guard
 from .about import AboutDialog
 from .app_icon import (
     DESKTOP_FILE_NAME,
@@ -53,7 +54,6 @@ from .app_icon import (
     window_icon,
 )
 from .components_panel import ComponentsPanel
-from .config_model import config_fingerprint
 from .config_panes import ConfigWorkspace
 from .config_tree import ConfigTreeWidget
 from .config_viewer import ConfigViewer
@@ -93,6 +93,7 @@ startup_mark("imports_complete")
 
 REPO_ROOT = Path(__file__).resolve().parent.parent  # holds venv/
 PERSIST_SECONDS = 5.0  # how often a training run's growing record is saved to the run store
+DOCUMENTATION_COMMAND = "help.documentation"
 
 # Metrics the monitor's second chart can show: key -> (card title, chart title, subtitle, value format)
 
@@ -201,17 +202,6 @@ def activate_macos_window(window):
 
     QTimer.singleShot(500, report_activation_state)
 
-
-
-def _profile_exists(tree, selector):
-    """Whether the tree's workspace resolves ``selector`` to a profile (user file or package)."""
-    workspace = getattr(tree, "workspace", None)
-    if workspace is None:
-        return False
-    try:
-        return workspace.config_resolver().resolve(selector) is not None
-    except ValueError:
-        return False
 
 
 class Window(QMainWindow):
@@ -399,17 +389,12 @@ class Window(QMainWindow):
         # --- Hotkey and Action-key Navigation Manager ---
         from .hotkeys import HotkeyManager
         self.hotkey_manager = HotkeyManager(self, self.settings_manager)
-        # The form already reflects this generation. Do not reload it merely
-        # because the Experiment pane is selected for the first time.
-        fingerprint = config_fingerprint(self.config_tree.root_dir, workspace=self.workspace_paths,
-                                         include_recipes=False)
-        self._config_fingerprint = fingerprint
+        self._config_fingerprint = None
         self._config_scan_pending = False
         self._config_scan_timer = QTimer(self)
         self._config_scan_timer.setInterval(2500)
         self._config_scan_timer.timeout.connect(self._check_config_revision)
         if callable(getattr(self.backend, "config_revision", None)):
-            self._config_scan_timer.start()
             self.components_panel.component_saved.connect(lambda _path: self._check_config_revision())
         self._pane_save_timer = QTimer(self)
         self._pane_save_timer.setSingleShot(True)
@@ -1398,6 +1383,7 @@ class Window(QMainWindow):
             manager = getattr(self, "config_workspace", None)
             session = {
                 "active_pane": pane_id,
+                "restarting": bool(getattr(self, "_frontend_reload_pending", False)),
                 "config_layout": manager.layout_state() if manager else {},
                 "config_splitter": self.config_splitter.sizes(),
                 "preview_splitter": self.preview_splitter.sizes(),
@@ -1410,7 +1396,7 @@ class Window(QMainWindow):
             self.log(f"Failed to save workspace session: {exc}")
 
     def restore_session(self):
-        """Restore the last open pane, config tabs, and editor split positions."""
+        """Restore the launch pane, config tabs, and editor split positions."""
         sm = getattr(self, "settings_manager", None)
         if sm is None:
             return
@@ -1432,7 +1418,12 @@ class Window(QMainWindow):
             self.preview_panel.setVisible(preview_visible)
             self.btn_toggle_yaml.setChecked(preview_visible)
 
-            pane_id = sm.get("session", "active_pane", default="config")
+            restarting = sm.get("session", "restarting", default=False) is True
+            if restarting:
+                sm.persist_key("session", "restarting", False)
+            pane_id = sm.start_panel(restarting)
+            if pane_id == "last" or pane_id not in self.tabs.tabs:
+                pane_id = sm.get("session", "active_pane", default="config")
             if pane_id in self.tabs.tabs:
                 self.tabs.setCurrentWidget(self.tabs.tabs[pane_id]["widget"])
         except Exception as exc:
@@ -1598,6 +1589,7 @@ class Window(QMainWindow):
         help_menu = self.menuBar().addMenu("Help")
         action = QAction("Documentation", self)
         action.setProperty("_default_sc", "F1")
+        action.setProperty("_plugin_command", DOCUMENTATION_COMMAND)
         sc = self.settings_manager.get("shortcuts", "open_docs", default="F1") if hasattr(self, "settings_manager") else "F1"
         sc_norm = normalize_menu_shortcut(sc)
         if sc_norm:
@@ -1630,10 +1622,8 @@ class Window(QMainWindow):
             self.statusBar().showMessage(f"Opened {path.name} — changes apply automatically on save.", 6000)
 
     def _editor_action(self, action, fallback):
-        instance = self.plugin_manager.instances.get("text_editor")
-        panel = getattr(instance, "panel", None)
-        if panel is not None and self.tabs.currentWidget() is panel:
-            return panel.perform_action(action)
+        if self.editor_service.perform_action(self.tabs.currentWidget(), action):
+            return
         discussion = getattr(self, "discussion_panel", None)
         if action == "save" and discussion is not None and self.tabs.currentWidget() is discussion \
                 and discussion.save_and_compile():
@@ -1707,11 +1697,6 @@ class Window(QMainWindow):
         if hasattr(self, "terminal_panel"):
             term_size = max(8, round(13 * factor))
             self.terminal_panel.set_font_size(term_size)
-        editor = getattr(self, "plugin_manager", None)
-        instance = editor.instances.get("text_editor") if editor else None
-        if instance is not None and instance.panel is not None:
-            instance.panel.apply_theme()
-
         # 5. Refresh Settings view styles if present and visible
         if hasattr(self, "settings_view") and hasattr(self.settings_view, "refresh_styles"):
             if self.settings_view.isVisible():
@@ -1761,11 +1746,6 @@ class Window(QMainWindow):
         if hasattr(self, "_config_scan_timer"):
             QTimer.singleShot(0, self._refresh_visible_config)
 
-        if hasattr(self, "terminal_panel") and self.tabs.widget(index) is self.terminal_panel:
-            term = self.terminal_panel.terminal
-            if term is not None:
-                term.focus_terminal()
-                term.fit_terminal()
         if hasattr(self, "console_panel") and self.tabs.widget(index) is self.console_panel:
             self.command.setFocus()
         if hasattr(self, "settings_panel") and self.tabs.widget(index) is self.settings_panel:
@@ -1791,7 +1771,10 @@ class Window(QMainWindow):
         self._config_scan_pending = False
         if error or self._config_fingerprint == fingerprint:
             return
+        initial_scan = self._config_fingerprint is None
         self._config_fingerprint = fingerprint
+        if initial_scan:
+            return
         from .config_panel.catalogs import invalidate_config_tree
         invalidate_config_tree()
         self.config_workspace.invalidate_component_choices()
@@ -1820,14 +1803,16 @@ class Window(QMainWindow):
                 self.settings_view.show_tab(tab_id)
 
     def show_docs(self):
-        """Open the Documentation tab (F1), showing it if hidden and switching its plugin on if it is off."""
-        if "documentation" in self.tabs.tabs:
-            self.hotkey_manager.switch_to_pane("documentation")
-        elif "documentation" in getattr(getattr(self, "plugin_manager", None), "manifests", {}):
-            from .launcher import _enable_plugin
-            _enable_plugin(self, "documentation")
-        else:
-            self.statusBar().showMessage("The Documentation plugin isn't installed.", 4000)
+        """Invoke the documentation command declared by an app plugin."""
+        from .launcher import invoke_plugin_command
+
+        try:
+            if invoke_plugin_command(self, DOCUMENTATION_COMMAND):
+                return
+        except ValueError as exc:
+            self.statusBar().showMessage(str(exc), 4000)
+            return
+        self.statusBar().showMessage("Documentation is unavailable.", 4000)
 
     def theme_changed(self):
         self.show_pipeline_state()
@@ -1883,6 +1868,9 @@ class Window(QMainWindow):
         if not self._startup_validation_pending or self._shutting_down:
             return
         self._startup_validation_pending = False
+        if callable(getattr(self.backend, "config_revision", None)):
+            self._config_scan_timer.start()
+            self._check_config_revision()
         self.history_loader.start()
         start_streaming = getattr(self.jobs, "start_streaming", None)
         if callable(start_streaming):
@@ -2072,7 +2060,9 @@ class Window(QMainWindow):
             self.preview_errors.setText("\n".join(messages))
             self.preview_errors.show()
             self.builder_status.setObjectName("configError")
-            missing = self.check_missing_components()
+            missing = list(dict.fromkeys(
+                problem["component"]["selector"] for problem in data["errors"]
+                if problem.get("code") == "missing_component"))
             self._launch_missing = missing
             if missing:
                 self.builder_status.setText(f"✗ Missing component: {', '.join(missing)}")
@@ -2171,115 +2161,6 @@ class Window(QMainWindow):
 
         self.history_loader.save_run(run, saved)
 
-    def check_missing_components(self) -> list[str]:
-        """Check if current experiment references any missing agent, model, or environment."""
-        if not getattr(self, "current_experiment", None):
-            return []
-
-        missing = []
-
-        # 1. Check from compose errors if any
-        compose_err = getattr(self, "compose_error", "") or ""
-        import re
-        find_matches = re.findall(r"Could not find '(agent|model|env|paradigms)/([^']+)'", compose_err)
-        for cat, name in find_matches:
-            missing.append(f"{cat}: {name}")
-        err_matches = re.findall(r"missing component[s]?: ([^.]+)", compose_err, re.IGNORECASE)
-        for m in err_matches:
-            for item in m.split(","):
-                item_clean = item.strip()
-                if item_clean:
-                    missing.append(item_clean)
-
-        ct = getattr(self, "config_tree", None)
-        tree = getattr(ct, "tree_model", None) if ct is not None else None
-
-        # 2. Check from current viewer or experiment file
-        data = None
-        viewer = getattr(self, "config_viewer", None)
-        if viewer and getattr(viewer, "raw_data", None) and isinstance(viewer.raw_data, dict):
-            data = viewer.raw_data
-            if tree is not None:
-                env_val = getattr(viewer, "_get_explicit_env", lambda: None)() or getattr(viewer, "_get_base_env", lambda: None)()
-                if env_val and hasattr(tree, "environments"):
-                    env_exists = (
-                        env_val in tree.environments
-                        or any(getattr(e, "name", None) == env_val for e in tree.environments.values())
-                        or _profile_exists(tree, f"env/{env_val}.yaml")
-                    )
-                    if not env_exists:
-                        missing.append(f"environment: {env_val}")
-
-                methods = data.get("methods", {})
-                if isinstance(methods, dict):
-                    for m_name, m_spec in methods.items():
-                        if not isinstance(m_spec, dict):
-                            continue
-                        ag = m_spec.get("agent")
-                        if isinstance(ag, dict):
-                            ag = ag.get("algorithm") or ag.get("name")
-                        if ag and hasattr(tree, "agents"):
-                            ag_str = str(ag)
-                            ag_exists = (
-                                ag_str in tree.agents
-                                or any(getattr(a, "name", None) == ag_str or getattr(a, "algorithm", None) == ag_str for a in tree.agents.values())
-                                or _profile_exists(tree, f"agent/{ag_str}.yaml")
-                            )
-                            if not ag_exists:
-                                missing.append(f"agent: {ag_str}")
-
-                        mo = m_spec.get("model")
-                        if isinstance(mo, dict):
-                            mo = (mo.get("name") or mo.get("architecture") or mo.get("type")
-                                  or mo.get("base") or (next(iter(mo)) if len(mo) == 1 else None))
-                        if mo and hasattr(tree, "models"):
-                            mo_str = str(mo)
-                            mo_stem = mo_str.split("/")[-1]
-                            mo_exists = (
-                                mo_str in tree.models
-                                or mo_stem in tree.models
-                                or _profile_exists(tree, f"model/{mo_str}.yaml")
-                                or _profile_exists(tree, f"model/basics/{mo_stem}.yaml")
-                            )
-                            if not mo_exists:
-                                missing.append(f"model: {mo_str}")
-
-        if not data and hasattr(self, "active_config_path") and self.active_config_path:
-            try:
-                import yaml
-                data = yaml.safe_load(Path(self.active_config_path).read_text(encoding="utf-8"))
-            except Exception:
-                data = None
-        if not data:
-            exp_target = getattr(self, "current_experiment", None)
-            workspace = getattr(self, "workspace_paths", None)
-            if exp_target and workspace is not None:
-                p = workspace.resolve_config(f"experiment/{exp_target}.yaml")
-                if p.is_file():
-                    try:
-                        import yaml
-                        data = yaml.safe_load(p.read_text(encoding="utf-8"))
-                    except Exception:
-                        data = None
-
-        # A child experiment often inherits `env` from its group's _base.yaml.
-        # Raw editor data therefore is not itself launchable.  Prefer the
-        # exact config that the backend just composed and validated, falling
-        # back to raw data only while composition is pending.
-        composed_config = getattr(self, "composed_config", None)
-        component_config = composed_config if isinstance(composed_config, dict) else data
-        if component_config:
-            try:
-                from src.app.pipeline.validation import find_unavailable_components
-                from src.app.workspace import WorkspacePaths
-                paths = getattr(self, "workspace_paths", None)
-                missing.extend(find_unavailable_components(
-                    component_config, paths=paths if isinstance(paths, WorkspacePaths) else None))
-            except Exception:
-                pass
-
-        return list(dict.fromkeys(missing))
-
     @property
     def active(self):
         """The active run you are looking at: the shown run if it is training, else the newest active one."""
@@ -2348,11 +2229,7 @@ class Window(QMainWindow):
     def update_launch_state(self):
         training = len(self.active_runs)
         has_experiment = bool(getattr(self, "current_experiment", None))
-        missing_components = getattr(self, "_launch_missing", None) if has_experiment else []
-        if missing_components is None:
-            missing_components = Window.check_missing_components(self)
-        if not isinstance(missing_components, list):
-            missing_components = []
+        missing_components = getattr(self, "_launch_missing", []) if has_experiment else []
         from src.app.sites.detached import batch_shell
         profile = (getattr(self, "composed_config", None) or {}).get("site") or {}
         remote_site = profile.get("scheduler", "local") != "local"
@@ -2362,7 +2239,7 @@ class Window(QMainWindow):
                 getattr(self, "composed_config", None) if has_experiment else None,
                 experiment=getattr(self, "current_experiment", None))
         runner_ready = getattr(getattr(self, "jobs", None), "ready", True)
-        ready = self.compose_valid and has_experiment and not missing_components and (runner_ready or terminal_launch)
+        ready = self.compose_valid and has_experiment and (runner_ready or terminal_launch)
         for button in launch_buttons(self):
             button.setEnabled(ready)
         if not has_experiment:
@@ -2376,10 +2253,6 @@ class Window(QMainWindow):
             missing_str = ", ".join(missing_components)
             tip = f"Cannot run: Missing component ({missing_str}). Install it via Component Hub."
             btn_text = f"Missing component: {missing_components[0]}"
-            if getattr(self, "builder_status", None) is not None:
-                self.builder_status.setObjectName("configError")
-                self.builder_status.setText(f"✗ Missing component: {missing_str}")
-                self.builder_status.setStyle(self.builder_status.style())
         elif terminal_launch and self.compose_valid:
             tip = "Open a cluster terminal to follow the upload and launch."
             btn_text = "Open cluster terminal"
@@ -2711,8 +2584,7 @@ class Window(QMainWindow):
         logs = self.workspace_paths.results / "logs"
         config = getattr(self, "composed_config", None) or {}
         group = config.get("group") or (getattr(self, "current_experiment", None) or "").split("/")[0]
-        stamp_format = config.get("experiment_stamp_format", EXPERIMENT_STAMP_FORMAT)
-        base = saved_run_id(name, datetime.now().strftime(stamp_format))
+        base = saved_run_id(name, datetime.now().strftime(EXPERIMENT_STAMP_FORMAT))
         experiment_id, n = base, 2
         while experiment_id in self.issued_ids or (group and (logs / group / experiment_id).exists()):
             experiment_id, n = f"{base}-{n}", n + 1
@@ -2743,7 +2615,7 @@ class Window(QMainWindow):
                 return refuse('This site requires an interactive launch from Run.')
             from .site_launch import launch
             return launch(self, queue_only=not start, overrides=extra_overrides, done=done)
-        missing = self.check_missing_components()
+        missing = getattr(self, "_launch_missing", [])
         if missing:
             return refuse(f"Cannot queue: Missing component ({', '.join(missing)})", 6000)
         if not self.compose_valid:
@@ -3539,6 +3411,7 @@ def main():
         app.setFont(QFont("Segoe UI", 10))
     app.setStyleSheet(STYLE)
     app.wheel_guard = wheel_guard.install(app)
+    app.scrollbar_fade = scrollbar_fade.install(app)
 
     if ICON_PATH.is_file():
         app.setWindowIcon(window_icon())  # default icon inherited by top-level windows

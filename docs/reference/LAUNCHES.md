@@ -14,6 +14,10 @@ These semantics apply to new launches. A job started by the older hash-only impl
 
 Implementation: `src/app/pipeline/launch_config.py`, `launch_inputs.py`, `WorkspacePaths`, and provider discovery/loading.
 
+## Launch switches
+
+`dry_run`, `plot_only`, `remake`, `wipe`, `use_cache`, `dash` and `dash_only` change one launch, not the experiment, so they are given when launching: `python run_pipeline.py <experiment> dry_run=true`. The core config declares them, so they need no `+`. A setting the core does not declare, such as a scheduler's `consolidate`, needs `++`: `++consolidate=true`.
+
 ## Worker failures and objective scores
 
 A tuning trial with any failed or incomplete training replicate fails before its objective component is called. A worker crash or snapshot-integrity error cannot become a valid numerical score, including zero. Explicit cancellation/pruning remains distinct from failure. Previously recorded invalid scores are not silently rewritten by this change.

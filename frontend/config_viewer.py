@@ -1212,11 +1212,12 @@ class ConfigViewer(QWidget):
         self.combo_site.currentIndexChanged.connect(
             lambda _: self._set_experiment_site(None if self.combo_site.currentData() == self.INHERIT else self.combo_site.currentData()))
         self.field_widgets["site"] = self.combo_site
-        defaults = {"partition": None, "account": None, "qos": None, "cores": 4, "memory": "8G",
-                    "time": "01:00:00", "gpus": 0, "nodes": 1}
+        # The site's scheduler declares the allocation an experiment may ask for, if it reads one.
+        declared = (self._scheduler_settings().get("resources") or {}).get("properties") or {}
+        defaults = {key: schema.get("default") for key, schema in declared.items()}
         resources = data.get("resources") or {}
         add = _make_param_adder_button("Add resource override", [key for key in defaults if key not in resources],
-            lambda key: self._add_site_resource(key, defaults[key]), parent_widget=self, allow_custom=False)
+            lambda key: self._add_site_resource(key, defaults[key]), parent_widget=self, allow_custom=False) if defaults else None
         # Site always has a value; only an explicit selector override is removable.
         remove = None
         if selected:
@@ -1227,6 +1228,13 @@ class ConfigViewer(QWidget):
             block = IndentedHierarchyBlock(level=1)
             self._render_generic_dict_contents(block, resources, ("resources",), defaults=defaults)
         form.add_parameter(("site",), "Site", _parameter_row(self.combo_site, add=add, remove=remove), children=block)
+
+    def _scheduler_settings(self) -> dict:
+        """The experiment-level settings the scheduler of this file's site declares, by key."""
+        from src.app.pipeline.config import deep_merge
+        from src.app.verifier.components import scheduler_settings
+        site = deep_merge(self._get_resolved_defaults(), self.raw_data).get("site")
+        return scheduler_settings(site, self._loader_paths())
 
     def _add_site_resource(self, key, value):
         from .config_panel.domain import _add_site_resource

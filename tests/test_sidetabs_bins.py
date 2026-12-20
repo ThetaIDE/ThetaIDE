@@ -116,8 +116,18 @@ def test_rename_inline_and_names_are_cleaned(tabs):
     from PyQt6.QtCore import QEvent
     header.editor.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier))
     assert tabs.bins[bin_id]["name"] == "Training runs" and header.editor is None
-    tabs.rename_bin(bin_id, "   ")
-    assert tabs.bins[bin_id]["name"] == "Training runs"  # empty names are ignored
+    header.start_rename()
+    header.editor.setText("   ")
+    header.editor.returnPressed.emit()
+    assert tabs.bins[bin_id]["name"] == "" and header.text() == ""
+    assert not header.icon().isNull()
+    header.click()
+    assert not tabs.bins[bin_id]["expanded"]
+    header.start_rename()
+    assert header.editor.text() == ""
+    header.editor.setText("Training")
+    header.editor.returnPressed.emit()
+    assert tabs.bins[bin_id]["name"] == "Training"
 
 
 def _click_twice(header, gap_ms):
@@ -233,12 +243,13 @@ def test_removing_a_tab_updates_its_bin(tabs):
     assert tabs.bins == {} and "monitor" not in tabs.tab_order
 
 
-def test_state_round_trips_and_survives_missing_tabs(tabs):
+@pytest.mark.parametrize("name", ["Training", ""])
+def test_state_round_trips_and_survives_missing_tabs(tabs, name):
     bin_id = tabs.group_tabs("monitor", "queue")
-    tabs.rename_bin(bin_id, "Training")
+    tabs.rename_bin(bin_id, name)
     tabs.set_bin_expanded(bin_id, False)
     state, order = tabs.bins_state(), list(tabs.tab_order)
-    assert state == [{"name": "Training", "members": ["monitor", "queue"], "expanded": False}]
+    assert state == [{"name": name, "members": ["monitor", "queue"], "expanded": False}]
 
     fresh = SideTabs()
     for tab_id in IDS:
@@ -246,7 +257,7 @@ def test_state_round_trips_and_survives_missing_tabs(tabs):
             fresh.addTab(QLabel(tab_id), tab_id, tab_id=tab_id)
     fresh.set_bins(state + [{"name": "Gone", "members": ["nonexistent"]}, "junk"])
     fresh.apply_tab_order(order)
-    assert fresh.bins_state() == [{"name": "Training", "members": ["monitor"], "expanded": False}]
+    assert fresh.bins_state() == [{"name": name, "members": ["monitor"], "expanded": False}]
     assert fresh.tab_order == ["components", "config", "monitor", "results", "console"]
     fresh.deleteLater()
 

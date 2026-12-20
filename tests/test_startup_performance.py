@@ -230,9 +230,10 @@ class Jobs(JobManager):
         self._queue = {'running': False, 'active': [], 'queued': [], 'finished': []}
     def shutdown(self): pass
 class Backend:
-    def __init__(self, *args, **kwargs): self.compositions = []; self.schemas = []
+    def __init__(self, *args, **kwargs): self.compositions = []; self.schemas = []; self.revisions = []
     def compose(self, *args, **kwargs): self.compositions.append((args, kwargs))
     def config_schema(self, *args): self.schemas.append(args)
+    def config_revision(self, root, done): self.revisions.append((root, done))
     def list_runs(self, *args, **kwargs): pass
 module.TerminalPanel = Terminal
 module.JobManager = Jobs
@@ -275,26 +276,29 @@ assert not attempted, attempted
 assert not window.settings_view.page_widgets
 assert window.components_panel.active_path is None
 assert window.backend.compositions == [] and window.backend.schemas == []
+assert not window.backend.revisions
 assert loads.count(expected) == 1, loads
 assert bool(fallbacks) is not saved_session
 assert window.config_workspace.count() == (2 if saved_session else 1)
 if saved_session:
     assert 'experiment/g/one.yaml' not in loads
 assert not window.start_button.isEnabled()
+compose_delay = window.compose_timer.interval()
+window.compose_timer.setInterval(60_000)  # This section tests navigation, then requests validation explicitly.
 window.show()
 app.processEvents()
 # First pane selection must not reload the already loaded form.
 assert loads.count(expected) == 1, loads
-original_fingerprint = module.config_fingerprint
-def reject_navigation_scan(*_args, **_kwargs):
-    raise AssertionError("sidebar switch scanned the workspace")
-module.config_fingerprint = reject_navigation_scan
+assert len(window.backend.revisions) == 1
+window.backend.revisions[0][1](123, None)
 for _ in range(50):
     window.tabs.setCurrentWidget(window.console_panel)
     window.tabs.setCurrentWidget(window.config_panel)
 app.processEvents()
-module.config_fingerprint = original_fingerprint
+assert len(window.backend.revisions) == 1
 assert loads.count(expected) == 1, loads
+assert not window.backend.compositions
+window.compose_timer.setInterval(compose_delay)
 window.request_compose()
 assert len(window.backend.compositions) == 1
 assert window.backend.compositions[0][0][0] == expected.removeprefix('experiment/').removesuffix('.yaml')

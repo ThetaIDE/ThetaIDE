@@ -197,7 +197,7 @@ DEDICATED_KEYS = frozenset({
     "paradigm", "description", "env", "site", "trainer", "resources", "dataset_path", "data_module",
     "seed", "total_timesteps", "eval_episodes", "epochs", "eval_every_n_epochs", "eval_freq_steps",
     *CHECKPOINT_KEYS, "checkpoint", "save_models", "save_dataset", "recover", "no_plot", "run_in_parallel",
-    "parallel_eval", "one_job_per_method", "timestamp_experiment", "methods", "plots", "tuning",
+    "one_job_per_method", "timestamp_experiment", "methods", "plots", "tuning",
 })
 FIXED_BOX_KEYS = DEDICATED_KEYS | {"defaults", "hydra"}
 """Keys the generic sections skip: drawn by their own card, or Hydra's rather than settings."""

@@ -11,8 +11,8 @@ import hydra
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import OmegaConf, open_dict
 
-from src.app.pipeline.variability import make_plan, run_execution
 from src.app.pipeline.result_paths import owns_run_folder, trial_result_version
+from src.app.pipeline.variability import make_plan, run_execution
 from src.app.services.cancellation import TrainingCancelled
 from src.app.workspace import WorkspacePaths
 
@@ -58,11 +58,11 @@ def execute_resolved(cfg, run, on_start, on_wait):
 
 def run_objective(cfg, *, execute=None):
     """Run an objective: execution is shared; the scoring component only sees results."""
-    from src.app.objectives.api import validate_objective
-    from src.app.objectives.evaluation import score_execution
-    from src.app.pipeline.trial_artifacts import trial_log_version, trial_checkpoint_dir_from_config
-    if cfg.get("objective") is not None:
-        validate_objective(cfg)
+    from src.app.objectives.evaluation import score_execution, scoring_parameters
+    from src.app.pipeline.objective import objective_metric
+    from src.app.pipeline.trial_artifacts import trial_checkpoint_dir_from_config, trial_log_version
+    paths = WorkspacePaths.for_process()
+    scoring = scoring_parameters(cfg, paths=paths)
     name = str(OmegaConf.select(cfg, "agent.name") or OmegaConf.select(cfg, "model.name") or "run").replace("/", "_")
     planning_cfg = OmegaConf.create(OmegaConf.to_container(cfg, resolve=True))
     if planning_cfg.get("variability") is None:
@@ -84,7 +84,6 @@ def run_objective(cfg, *, execute=None):
     parent = {"kind": "trial" if runtime.get("study_name") else "method", "method": name,
               "study": runtime.get("study_name"), "trial_number": runtime.get("trial_number"),
               "log_version": version, "result_version": result_version}
-    paths = WorkspacePaths.for_process()
     logs = paths.results / "logs" / str(cfg.group) / str(cfg.experiment_id) / name
     output = logs / result_version if result_version else logs
     output.mkdir(parents=True, exist_ok=True)
@@ -106,22 +105,10 @@ def run_objective(cfg, *, execute=None):
             on_start(os.getpid())
             execute(child, directory)
 
-    from src.app.pipeline.objective import objective_metric
-    default_metric = "eval/reward" if cfg.get("paradigm") == "online_rl" else "val/loss"
-    metric = objective_metric(cfg, default_metric)
-    scoring_cfg = cfg
-    if cfg.get("objective") is None:
-        # Repeated training is independent of custom objectives. The existing
-        # reported-metric mode takes the mean final scalar across its seeds.
-        scoring_cfg = OmegaConf.create(OmegaConf.to_container(cfg, resolve=True))
-        with open_dict(scoring_cfg):
-            scoring_cfg.objective = {"component": "final_metric", "params": {"metric": metric}}
-            # The scorer is an internal adapter for metric mode. Compatibility
-            # and pruning are checked against the original launch configuration.
-            scoring_cfg.tuning = None
-            scoring_cfg.theta_tuning = None
+    component, params = scoring
+    metric = params["metric"] if component is None else objective_metric(cfg)
     from src.app.pipeline.trial_pruning import progress_pruning
-    pruning = progress_pruning(cfg, scoring_cfg, version, output, paths=paths)
+    pruning = progress_pruning(cfg, version, output, scoring=scoring, paths=paths)
     try:
         path = run_execution(cfg, {"methods": {name: {}}, "workspace": paths}, plan,
                              dispatch=dispatch, parent=parent, raise_on_failure=False,
@@ -137,7 +124,7 @@ def run_objective(cfg, *, execute=None):
         raise RuntimeError(f"Cannot score trial: {len(failed)} training replicate(s) failed; see {path}")
     if (pruning and pruning.pruned) or any(run["status"] == "cancelled" for run in execution["runs"]):
         raise TrainingCancelled()
-    result, result_path = score_execution(scoring_cfg, path, output, artifact_root, paths=paths)
+    result, result_path = score_execution(cfg, path, output, artifact_root, scoring=scoring, paths=paths)
     from src.app import telemetry
     run = telemetry.init(str(cfg.group), str(cfg.experiment_id), name, version_dir=output,
                          config=OmegaConf.to_container(cfg, resolve=True))
@@ -148,7 +135,7 @@ def run_objective(cfg, *, execute=None):
     return result.value
 
 
-@hydra.main(version_base=None, config_path=str(WorkspacePaths.for_process().primary_config), config_name="config")
+@hydra.main(version_base=None, config_path=str(WorkspacePaths.for_process().framework_config), config_name="config")
 def main(cfg):
     try:
         return run_objective(cfg)

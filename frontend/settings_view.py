@@ -31,7 +31,7 @@ from src.app.workspace import PROJECT_ROOT
 from .hotkeys import DOUBLE_ACTION_SHORTCUT, parse_action_key
 from .config_panel.controls import BOX_COLUMN_MARGINS, CONTENT_WIDTH
 from .settings_controls import SettingsSection, settings_page, settings_row, settings_rule
-from .settings import default_hotkey_bindings
+from .settings import PREVIOUS_PANE_BINDING, default_hotkey_bindings
 from .theme import (
     DEFAULT_TYPOGRAPHY_THEME, TYPOGRAPHY_ROLES, TYPOGRAPHY_SIZE_RANGE, TYPOGRAPHY_THEMES, default_typography_family,
     resolve_typography, theme_color, typography_families, typography_overrides,
@@ -490,8 +490,8 @@ class HotkeyComboEdit(QLineEdit):
             return
 
         # Check for letter/printable text
-        text = event.text().strip().upper()
-        if text and len(text) == 1 and (text.isalnum() or text in "+-_/"):
+        text = ";" if key == Qt.Key.Key_Semicolon else event.text().strip().upper()
+        if text and len(text) == 1 and (text.isalnum() or text in "+-_/;"):
             combo = f"Action + {text}"
             self.set_canonical_combo(combo)
             self.comboChanged.emit(combo)
@@ -745,6 +745,20 @@ class SettingsView(QWidget):
         self.window.auto_hide_slider.toggled.connect(lambda on: self.window.tabs.set_auto_hide(on))
         sidebar.add_setting("Auto-hide sidebar", self.window.auto_hide_slider,
                             help_text="Hover over the left edge to reveal the sidebar.")
+        self.start_panel_combos = {}
+        for key, title, help_text in (
+            ("reopen_panel", "Panel on reopen", "The panel Theta shows when you open it."),
+            ("restart_panel", "Panel on restart", "The panel Theta shows after Restart ThetaIDE or Reload."),
+        ):
+            combo = QComboBox()
+            combo.setAccessibleName(title)
+            combo.currentIndexChanged.connect(lambda index, k=key: self._select_start_panel(k, index))
+            sidebar.add_setting(title, combo, help_text=help_text)
+            self.start_panel_combos[key] = combo
+        self._refresh_start_panels()
+        if getattr(self.window, "tabs", None) is not None:
+            self.window.tabs.tabsChanged.connect(self._refresh_start_panels)
+        self.window.settings_manager.changed.connect(self._refresh_start_panels)
         sidebar.add_action("Reset UI layout", self._reset_ui_layout, "Restore default pane sizes and layout")
 
         panels = layout_section.add_subsection("Sidebar panels")
@@ -779,6 +793,37 @@ class SettingsView(QWidget):
         self._add_developer_settings(developer)
         return page
 
+    def _refresh_start_panels(self):
+        panes = self._pane_names()
+        for key, combo in self.start_panel_combos.items():
+            chosen = self.window.settings_manager.start_panel(key == "restart_panel")
+            with QSignalBlocker(combo):
+                combo.clear()
+                combo.addItem("Last used panel", "last")
+                for pid, name in panes:
+                    combo.addItem(name, pid)
+                selected = combo.findData(chosen)
+                if selected < 0:
+                    combo.addItem(f"{chosen} (unavailable; opens the last used panel)", chosen)
+                    selected = combo.count() - 1
+                combo.setCurrentIndex(selected)
+
+    def _select_start_panel(self, key, index):
+        value = self.start_panel_combos[key].itemData(index)
+        if value:
+            self.window.settings_manager.set("sidebar", key, value)
+
+    def _pane_names(self):
+        """(id, name) of every sidebar tab: the built-in panes first, then any a plugin added."""
+        tabs = getattr(self.window, "tabs", None)
+        present = tabs.tabs if tabs is not None else {}
+        panes = [(pid, name) for pid, name in BUILT_IN_PANES if pid in present]
+        known = {pid for pid, _ in panes}
+        for tid, entry in present.items():
+            if tid not in known:
+                panes.append((tid, entry.get("text") or entry.get("short") or tid.capitalize()))
+        return panes
+
     def _reset_ui_layout(self):
         self.window.restoreState(self.window.default_layout)
         self.window.statusBar().showMessage("Restored default UI layout.", 4000)
@@ -807,12 +852,7 @@ class SettingsView(QWidget):
             widget.deleteLater()
 
         tabs = getattr(self.window, "tabs", None)
-        present = tabs.tabs if tabs is not None else {}
-        pane_metadata = [(pid, name) for pid, name in BUILT_IN_PANES if pid in present]
-        known = {pid for pid, _ in pane_metadata}
-        for tid, entry in present.items():
-            if tid not in known:
-                pane_metadata.append((tid, entry.get("text") or entry.get("short") or tid.capitalize()))
+        pane_metadata = self._pane_names()
 
         self.window.pane_sliders = {}
         for pid, name in pane_metadata:
@@ -892,9 +932,21 @@ class SettingsView(QWidget):
             "Pane shortcuts",
             "Select a shortcut and press its second key. Press the leader key to assign a double tap.",
         )
+        sm = self.window.settings_manager
+        self.slider_repeat_pane = ToggleSlider(checked=sm.hotkeys_repeat_returns_to_previous_pane)
+        self.slider_repeat_pane.toggled.connect(
+            lambda checked: sm.set("hotkeys", "repeat_returns_to_previous_pane", checked)
+        )
+        panes.add_setting(
+            "Repeat shortcut to return to previous pane",
+            self.slider_repeat_pane,
+            help_text="Press the active pane’s shortcut again to return to the last pane you used.",
+        )
         self.conflict_banner, self.conflict_banner_label = self._shortcut_banner(panes)
-        bindings = self.window.settings_manager.hotkey_bindings
-        for pane in self._get_all_tracked_panes():
+        bindings = sm.hotkey_bindings
+        tracked = self._get_all_tracked_panes()
+        tracked.append({"id": PREVIOUS_PANE_BINDING, "title": self._get_pane_title(PREVIOUS_PANE_BINDING)})
+        for pane in tracked:
             pid, title = pane["id"], pane["title"]
             edit = HotkeyComboEdit(
                 bindings.get(pid) or "",
@@ -903,7 +955,8 @@ class SettingsView(QWidget):
             edit.comboChanged.connect(lambda combo, p=pid: self._on_pane_hotkey_changed(p, combo))
             self.pane_hotkey_edits[pid] = edit
             self.pane_conflict_labels[pid] = self._add_shortcut(
-                panes, title, edit, edit.clear_binding, tooltip=f"{pid} · {pane['status']}",
+                panes, title, edit, edit.clear_binding,
+                tooltip=f"{pid} · {pane['status']}" if "status" in pane else "Return to the last active pane",
             )
         panes.add_action("Restore default pane shortcuts", self._reset_pane_mappings_to_default)
         page.layout().addWidget(panes)
@@ -952,6 +1005,8 @@ class SettingsView(QWidget):
 
     def _get_pane_title(self, pane_id: str) -> str:
         """Resolve a human-readable title for a pane ID."""
+        if pane_id == PREVIOUS_PANE_BINDING:
+            return "Previous pane"
         for pid, title in AVAILABLE_PANES:
             if pid == pane_id:
                 return title
@@ -1180,7 +1235,7 @@ class SettingsView(QWidget):
         sm = getattr(self.window, "settings_manager", None)
         if sm:
             bindings = dict(sm.hotkey_bindings)
-            if normalized:
+            if normalized or pane_id == PREVIOUS_PANE_BINDING:
                 bindings[pane_id] = normalized
             elif pane_id in bindings:
                 del bindings[pane_id]
@@ -1381,6 +1436,10 @@ class SettingsView(QWidget):
             self.slider_term.blockSignals(True)
             self.slider_term.setChecked(sm.hotkeys_terminal_precedence)
             self.slider_term.blockSignals(False)
+
+        if hasattr(self, "slider_repeat_pane"):
+            with QSignalBlocker(self.slider_repeat_pane):
+                self.slider_repeat_pane.setChecked(sm.hotkeys_repeat_returns_to_previous_pane)
 
         # 2. Action key combo
         if hasattr(self.window, "settings_action_key_combo") and self.window.settings_action_key_combo:

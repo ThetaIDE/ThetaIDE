@@ -15,8 +15,8 @@ from .components import (
     component_problems,
     described_by,
     infer,
-    load_profile,
     loader_problems,
+    scheduler_settings,
     setting_schema,
     uses_core_runner,
 )
@@ -53,13 +53,18 @@ def verify(composed, *, resuming: bool = False, bound: frozenset[str] = frozense
 
 def with_sources(problems, composed, paths):
     """Name the config file that sets each faulty value, when it is not the experiment's own."""
+    from src.app.config_resolution import ConfigResolver
     from src.app.pipeline.inheritance import inherited_config
     selector = f"experiment/{composed.experiment}.yaml"
-    found = paths.config_resolver().resolve(selector)
-    if found is None or composed.config_dir not in (None, paths.config):
+    resolver = (paths.config_resolver() if composed.config_dir in (None, paths.config)
+                else ConfigResolver(paths, config_root=composed.config_dir))
+    found = resolver.resolve(selector)
+    if found is None:
         return problems
-    own = load_profile(found.file)
-    defaults = (OmegaConf.to_container(OmegaConf.load(found.file), resolve=False) or {}).get("defaults") or []
+    own = OmegaConf.to_container(OmegaConf.load(found.file), resolve=False)
+    if not isinstance(own, dict):
+        return problems
+    defaults = own.pop("defaults", None) or []
     inherited = inherited_config(selector, defaults, workspace=paths)
 
     def source(path):
@@ -156,7 +161,8 @@ def _component_settings(config, methods, paths):
     selections = [("env", config.get("env")), ("evaluator", config.get("evaluator"))]
     for method in methods.values():
         selections += [("algorithm", method.get("agent")), ("model", method.get("model"))]
-    result = {}
+    # The site's scheduler reads the allocation the experiment asks for.
+    result = scheduler_settings(config.get("site"), paths)
     for kind, value in selections:
         name = selection_name(value)
         found = component(kind, name, paths) if name else None

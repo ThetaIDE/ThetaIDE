@@ -4,8 +4,8 @@ import shutil
 from pathlib import Path
 
 import yaml
-from PyQt6.QtCore import Qt, pyqtProperty, pyqtSignal
-from PyQt6.QtGui import QIcon
+from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtGui import QFontInfo, QIcon
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -113,18 +113,6 @@ class ComponentConfigTree(DocumentTree):
         self.move_handler = None
         self.move_many_handler = None
         self.last_click_button = Qt.MouseButton.LeftButton
-        self._compact_typography = False
-
-    @pyqtProperty(bool)
-    def compactTypography(self):
-        return self._compact_typography
-
-    @compactTypography.setter
-    def compactTypography(self, enabled):
-        if enabled != self._compact_typography:
-            self._compact_typography = enabled
-            self.scheduleDelayedItemsLayout()
-            self.viewport().update()
 
     def mouseReleaseEvent(self, event):
         # itemClicked does not say which button clicked; middle-click opens a new tab.
@@ -708,24 +696,16 @@ class ConfigTreeWidget(FileTreeWidget):
                     self._add_dir_node(self.tree, dir_path, expanded_set=expanded_paths,
                                        has_previous_state=has_previous_state)
             for file in top_files:
-                if file.name != "config.yaml":
-                    self._add_file_node(self.tree, file)
+                self._add_file_node(self.tree, file)
 
             system_node = FileTreeItem(self.tree, ["System"], folder=True)
-            f = group_heading_font(self.tree.font())
-            system_node.setFont(0, f)
-            system_node.setData(0, Qt.ItemDataRole.FontRole, f)
             system_node.setData(0, Qt.ItemDataRole.UserRole, {
                 "type": "dir",
                 "path": str(self.root_dir / "system"),
                 "rel_path": "system",
                 "is_group": True,
             })
-            system_node.setToolTip(0, "Global defaults and paradigms")
-
-            global_config = self.root_dir / "config.yaml"
-            if global_config.is_file():
-                self._add_file_node(system_node, global_config, custom_display_name="Global Defaults (config)", is_global_config=True)
+            system_node.setToolTip(0, "Paradigms")
 
             paradigms = self.root_dir / "paradigms"
             try:
@@ -824,8 +804,6 @@ class ConfigTreeWidget(FileTreeWidget):
                 if data:
                     if data.get("is_base"):
                         child.setIcon(0, svg_icon("gear", TREE_GEAR_COLORS))
-                    elif data.get("is_global_config"):
-                        child.setIcon(0, svg_icon("config", TOOL_ICON_COLORS))
                     elif data.get("type") == "dir":
                         if data.get("is_group"):
                             child.setIcon(0, QIcon())
@@ -871,9 +849,7 @@ class ConfigTreeWidget(FileTreeWidget):
         icon_name = CATEGORY_ICONS.get(name) or CATEGORY_ICONS.get(rel_path)
         if is_group:
             # Top-level group / component header (e.g. cartpole, Algorithms, Figures): no icon, larger text, subtle line
-            f = group_heading_font(self.tree.font())
-            node.setFont(0, f)
-            node.setData(0, Qt.ItemDataRole.FontRole, f)
+            pass  # The delegate draws group headings in the typography theme's heading font.
         elif icon_name:
             node.setIcon(0, svg_icon(icon_name, TOOL_ICON_COLORS))
         elif name == "methods":
@@ -1056,11 +1032,7 @@ class ConfigTreeWidget(FileTreeWidget):
         def add_folder(parent_item, name, relative, *, is_group=False):
             path = self.root_dir / relative
             item = FileTreeItem(parent_item, [name], folder=True, path=path)
-            if is_group:
-                font = group_heading_font(self.tree.font())
-                item.setFont(0, font)
-                item.setData(0, Qt.ItemDataRole.FontRole, font)
-            else:
+            if not is_group:
                 item.setIcon(0, folder_icon())
             item.setData(0, Qt.ItemDataRole.UserRole, {
                 "type": "dir",
@@ -1177,7 +1149,7 @@ class ConfigTreeWidget(FileTreeWidget):
             return f"{self.root_dir.name}/{rel_path}"
         return rel_path
 
-    def _add_file_node(self, parent_node, file_path: Path, custom_display_name: str | None = None, is_global_config: bool = False):
+    def _add_file_node(self, parent_node, file_path: Path, custom_display_name: str | None = None):
         name = file_path.name
         rel_path = self._config_relative_path(file_path)
         is_exp = rel_path.startswith("experiment/") and not name.startswith("_")
@@ -1196,8 +1168,6 @@ class ConfigTreeWidget(FileTreeWidget):
         node = FileTreeItem(parent_node, [display_name], path=file_path)
         if is_base:
             node.setIcon(0, svg_icon("gear", TREE_GEAR_COLORS))
-        elif is_global_config:
-            node.setIcon(0, svg_icon("config", TOOL_ICON_COLORS))
         elif file_path.suffix not in (".yaml", ".yml"):
             node.setIcon(0, self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon))
         node.setData(0, Qt.ItemDataRole.UserRole, {
@@ -1206,7 +1176,6 @@ class ConfigTreeWidget(FileTreeWidget):
             "rel_path": rel_path,
             "is_experiment": is_exp,
             "is_base": is_base,
-            "is_global_config": is_global_config,
             "base_name": display_name,
         })
         node.setData(0, Qt.ItemDataRole.ForegroundRole, None)
@@ -1597,18 +1566,15 @@ class ConfigTreeWidget(FileTreeWidget):
         item = FileTreeItem([""], folder=True)
         item.setData(0, Qt.ItemDataRole.UserRole, {"type": "dir", "is_group": True})
 
-        f = group_heading_font(self.tree.font())
-        item.setFont(0, f)
-        item.setData(0, Qt.ItemDataRole.FontRole, f)
-
         self.tree.insertTopLevelItem(0, item)
         self.tree.setCurrentItem(item)
         self.tree.scrollToItem(item)
 
         editor = InlineGroupEditor()
         editor.setPlaceholderText("Group name...")
-        editor.setFont(f)
-        editor.setStyleSheet("padding: 2px 4px; font-weight: bold;")
+        font = group_heading_font(self.tree)  # Its own sheet, since the application's sets every widget's family.
+        editor.setStyleSheet(f'padding: 2px 4px; font-family: "{font.family()}"; '
+                             f'font-size: {QFontInfo(font).pixelSize()}px; font-weight: {font.weight()};')
         self.tree.setItemWidget(item, 0, editor)
         self._active_inline_item = item
         self._committing_group = False

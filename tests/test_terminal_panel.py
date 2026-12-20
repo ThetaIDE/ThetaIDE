@@ -3,12 +3,14 @@ import os
 import sys
 import time
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 try:
-    from PyQt6.QtCore import Qt
-    from PyQt6.QtWidgets import QApplication
+    from PyQt6.QtCore import Qt, QThread, pyqtSignal
+    from PyQt6.QtWidgets import QApplication, QToolButton, QWidget
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
     app = QApplication.instance() or QApplication(sys.argv[:1])
     from frontend.terminal.pty_session import HAS_PTY, available_shells, parse_shell_command
@@ -25,6 +27,81 @@ def pump(seconds=0.2):
     while time.time() < end:
         app.processEvents()
         time.sleep(0.01)
+
+
+@unittest.skipIf(not HAS_PYQT6, "PyQt6 not installed in current environment")
+class TestShellSidebarVisibility(unittest.TestCase):
+    def setUp(self):
+        # Menu and status behavior do not need a WebEngine page or a real PTY.
+        class Shell(QWidget):
+            close_requested = pyqtSignal()
+            notification_requested = pyqtSignal(str, str)
+            session_started = pyqtSignal()
+            session_exited = pyqtSignal(int)
+
+            def __init__(self, parent, command, **kwargs):
+                super().__init__(parent)
+                self.pty = SimpleNamespace(command=command, process=object(), is_tmux_active=lambda: False)
+
+            def session_active(self):
+                return True
+
+            def fit_terminal(self):
+                pass
+
+            def focus_terminal(self):
+                pass
+
+            def configure(self, **kwargs):
+                pass
+
+            def apply_theme(self, theme):
+                pass
+
+        patch_shell = patch("frontend.terminal.terminal_widget.TerminalWidget", Shell)
+        patch_shell.start()
+        self.addCleanup(patch_shell.stop)
+        self.panel = TerminalPanel(command=[sys.executable, "-i"], show_shell_sidebar=False, lazy=True)
+        self.addCleanup(self.panel.close)
+        self.panel.apply_theme(BUILTINS["Nord"])
+        self.assertEqual(self.panel.shell_count(), 0)
+        self.panel.show()
+        pump(0.025)
+
+    def test_hidden_sidebar_leaves_the_terminal_at_full_width(self):
+        self.assertTrue(self.panel.shell_list.isHidden())
+        self.assertEqual(self.panel.stack.size(), self.panel.size())
+        self.assertFalse(any(button.isVisible() for button in self.panel.findChildren(QToolButton)))
+        shell = self.panel.terminal
+        self.panel.configure(show_shell_sidebar=True)
+        pump(0.025)
+        self.assertTrue(self.panel.shell_list.isVisible())
+        self.assertTrue(self.panel.new_btn.isVisible())
+        self.panel.configure(show_shell_sidebar=False)
+        pump(0.025)
+        self.assertEqual(self.panel.stack.size(), self.panel.size())
+        self.assertFalse(any(button.isVisible() for button in self.panel.findChildren(QToolButton)))
+        self.assertIs(self.panel.terminal, shell)
+
+    def test_visible_sidebar_probes_tmux_off_the_gui_thread(self):
+        shell = self.panel.terminal
+        on_gui_thread = []
+
+        def probe():
+            on_gui_thread.append(QThread.currentThread() is app.thread())
+            return True
+
+        shell.pty.is_tmux_active = probe
+        self.panel.configure(show_shell_sidebar=True)
+        self.panel._update_status()
+        deadline = time.monotonic() + 2
+        row = self.panel.shell_list.item(0)
+        while not row.toolTip().endswith("tmux") and time.monotonic() < deadline:
+            pump(0.025)
+        self.assertTrue(row.toolTip().endswith("tmux"))
+        self.assertEqual(on_gui_thread, [False])
+        self.panel.hide()
+        self.assertFalse(self.panel.status_timer.isActive())
 
 
 @unittest.skipIf(not HAS_PYQT6, "PyQt6 not installed in current environment")

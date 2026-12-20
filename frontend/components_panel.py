@@ -330,11 +330,6 @@ class ComponentsPanel(QWidget):
         if not target_cfg or not target_cfg.exists():
             return
 
-        # Protection: Prevent deleting global config.yaml
-        if target_cfg.name in ("config.yaml", "config.yml") and target_rel in ("config.yaml", "config.yml"):
-            QMessageBox.warning(self, "Cannot Delete", "The root config.yaml cannot be deleted.")
-            return
-
         from src.app.services.component_exporter import find_component_assets
 
         from .component_actions import DeleteComponentDialog

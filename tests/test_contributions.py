@@ -127,12 +127,12 @@ def test_factory_payload_and_duplicate_identity_are_validated(tmp_path):
 
 def test_cli_enablement_and_preview_fingerprints_use_workspace_state(tmp_path, capsys):
     from src.app.components.__main__ import main
-    from src.app.services.config_service import _inputs_fingerprint
+    from src.app.services.config_service import inputs_fingerprint
     paths, _ = fixture(tmp_path)
-    before = _inputs_fingerprint(paths)
+    before = inputs_fingerprint(paths)
     assert main(['--root', str(tmp_path), 'extension', 'disable', 'site', 'fixture-site']) == 0
     assert json.loads(capsys.readouterr().out)['state'] == 'disabled'
-    assert _inputs_fingerprint(paths) != before
+    assert inputs_fingerprint(paths) != before
     assert main(['--root', str(tmp_path), 'extension', 'enable', 'site', 'fixture-site']) == 0
     assert json.loads(capsys.readouterr().out)['state'] == 'setup'
 

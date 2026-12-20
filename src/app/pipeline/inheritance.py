@@ -5,7 +5,6 @@ parents can be nested, and the selected environment and site profiles contribute
 """
 from __future__ import annotations
 
-import tempfile
 import threading
 from collections import OrderedDict
 from collections.abc import Iterator, Mapping
@@ -13,7 +12,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from src.app.config_resolution import recording
+from src.app.config_resolution import experiment_overlay, recording
 from src.app.core.provider_discovery import provider_discovery_snapshot
 from src.app.workspace import WorkspacePaths
 
@@ -158,13 +157,8 @@ def _compose(selector, defaults, workspace, files, overrides, *, choices_only):
     from src.app.pipeline.compose import hydra_session
 
     cfg, loaded = None, []
-    # A folder holding only this file, searched before the workspace's configs.
-    with tempfile.TemporaryDirectory(prefix="theta-inherit-") as directory:
-        root = Path(directory).resolve()
-        draft = root / "experiment" / f"{selector}.yaml"
-        draft.parent.mkdir(parents=True)
-        draft.write_text("# @package _global_\n" + (yaml.safe_dump({"defaults": defaults}) if defaults else ""),
-                         encoding="utf-8")
+    text = "# @package _global_\n" + (yaml.safe_dump({"defaults": defaults}) if defaults else "")
+    with experiment_overlay(selector, text) as root:
         overrides = [f"+experiment={selector}", *overrides]
         with recording() as resolved, hydra_session(workspace, root, overrides) as overrides:
             try:

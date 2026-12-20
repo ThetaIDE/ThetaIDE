@@ -18,9 +18,12 @@ Some boxes keep their own overall layout and still use the shared controls insid
 - Put the **+** for top-level parameters immediately beside the box title. Put a **+** beside any parameter that has children; it adds only that parameter's children. Scalar selectors can own children too.
 - Every optional configured parameter has an **×** that appears when its own row is hovered. Required fields never have one. Take `required` from the component's JSON Schema; specialized editors declare theirs.
 - Render children in `IndentedHierarchyBlock`, as spanning rows below the parent, with the same indentation at every depth.
+- Caption every parameter, including one that only holds others, with `ParameterLabel`, so a typography theme styles every key alike. Value editors enter rows through `configure_editor`, which marks them for the theme's value style.
 - Revealing a hover action must not move or resize the fields around it.
 - Align labels and editors within a form. Labels stay on one line and show their whole text. Two-column layouts collapse to one column when they no longer fit.
+- Experiment, sweep, variability and component boxes lay out their parameters in two columns. A description spans the box above them.
 - In a two-column layout, each editor sits at the right edge of its column, children included. Every row in the box reserves room for the widest set of row actions, so editors share one right edge whether or not their row has a **+** or **×**.
+- A focused text editor whose value doesn't fit grows to the left, up to its label, until the whole value shows. It returns to its usual width when focus leaves.
 - Experiment and group-default boxes put Paradigm, Environment and Site below the description, above the runtime settings. Site always shows; an absent selector inherits without writing an override.
 - Runtime toggles wrap as complete groups in a `FlowLayout`.
 - The Destinations box (`sections/sinks.py`, added from **Add Overrides → Destinations**) edits `telemetry.sinks`. Its `+` lists the installed telemetry sinks and adds an instance named after the sink (`<sink>_2` for a second one), filled with the defaults its `parameter_schema` declares. Each instance row shows the capability `label`, an on switch for `enabled` and a `×` that deletes an own instance or turns an inherited one off. Its settings render with the shared controls, typed by the sink's `parameter_schema` when it declares one. The form names no sink.

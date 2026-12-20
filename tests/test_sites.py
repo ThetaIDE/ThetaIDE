@@ -170,7 +170,6 @@ def project(root):
     (root / 'src/app').mkdir(parents=True)
     (root / 'src/app/worker.py').write_text('print("original")\n')
     (root / workspace_layout('config')).mkdir(parents=True)
-    (root / workspace_layout('config', 'config.yaml')).write_text('defaults: [{site: local}]\n')
     (root / 'run_pipeline.py').write_text('# runner\n')
     workspace(root)
     from component_fixtures import install_fixture
@@ -403,7 +402,7 @@ def test_hydra_inherits_and_overrides_site_group(tmp_path, monkeypatch):
     config = tmp_path / workspace_layout('config')
     (config / 'experiment/g').mkdir(parents=True)
     (config / 'site').mkdir()
-    (config / 'config.yaml').write_text('defaults:\n  - site: local\n  - _self_\ngroup: ungrouped\nexperiment_id: default_exp\nexperiment_name: default_exp\n')
+    (config / 'experiment/_base.yaml').write_text('# @package _global_\ndefaults:\n  - override /site: local\n')
     (config / 'site/local.yaml').write_text('scheduler: local\n')
     (config / 'site/cluster.yaml').write_text('scheduler: batch\n')
     (config / 'experiment/g/_base.yaml').write_text('# @package _global_\ndefaults:\n  - override /site: cluster\n  - _self_\n')

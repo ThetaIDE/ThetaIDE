@@ -14,8 +14,8 @@ from src.app.services.knowledge_archive import move_entry
 
 from ..document_tabs import DocumentTree
 from ..sidetabs import svg_icon
-from ..tree_tools import (TOOL_ICON_COLORS, DraggableToolButton, FileTreeItem, FileTreeWidget, GroupItemDelegate,
-                          folder_icon, group_heading_font,
+from ..tree_tools import (TOOL_ICON_COLORS, FileTreeItem, FileTreeWidget, GroupItemDelegate,
+                          folder_icon,
                           refresh_tool_icons, style_tool_button)
 from . import latex, model
 
@@ -53,10 +53,6 @@ class DiscussionTree(FileTreeWidget):
         self.populate()
 
     # ── Toolbar ──────────────────────────────────────────────────────────────
-
-    def _tool_button(self, icon_name, tooltip, button_id):
-        button = style_tool_button(DraggableToolButton(button_id), icon_name, tooltip)
-        return button
 
     def _toolbar_groups(self):
         return {
@@ -129,18 +125,8 @@ class DiscussionTree(FileTreeWidget):
 
     # ── Contents ─────────────────────────────────────────────────────────────
 
-    def _visit(self, function, parent=None):
-        parent = parent or self.tree.invisibleRootItem()
-        for index in range(parent.childCount()):
-            child = parent.child(index)
-            function(child)
-            self._visit(function, child)
-
     def _expanded(self) -> set[str]:
-        expanded = set()
-        self._visit(lambda item: expanded.add(item.data(0, Qt.ItemDataRole.UserRole)["rel"])
-                    if item.isExpanded() else None)
-        return expanded
+        return {item.data(0, Qt.ItemDataRole.UserRole)["rel"] for item in self._tree_items() if item.isExpanded()}
 
     def _set_icon(self, item, data):
         kind = data.get("type")
@@ -159,10 +145,6 @@ class DiscussionTree(FileTreeWidget):
         item.setData(0, Qt.ItemDataRole.UserRole, data)
         item.setToolTip(0, data["rel"])
         self._set_icon(item, data)
-        if data.get("is_group"):
-            font = group_heading_font(self.tree.font())
-            item.setFont(0, font)
-            item.setData(0, Qt.ItemDataRole.FontRole, font)
         return item
 
     def populate(self, select: Path | None = None):
@@ -225,17 +207,13 @@ class DiscussionTree(FileTreeWidget):
 
     def _find(self, target):
         """The item of a figure path, or of a group, folder or experiment rel."""
-        found = []
-        key = ("path", str(target)) if isinstance(target, Path) else ("rel", str(target))
-
-        def check(item):
+        key = "path" if isinstance(target, Path) else "rel"
+        value = str(target)
+        for item in self._tree_items():
             data = item.data(0, Qt.ItemDataRole.UserRole) or {}
-            if not found and data.get(key[0]) == key[1] and (key[0] == "path"
-                                                             or data.get("type") not in ("figure", "document")):
-                found.append(item)
-
-        self._visit(check)
-        return found[0] if found else None
+            if data.get(key) == value and (key == "path" or data.get("type") not in ("figure", "document")):
+                return item
+        return None
 
     def filter_tree(self, text):
         query = text.strip().casefold()
@@ -387,14 +365,7 @@ class DiscussionTree(FileTreeWidget):
         if path is not None:
             return [(None, [path])]
 
-        paths = []
-
-        def collect(child):
-            path = self._figure_at(child)
-            if path is not None:
-                paths.append(path)
-
-        self._visit(collect, item)
+        paths = [path for child in self._tree_items(item) if (path := self._figure_at(child)) is not None]
         if not paths:
             return []
         folder = item.data(0, Qt.ItemDataRole.UserRole)["rel"]

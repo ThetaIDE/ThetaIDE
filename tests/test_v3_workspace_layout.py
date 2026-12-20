@@ -3,14 +3,12 @@ import json
 import zipfile
 
 import pytest
-import yaml
+from workspace_helpers import workspace
 
 from src.app.components.installer import HubInstaller
 from src.app.components.models import HubComponent, ReleaseInfo
 from src.app.pipeline.compose import compose_experiment
-from src.app.workspace import WorkspacePaths
-from src.app.workspace import workspace_layout
-from workspace_helpers import workspace
+from src.app.workspace import WorkspacePaths, workspace_layout
 
 
 def authored_model(workspace):
@@ -80,15 +78,13 @@ def test_storage_2_archives_are_rejected(tmp_path):
 
 
 def test_composition_from_src_usr_config(tmp_path):
-    """Root config.yaml, absolute defaults, interpolation and nested group references."""
+    """Workspace-wide group defaults, absolute defaults, interpolation and nested group references."""
     paths = WorkspacePaths(tmp_path)
     config = paths.config
-    root = yaml.safe_load((paths.framework_config / "config.yaml").read_text())
-    root["seed"] = 321
     (config / "model/nested").mkdir(parents=True)
-    (config / "config.yaml").write_text(yaml.safe_dump(root, sort_keys=False))
     (config / "model/nested/wide.yaml").write_text("architecture: wide\nwidth: ${seed}\n")
     (config / "experiment/group").mkdir(parents=True)
+    (config / "experiment/_base.yaml").write_text("# @package _global_\nseed: 321\n")
     (config / "experiment/group/_base.yaml").write_text(
         "# @package _global_\ndefaults:\n  - override /model: nested/wide\n  - _self_\nno_plot: true\n")
     (config / "experiment/group/run.yaml").write_text(
@@ -99,6 +95,18 @@ def test_composition_from_src_usr_config(tmp_path):
     assert composed.cfg.model.width == 321
     assert composed.cfg.no_plot is True
     assert not (tmp_path / "in").exists()
+
+
+def test_a_workspace_cannot_replace_the_core_config(tmp_path):
+    from src.app.pipeline.exceptions import ConfigurationError
+    paths = WorkspacePaths(tmp_path)
+    (paths.config / "experiment").mkdir(parents=True)
+    (paths.config / "experiment/run.yaml").write_text("# @package _global_\n{}\n")
+    (paths.config / "config.yaml").write_text("seed: 1\n")
+    with pytest.raises(ConfigurationError, match="experiment/_base.yaml"):
+        compose_experiment("run", workspace=paths)
+    from frontend.config_model import ConfigTree
+    assert ConfigTree(paths.config, workspace=paths)  # browsing still works; only composing stops
 
 
 def test_datasets_live_in_src_usr_datasets(tmp_path):

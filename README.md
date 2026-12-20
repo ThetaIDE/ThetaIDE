@@ -30,32 +30,12 @@ scores across repeated training seeds. See [Editable objectives](docs/guides/CUS
 
 ## Install
 
-Use Python 3.11, the version used in CI. See the [installation guide](docs/guides/INSTALL.md#1-requirements) for version requirements.
-
-```bash
-git clone https://github.com/ThetaIDE/ThetaIDE.git Theta-IDE
-cd Theta-IDE
-python3.11 -m venv venv
-source venv/bin/activate          # Windows: .\venv\Scripts\Activate.ps1
-pip install -e ".[dev,gui]"
-```
-
-[INSTALL.md](docs/guides/INSTALL.md) covers Windows, optional extras such as Atari, and how to verify the install.
+Follow the [installation guide](docs/guides/INSTALL.md) for macOS, Linux, and Windows.
 
 ## Run your first experiment
 
-1. Run `theta-ide` and choose **File → Open Workspace…**. Pick an empty folder outside the checkout and confirm creation.
-
-   ```bash
-   theta-ide
-   ```
-
-2. In the **Components** tab, open the Hub (the globe button at the top) and install **Theta Validation Suite**.
-   It depends on **ThetaIDE Basics**, which provides the CartPole environment, SB3 algorithms, and network models.
-3. In the **Experiment** tab, open `theta_validation/success/online_smoke` and press **F5** to launch it.
-4. Watch it train in the **Monitor** tab, then compare runs in **Results**.
-
-Press **F1** for the built-in documentation, or **Ctrl+Space** to jump to any panel, plugin or command.
+Follow [Run your first experiment](docs/guides/FIRST_EXPERIMENT.md) to train a CartPole example.
+The same guide is the first article in **Help → Documentation** (**F1**). Use **Ctrl+Space** to find a panel or command.
 
 ## Text editor
 
@@ -73,43 +53,10 @@ of silently converting them.
 
 ## Command line
 
-The IDE and the command line run the same pipeline. Experiments are named `<group>/<experiment>`, after their
-YAML file under `config/experiment/`. Run these commands in your workspace.
+The [command-line guide](docs/guides/COMMAND_LINE.md) covers workspaces, experiment runs, plotting, and sweeps.
+Use `theta --help` to list commands.
 
-```bash
-# Train an experiment (install its components from the Hub first)
-theta theta_validation/success/online_smoke
-
-# Hydra overrides go after the name
-theta theta_validation/success/online_smoke total_timesteps=2000 seed=1
-
-# Validate the config without training
-theta validate theta_validation/success/online_smoke
-
-# Inspect saved results
-theta runs list
-```
-
-Command-line runs that use the same result ID replace that run's artifacts. Pass `experiment_id=<new name>`
-to keep a separate result. Repeated-seed runs get their own stamped folder automatically. In the IDE,
-enable **Timestamp experiment** to save each launch in a separate folder.
-
-`theta --help` lists the commands. `theta launch --help` lists the common orchestration overrides.
-
-Component development also works without the desktop app:
-
-```bash
-theta component inspect blendrl
-theta component copy blendrl my_blendrl
-theta component inspect my_blendrl
-```
-
-The copy is editable in the existing research directories. Use its returned profile paths with
-`component config show`, `config set`, and `config validate`. Hub originals remain protected.
-See [Component development](docs/guides/COMPONENT_DEVELOPMENT.md) for configuration, validation, export, and
-coding-agent workflows. GUI and terminal operations share headless services.
-
-### Component overrides in experiments
+## Component overrides in experiments
 
 Open a group default or individual experiment in the **Experiment** panel and use the **Data Loaders**, **Evaluators**, and **Figures and Tables** boxes to choose components. Add **Figures and Tables** from **Add Overrides** to enable plotting; without a selection, the pipeline skips plotting. Use the plus beside the title to add an installed plotter, then edit its parameters in its card or use the card’s plus to add parameters. Selecting a component fills its first level of parameters from the installed profile; you can edit those defaults or add custom parameters. Inherited selectors show the resolved component name. Individual recipes inherit group values until they add an override. The same fields can be written directly in an experiment YAML:
 

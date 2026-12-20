@@ -612,7 +612,12 @@ def _component_parameter_schema(self, path: tuple[str, ...]) -> dict[str, Any]:
             schema = schema.get("properties", {}).get(key, {})
         return schema
     tree = self.tree
-    schema = tree.parameter_schema_for_config(str(self.current_rel_path or "")) if tree else {}
+    from src.app.verifier.language import EXPERIMENT
+
+    if path and path[0] not in EXPERIMENT and path[0] in (declared := self._scheduler_settings()):
+        schema = {"type": "object", "properties": declared}  # a setting the site's scheduler reads
+    else:
+        schema = tree.parameter_schema_for_config(str(self.current_rel_path or "")) if tree else {}
     for key in path:
         schema = schema.get("properties", {}).get(key, {}) if isinstance(schema, dict) else {}
     return schema if isinstance(schema, dict) else {}
@@ -1317,10 +1322,13 @@ def _on_recorded_metrics_changed(self, metrics):
 def add_block(self, block_name: str):
     """Add an optional configuration block to the open experiment."""
     if block_name == "objective":
-        online = (self.raw_data.get("paradigm") or self._inherited_paradigm()) == "online_rl"
+        from src.app.pipeline.objective import reported_metric
+
+        paradigm = self.raw_data.get("paradigm") or self._inherited_paradigm()
+        online = paradigm == "online_rl"
         self.raw_data["objective"] = {
             "component": "learning_curve" if online else "final_metric",
-            "params": {} if online else {"metric": "val/loss"},
+            "params": {} if online else {"metric": reported_metric({"paradigm": paradigm})},
         }
     elif block_name == "trainer":
         self.raw_data["trainer"] = {"accelerator": "cpu", "max_epochs": 25}
@@ -1573,11 +1581,10 @@ def _set_method_model(self, method_name: str, model_name: str) -> None:
 def _pin_fields_the_paradigm_forbids(self, rules):
     """Write legal values for the fields the chosen paradigm disables.
 
-    The root config.yaml defaults eval_episodes to 100 for the online case.
-    A config that simply omits it inherits that and is rejected before
-    training starts, which is why the shipped offline and supervised bases pin it.
-    Marking the field "not used" in the panel is not enough on its own:
-    the inherited value still reaches the backend.
+    A config that omits such a field inherits its value from the global or group
+    defaults, and a nonzero one is rejected before training starts. Marking the
+    field "not used" in the panel is not enough on its own: the inherited value
+    still reaches the backend.
 
     Switching back to a paradigm that allows a field clears the pin, but only
     while it still holds the value set here, so a deliberate choice survives.

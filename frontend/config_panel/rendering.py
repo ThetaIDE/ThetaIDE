@@ -23,7 +23,7 @@ def render_nodes(form, nodes, *, level=1):
     for node in nodes:
         row = node.row
         if row is None:
-            row = _parameter_header(node.title, add=node.add, remove=node.remove, heading=False)
+            row = _parameter_header(node.title, add=node.add, remove=node.remove, heading=False, parameter=True)
             caption = None
             handle = row.caption
         else:

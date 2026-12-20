@@ -98,7 +98,7 @@ def run_execution(cfg, context, plan, *, dispatch=None, parent=None, raise_on_fa
     # there so cluster publication includes every replicate.
     result_experiment_id = identity
     if not (parent or owns_run_folder(identity)):
-        stamp = datetime.now().strftime(cfg.get("experiment_stamp_format", EXPERIMENT_STAMP_FORMAT))
+        stamp = datetime.now().strftime(EXPERIMENT_STAMP_FORMAT)
         result_experiment_id = saved_run_id(identity, f"{stamp}_{execution_id[:8]}")
     relative_root = Path(paths.results_relative) / "executions" / str(cfg.group) / str(cfg.experiment_id) / execution_id
     root = paths.root / relative_root

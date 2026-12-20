@@ -43,9 +43,9 @@ experiment_id=..., dry_run=true, plot_only=true and no_plot=false.""")
 def launch_args(argv):
     parser = argparse.ArgumentParser(prog="theta launch", description="Run an experiment through the Theta pipeline.",
                                      epilog="Common overrides: site=<profile>, experiment_id=..., dry_run=true, "
-                                            "no_online=true, no_offline=true, no_plot=false, plot_only=true, remake=true, "
+                                            "no_plot=false, plot_only=true, remake=true, "
                                             "++tuning.component=<tuner>, dash=true, dash_only=true, "
-                                            "one_job_per_method=true and consolidate=true.")
+                                            "one_job_per_method=true and, on a Slurm site, ++consolidate=true.")
     parser.add_argument("experiment", help="Recipe selector relative to config/experiment, without .yaml")
     parser.add_argument("overrides", nargs="*", metavar="KEY=VALUE",
                         help="Hydra overrides such as site=<profile>, experiment_id=demo or dry_run=true")

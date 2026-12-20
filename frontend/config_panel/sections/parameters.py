@@ -13,6 +13,7 @@ from ...widgets import (
     label,
 )
 from ..catalogs import FIXED_BOX_KEYS
+from ..layout import _two_column_parameter_layout
 from ..controls import (
     ConfigBox,
     IndentedHierarchyBlock,
@@ -87,6 +88,7 @@ def _render_generic_boxes(self):
     box_props = ConfigBox()
     box_props.set_header("Parameters", add=self._dict_parameter_adder((), data))
 
+    description_form = ParameterForm()
     form = ParameterForm()
 
     desc = str(self.raw_data.get("description", "") or "").strip()
@@ -107,8 +109,10 @@ def _render_generic_boxes(self):
         }}
     """)
     desc_edit.textChanged.connect(lambda val: self._on_field_edited("description", val.strip()))
-    form.add_parameter(
-        ("description",), "Description", _parameter_row(desc_edit, remove=self._parameter_remove(("description",)))
+    # The description spans the box; parameters below it take two columns.
+    description_form.add_parameter(
+        ("description",), "Description",
+        _parameter_row(desc_edit, remove=self._parameter_remove(("description",)), expand=True),
     )
 
     leaf_params = {}
@@ -129,7 +133,9 @@ def _render_generic_boxes(self):
     elif not desc:
         form.addRow(label("No parameters configured. Use + to add one.", "muted"))
 
-    box_props.add_layout(form)
+    box_props.add_layout(description_form)
+    if form.rowCount():
+        box_props.add_layout(_two_column_parameter_layout(form))
 
     self.boxes_layout.addWidget(box_props)
 
@@ -146,7 +152,7 @@ def _render_generic_boxes(self):
             form_sec = ParameterForm()
             form_sec.setVerticalSpacing(8)
             self._render_generic_dict_contents(form_sec, section_val, (section_name,), level=1)
-            box_sec.add_layout(form_sec)
+            box_sec.add_layout(_two_column_parameter_layout(form_sec))
         self.boxes_layout.addWidget(box_sec)
 
 

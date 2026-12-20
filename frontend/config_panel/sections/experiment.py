@@ -337,19 +337,16 @@ def build(self):
         (("recover",), "Recover Checkpoint"),
         (("no_plot",), "No Plots"),
         (("run_in_parallel",), "Run methods in parallel"),
-        (("parallel_eval",), "Parallel evaluation"),
         (("one_job_per_method",), "One job per method"),
         (("timestamp_experiment",), "Timestamp experiment"),
         (("save_models",), "Save models"),
     ]
-    ALWAYS_SHOWN = (("run_in_parallel",), ("timestamp_experiment",), ("parallel_eval",), ("one_job_per_method",),
-                    ("save_models",))
+    ALWAYS_SHOWN = (("run_in_parallel",), ("timestamp_experiment",), ("one_job_per_method",), ("save_models",))
     # Flags whose unset value is true: unchecking writes false, checking removes the override.
     DEFAULT_ON = (("timestamp_experiment",), ("save_models",))
     TOOLTIPS = {
         ("timestamp_experiment",): "Save each launch under its own timestamp to keep previous runs.",
         ("run_in_parallel",): "Train every configured method in a separate process at the same time.",
-        ("parallel_eval",): "Batch sampled evaluation across environments when supported by the training backend.",
         ("one_job_per_method",): "For batch sites, submit a separate scheduler allocation for each enabled method.",
         ("save_models",): "Save each run's trained models (best, final and periodic checkpoints). Turn off for "
                           "experiments read only through their metrics, such as tuning sweeps.",

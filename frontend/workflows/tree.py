@@ -6,13 +6,13 @@ from pathlib import Path
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QIcon
-from PyQt6.QtWidgets import QAbstractItemView, QLineEdit, QMessageBox, QTreeWidget, QTreeWidgetItem, QVBoxLayout
+from PyQt6.QtWidgets import QAbstractItemView, QLineEdit, QMessageBox, QTreeWidgetItem, QVBoxLayout
 
 from src.app.services.knowledge_archive import move_entry
 
 from ..sidetabs import svg_icon
-from ..tree_tools import (TOOL_ICON_COLORS, DraggableToolButton, FileTreeItem, FileTreeWidget, GroupItemDelegate,
-                          group_heading_font, refresh_tool_icons, style_tool_button)
+from ..tree_tools import (TOOL_ICON_COLORS, ExplorerTree, FileTreeItem, FileTreeWidget, GroupItemDelegate,
+                          refresh_tool_icons)
 
 
 def workflow_id(directory: Path, path: Path) -> str:
@@ -41,9 +41,6 @@ class WorkflowTree(FileTreeWidget):
         self.populate()
 
     # ── Toolbar ──────────────────────────────────────────────────────────────
-
-    def _tool_button(self, icon_name, tooltip, button_id):
-        return style_tool_button(DraggableToolButton(button_id), icon_name, tooltip)
 
     def _toolbar_groups(self):
         return {
@@ -80,7 +77,7 @@ class WorkflowTree(FileTreeWidget):
         self.watch_search()
         layout.addWidget(self.search)
 
-        self.tree = QTreeWidget()
+        self.tree = ExplorerTree()
         self.tree.setHeaderHidden(True)
         self.tree.setIndentation(20)
         self.tree.setItemDelegate(GroupItemDelegate(self.tree))
@@ -96,13 +93,6 @@ class WorkflowTree(FileTreeWidget):
 
     # ── Contents ─────────────────────────────────────────────────────────────
 
-    def _visit(self, function, parent=None):
-        parent = parent or self.tree.invisibleRootItem()
-        for index in range(parent.childCount()):
-            child = parent.child(index)
-            function(child)
-            self._visit(function, child)
-
     def _set_icon(self, item, data):
         item.setIcon(0, svg_icon("workflow", TOOL_ICON_COLORS) if data.get("type") == "file" else QIcon())
 
@@ -113,10 +103,6 @@ class WorkflowTree(FileTreeWidget):
         if tooltip:
             item.setToolTip(0, tooltip)
         self._set_icon(item, data)
-        if data.get("is_group"):
-            font = group_heading_font(self.tree.font())
-            item.setFont(0, font)
-            item.setData(0, Qt.ItemDataRole.FontRole, font)
         return item
 
     def saved_files(self) -> list[Path]:
@@ -129,9 +115,11 @@ class WorkflowTree(FileTreeWidget):
     def populate(self, select: Path | None = None):
         """Rebuild from disk, keeping expansion and the selection (or selecting ``select``) without loading it."""
         first = self.tree.topLevelItemCount() == 0
-        collapsed = set()
-        self._visit(lambda item: collapsed.add(item.data(0, Qt.ItemDataRole.UserRole).get("rel"))
-                    if item.childCount() and not item.isExpanded() else None)
+        collapsed = {
+            item.data(0, Qt.ItemDataRole.UserRole).get("rel")
+            for item in self._tree_items()
+            if item.childCount() and not item.isExpanded()
+        }
         current = Path(select) if select is not None else self._key(self.tree.currentItem())
         blocked = self.tree.blockSignals(True)
         try:
@@ -165,9 +153,7 @@ class WorkflowTree(FileTreeWidget):
         return Path(data["path"]) if data.get("type") == "file" else None
 
     def _find(self, key):
-        found = []
-        self._visit(lambda item: found.append(item) if not found and self._key(item) == key else None)
-        return found[0] if found else None
+        return next((item for item in self._tree_items() if self._key(item) == key), None)
 
     def select(self, path: Path | None):
         """Mark a saved workflow as the loaded one, without loading it again."""

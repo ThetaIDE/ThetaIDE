@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from typing import Optional
 
-from PyQt6.QtCore import Qt, QUrl, pyqtSignal, pyqtSlot, QObject, QTimer, QPoint
+from PyQt6.QtCore import Qt, QUrl, pyqtSignal, pyqtSlot, QObject, QThreadPool, QTimer, QPoint
 from PyQt6.QtGui import QAction, QColor, QCursor
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
@@ -758,6 +758,8 @@ class TerminalPanel(QWidget):
     shells_changed = pyqtSignal()
     notification_requested = pyqtSignal(int, str, str)
 
+    _tmux_status_ready = pyqtSignal(object, object, bool)
+
     def __init__(self, cwd: Optional[str] = None, parent: Optional[QWidget] = None,
                  command: Optional[list[str]] = None, env: Optional[dict[str, str]] = None, *,
                  lazy=False, show_shell_sidebar: bool = True, startup_command: str = ""):
@@ -773,6 +775,8 @@ class TerminalPanel(QWidget):
         self.terminals: list[TerminalWidget] = []
         self._shell_creations = 0
         self._closed = False
+        self._tmux_check_pending = False
+        self._tmux_status_ready.connect(self._show_tmux_status, Qt.ConnectionType.QueuedConnection)
 
         root_layout = QVBoxLayout(self)
         root_layout.setContentsMargins(0, 0, 0, 0)
@@ -818,17 +822,24 @@ class TerminalPanel(QWidget):
 
         self.status_timer = QTimer(self)
         self.status_timer.setInterval(2000)
-        # Polls for tmux starting or stopping; nobody sees the title while the panel is hidden.
-        self.status_timer.timeout.connect(lambda: self.isVisible() and self._update_status())
-        self.status_timer.start()
+        self.status_timer.timeout.connect(self._update_status)
 
     def showEvent(self, event):
         super().showEvent(event)
         self._closed = False
-        QTimer.singleShot(0, self._ensure_initial_shell)
-        self._update_status()  # the poll skips while hidden, so catch up as soon as it's seen
+        QTimer.singleShot(0, self._initialize_visible_shell)
+        self.status_timer.start()
+        self._update_status()
+
+    def hideEvent(self, event):
+        self.status_timer.stop()
+        super().hideEvent(event)
 
     # ── Shells ───────────────────────────────────────────────────────────────
+
+    def _initialize_visible_shell(self):
+        if self.isVisible():
+            self._ensure_initial_shell()
 
     def _ensure_initial_shell(self):
         if not self._closed and not self.terminals and not self._shell_creations:
@@ -901,7 +912,10 @@ class TerminalPanel(QWidget):
     def close_shell(self, index: Optional[int] = None):
         """End a shell (the active one by default). The pane always keeps at least one."""
         if index is None:
-            index = self.terminals.index(self.terminal)
+            active = self.stack.currentWidget()
+            if active is None:
+                return
+            index = self.terminals.index(active)
         if not 0 <= index < len(self.terminals):
             return
         term = self.terminals.pop(index)
@@ -982,18 +996,41 @@ class TerminalPanel(QWidget):
                 caption = self.shell_list.itemWidget(item).findChild(QLabel, "terminalShellCaption")
                 caption.setText(text)
                 caption.setStyleSheet(f"color: {self._colors.get('muted' if exit_code is not None else 'text', '#ebdbb2')}; background: transparent;")
-        if term is self.terminal:
+        if term is self.stack.currentWidget():
             self._update_status(exit_code)
 
     def _update_status(self, exit_code: Optional[int] = None):
-        if not self.terminals:
-            return
         term = self.stack.currentWidget()
-        if term not in self.terminals:
+        if term is None:
             return
-        state = (f"exited ({exit_code})" if exit_code is not None else
-                 "exited" if not term.session_active() else
-                 "tmux (Action: C-b)" if term.pty.is_tmux_active() else "running")
+        if not term.session_active():
+            self._set_shell_status(term, f"exited ({exit_code})" if exit_code is not None else "exited")
+            return
+        self._set_shell_status(term, "running")
+        if self._tmux_check_pending or not self.isVisible() or self.shell_list.isHidden():
+            return
+        pty = term.pty
+        process = pty.process
+        if process is None:
+            return
+        self._tmux_check_pending = True
+        report = self._tmux_status_ready
+
+        def probe():
+            active = pty.is_tmux_active()
+            try:
+                report.emit(term, process, active)
+            except RuntimeError:
+                pass  # The panel was destroyed while the probe ran.
+
+        QThreadPool.globalInstance().start(probe)
+
+    def _show_tmux_status(self, term, process, active):
+        self._tmux_check_pending = False
+        if active and not self._closed and term is self.stack.currentWidget() and term.pty.process is process:
+            self._set_shell_status(term, "tmux")
+
+    def _set_shell_status(self, term, state):
         item = self.shell_list.item(self.terminals.index(term))
         if item is not None:
             item.setToolTip(f"{self._shell_name(term)} · {state}")
@@ -1084,6 +1121,7 @@ class TerminalPanel(QWidget):
 
     def closeEvent(self, event):
         self._closed = True
+        self.status_timer.stop()
         for term in self.terminals:
             term.close()
         super().closeEvent(event)

@@ -11,6 +11,7 @@ selection turns into.
 from __future__ import annotations
 
 import copy
+import os
 import re
 import shlex
 from dataclasses import dataclass, field
@@ -42,6 +43,8 @@ def component_selection(value: Any) -> tuple[str | None, dict[str, Any]]:
 # usually only one file changed, and parsing is what costs: reading the bytes is ~100x cheaper.
 # Keyed on the exact contents, not mtime, so two quick same-size writes can't return stale data.
 _PARSED: dict[Path, tuple[bytes, Any]] = {}
+# libyaml's loader builds the same values as yaml.safe_load about ten times faster.
+_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 def _read_yaml(path: Path) -> dict[str, Any]:
@@ -51,7 +54,7 @@ def _read_yaml(path: Path) -> dict[str, Any]:
         if cached is not None and cached[0] == data:
             parsed = cached[1]
         else:
-            parsed = yaml.safe_load(data) or {}
+            parsed = yaml.load(data, Loader=_LOADER) or {}
             _PARSED[path] = (data, parsed)
     except (OSError, yaml.YAMLError):
         return {}
@@ -61,37 +64,26 @@ def _read_yaml(path: Path) -> dict[str, Any]:
 def config_fingerprint(config_root: Path, *, workspace=None, memo=None, include_recipes=True) -> int:
     """Fingerprint configs and component schemas."""
     root = Path(config_root)
-    candidates = set(root.rglob("*.yaml")) | set(root.rglob("*.yml"))
+    from src.app.core.provider_discovery import provider_discovery_snapshot
+    from src.app.file_revisions import file_revision
     from src.app.workspace import WorkspacePaths
     paths = workspace or WorkspacePaths.from_config_root(root)
-    candidates.update(paths.manifests())
+    with provider_discovery_snapshot():
+        candidates = set(paths.manifests())
+        roots = dict.fromkeys((root, *paths.config_roots()))
     candidates.add(paths.data_dir / "provider_overrides.json")
     candidates.add(paths.data_dir / "extensions.json")
-    for source in paths.config_roots():
-        candidates.update(source.rglob("*.yaml"))
-        candidates.update(source.rglob("*.yml"))
-    if not include_recipes:
-        experiments = root / "experiment"
-        candidates = {path for path in candidates if not path.is_relative_to(experiments) or path.stem == "_base"}
-    entries = []
-    updated = {}
-    for path in sorted(candidates):
-        try:
-            if memo is None:
-                contents = path.read_bytes()
-            else:
-                stat = path.stat()
-                stamp = stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size
-                old = memo.get(path)
-                contents = old[1] if old is not None and old[0] == stamp else path.read_bytes()
-                updated[path] = stamp, contents
-            entries.append((str(path), contents))
-        except OSError:
-            continue
-    if memo is not None:
-        memo.clear()
-        memo.update(updated)
-    return hash(tuple(entries))
+    experiments = root / "experiment"
+    group_defaults_stem = Path(GROUP_DEFAULTS).stem
+    extensions = (".yaml", ".yml")
+    group_defaults = tuple(group_defaults_stem + extension for extension in extensions)
+    for source in roots:
+        for directory, _, filenames in os.walk(source):
+            folder = Path(directory)
+            group_defaults_only = not include_recipes and folder.is_relative_to(experiments)
+            candidates.update(folder / name for name in filenames if name.endswith(extensions)
+                              and (not group_defaults_only or name in group_defaults))
+    return file_revision(candidates, memo)
 
 
 def _yaml_files(directory: Path) -> list[Path]:
@@ -505,8 +497,8 @@ class ConfigTree:
         yet: picking that component next satisfies them, and that picker offers only
         compatible candidates. Validation still reports both.
         """
-        from src.app.core.requirements import candidate_findings
         from src.app.core.provider_catalog import kind_name
+        from src.app.core.requirements import candidate_findings
         findings = candidate_findings(dict(draft or {}), dict(method or {}), key, candidate, paths=self.workspace)
         selected = {**dict(draft or {}), **dict(method or {})}
         keys = {kind: name for name, kind in _SELECTION_KINDS.items()}

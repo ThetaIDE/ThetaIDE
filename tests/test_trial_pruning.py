@@ -157,7 +157,9 @@ def test_bundled_objectives_score_partial_panels():
     final = load_objective("final_metric")
     panel = TrialResults([RunResult(1, "running", events=[{"step": 0, "data": {"loss": 4.}}, {"step": 5, "data": {"loss": 2.}}]),
                           RunResult(2, "running", events=[{"step": 0, "data": {"loss": 6.}}])], {})
-    assert final.intermediate(panel, {"metric": "loss"}) == ObjectiveProgress(0, 5.0, {"per_run": [4., 6.]})
+    assert final.intermediate(panel, {"metric": "loss"}) == panel.metric_progress("loss") == (
+        ObjectiveProgress(0, 5.0, {"per_run": [4., 6.]})
+    )
 
 
 def test_progress_scorer_ignores_an_incomplete_trailing_line(tmp_path):

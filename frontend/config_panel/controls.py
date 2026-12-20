@@ -23,6 +23,8 @@ from PyQt6.QtWidgets import (
     QMenu,
     QSizePolicy,
     QSpacerItem,
+    QStyle,
+    QStyleOptionFrame,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -38,7 +40,7 @@ CONTENT_WIDTH = 960
 PAGE_MARGINS = (12, 10, 12, 16)
 # A centered column of boxes under a header (Experiments, Components, Settings): PAGE_MARGINS with
 # room above the first box.
-BOX_COLUMN_MARGINS = (12, 24, 12, 16)
+BOX_COLUMN_MARGINS = (12, 72, 12, 16)
 PAGE_SPACING = 14
 NUMBER_FIELD_WIDTH = 140
 TEXT_FIELD_WIDTH = 220
@@ -320,6 +322,8 @@ def configure_editor(widget, *, compact=False, field_width=None):
             widget.setMinimumWidth(NUMBER_FIELD_WIDTH if compact else width)
             widget.setMaximumWidth(width)
         widget.setSizePolicy(QSizePolicy.Policy.Expanding, widget.sizePolicy().verticalPolicy())
+    if isinstance(widget, QLineEdit) and not widget.hasFocus():
+        widget.home(False)  # A value too long for its field shows its start, not its end.
 
 
 class ParameterRow(QHBoxLayout):
@@ -415,14 +419,20 @@ def _collapsible_parameter_label(title, children, *, expanded=True, on_toggled=N
     return container
 
 
-def _parameter_header(title, *, add=None, remove=None, heading=True, leading=None):
-    """Every parameter container puts its adder immediately after its title."""
+def _parameter_header(title, *, add=None, remove=None, heading=True, leading=None, parameter=False):
+    """Every parameter container puts its adder immediately after its title.
+
+    A ``parameter`` header names a parameter that holds others, so it reads as a parameter key."""
     row = QHBoxLayout()
     row.setSpacing(8)
     if leading is not None:
         row.addWidget(leading)
-    title_widget = _parameter_title(title) if heading else label(title, "muted")
-    if not heading:
+    if parameter:
+        title_widget = ParameterLabel(title)
+        title_widget.setProperty("typographyRole", "parentParameter")
+    else:
+        title_widget = _parameter_title(title) if heading else label(title, "muted")
+    if not heading and not parameter:
         title_widget.setProperty("typographyRole", "subsection")
     row.caption = title_widget
     row.addWidget(title_widget)
@@ -454,7 +464,7 @@ class ParameterLabel(QLabel):
         readable = (
             self._caption.replace("_", " ").capitalize()
             if enabled and self.property("typographyRole") != "literal"
-            and re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+", self._caption)
+            and re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", self._caption)
             else self._caption
         )
         if self.text() != readable:
@@ -477,6 +487,84 @@ class ParameterLabel(QLabel):
         hint = super().sizeHint()
         width = self.maximumWidth() if self.maximumWidth() < 16777215 else hint.width()
         return QSize(width, hint.height())
+
+
+class _OverflowReveal(QObject):
+    """While a right-justified editor has focus, widen it to the left until its whole value shows.
+
+    It grows into the free space between its label and itself, never over the label or its
+    row's actions, and returns to its usual width when focus leaves.
+    """
+
+    @classmethod
+    def install(cls, outer, row):
+        editor = getattr(outer, "_parameter_editor", None) or outer
+        line = editor if isinstance(editor, QLineEdit) else getattr(editor, "lineEdit", lambda: None)()
+        if line is None or editor.maximumWidth() >= 16777215 or getattr(editor, "_overflow_reveal", None):
+            return
+        editor._overflow_reveal = cls(editor, outer, line, row)
+
+    def __init__(self, editor, outer, line, row):
+        super().__init__(editor)
+        self._editor, self._outer, self._line = weakref.ref(editor), weakref.ref(outer), weakref.ref(line)
+        self._row = weakref.ref(row)
+        self._usual = None
+        self._room = 0
+        for widget in {editor, line}:
+            widget.installEventFilter(self)
+        line.textChanged.connect(self._fit)
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.FocusIn and self._usual is None:
+            self._expand()
+        elif event.type() == QEvent.Type.FocusOut:
+            QTimer.singleShot(0, self._collapse_unless_focused)
+        return False
+
+    def _parts(self):
+        parts = self._editor(), self._outer(), self._line(), self._row()
+        return None if any(part is None or sip.isdeleted(part) for part in parts) else parts
+
+    def _expand(self):
+        parts = self._parts()
+        if parts is None:
+            return
+        editor, outer, _, row = parts
+        self._usual = (editor.minimumWidth(), editor.maximumWidth())
+        # The room an editor may take: everything from the row's left edge to its own right edge.
+        self._room = outer.geometry().right() - row.geometry().left() + 1 - (outer.width() - editor.width())
+        self._fit()
+
+    def _fit(self, *_):
+        parts = self._parts()
+        if parts is None or self._usual is None:
+            return
+        editor, _, line, _ = parts
+        option = QStyleOptionFrame()
+        line.initStyleOption(option)
+        contents = line.style().subElementRect(QStyle.SubElement.SE_LineEditContents, option, line)
+        margins = line.textMargins()
+        chrome = editor.width() - contents.width() + margins.left() + margins.right() + 6
+        needed = line.fontMetrics().horizontalAdvance(line.text()) + chrome
+        width = max(self._usual[0], min(needed, self._room - 2))
+        if width <= self._usual[1]:
+            editor.setMinimumWidth(self._usual[0])
+            editor.setMaximumWidth(self._usual[1])
+        else:
+            editor.setMinimumWidth(width)
+            editor.setMaximumWidth(width)
+
+    def _collapse_unless_focused(self):
+        parts = self._parts()
+        if parts is None or self._usual is None:
+            return
+        editor = parts[0]
+        focused = QApplication.focusWidget()
+        if focused is not None and (focused is editor or editor.isAncestorOf(focused)):
+            return
+        editor.setMinimumWidth(self._usual[0])
+        editor.setMaximumWidth(self._usual[1])
+        self._usual = None
 
 
 class _ActionGutter(QSpacerItem):
@@ -665,6 +753,9 @@ class ParameterForm(QFormLayout):
         row.insertStretch(0, 1)
         row._action_gutter = _ActionGutter(row)
         row.addItem(row._action_gutter)
+        outer = row.itemAt(1).widget()
+        if outer is not None:
+            _OverflowReveal.install(outer, row)
 
     def preferred_label_width(self):
         widths = [self.label_width or (120 if self.compact else PARAM_LABEL_WIDTH)]

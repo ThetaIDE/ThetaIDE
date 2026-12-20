@@ -313,11 +313,11 @@ class PosixPtySession(QObject):
 
     def is_tmux_active(self) -> bool:
         """Check if tmux is currently running in this terminal session."""
-        if not self.is_alive() or not self.process:
+        process = self.process
+        if process is None or process.poll() is not None:
             return False
-        pid = self.process.pid
-        # Linux: read the shell's children from /proc. This runs on the UI thread every couple of
-        # seconds, and spawning pgrep + ps there stalled the window ~40 ms each time.
+        pid = process.pid
+        # Linux exposes child processes without having to spawn pgrep and ps.
         children = Path(f"/proc/{pid}/task/{pid}/children")
         if children.exists():
             try:

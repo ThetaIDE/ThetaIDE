@@ -8,7 +8,7 @@ from functools import cache
 from pathlib import Path
 
 from PyQt6.QtCore import QFileSystemWatcher, QObject, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFontDatabase, QPalette
+from PyQt6.QtGui import QColor, QFont, QFontDatabase, QPalette
 from PyQt6.QtWidgets import QApplication
 
 from .settings import file_revision, settings_lock
@@ -160,6 +160,14 @@ def theme_color(value):
     return colors.get(_SWATCH_ROLES.get(value, value), value)
 
 
+def paint_font(widget, point_size, weight=QFont.Weight.Normal) -> QFont:
+    """The typography theme's family for text ``widget`` paints itself, at a point size."""
+    font = QFont(widget.font()) if widget is not None else QFont()
+    font.setPointSizeF(point_size)
+    font.setWeight(weight)
+    return font
+
+
 def validate_theme(value):
     if not isinstance(value, dict) or not isinstance(value.get("name"), str):
         raise ValueError("A theme needs a name and a colors object.")
@@ -233,6 +241,11 @@ QLabel#brand { color: #fabd2f; font-size: 24px; font-weight: 700; padding-right:
 QLabel#muted { color: #a89984; }
 QLabel#heading { font-size: 23px; font-weight: 600; }
 QLabel#hubHeading { background: transparent; font-size: 32px; font-weight: 700; }
+QLabel#hubCardTitle { font-size: 17px; font-weight: 700; }
+QLabel#hubDialogTitle { font-size: 15px; font-weight: 700; }
+QLabel#hubCardMeta, QLabel#hubCardSource, QLabel#hubStatus { font-size: 11px; }
+QLabel#hubCardSource, QLabel#hubMembersHeading { font-weight: 600; }
+QLabel#hubCardDescription { font-size: 12px; }
 QLabel#cardTitle { font-size: 16px; font-weight: 600; }
 QLabel#eyebrow { color: #83a598; font-size: 10px; font-weight: 700; }
 QLabel#badge { background: #3c3836; color: #fabd2f; border-radius: 4px; padding: 5px 9px; }
@@ -411,19 +424,34 @@ QLineEdit#methodEditor, QLineEdit#newMethodEditor { padding: 2px 6px; border-rad
 
 @dataclass(frozen=True)
 class TypographyRole:
+    """A text style. Its selectors get its family and size, or with ``properties`` set, a widget class's
+    ``<properties>Family`` and ``<properties>PixelSize`` properties, for text a delegate draws."""
     label: str
     size: int
     selectors: str
+    properties: str = ""
+
+
+# The value editors of parameter rows (configure_editor marks them), not their wrappers or descriptions.
+_PARAMETER_EDITORS = ", ".join(f'{kind}[parameterManaged="true"]'
+                               for kind in ("QLineEdit", "QComboBox", "QSpinBox", "QDoubleSpinBox"))
+
+
+def _parameter_editors(state=""):
+    return ", ".join(f"{selector}{state}" for selector in _PARAMETER_EDITORS.split(", "))
 
 
 TYPOGRAPHY_ROLES = {
-    "interface": TypographyRole("General interface", 13, "*"),
-    "title": TypographyRole("Experiment and run titles", 23, 'QLabel#heading, QPushButton#breadcrumbButton, QLineEdit#titleEditor'),
+    "interface": TypographyRole("General interface", 13, '*, QTextEdit[parameterText="true"]'),
+    "title": TypographyRole(
+        "Experiment and run titles", 23, 'QLabel#heading, QPushButton#breadcrumbButton, QLineEdit#titleEditor, QLabel#hubHeading',
+    ),
     "breadcrumb": TypographyRole(
         "Experiment group and path", 23, 'QLabel#heading[typographyRole="breadcrumb"], QPushButton#breadcrumbButton[typographyRole="breadcrumb"], QLineEdit#groupEditor',
     ),
     "section": TypographyRole(
-        "Panel and section headings", 16, 'QLabel#heading[typographyRole="section"], QLabel#cardTitle',
+        "Panel and section headings", 16,
+        'QLabel#heading[typographyRole="section"], QLabel#cardTitle, QLabel#hubCardTitle, QLabel#hubDialogTitle',
     ),
     "subsection": TypographyRole(
         "Method and subsection headings", 14,
@@ -432,12 +460,15 @@ TYPOGRAPHY_ROLES = {
         'QToolButton#resultsSection, QLabel#eyebrow[typographyRole="section"]',
     ),
     "subtitle": TypographyRole(
-        "Subtitles and hints", 12, 'QLabel#muted[typographyRole="subtitle"], QLabel#resultsKpiCaption, QLabel#launcherHint',
+        "Subtitles and hints", 12,
+        'QLabel#muted[typographyRole="subtitle"], QLabel#resultsKpiCaption, QLabel#launcherHint, '
+        'QLabel#hubCardMeta, QLabel#hubCardSource, QLabel#hubStatus',
     ),
-    "experiment_tree": TypographyRole("Experiment and component trees", 12, "ComponentConfigTree"),
+    "tree": TypographyRole("Explorer trees", 12, 'QTreeView[thetaFileTree="true"]'),
+    "tree_group": TypographyRole("Tree group headings", 15, "ExplorerTree", properties="group"),
     "parameter_label": TypographyRole("Parameter labels", 13, "ParameterLabel"),
     "parameter_value": TypographyRole(
-        "Parameter editors", 13, 'QWidget[parameterEditor="true"], QTextEdit[parameterText="true"]',
+        "Parameter values", 13, _PARAMETER_EDITORS,
     ),
     "provenance": TypographyRole(
         "Inherited keys and source paths", 12,
@@ -469,6 +500,7 @@ class TypographyTheme:
     friendly_captions: bool = False  # "Learning rate" for learning_rate, with the key in the tooltip
     elide_titles: bool = False
     compact_trees: bool = False
+    group_weight: int = 700  # The weight of tree group headings
     comparison_tables: bool = False  # Right-aligned tabular figures in metric tables
     css: str = ""
 
@@ -479,7 +511,7 @@ class TypographyTheme:
 ParameterLabel {{ qproperty-friendlyCaption: {flag(self.friendly_captions)}; }}
 TitleLabel {{ qproperty-elideTitle: false; }}
 TitleLabel[typographyRole="document"] {{ qproperty-elideTitle: {flag(self.elide_titles)}; }}
-ComponentConfigTree {{ qproperty-compactTypography: {flag(self.compact_trees)}; }}
+ExplorerTree {{ qproperty-compactTypography: {flag(self.compact_trees)}; qproperty-groupWeight: {self.group_weight}; }}
 MetricComparisonTable {{ qproperty-comparisonTypography: {flag(self.comparison_tables)}; }}
 """
 
@@ -505,46 +537,60 @@ QLineEdit#groupEditor, QLineEdit#titleEditor { font-size: 20px; font-weight: 600
         "Editorial", "Light serif headlines over a quiet geometric sans, set like a research journal.", "Reward models",
         families={
             "interface": _SANS, "title": _SERIF, "breadcrumb": _SERIF, "section": _SERIF, "metric": _SERIF,
-            "provenance": _MONO, "code": _MONO,
+            "tree_group": _SERIF, "parameter_value": _MONO, "provenance": _MONO, "code": _MONO,
             "doc_title": _SERIF, "doc_heading": _SERIF, "doc_body": _SERIF,
         },
         sizes={
-            "title": 26, "breadcrumb": 26, "section": 19, "subsection": 12, "experiment_tree": 13,
+            "title": 26, "breadcrumb": 26, "section": 19, "subsection": 12, "tree": 13, "tree_group": 18,
+            "parameter_value": 12,
             "provenance": 11, "metric": 22, "doc_title": 36, "doc_heading": 23, "doc_body": 16,
         },
-        display_weight=400, friendly_captions=True, elide_titles=True, compact_trees=True, comparison_tables=True,
+        display_weight=400, group_weight=500, friendly_captions=True, elide_titles=True, compact_trees=True,
+        comparison_tables=True,
         css="""
-QLabel#heading, QPushButton#breadcrumbButton, QLineEdit#titleEditor, QLineEdit#groupEditor { font-weight: 400; }
+QLabel#heading, QPushButton#breadcrumbButton, QLineEdit#titleEditor, QLineEdit#groupEditor,
+QLabel#hubHeading { font-weight: 400; }
 TitleLabel { font-weight: 400; }
-QLabel#heading[typographyRole="section"], QLabel#cardTitle { font-weight: 500; }
+QLabel#heading[typographyRole="section"], QLabel#cardTitle, QLabel#hubCardTitle, QLabel#hubDialogTitle { font-weight: 500; }
 QLabel#cardTitle[typographyRole="methodGroup"], QLabel#muted[typographyRole="subsection"],
 QLineEdit#methodEditor, QLineEdit#newMethodEditor { color: #ebdbb2; font-weight: 600; }
 QToolButton#resultsSection, QLabel#eyebrow[typographyRole="section"] { color: #a89984; font-weight: 600; }
 QToolButton#resultsSection:hover { color: #ebdbb2; }
-ParameterLabel { font-weight: 400; }
-ParameterLabel[typographyRole="parentParameter"] { font-weight: 500; }
+ParameterLabel { font-weight: 400; color: #a89984; }
+ParameterLabel[typographyRole="parentParameter"] { font-weight: 500; color: #ebdbb2; }
 QLabel#resultsKpiCaption, QLabel#launcherHint { color: #a89984; }
 QLabel#resultsCardValue, QLabel#resultsKpiValue { font-weight: 400; }
+""" + f"""
+{_parameter_editors()} {{
+    background: transparent; border: 0; border-bottom: 1px solid #504945; border-radius: 0; padding: 5px 4px;
+}}
+{_parameter_editors(":hover")} {{ border-bottom-color: #a89984; }}
+{_parameter_editors(":focus")}, {_parameter_editors('[parameterInvalid="true"]')} {{ border-bottom-color: #d79921; }}
+{_parameter_editors(":disabled")} {{ border-bottom-style: dotted; }}
+QComboBox[parameterManaged="true"] {{ padding-right: 22px; }}
+QComboBox[parameterManaged="true"]::drop-down {{ background: transparent; border: 0; width: 20px; }}
+QComboBox[parameterManaged="true"]::drop-down:hover, QComboBox[parameterManaged="true"]::drop-down:on {{ background: transparent; }}
+QTextEdit[parameterText="true"] {{ background: transparent; border-color: #3c3836; }}
 """,
     ),
     "terminal": TypographyTheme(
         "Terminal", "Monospace everywhere, phosphor display type and raw config keys.", "> run_pipeline_",
         families={
             "interface": _MONO, "title": _CRT, "breadcrumb": _CRT, "section": _CRT, "metric": _CRT,
-            "doc_title": _CRT, "doc_heading": _CRT,
+            "tree_group": _CRT, "doc_title": _CRT, "doc_heading": _CRT,
         },
         # VT323 is drawn small for its size, so its roles are set larger. Monospace parameter labels are
         # wider than the label column's proportional captions, so they are set a size down.
         sizes={
             "interface": 12, "title": 32, "breadcrumb": 32, "section": 24, "subsection": 12,
             "subtitle": 11, "parameter_label": 11, "parameter_value": 12, "provenance": 11,
-            "metric": 28, "doc_title": 44, "doc_heading": 30, "doc_body": 14,
+            "tree_group": 22, "metric": 28, "doc_title": 44, "doc_heading": 30, "doc_body": 14,
         },
-        display_weight=400, elide_titles=True, compact_trees=True, comparison_tables=True,
+        display_weight=400, group_weight=400, elide_titles=True, compact_trees=True, comparison_tables=True,
         css="""
 QLabel#heading, QPushButton#breadcrumbButton, QLineEdit#titleEditor, QLineEdit#groupEditor,
-TitleLabel, QLabel#heading[typographyRole="section"], QLabel#cardTitle,
-QLabel#resultsCardValue, QLabel#resultsKpiValue { font-weight: 400; }
+TitleLabel, QLabel#heading[typographyRole="section"], QLabel#cardTitle, QLabel#hubHeading,
+QLabel#hubCardTitle, QLabel#hubDialogTitle, QLabel#resultsCardValue, QLabel#resultsKpiValue { font-weight: 400; }
 QLabel#cardTitle[typographyRole="methodGroup"], QLabel#muted[typographyRole="subsection"],
 QLineEdit#methodEditor, QLineEdit#newMethodEditor { color: #fabd2f; font-weight: 700; }
 QToolButton#resultsSection, QLabel#eyebrow[typographyRole="section"] { color: #b8bb26; font-weight: 700; }
@@ -664,6 +710,11 @@ def stylesheet(theme, zoom: float = 1.0, *, typography: str = DEFAULT_TYPOGRAPHY
     styles = resolve_typography(typography, typography_choices or {})
     for key, role in TYPOGRAPHY_ROLES.items():
         entry = styles[key]
+        if role.properties:  # Always set, so a theme without them resets the last theme's.
+            size = max(6, round(entry["size"] * zoom)) if entry["size"] is not None else 0
+            style += (f'\n{role.selectors} {{ qproperty-{role.properties}Family: "{entry["family"]}"; '
+                      f"qproperty-{role.properties}PixelSize: {size}; }}")
+            continue
         declarations = []
         if entry["size"] is not None:
             declarations.append(f"font-size: {max(6, round(entry['size'] * zoom))}px;")

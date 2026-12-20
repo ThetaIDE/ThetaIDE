@@ -72,10 +72,10 @@ class ProgressPruning:
         request_path(directory, self.cancel_target).touch()
 
 
-def progress_pruning(cfg, scoring_cfg, version, output, *, paths):
+def progress_pruning(cfg, version, output, *, scoring, paths):
     """The watcher for an active pruning trial, or None when pruning is off."""
     from omegaconf import OmegaConf
-    from src.app.objectives.api import validate_objective
+
     from src.app.objectives.evaluation import ProgressScorer
     from src.app.pipeline.tuners import trial_monitor
     from src.app.pipeline.tuning_features import validate_tuning_compatibility
@@ -85,8 +85,8 @@ def progress_pruning(cfg, scoring_cfg, version, output, *, paths):
     monitor = trial_monitor(cfg)
     if monitor is None:
         return None
-    component, params = validate_objective(scoring_cfg, paths=paths)
-    config = OmegaConf.to_container(scoring_cfg, resolve=True)
+    component, params = scoring
+    config = OmegaConf.to_container(cfg, resolve=True)
     if not os.environ.get("THETA_CANCEL_DIR"):
         # Launches from the IDE and terminal provide one; a bare Hydra launch gets the trial's own.
         os.environ["THETA_CANCEL_DIR"] = str((Path(output) / "cancellations").resolve())

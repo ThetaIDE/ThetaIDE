@@ -7,6 +7,8 @@ Documentation is organized by purpose and shared by human contributors and codin
 ## Guides
 
 - [Install and launch ThetaIDE](guides/INSTALL.md) — setup, local state, and the developer reload button.
+- [Run your first experiment](guides/FIRST_EXPERIMENT.md) — the CartPole walkthrough shown in F1.
+- [Command-line workflows](guides/COMMAND_LINE.md) — workspaces, validation, launches, plotting, and sweeps.
 - [Develop components from the GUI or terminal](guides/COMPONENT_DEVELOPMENT.md)
 - [Create editable objectives](guides/CUSTOM_OBJECTIVES.md)
 - [Use mechanistic monitors](guides/MECHANISTIC_MONITORS.md)

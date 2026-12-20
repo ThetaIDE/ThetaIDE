@@ -120,7 +120,10 @@ deviation, or the mean of the worst `ceil(fraction * runs)` scores. Completed
 curves must cover transition zero through the budget; overshoot is clipped by
 interpolation. Failed runs receive `failed_run_score` (default zero). This
 default assumes a nonnegative normalized reward scale; customize it for other
-tasks. The final-metric scorer fails if any sample fails or omits its metric.
+tasks. In **Reported metric** mode, the pipeline averages the final selected
+metric across seeds and uses the latest checkpoint reached by every seed for
+pruning. The explicit final-metric objective uses the same scoring. Both fail
+if a sample fails or omits the metric.
 
 For convergence-focused selection, set `curve.start_fraction: 0.75` to score
 only the last quarter of the budget. Window boundaries are interpolated; the
@@ -148,6 +151,8 @@ event stream stays in its own log folder (`artifacts.logs`) and is not copied in
 in Monitor/Results as `objective/<component>`. Tuning summaries link to the
 objective artifact. A winning seed panel retains all checkpoints and selects
 the configuration; it does not choose or promote an arbitrary sample model.
+In **Reported metric** mode the record has `objective: null`, the metric name
+under `params.metric`, and the scalar is recorded under the metric's own name.
 
 A launch [copies its components when it starts](../reference/LAUNCHES.md#configuration-snapshot), so every trial of
 that launch is scored by the same source. An edit applies from the next launch. Don't edit an objective between

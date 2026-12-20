@@ -100,8 +100,8 @@ class TestDocumentationPlugin(unittest.TestCase):
         self.window.tabs.setCurrentWidget(instance.panel)
         instance.panel.select_article("hotkeys", new_tab=True)
         self.window.menu_actions["close_tab"].trigger()
-        self.assertEqual(instance.panel.document_tabs.keys(), ["overview"])
-        self.assertEqual(instance.panel.current_article_id, "overview")
+        self.assertEqual(instance.panel.document_tabs.keys(), ["first_experiment"])
+        self.assertEqual(instance.panel.current_article_id, "first_experiment")
 
         # 2. Disable plugin
         success = manager.disable_plugin("documentation")
@@ -176,12 +176,14 @@ class TestDocumentationPlugin(unittest.TestCase):
         context = self.window.plugin_manager.contexts.get("documentation")
         panel = DocumentationPanel(context=context)
 
-        # Default article is overview
-        self.assertEqual(panel.current_article_id, "overview")
-        self.assertEqual(panel.browser.document().begin().text(), "Welcome & Architecture Overview")
-        self.assertIn("Theta-IDE", panel.browser.toPlainText())
+        # The first-run guide is the default article
+        self.assertEqual(panel.current_article_id, "first_experiment")
+        self.assertEqual(panel.browser.document().begin().text(), "Run your first experiment")
+        self.assertIn("theta_validation/success/online_smoke", panel.browser.toPlainText())
+        self.assertIn('href="ide://component_hub"', panel.browser.toHtml())
+        self.assertIn('href="ide://results"', panel.browser.toHtml())
 
-        # Double-click a different article, keeping the overview available.
+        # Double-click a different article, keeping the first-run guide available.
         panel.resize(1000, 720)
         panel.show()
         app.processEvents()
@@ -196,10 +198,10 @@ class TestDocumentationPlugin(unittest.TestCase):
         self.assertEqual(panel.current_article_id, "hotkeys")
         self.assertEqual(panel.browser.document().begin().text(), get_article_by_id("hotkeys").title)
         self.assertIn("Ctrl+B", panel.browser.toPlainText())
-        self.assertEqual(panel.document_tabs.keys(), ["overview", "hotkeys"])
+        self.assertEqual(panel.document_tabs.keys(), ["first_experiment", "hotkeys"])
         self.assertFalse(panel.document_tabs.isHidden())
         panel.document_tabs.bar.setCurrentIndex(0)
-        self.assertEqual(panel.current_article_id, "overview")
+        self.assertEqual(panel.current_article_id, "first_experiment")
         self.assertTrue(panel.close_current_tab())
         self.assertEqual(panel.current_article_id, "hotkeys")
         self.assertTrue(panel.document_tabs.isHidden())
@@ -234,11 +236,14 @@ class TestDocumentationPlugin(unittest.TestCase):
         from src.plugins.app.bundled.documentation.panel import _boxed_code_blocks
 
         article = get_article_by_id("cli_workflows")
-        blocks = article.html_content.count("<pre><code>")
+        blocks = article.html_content.count("<pre><code")
         self.assertGreater(blocks, 0)
         boxed = _boxed_code_blocks(article.html_content)
-        self.assertNotIn("<pre><code>", boxed)
+        self.assertNotIn("<pre><code", boxed)
         self.assertEqual(boxed.count('<table class="code"'), blocks)
+        doc = QTextDocument()
+        doc.setHtml(boxed)
+        self.assertIn("theta launch <group>/<experiment> plot_only=true", doc.toPlainText())
 
     def test_open_article_follows_a_theme_switch(self):
         from frontend.theme import BUILTINS
@@ -324,7 +329,7 @@ class TestDocumentationPlugin(unittest.TestCase):
         self.assertEqual([c.text(0) for c in categories], list(dict.fromkeys(a.category for a in ARTICLES)))
         self.assertTrue(all(c.data(0, role)[0] == CATEGORY and c.isExpanded() for c in categories))
         self.assertEqual(len(panel.article_items()), len(ARTICLES))
-        self.assertEqual(panel.outline.tree.currentItem().data(0, role), (ARTICLE, "overview", None))
+        self.assertEqual(panel.outline.tree.currentItem().data(0, role), (ARTICLE, "first_experiment", None))
         for item in panel.article_items():
             kind, article_id, _ = item.data(0, role)
             self.assertEqual(kind, ARTICLE)
@@ -369,10 +374,10 @@ class TestDocumentationPlugin(unittest.TestCase):
         categories = [panel.outline.tree.topLevelItem(i) for i in range(panel.outline.tree.topLevelItemCount())]
         panel.outline.btn_collapse.click()
         self.assertFalse(any(c.isExpanded() for c in categories))
-        self.assertEqual(self.expanded_articles(panel), ["overview"])
+        self.assertEqual(self.expanded_articles(panel), ["first_experiment"])
         panel.outline.btn_expand.click()
         self.assertTrue(all(c.isExpanded() for c in categories))
-        self.assertEqual(self.expanded_articles(panel), ["overview"])
+        self.assertEqual(self.expanded_articles(panel), ["first_experiment"])
 
     def test_expansion_survives_rebuilding_the_outline(self):
         panel = DocumentationPanel(context=None)
@@ -449,6 +454,7 @@ class TestDocumentationPlugin(unittest.TestCase):
         self.assertNotIn("Welcome to Theta-IDE</p>", body)
         self.assertIn('<p class="doc-heading"><a name="sec-0"></a>', body)
         panel = self.shown_panel()
+        panel.select_article(article.id)
         document = panel.browser.document()
         self.assertEqual(document.begin().text(), article.title)
         self.assertEqual(document.begin().next().text(), article.summary)
@@ -540,7 +546,9 @@ class TestDocumentationPlugin(unittest.TestCase):
         heading = doc.find("Running Experiments", 0, QTextDocument.FindFlag.FindCaseSensitively)
         self.assertEqual(heading.charFormat().font().pixelSize(), 24)
         self.assertEqual(doc.begin().next().begin().fragment().charFormat().font().pixelSize(), 18)
-        self.assertEqual(doc.find("python run_pipeline.py").charFormat().font().pixelSize(), 16)
+        command = doc.find("theta launch theta_validation/success/online_smoke")
+        self.assertFalse(command.isNull())
+        self.assertEqual(command.charFormat().font().pixelSize(), 16)
 
         settings.set("appearance", "zoom", 1.5)
         self.assertEqual(doc.find(title).charFormat().font().pixelSize(), round(33 * 1.5))

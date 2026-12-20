@@ -53,7 +53,8 @@ def test_async_update_batches_callbacks_and_replaces_stale_card(tmp_path, monkey
     assert max(progress) < 100
     card = view.cards['example']
     assert card.component.installed_version == '2.0.0'
-    assert card.btn_action.text() == 'Uninstall'
+    assert card.btn_action.toolTip() == 'Uninstall'
+    assert view.visible_ids() == ['example']
     assert card.btn_action.isEnabled() and card.progress_bar.isHidden()
     view.deleteLater()
 
@@ -71,6 +72,7 @@ def test_failed_update_is_visible_without_footer(tmp_path, monkeypatch):
     monkeypatch.setattr(client.installer, 'install', fail)
     view = HubView(client)
     view._populate_cards(client.components)
+    view.show_installed.setChecked(False)
     finished = []
     client.installFinished.connect(lambda *args: finished.append(args))
     view.cards['example']._on_action_clicked()
@@ -79,6 +81,7 @@ def test_failed_update_is_visible_without_footer(tmp_path, monkeypatch):
     assert not finished[0][1]
     assert card.operation_error.text() == 'Local source changes must be preserved'
     assert not card.operation_error.isHidden()
+    assert view.status_label.text() == 'Install of Example failed: Local source changes must be preserved'
     assert card.progress_bar.isHidden() and card.btn_action.isEnabled()
     view.deleteLater()
 

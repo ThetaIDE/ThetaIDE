@@ -262,11 +262,9 @@ def test_saved_experiment_profile_runs_its_declared_identity_after_restart(model
     model_file = ws / workspace_layout('models', 'fork/model.py')
     model_file.write_text(model_file.read_text().replace('return 1', 'return 81'))
     config_root = cfg(ws)
-    (config_root / 'config.yaml').write_text('defaults:\n  - _self_\n  - model: null\n  - agent: null\n  - paradigm: null\n')
-    for kind in ('agent', 'paradigm', 'experiment'):
+    for kind in ('agent', 'experiment'):
         (config_root / kind).mkdir(exist_ok=True)
     (config_root / 'agent/probe.yaml').write_text('algorithm: probe\n')
-    (config_root / 'paradigm/online_rl.yaml').write_text('{}\n')
     experiment = config_root / 'experiment/check.yaml'
     experiment.write_text('methods:\n  parent_run:\n    agent: probe\n    model: parent/default\n  fork_run:\n    agent: probe\n    model: fork/default\n')
     code = f"""import json

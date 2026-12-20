@@ -34,11 +34,10 @@ def test_native_profiles_compose_through_hydra(tmp_path):
     component(tmp_path)
     config = tmp_path / workspace_layout('config')
     config.mkdir(parents=True)
-    (config / 'config.yaml').write_text('defaults:\n  - site: example/cpu\n  - _self_\n')
     paths = WorkspacePaths(tmp_path)
-    search = '[' + ','.join('file://' + str(p) for p in paths.config_roots() if p != config) + ']'
+    search = '[' + ','.join('file://' + str(p) for p in paths.config_roots() if p != paths.framework_config) + ']'
     GlobalHydra.instance().clear()
-    with initialize_config_dir(config_dir=str(config), version_base=None):
+    with initialize_config_dir(config_dir=str(paths.framework_config), version_base=None):
         cfg = compose(config_name='config', overrides=['site=example/gpu', 'hydra.searchpath=' + search])
     assert OmegaConf.to_container(cfg.site) == load(tmp_path, 'example/gpu')
 

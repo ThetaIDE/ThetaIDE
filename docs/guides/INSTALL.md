@@ -98,6 +98,11 @@ theta-ide
 
 To open another workspace while working, use **File → New Workspace…**, **Open Workspace…**, or **Open Recent**. Each workspace opens in its own desktop process. The embedded terminal starts at the workspace root by default.
 
+Press **Action + ;** to return to the last active pane. The default Action key is **Ctrl+B**.
+In **Settings → Hotkeys → Pane shortcuts**, you can rebind **Previous pane** and turn on
+**Repeat shortcut to return to previous pane**. With the option on, pressing the active pane's
+shortcut again returns to the pane you last used. The repeat option is off by default.
+
 Installing the package also adds two commands: `theta-ide` opens the desktop, and `theta` is
 `run_pipeline.py` (experiments, `theta component …` and `theta site …`). Neither needs the repository as its
 working directory.
@@ -154,11 +159,16 @@ fonts, sizes and weights of all text in the app, and is saved as
 
 - **Theta** (`theta`) uses the platform's own fonts at Theta's standard sizes.
 - **Editorial** (`editorial`) sets light [Source Serif 4](https://github.com/adobe-fonts/source-serif)
-  headlines, documentation and metric values over [DM Sans](https://github.com/googlefonts/dm-fonts)
-  interface text, with readable parameter names. Hover a renamed parameter to see its YAML key.
+  headlines, tree group headings, documentation and metric values over
+  [DM Sans](https://github.com/googlefonts/dm-fonts) interface text. Parameter names are readable
+  and set in a quieter color; hover a renamed parameter to see its YAML key. Parameter values are set
+  in [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) on underlined fields.
 - **Terminal** (`terminal`) sets everything in [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono),
-  with [VT323](https://github.com/phoikoi/VT323) for titles, headings and metric values,
-  and shows parameters by their YAML keys.
+  with [VT323](https://github.com/phoikoi/VT323) for titles, headings, tree group headings and metric
+  values, and shows parameters by their YAML keys.
+
+Every explorer tree follows the typography theme: the **Explorer trees** text style sets its rows,
+and **Tree group headings** its group folders.
 
 Under **Customize theme**, select a **Text style** to change its **Font family**
 and **Font size**. Sizes are relative to 100% display scale. Each typography theme

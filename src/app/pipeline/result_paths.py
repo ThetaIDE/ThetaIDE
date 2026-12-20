@@ -68,7 +68,6 @@ def iter_run_dirs(root: Path, branch: Path | None = None):
 # A figure saved as a Vega-Lite spec with its data (a workflow plot node's result); the desktop draws it.
 FIGURE_SPEC_SUFFIX = ".vl.json"
 EXPERIMENT_STAMP_FORMAT = "%H%M-%m%d"
-LEGACY_EXPERIMENT_STAMP_FORMAT = "%Y%m%d-%H%M%S"
 _COMPACT_STAMP = r"(?:[01][0-9]|2[0-3])[0-5][0-9]-(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])"
 _STAMP_SUFFIX = r"(?:-\d+|_[0-9a-f]{8})?"
 COMPACT_RUN_NAME = re.compile(rf"(?P<stamp>{_COMPACT_STAMP})(?P<suffix>{_STAMP_SUFFIX})")

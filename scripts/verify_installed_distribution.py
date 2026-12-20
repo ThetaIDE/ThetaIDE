@@ -166,6 +166,8 @@ def installed_launch(python, hub, directory, environment):
     docs = Path(run(bin_dir / 'theta', 'docs', 'path').stdout.strip())
     assert (docs / 'reference' / 'SDK.md').is_file()
     assert (docs / 'guides' / 'COMPONENT_DEVELOPMENT.md').is_file()
+    assert (docs / 'guides' / 'FIRST_EXPERIMENT.md').is_file()
+    assert (docs / 'guides' / 'COMMAND_LINE.md').is_file()
     for component in ('dnn', 'gym_classic_control', 'sb3-suite'):
         run(bin_dir / 'theta', 'component', 'install', hub_archive(hub, component))
     layout = run(python.absolute(), '-I', '-c',

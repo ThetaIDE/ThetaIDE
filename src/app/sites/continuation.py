@@ -12,8 +12,11 @@ def compatibility(config, *, paths=None):
     # Conservative identity: allow only attempt/schedule/display changes. Provider
     # source identity is pinned independently. Objective/search-space remain exact.
     config = json.loads(json.dumps(config))
-    for key in ('hydra', 'site', 'resources', 'experiment_id', 'experiment_name', 'group',
-                'study_continuation', 'dry_run', 'plot_only'):
+    from src.app.verifier.components import scheduler_settings
+    # What the site's scheduler reads (the allocation) schedules the study; it does not change it.
+    scheduling = scheduler_settings(config.get('site'), paths) if paths is not None else {}
+    for key in ('hydra', 'site', 'experiment_id', 'experiment_name', 'group',
+                'study_continuation', 'dry_run', 'plot_only', *scheduling):
         config.pop(key, None)
     if config.get('tuning') is not None:
         from src.app.pipeline.tuners import tuner_name

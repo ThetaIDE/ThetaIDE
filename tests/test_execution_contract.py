@@ -55,7 +55,7 @@ def test_a_selected_package_profile_with_a_script_entrypoint_fails(tmp_path):
 def sentinel_workspace(tmp_path, runner="Sentinel"):
     root = Path(__file__).resolve().parents[1]
     config = tmp_path / workspace_layout("config")
-    shutil.copytree(root / "src/app/config_defaults", config)
+    shutil.copytree(root / "src/app/config_defaults", config, ignore=shutil.ignore_patterns("config.yaml"))
     (config / "paradigms").mkdir(exist_ok=True)
     (config / "paradigms/probe.yaml").write_text(
         f"type: base\nrunner: {runner}\nenvironment_source: live_environment\n"

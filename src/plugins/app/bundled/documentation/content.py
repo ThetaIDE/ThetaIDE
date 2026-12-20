@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from importlib.resources import files
 from typing import Dict, List, Optional
+
+from markdown import markdown
 
 
 @dataclass
@@ -15,7 +18,40 @@ class DocArticle:
     keywords: List[str]
 
 
+FIRST_RUN = "first_experiment"
+GUIDES_URL = "https://github.com/ThetaIDE/ThetaIDE/blob/main/docs/guides/"
+INSTALL_GUIDE_URL = GUIDES_URL + "INSTALL.md"
+
+
+def _guide_article(filename, article_id, category, summary, keywords, links) -> DocArticle:
+    guide = files("docs.guides").joinpath(filename).read_text(encoding="utf-8")
+    title, _, body = guide.partition("\n")
+    rendered = markdown(body, extensions=["fenced_code"])
+    for repository_link, help_link in links.items():
+        rendered = rendered.replace(f'href="{repository_link}"', f'href="{help_link}"')
+    return DocArticle(
+        id=article_id,
+        title=title.removeprefix("# "),
+        category=category,
+        summary=summary,
+        html_content=rendered.replace("<h2>", "<h3>").replace("</h2>", "</h3>"),
+        keywords=keywords,
+    )
+
+
 ARTICLES: List[DocArticle] = [
+    _guide_article(
+        "FIRST_EXPERIMENT.md", FIRST_RUN, "Getting Started",
+        "Train a CartPole example and find its results.",
+        ["first run", "quickstart", "validation suite", "workspace"],
+        {
+            "INSTALL.md": INSTALL_GUIDE_URL,
+            "INSTALL.md#4-install-components": "ide://component_hub",
+            "../reference/CONFIG_TABS.md": "ide://config",
+            "../reference/MONITOR_CONTRACT.md": "ide://monitor",
+            "../reference/RESULT_STORAGE.md": "ide://results",
+        },
+    ),
     DocArticle(
         id="overview",
         title="Welcome & Architecture Overview",
@@ -104,31 +140,11 @@ ARTICLES: List[DocArticle] = [
         category="Getting Started",
         summary="Set up the project environment, then start Theta-IDE on macOS, Linux, or Windows.",
         keywords=["install", "setup", "launch", "start", "run", "venv", "pipeline", "windows", "powershell", "gui"],
-        html_content=r"""
+        html_content=rf"""
 <h2>Installing & Launching</h2>
-<p>ThetaIDE reopens the last workspace when available. From an empty IDE window, choose <b>File → Open Workspace…</b> or use <b>Command‑O</b> on macOS or <b>Ctrl‑O</b> on Windows and Linux. Select an existing workspace, or choose an empty folder and confirm creation. Use the <b>File</b> menu to open an additional workspace in its own process. The embedded terminal starts in the current workspace. Launch the desktop directly with <code>theta-ide --workspace PATH</code>, or create a folder from a shell with <code>theta workspace init PATH</code>. See <code>docs/guides/INSTALL.md</code> for the supported setup and optional interface dependencies.</p>
-
-<h3>1. One-Time Setup</h3>
-<p><b>macOS / Linux:</b></p>
-<pre><code>python3 -m venv venv
-source venv/bin/activate
-pip install -e ".[gui]"</code></pre>
-
-<p><b>Windows (PowerShell):</b></p>
-<pre><code>Set-ExecutionPolicy -Scope CurrentUser RemoteSigned   # once, so venvs can activate
-
-py -m venv venv
-.\venv\Scripts\Activate.ps1
-pip install -e ".[gui]"</code></pre>
-
-<h3>2. Start Theta-IDE</h3>
-<pre><code>source venv/bin/activate          # Windows: .\venv\Scripts\Activate.ps1
-python -m frontend</code></pre>
-<p>That is the only command. The app composes configs in-process and runs training itself; there is no server to start first. The status bar shows <b>Pipeline ready</b> once the pipeline has loaded.</p>
+<p>Use the <a href="first_experiment">first experiment guide</a> to open a workspace and run the example. See the <a href="{INSTALL_GUIDE_URL}">installation guide</a> for platform setup and optional dependencies.</p>
+<p>Use <code>theta-ide --workspace PATH</code> to open a workspace directly, or <code>theta workspace init PATH</code> to create one from the terminal. The embedded terminal starts in the current workspace.</p>
 <p>The active experiment opens first; other saved config tabs load their forms when selected. You can edit while the active experiment validates. <b>Run</b> stays disabled until that experiment passes validation and the local runner connects. Run summaries load in the background; Settings categories, terminal shells, and the text editor renderer initialize when opened.</p>
-
-<h3>3. Install Components</h3>
-<p>Open the <a href="ide://component_hub">Component Hub</a> and install the components required by your experiment. Installed components are shared across workspaces and can provide runners, environments, hooks, dependencies, and configuration.</p>
 
 <h3>Launch Options</h3>
 <table width="100%" border="1" cellpadding="9" cellspacing="0">
@@ -283,13 +299,13 @@ python -m frontend</code></pre>
 <p>Manage the building blocks experiments are made of:</p>
 <ul>
   <li><b>Components Tree &amp; Viewer:</b> Browse component configurations, including agent profiles, environment definitions, model architectures, data loaders, plotters, paradigms and site profiles. Hub-installed components are read-only in the IDE; make a component copy to edit its code and configurations. Components are grouped by package.</li>
-  <li><b>System</b> contains Global Defaults and the paradigms folder. <b>Targets</b> groups site profiles by where jobs run, and <b>Tuners</b> contains hyperparameter sweeper configs. Open saved workflows in the <b>Workflows</b> panel.</li>
+  <li><b>System</b> contains the paradigms folder. Defaults for every experiment in the workspace, such as a default site, go in the group defaults of the top <code>experiment</code> folder (<code>config/experiment/_base.yaml</code>). <b>Targets</b> groups site profiles by where jobs run, and <b>Tuners</b> contains hyperparameter sweeper configs. Open saved workflows in the <b>Workflows</b> panel.</li>
   <li><b>Terminal development:</b> <code>python run_pipeline.py component --help</code> exposes shared headless inspection, model copying, configuration editing/validation, and export. Deep Copy and Copy YAML use the same services as terminal commands. Copying a model creates an independent implementation; copying YAML keeps its implementation shared. Active files remain in the existing research/configuration directories.</li>
   <li>A component's profiles stay inside its package. Uninstalling it removes them from the tree; your own copies and overrides under the workspace's <code>config/</code> are kept.</li>
 </ul>
 
 <h3>Component Hub (<code>component_hub</code>)</h3>
-<p>Open the <a href="ide://component_hub">Component Hub</a> with the globe in the sidebar or the globe button in Components. It lists experiment components: algorithms, models, environments, data loaders, tuners, suites and experiments. App plugins are in <b>Settings → Plugins → Browse plugins on the Hub</b>; both read the same registry. Use the category tabs to narrow the results or click the magnifying glass to search. The <b>Sites</b> tab lists site components and scheduler packages. Use the filter button to sort or show installed and local components. The reload button refreshes the registry. The layout icon switches between one column and a grid of up to three columns. Install, update and uninstall are at the bottom right of each card. Icons at the bottom left open the editor, create an editable copy, open the repository or uninstall a package that has an update available. <b>Contents</b> on a suite or experiment lists the packages it includes, each installable on its own. Uninstall removes the selected managed package and keeps workspace overrides and authored component source.</p>
+<p>Open the <a href="ide://component_hub">Component Hub</a> with the globe in the sidebar or the globe button in Components. It lists experiment components: algorithms, models, environments, data loaders, tuners, suites and experiments. App plugins are in <b>Settings → Plugins → Browse plugins on the Hub</b>; both read the same registry. Choose a category from the list on the left to narrow the results. <b>Sites</b> lists site components and scheduler packages. The toolbar above the categories has icons for search, layout, sort and filter, and reloading the registry. The layout icon switches between one column and a grid of up to three columns. Installed components appear by default. Use the filter menu to hide them or show only local components. At the bottom right of each card, use the download icon to install, the trash icon to uninstall, or <b>Update</b> when a newer version is available. Icons at the bottom left open the editor, create an editable copy, open the repository or uninstall a package that has an update available. <b>Contents</b> on a suite or experiment lists the packages it includes, each installable on its own. Uninstall removes the selected managed package and keeps workspace overrides and authored component source.</p>
 
 <h3>6. Results Browser (<code>results</code>)</h3>
 <p>Every metric, value and file your runs produced: tick runs to chart every metric they logged, compare them, and open their tables, figures, reports and configs. See <a href="results_browser">Results Browser</a>.</p>
@@ -520,6 +536,10 @@ symbolic:
 select the pane's shortcut field, and press your Action key once to record <code>Action + Action</code>.
 The second tap must be within the leader timeout. With <b>Terminal takes precedence</b> enabled, Action presses
 go to the shell while the Terminal has focus.</p>
+<p><code>Action + ;</code> returns to the last active pane, including panes opened from the sidebar or a menu.
+Rebind it under <b>Settings &rarr; Hotkeys &rarr; Pane shortcuts &rarr; Previous pane</b>.
+Enable <b>Repeat shortcut to return to previous pane</b> in the same section to go back by pressing
+the current pane's shortcut again. The repeat setting is off by default.</p>
 
 <table width="100%" border="1" cellpadding="9" cellspacing="0">
   <tr>
@@ -553,6 +573,10 @@ go to the shell while the Terminal has focus.</p>
   <tr>
     <td><code>Action + 8</code></td>
     <td>System Console Log</td>
+  </tr>
+  <tr>
+    <td><code>Action + ;</code></td>
+    <td>Previous pane</td>
   </tr>
 </table>
 <p>Plugins bind keys for their own panels; the TensorBoard plugin uses <code>Action + 6</code>. Change a plugin's key with <code>[shortcuts] &lt;command id&gt;</code> in <code>settings.toml</code>, for example <code>tensorboard.open</code>; an empty value turns it off.</p>
@@ -670,18 +694,18 @@ go to the shell while the Terminal has focus.</p>
   <li><code>site=local/default</code> (default): Interactive local execution inside subprocesses.</li>
   <li><code>site=SITE/VARIANT</code>: a cluster site you author under <code>sites/SITE</code>, for example <code>site=cluster/cpu</code> or <code>site=cluster/gpu</code>. Create one with <code>run_pipeline.py site configure SITE --scheduler slurm --host ALIAS --remote-root PATH</code>, then edit its profiles in Components.</li>
 </ul>
-<p>Every non-local site profile names its scheduler with <code>site.scheduler</code>. Slurm submission needs the Slurm scheduler component from Components → Hub; it ships no site profiles. Add <code>consolidate=true</code> to ask the scheduler to put every method into one allocation.</p>
+<p>Every non-local site profile names its scheduler with <code>site.scheduler</code>. Slurm submission needs the Slurm scheduler component from Components → Hub; it ships no site profiles. The Slurm scheduler reads <code>consolidate</code>: add <code>++consolidate=true</code> to put every method into one allocation.</p>
 
 <p>Run uploads the experiment's bundle before opening the cluster terminal: the application, the packages and configuration that experiment selects, and nothing else. Results, datasets and other experiments stay on your machine. From a terminal, <code>run_pipeline.py site push SITE EXPERIMENT</code> does the same.</p>
 
 <h3>Configuring Cluster Resources</h3>
-<p>Specify compute requirements directly in your experiment YAML:</p>
+<p>The site's scheduler declares what an experiment may ask for; with the Slurm scheduler, specify compute requirements in your experiment YAML:</p>
 <pre><code>resources:
   time: "04:00:00"   # Wall clock limit (hh:mm:ss)
   gpus: 1            # Number of GPU accelerators
   cores: 16          # CPU cores allocated
   memory: "32G"      # RAM allocation</code></pre>
-<p>Priority order: CLI flags &gt; experiment YAML &gt; site default config &gt; fallback defaults.</p>
+<p>Priority order: command line &gt; experiment YAML &gt; group defaults &gt; the site profile's <code>resources</code> &gt; the scheduler's own defaults. A top-level <code>partition</code> is not read; use <code>resources.partition</code>.</p>
 
 <h3>Notifications</h3>
 <ul>
@@ -1125,83 +1149,17 @@ my_component = "my_pkg.components:MyRunnerOrCallback"</code></pre>
 <p>Export keeps the package's declared version and author; <code>--version</code> releases a new version and updates an authored package's manifest to match. Publishing requires a versioned archive, matching registry metadata and feeds, and client verification. Exporting a ZIP does not publish it. Install an archive with <code>theta component install ARCHIVE.zip</code> or <b>File &rarr; Install Package from Archive&hellip;</b>.</p>
 """,
     ),
-    DocArticle(
-        id="cli_workflows",
-        title="Command-Line (CLI) Workflows",
-        category="Workflow & Tools",
-        summary="CLI reference for run_pipeline.py: running experiments, overrides, plotting, sweeps, and cluster submission.",
-        keywords=["cli", "terminal", "commands", "run_pipeline", "plot", "optuna", "sweeps", "overrides"],
-        html_content="""
-<h2>CLI & Command Reference</h2>
-<p>The experiment pipeline and component-development operations below are available from the terminal. Run them from your workspace folder in Theta's Python environment, after installing the required components. Some desktop actions, including Hub browsing and system Trash, have no terminal subcommand.</p>
-<p>The command finds the workspace containing the current folder. Set <code>THETA_WORKSPACE</code> to select a different one. Use <code>theta validate</code> to check an experiment, <code>theta launch</code> to run it, and <code>theta runs</code> to inspect saved runs, artifacts and metrics. <code>theta python</code>, <code>theta test</code> and <code>theta pip</code> use Theta's Python environment. On macOS and Linux, the <b>Theta</b> menu can install the command in <code>~/.local/bin</code>.</p>
-<p>Read <code>THETA.md</code> in your workspace for its layout and commands. Theta refreshes this guide when you open the workspace with a new version. Put your own instructions in <code>AGENTS.md</code> or <code>CLAUDE.md</code>. Run <code>theta docs path</code> to locate the installed guides and references.</p>
-
-<h3>Workspaces</h3>
-<pre><code># An empty workspace: config/, models/, algorithms/, …, datasets/, results/, discussion/, docs/
-theta workspace init PATH
-# Move research kept in an older checkout's src/usr into a new workspace (prints the plan; --apply moves)
-theta workspace import CHECKOUT PATH</code></pre>
-
-<h3>Running Experiments</h3>
-<p>Experiments are named <code>&lt;group&gt;/&lt;experiment&gt;</code>, matching their path under <code>config/experiment/</code> (an experiment in a subfolder is <code>&lt;group&gt;/&lt;subfolder&gt;/&lt;experiment&gt;</code>):</p>
-<pre><code># Train an experiment
-python run_pipeline.py &lt;group&gt;/&lt;experiment&gt;
-
-# Override any config value with Hydra key=value syntax
-python run_pipeline.py &lt;group&gt;/&lt;experiment&gt; total_timesteps=50000 eval_episodes=10
-
-# Check that a config composes and validates, without training
-python run_pipeline.py &lt;group&gt;/&lt;experiment&gt; dry_run=true
-
-# Replace with an experiment supplied by your installed components
-python run_pipeline.py <group>/<experiment></code></pre>
-<p>Each command-line run writes its results under the recipe's <code>experiment_id</code>, replacing the previous run with that ID; pass <code>experiment_id=&lt;new name&gt;</code> to keep both. In the IDE, enable Timestamp experiment to save each launch in a timestamped folder inside its experiment ID and keep previous results. Run <code>python run_pipeline.py --help</code> for the full list of orchestration overrides.</p>
-
-<h3>Common Overrides</h3>
-<table width="100%" border="1" cellpadding="9" cellspacing="0">
-  <tr>
-    <th>Override</th>
-    <th>Effect</th>
-  </tr>
-  <tr><td><code>dry_run=true</code></td><td>Validate the config and exit</td></tr>
-  <tr><td><code>plot_only=true</code></td><td>Run only the plotting phase</td></tr>
-  <tr><td><code>no_plot=false</code></td><td>Enable plotting of configured figures and tables (disabled by default)</td></tr>
-  <tr><td><code>no_online=true</code> / <code>no_offline=true</code></td><td>Skip the online or offline training phase</td></tr>
-  <tr><td><code>experiment_id=&lt;name&gt;</code></td><td>Override the results directory name</td></tr>
-  <tr><td><code>site=SITE/VARIANT</code> (a site you author, such as <code>cluster/cpu</code>)</td><td>Submit to a Slurm cluster instead of running locally (see <a href="cluster_slurm">Cluster Execution</a>)</td></tr>
-  <tr><td><code>consolidate=true</code></td><td>Put every method into one Slurm GPU job</td></tr>
-  <tr><td><code>remake=true</code></td><td>Recalculate summaries</td></tr>
-</table>
-
-<h3>Plotting</h3>
-<p>Select plotters in the experiment’s <b>Figures and Tables</b> box or its <code>plots</code> configuration. If no plotters are selected, plotting is skipped.</p>
-<pre><code># Re-run the plotting phase for an experiment
-python run_pipeline.py &lt;group&gt;/&lt;experiment&gt; plot_only=true
-
-# Or call the plot manager directly, with the run's ID (its folder under results/logs/&lt;group&gt;/)
-python -m src.app.core.plotting.manager &lt;group&gt;/&lt;experiment_id&gt;
-
-# Start from an empty plot directory
-python -m src.app.core.plotting.manager &lt;group&gt;/&lt;experiment_id&gt; --wipe</code></pre>
-
-<h3>Optuna Hyperparameter Sweeps</h3>
-<p>Sweeps use the Optuna tuner component. Install <b>Optuna</b> from Components → Hub and install its declared Python dependencies. Without an installed tuner the editor shows no sweep controls.</p>
-<p>Add a Hyperparameter Sweep block in the experiment editor, choose an objective metric and direction, and mark the method parameters to search. The <code>tuning</code> block holds only <code>component</code>, <code>metric</code>, <code>direction</code> and <code>options</code>; tuner settings go under <code>tuning.options.&lt;component&gt;</code>, and each method's search space under its <code>tune</code>. Methods with search spaces cannot run without a tuning block. Each tuning trial writes its own checkpoint, and the winning checkpoint and parameters are saved in the method's checkpoint folder.</p>
-<p>The Optuna tuner offers TPE, random, or scrambled Sobol QMC sampling, a sampler seed, trial count, batch size and storage. QMC samples categorical parameters independently. A batch runs concurrently only with a parallel Hydra launcher. Select <b>new</b> to create a study or <b>resume</b> and enter its exact name to add more trials. For multiple methods, include <code>{method}</code> in a custom study name so each method has its own study.</p>
-<p>Median early stopping prunes trials whose progress falls below the median of earlier trials at the same evaluation checkpoint. A single-run metric trial reports after each Lightning validation epoch or SB3 evaluation; a trial with an objective component or several training seeds reports the objective's intermediate score once every seed reaches a checkpoint, and pruning stops all of its seeds. Configure how many trials finish first and how many checkpoints to wait. Multi-process Lightning is not supported. A time budget prevents new batches after it expires, while allowing an active batch to finish.</p>
-<p>Search dimensions support scalar choices, integer and numeric ranges, optional numeric steps, and positive log-scaled numeric ranges.</p>
-<p>The failed-trial allowance controls how many trial failures a sweep can continue past in the current run. Pruned trials do not count as failures.</p>
-<p>Add the <code>tuning</code> figure in Figures and Tables to generate a trial table and objective-history plot from the saved tuning summary.</p>
-<p>Optuna studies created before trial identities were recorded can still be inspected in the dashboard. Their winning checkpoints cannot be promoted automatically without an explicit trial-to-checkpoint mapping.</p>
-<pre><code>python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt;
-
-# Watch the sweep in the Optuna dashboard
-python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash=true
-
-# Only open the dashboard for an earlier sweep
-python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</code></pre>
-""",
+    _guide_article(
+        "COMMAND_LINE.md", "cli_workflows", "Workflow & Tools",
+        "Use the terminal to manage workspaces, validate and run recipes, and inspect results.",
+        ["cli", "terminal", "commands", "run_pipeline", "plot", "sweeps", "overrides"],
+        {
+            "INSTALL.md": INSTALL_GUIDE_URL,
+            "FIRST_EXPERIMENT.md": FIRST_RUN,
+            "LOCAL_RL_TUNING.md": GUIDES_URL + "LOCAL_RL_TUNING.md",
+            "COMPONENT_DEVELOPMENT.md": "authoring_plugins",
+            "CLUSTER_JOBS.md": "cluster_slurm",
+        },
     ),
     DocArticle(
         id="results_browser",
@@ -1344,10 +1302,11 @@ python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</c
     <th>Keys</th>
   </tr>
   <tr><td><code>[appearance]</code></td><td><code>theme</code>, <code>zoom</code>, and the experiment panel's <code>show_resolved_defaults</code>, <code>show_method_agent_defaults</code>, <code>show_method_model_defaults</code>, <code>show_all_default_params</code></td></tr>
-  <tr><td><code>[sidebar]</code></td><td><code>order</code> and <code>visible</code> pane lists, <code>bins</code>, <code>auto_hide</code></td></tr>
+  <tr><td><code>[sidebar]</code></td><td><code>order</code> and <code>visible</code> pane lists, <code>bins</code>, <code>auto_hide</code>, <code>reopen_panel</code>, <code>restart_panel</code></td></tr>
   <tr><td><code>[plugins]</code></td><td><code>enabled</code> and <code>disabled</code> plugin IDs</td></tr>
   <tr><td><code>[components]</code></td><td><code>confirm_delete</code></td></tr>
-  <tr><td><code>[hotkeys]</code></td><td><code>enabled</code>, <code>action_key</code>, <code>leader_timeout</code>, <code>terminal_precedence</code>, <code>panes</code></td></tr>
+  <tr><td><code>[hotkeys]</code></td><td><code>enabled</code>, <code>action_key</code>, <code>leader_timeout</code>, <code>terminal_precedence</code>, <code>repeat_returns_to_previous_pane</code></td></tr>
+  <tr><td><code>[hotkeys.bindings]</code></td><td>Pane shortcuts, including <code>"@previous_pane" = "Action + ;"</code></td></tr>
   <tr><td><code>[terminal]</code></td><td><code>shell</code>, <code>cwd</code>, <code>activate_venv</code></td></tr>
   <tr><td><code>[editor]</code></td><td><code>default_text_editor</code> (<code>system</code> or <code>text_editor</code>), <code>wrap_lines</code></td></tr>
   <tr><td><code>[results]</code></td><td><code>hidden_plots</code></td></tr>
@@ -1370,7 +1329,9 @@ python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</c
 <p>Pick a theme from <i>View &rarr; Themes</i>, or from <i>Settings &rarr; Appearance &rarr; Themes</i>. Scroll each row sideways to see more presets. The change applies immediately and is saved as <code>theme</code> under <code>[appearance]</code> in <code>settings.toml</code>.</p>
 
 <h3>Typography Themes</h3>
-<p>In <i>Settings &rarr; Appearance &rarr; Typography</i>, choose a typography theme for all text in the app. <b>Theta</b> uses your platform's fonts at the standard sizes. <b>Editorial</b> sets light serif headlines, documentation and metric values over a clean sans, and shows readable parameter names; hover one to see its YAML key. <b>Terminal</b> sets everything in monospace with a phosphor display face for titles and metrics, and shows parameters by their YAML keys.</p>
+<p>In <i>Settings &rarr; Appearance &rarr; Typography</i>, choose a typography theme for all text in the app. <b>Theta</b> uses your platform's fonts at the standard sizes. <b>Editorial</b> sets light serif headlines, tree group headings, documentation and metric values over a clean sans. It shows readable parameter names in a quieter color, hover one to see its YAML key, and sets parameter values in monospace on underlined fields. <b>Terminal</b> sets everything in monospace with a phosphor display face for titles, tree group headings and metrics, and shows parameters by their YAML keys.</p>
+
+<p>The typography theme reaches every explorer tree: Experiments, Components, Workflows, Results, Discussion and the other file trees. The <b>Explorer trees</b> text style sets their rows and <b>Tree group headings</b> their group folders.</p>
 
 <p>Under <b>Customize theme</b>, choose a <b>Text style</b> to change its <b>Font family</b> or <b>Font size</b>. Sizes are relative to 100% display scale. Each typography theme keeps its own changes. <b>Reset theme</b> restores the theme's choices for every text style.</p>
 
@@ -1419,15 +1380,18 @@ python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</c
 <p>Drag a sidebar tab up or down to move it: drop it on the top or bottom edge of another tab. The new order is saved as <code>order</code> under <code>[sidebar]</code> in <code>settings.toml</code>.</p>
 
 <h3>Grouping Tabs into Bins</h3>
-<p>Drop a tab onto the <b>middle</b> of another tab to group the two into a named <b>bin</b>, or right-click a tab and choose <b>Add to new bin</b>. Drop more tabs onto the bin's header to add them, and drag a tab out of the bin to take it out again.</p>
+<p>Drop a tab onto the <b>middle</b> of another tab to group the two into a <b>bin</b>, or right-click a tab and choose <b>Add to new bin</b>. Drop more tabs onto the bin's header to add them, and drag a tab out of the bin to take it out again.</p>
 <ul>
-  <li>Click a bin's header to collapse or expand it; double-click it to rename it.</li>
+  <li>Click a bin's header to collapse or expand it. Double-click it to rename it, and clear the name to show only the expand or collapse icon.</li>
   <li>Right-click the header for <b>Rename</b>, <b>Collapse</b> / <b>Expand</b> and <b>Ungroup</b>.</li>
   <li>Bins are saved as <code>bins</code> under <code>[sidebar]</code>.</li>
 </ul>
 
 <h3>Auto-Hide Sidebar</h3>
 <p>Turn on <i>View &rarr; Auto-hide sidebar</i> (or the switch in <i>Settings &rarr; Appearance</i>) to give the panels the full window width. Hover over the left edge of the window to bring the sidebar back.</p>
+
+<h3>Panel on Reopen and Restart</h3>
+<p>Theta opens on the panel you last used. To land on one panel instead, pick it under <i>Settings &rarr; Appearance &rarr; Panel on reopen</i> (when you open Theta) or <i>Panel on restart</i> (after <i>Restart ThetaIDE</i> or <i>Reload</i>). In <code>settings.toml</code> these are <code>reopen_panel</code> and <code>restart_panel</code> under <code>[sidebar]</code>; <code>"last"</code> restores the last panel.</p>
 
 <h3>Restoring Defaults</h3>
 <table width="100%" border="1" cellpadding="9" cellspacing="0">

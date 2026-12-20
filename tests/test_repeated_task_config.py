@@ -19,9 +19,8 @@ def test_worker_composes_component_site_config(tmp_path, explicit_searchpath):
     cluster_site(workspace)
     config = workspace / workspace_layout("config")
     config.mkdir(parents=True)
-    (config / "config.yaml").write_text("defaults:\n  - site: cluster/cpu\n  - _self_\n")
     command = [sys.executable, "-m", "src.app.pipeline.provider_worker",
-               "src/app/pipeline/repeated_task.py"]
+               "src/app/pipeline/repeated_task.py", "site=cluster/cpu"]
     if explicit_searchpath:
         from src.app.workspace import WorkspacePaths
         roots = [p.as_uri() for p in WorkspacePaths(workspace).config_roots() if p.is_dir()]
@@ -47,15 +46,13 @@ def test_multirun_flag_before_overrides_launches_trials(tmp_path):
     cluster_site(workspace)
     config = workspace / workspace_layout("config")
     config.mkdir(parents=True)
-    (config / "config.yaml").write_text(
-        "defaults:\n  - site: cluster/cpu\n  - _self_\nprobe: 0\n")
     # Exercise Hydra's real parser, sweeper and launcher without starting training.
     script = (
         "import sys; from src.app.pipeline import repeated_task as worker; "
         "worker.run_objective = lambda cfg: print('TRIAL_PROBE', cfg.probe); "
         "sys.argv = ['repeated_task.py', *sys.argv[1:]]; worker.launch()"
     )
-    command = [sys.executable, "-c", script, "--multirun", "probe=1,2", "hydra/sweeper=basic",
+    command = [sys.executable, "-c", script, "--multirun", "site=cluster/cpu", "++probe=1,2", "hydra/sweeper=basic",
                "hydra.sweep.dir=" + (tmp_path / "sweep").as_posix()]
     environment = {**os.environ, "THETA_WORKSPACE": str(workspace),
                    "THETA_DATA_DIR": str(tmp_path / "data")}

@@ -189,7 +189,7 @@ def test_report_cache_tracks_selected_workspace_and_usr_edits(tmp_path):
     assert compose_report("probe", workspace=paths)["config"]["model"]["width"] == 20
 
 
-def test_usr_only_workspace_and_root_override_use_framework_defaults(tmp_path):
+def test_usr_only_workspace_uses_framework_defaults_and_cannot_copy_the_core_config(tmp_path):
     from src.app.components.configuration import ConfigurationFiles
     paths = WorkspacePaths(tmp_path)
     provider(paths, "independent", 17)
@@ -198,12 +198,9 @@ def test_usr_only_workspace_and_root_override_use_framework_defaults(tmp_path):
         "# @package _global_\ndefaults: [override /model: fixture/net]\n")
     assert compose_experiment("probe", workspace=paths).cfg.model.width == 17
     files = ConfigurationFiles(paths)
-    root_override = files.create_override("config")
-    assert root_override == paths.config / "config.yaml"
-    files.configure(root_override, ["seed=123"])
-    composed = compose_experiment("probe", workspace=paths)
-    assert composed.cfg.seed == 123
-    assert composed.cfg.model.width == 17
+    with pytest.raises(ValueError, match="experiment/_base.yaml"):
+        files.create_override("config")
+    assert not (paths.config / "config.yaml").exists()
 
 
 def test_override_rejects_symlinked_user_destination(tmp_path):

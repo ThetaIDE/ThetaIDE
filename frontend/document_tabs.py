@@ -1,15 +1,16 @@
 """Horizontal document tabs for panels with one shared editor or reader."""
 
 from PyQt6.QtCore import QSignalBlocker, Qt
-from PyQt6.QtWidgets import QApplication, QHBoxLayout, QMenu, QTabBar, QToolButton, QTreeWidget, QWidget
+from PyQt6.QtWidgets import QApplication, QHBoxLayout, QMenu, QTabBar, QToolButton, QWidget
 
 from .breadcrumbs import populate_choice_menu
+from .tree_tools import ExplorerTree
 
 
 TAB_HEIGHT = 34
 
 
-class DocumentTree(QTreeWidget):
+class DocumentTree(ExplorerTree):
     """Open immediately and retain the previous tab if Qt reports a double-click."""
 
     def __init__(self, parent=None):

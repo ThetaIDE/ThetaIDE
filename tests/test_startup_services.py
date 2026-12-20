@@ -567,7 +567,7 @@ def test_terminal_initial_shell_is_not_created_twice_during_reentrant_show(app, 
         def __init__(self, *, parent=None, **kwargs):
             super().__init__(parent)
             creations.append(self)
-            self.pty = SimpleNamespace(command=['test'], is_tmux_active=lambda: False)
+            self.pty = SimpleNamespace(command=['test'], process=None)
             parent._ensure_initial_shell()  # WebEngine may process Qt events while constructing.
         def fit_terminal(self): pass
         def focus_terminal(self): pass

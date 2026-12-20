@@ -87,6 +87,12 @@ visible = [
     "console",
 ]
 
+# Panel shown when Theta opens: "last" returns to the panel you left, or name a
+# panel id from order (e.g. "terminal"). reopen_panel applies when you open Theta;
+# restart_panel when Theta restarts itself (Restart ThetaIDE, the Reload button).
+reopen_panel = "last"
+restart_panel = "last"
+
 [plugins]
 # List of plugin IDs that are currently enabled.
 enabled = []
@@ -117,6 +123,9 @@ leader_timeout = 1.5
 # and shell keybindings (e.g. tmux prefix, ctrl/caps shortcuts) work uninterrupted.
 terminal_precedence = true
 
+# Repeating the active pane's shortcut returns to the previous pane.
+repeat_returns_to_previous_pane = false
+
 # Pane navigation shortcuts: "Action + <key>" or "Action + Action" for a double tap.
 [hotkeys.bindings]
 settings = "Action + 0"
@@ -126,6 +135,7 @@ monitor = "Action + 3"
 results = "Action + 4"
 terminal = "Action + 7"
 console = "Action + 8"
+"@previous_pane" = "Action + ;"
 
 [terminal]
 # Shell for the Terminal pane, as a command line. Empty = detect automatically
@@ -221,7 +231,7 @@ def _write_toml_file(path: Path, data: dict) -> None:
             for sub, subval in subdicts.items():
                 lines.append(f"\n[{section}.{sub}]")
                 for k, v in subval.items():
-                    lines.append(f"{k} = {_toml_value(v)}")
+                    lines.append(f"{_toml_key(k)} = {_toml_value(v)}")
     content = "\n".join(lines).lstrip("\n") + "\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".toml.tmp")
@@ -271,11 +281,13 @@ def _toml_key(key: Any) -> str:
 # ---------------------------------------------------------------------------
 
 # Action + <digit> pane shortcuts before the user edits them.
-DEFAULT_HOTKEY_PANES = tuple(tomllib.loads(_DEFAULT_TOML)["hotkeys"]["bindings"])
+PREVIOUS_PANE_BINDING = "@previous_pane"
+_DEFAULT_HOTKEY_BINDINGS = tomllib.loads(_DEFAULT_TOML)["hotkeys"]["bindings"]
+DEFAULT_HOTKEY_PANES = tuple(key for key in _DEFAULT_HOTKEY_BINDINGS if key != PREVIOUS_PANE_BINDING)
 
 
 def default_hotkey_bindings() -> dict[str, str]:
-    return dict(tomllib.loads(_DEFAULT_TOML)["hotkeys"]["bindings"])
+    return dict(_DEFAULT_HOTKEY_BINDINGS)
 
 
 class SettingsManager(QObject):
@@ -507,6 +519,11 @@ class SettingsManager(QObject):
         v = self.get("sidebar", "visible", default=[])
         return list(v) if isinstance(v, list) else []
 
+    def start_panel(self, restart: bool) -> str:
+        """The panel id to show when Theta opens or restarts, or "last" for the panel left open."""
+        value = self.get("sidebar", "restart_panel" if restart else "reopen_panel", default="last")
+        return value if isinstance(value, str) and value else "last"
+
     @property
     def plugins_enabled(self) -> list[str]:
         v = self.get("plugins", "enabled", default=[])
@@ -549,6 +566,10 @@ class SettingsManager(QObject):
         return bool(self.get("hotkeys", "terminal_precedence", default=True))
 
     @property
+    def hotkeys_repeat_returns_to_previous_pane(self) -> bool:
+        return bool(self.get("hotkeys", "repeat_returns_to_previous_pane", default=False))
+
+    @property
     def terminal_shell(self) -> str:
         return str(self.get("terminal", "shell", default="") or "").strip()
 
@@ -572,7 +593,11 @@ class SettingsManager(QObject):
     @property
     def hotkey_bindings(self) -> dict[str, str]:
         v = self.get("hotkeys", "bindings", default=None)
-        return dict(v) if isinstance(v, dict) else default_hotkey_bindings()
+        if not isinstance(v, dict):
+            return default_hotkey_bindings()
+        bindings = dict(v)
+        bindings.setdefault(PREVIOUS_PANE_BINDING, _DEFAULT_HOTKEY_BINDINGS[PREVIOUS_PANE_BINDING])
+        return bindings
 
     @property
     def shortcuts(self) -> dict[str, str]:

@@ -144,6 +144,14 @@ def test_draft_preview_composes_the_yaml_without_writing_it(fixture_workspace, m
     path = fixture_workspace / workspace_layout("config", "experiment/thetaide/cartpole_ppo_reference.yaml")
     before = path.read_text()
     draft = before + "\nseed: 123\nmethods:\n  ppo:\n    agent: ppo\n    model: dnn\n    hidden_sizes: [17, 29]\n"
+    original = config_service._compose_report
+
+    def check_overlay(experiment, overrides, config_dir, *, workspace):
+        files = [file.relative_to(config_dir).as_posix() for file in config_dir.rglob("*.yaml")]
+        assert files == ["experiment/thetaide/cartpole_ppo_reference.yaml"]
+        return original(experiment, overrides, config_dir, workspace=workspace)
+
+    monkeypatch.setattr(config_service, "_compose_report", check_overlay)
     report = config_service.compose_report.uncached(REFERENCE, [], draft)
     assert report["config"]["seed"] == 123
     assert report["methods"]["ppo"]["settings"]["hidden_sizes"] == [17, 29]

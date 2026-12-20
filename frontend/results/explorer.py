@@ -18,10 +18,10 @@ from pathlib import PurePosixPath
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QAbstractItemView, QLineEdit, QListWidget, QListWidgetItem, QStackedWidget,
-    QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+    QTreeWidgetItem, QVBoxLayout,
 )
 
-from ..tree_tools import (DraggableToolButton, FileTreeItem, FileTreeWidget, GroupItemDelegate, TOOL_ICON_COLORS,
+from ..tree_tools import (DraggableToolButton, ExplorerTree, FileTreeItem, FileTreeWidget, GroupItemDelegate, TOOL_ICON_COLORS,
                           refresh_tool_icons, style_tool_button, svg_icon)
 from .data import Manifest, Source
 from src.app.pipeline.result_paths import (
@@ -126,7 +126,7 @@ class RunExplorer(FileTreeWidget):
         self.search.textChanged.connect(self.apply_filter)
         layout.addWidget(self.search)
         self.watch_search()  # hidden until the search button shows it, as in the Experiment tab
-        self.tree = QTreeWidget()
+        self.tree = ExplorerTree()
         self.tree.setItemDelegate(_RunGroupDelegate(self.tree))
         self.tree.setHeaderHidden(True)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)

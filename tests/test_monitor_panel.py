@@ -639,7 +639,7 @@ def test_play_queues_before_starting_and_opens_the_queued_monitor():
         callback(plan, None)
 
     host = SimpleNamespace(
-        check_missing_components=lambda: [], compose_valid=True,
+        compose_valid=True,
         config=lambda: SimpleNamespace(name="new", overrides=lambda: []), current_experiment="g/new",
         unique_experiment_id=lambda name, is_recover=False: name + "/20261120-120000",
         backend=SimpleNamespace(prepare_launch=prepare_launch),
@@ -665,7 +665,7 @@ def test_a_refused_launch_check_is_reported_and_nothing_is_queued():
     reported, outcomes = [], []
     launch = Mock()
     host = SimpleNamespace(
-        check_missing_components=lambda: [], compose_valid=True,
+        compose_valid=True,
         config=lambda: SimpleNamespace(name="new", overrides=lambda: []), current_experiment="g/new",
         backend=SimpleNamespace(prepare_launch=lambda *a: a[-1](None, "Results already exist for g/new")),
         jobs=SimpleNamespace(launch=launch, launch_claims=lambda: []),
@@ -687,7 +687,7 @@ def test_agents_queue_labelled_variants_with_extra_overrides(monkeypatch):
     launches, persisted, outcomes = [], [], []
     def host(valid=True):
         return SimpleNamespace(
-            check_missing_components=lambda: [], compose_valid=valid, compose_error=None if valid else "[compose] bad key",
+            compose_valid=valid, compose_error=None if valid else "[compose] bad key",
             config=lambda: SimpleNamespace(name="default_exp", overrides=lambda: []), current_experiment="g/cartpole",
             backend=SimpleNamespace(prepare_launch=lambda *a: a[-1]({"plan": True}, None)),
             jobs=SimpleNamespace(launch=Mock(side_effect=lambda *a, **kw: launches.append((a, kw)) or {"job_id": "j"}),
@@ -713,11 +713,10 @@ def test_agents_queue_labelled_variants_with_extra_overrides(monkeypatch):
     assert len(launches) == 1
 
 
-def test_play_stays_enabled_when_training_capacity_is_full(monkeypatch):
+def test_play_stays_enabled_when_training_capacity_is_full():
     from unittest.mock import Mock
     from PyQt6.QtWidgets import QPushButton
 
-    monkeypatch.setattr(Window, "check_missing_components", lambda _: [])
     run = {"status": "running", "backend": {"experiment_id": "first"}}
     button = QPushButton()
     host = SimpleNamespace(active_runs=[run], active=run, compose_valid=True,

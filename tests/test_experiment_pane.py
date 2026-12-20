@@ -50,7 +50,7 @@ class TestConfigTree(unittest.TestCase):
         (self.root / "agent" / "ppo.yaml").write_text(
             "lr: 0.0003\nbatch_size: 64\n", encoding="utf-8"
         )
-        (self.root / "config.yaml").write_text("paradigm: online_rl\n", encoding="utf-8")
+        (self.root / "env" / "cartpole.yaml").write_text("name: cartpole\n", encoding="utf-8")
 
         self.tree_widget = ConfigTreeWidget(root_dir=self.root)
 
@@ -128,14 +128,14 @@ class TestConfigTree(unittest.TestCase):
         tree_comp.close()
 
     def test_tree_populates_directories_and_files(self):
-        # Top-level should have experiment, agent, env, and config.yaml
+        # Top-level should have experiment, agent and env
         top_count = self.tree_widget.tree.topLevelItemCount()
         self.assertGreaterEqual(top_count, 4)
 
         top_texts = [self.tree_widget.tree.topLevelItem(i).text(0) for i in range(top_count)]
         self.assertTrue(any("experiment" in t for t in top_texts))
         self.assertTrue(any("agent" in t for t in top_texts))
-        self.assertTrue(any("config" in t for t in top_texts))
+        self.assertTrue(any("env" in t for t in top_texts))
 
     def test_experiment_expanded_by_default(self):
         for i in range(self.tree_widget.tree.topLevelItemCount()):
@@ -166,11 +166,13 @@ class TestConfigTree(unittest.TestCase):
         self.tree_widget.show()
         self.tree_widget.select_file("experiment/cartpole/exp1.yaml")
         tree = self.tree_widget.tree
-        config = tree.visualItemRect(self.tree_widget.find_file_item("config.yaml")).center()
+        env = self.tree_widget.find_file_item("env/cartpole.yaml")
+        env.parent().setExpanded(True)
+        config = tree.visualItemRect(env).center()
         QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=config)
-        self.assertEqual([v.current_rel_path for v in viewer.viewers()], ["config.yaml"])
+        self.assertEqual([v.current_rel_path for v in viewer.viewers()], ["env/cartpole.yaml"])
         QTest.mouseDClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=config)
-        self.assertEqual([v.current_rel_path for v in viewer.viewers()], ["experiment/cartpole/exp1.yaml", "config.yaml"])
+        self.assertEqual([v.current_rel_path for v in viewer.viewers()], ["experiment/cartpole/exp1.yaml", "env/cartpole.yaml"])
 
         agent = self.tree_widget.find_file_item("agent/ppo.yaml")
         agent.parent().setExpanded(True)
@@ -402,8 +404,8 @@ class TestConfigTree(unittest.TestCase):
             self.assertIsNone(tree._directory_item("hydra"))
             system = headers["System"]
             self.assertEqual([system.child(i).text(0) for i in range(system.childCount())],
-                             ["Global Defaults (config)", "paradigms"])
-            paradigms = system.child(1)
+                             ["paradigms"])
+            paradigms = system.child(0)
             self.assertFalse(paradigms.icon(0).isNull())
             self.assertTrue(tree.select_file("paradigms/example.yaml"))
 
@@ -1140,8 +1142,6 @@ class TestComponentsPanel(unittest.TestCase):
 
         (self.root / "agent" / "ppo.yaml").write_text("lr: 0.0003\nbatch_size: 64\n", encoding="utf-8")
         (self.root / "env" / "cartpole.yaml").write_text("name: cartpole\nreward_shaping: false\n", encoding="utf-8")
-        (self.root / "config.yaml").write_text("paradigm: online_rl\n", encoding="utf-8")
-
         self.panel = ComponentsPanel()
         self.panel.components_tree.root_dir = self.root
         self.panel.components_tree.populate()

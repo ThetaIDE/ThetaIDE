@@ -130,42 +130,30 @@ class PluginScaffolder:
                 error="Component name cannot be empty.",
             )
 
-        valid_kinds = {"site", "model", "agent", "algorithm", "env", "datamodule", "evaluator", "plotter", "plot", "monitor",
-                       *PACKAGE_KINDS}
-        if options.kind not in valid_kinds:
+        builders = {
+            "site": self._scaffold_site,
+            "model": self._scaffold_model,
+            "agent": self._scaffold_agent,
+            "algorithm": self._scaffold_agent,
+            "env": self._scaffold_env,
+            "datamodule": self._scaffold_datamodule,
+            "evaluator": self._scaffold_evaluator,
+            "plotter": self._scaffold_plotter,
+            "plot": self._scaffold_plotter,
+            "monitor": self._scaffold_monitor,
+            **dict.fromkeys(PACKAGE_KINDS, self._scaffold_into_package),
+        }
+        builder = builders.get(options.kind)
+        if builder is None:
             return ScaffoldResult(
                 success=False,
                 component_id=clean_name,
                 target_dir=Path("."),
-                error=f"Invalid component kind '{options.kind}'. Must be one of {valid_kinds}",
+                error=f"Invalid component kind '{options.kind}'. Must be one of {set(builders)}",
             )
 
         try:
-            if options.kind in PACKAGE_KINDS:
-                return self._scaffold_into_package(clean_name, options)
-            if options.kind == "site":
-                return self._scaffold_site(clean_name, options)
-            if options.kind == "monitor":
-                return self._scaffold_monitor(clean_name, options)
-            if options.kind == "model":
-                return self._scaffold_model(clean_name, options)
-            elif options.kind in ("agent", "algorithm"):
-                return self._scaffold_agent(clean_name, options)
-            elif options.kind == "env":
-                return self._scaffold_env(clean_name, options)
-            elif options.kind == "datamodule":
-                return self._scaffold_datamodule(clean_name, options)
-            elif options.kind == "evaluator":
-                return self._scaffold_evaluator(clean_name, options)
-            elif options.kind in ("plotter", "plot"):
-                return self._scaffold_plotter(clean_name, options)
-            else:
-                return ScaffoldResult(
-                    success=False,
-                    component_id=clean_name,
-                    target_dir=Path("."),
-                    error=f"Unsupported kind {options.kind}",
-                )
+            return builder(clean_name, options)
         except Exception as exc:
             log.exception("Failed to scaffold component %s", clean_name)
             return ScaffoldResult(
@@ -194,6 +182,18 @@ class PluginScaffolder:
         paradigms = meta.pop('paradigms', None)
         if paradigms:
             meta['capabilities'][0]['requires'] = [{'level': 'block', 'config': 'paradigm', 'in': list(paradigms)}]
+
+    def _write_native_manifest(self, meta, target_dir, code_file, class_name, cfg_file):
+        self._native_metadata(meta, target_dir, code_file, class_name, cfg_file)
+        manifest = target_dir / ".theta_component.json"
+        manifest.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+        return manifest
+
+    @staticmethod
+    def _write_native_pyproject(target_dir):
+        pyproject = target_dir / "pyproject.toml"
+        pyproject.write_text('[tool.theta]\nformat = "native-archive"\nmanifest = ".theta_component.json"\n', encoding="utf-8")
+        return pyproject
 
     def _scaffold_model(self, name: str, opts: ScaffoldOptions) -> ScaffoldResult:
         target_dir = opts.output_dir or (self.paths.user("model") / name)
@@ -286,17 +286,8 @@ hidden_sizes: [64, 64]
                 "hidden_sizes": {"type": "array", "items": {"type": "integer"}, "default": [64, 64]},
             },
         }
-        meta_file = target_dir / ".theta_component.json"
-        self._native_metadata(meta, target_dir, code_file, class_name, cfg_file)
-        meta_file.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-        created.append(meta_file)
-
-
-        # 5. pyproject.toml for standard entry points
-        pyproject_file = target_dir / "pyproject.toml"
-        pyproject_content = '[tool.theta]\nformat = "native-archive"\nmanifest = ".theta_component.json"\n'
-        pyproject_file.write_text(pyproject_content, encoding="utf-8")
-        created.append(pyproject_file)
+        created.append(self._write_native_manifest(meta, target_dir, code_file, class_name, cfg_file))
+        created.append(self._write_native_pyproject(target_dir))
 
         return ScaffoldResult(success=True, component_id=name, target_dir=target_dir, created_files=created)
 
@@ -398,17 +389,8 @@ epochs: 10
             "compatibility": {"theta": ">=2.0.0"},
             "paradigms": paradigms,
         }
-        meta_file = target_dir / ".theta_component.json"
-        self._native_metadata(meta, target_dir, code_file, class_name, cfg_file)
-        meta_file.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-        created.append(meta_file)
-
-
-        # 5. pyproject.toml
-        pyproject_file = target_dir / "pyproject.toml"
-        pyproject_content = '[tool.theta]\nformat = "native-archive"\nmanifest = ".theta_component.json"\n'
-        pyproject_file.write_text(pyproject_content, encoding="utf-8")
-        created.append(pyproject_file)
+        created.append(self._write_native_manifest(meta, target_dir, code_file, class_name, cfg_file))
+        created.append(self._write_native_pyproject(target_dir))
 
         return ScaffoldResult(success=True, component_id=name, target_dir=target_dir, created_files=created)
 
@@ -518,7 +500,6 @@ env:
         created.append(cfg_file)
 
         # 4. Manifest
-        meta_file = target_dir / ".theta_component.json"
         meta = {
             "id": name,
             "name": class_name,
@@ -532,9 +513,7 @@ env:
             "compatibility": {"theta": ">=2.0.0"},
             "paradigms": paradigms,
         }
-        self._native_metadata(meta, target_dir, env_file, "VectorizedEnv", cfg_file)
-        meta_file.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-        created.append(meta_file)
+        created.append(self._write_native_manifest(meta, target_dir, env_file, "VectorizedEnv", cfg_file))
 
 
         return ScaffoldResult(success=True, component_id=name, target_dir=target_dir, created_files=created)
@@ -611,7 +590,6 @@ num_workers: 0
         cfg_file.write_text(cfg_yaml, encoding="utf-8")
         created.append(cfg_file)
 
-        meta_file = target_dir / ".theta_component.json"
         meta = {
             "id": name,
             "name": class_name,
@@ -625,9 +603,7 @@ num_workers: 0
             "compatibility": {"theta": ">=2.0.0"},
             "paradigms": paradigms,
         }
-        self._native_metadata(meta, target_dir, code_file, class_name, cfg_file)
-        meta_file.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-        created.append(meta_file)
+        created.append(self._write_native_manifest(meta, target_dir, code_file, class_name, cfg_file))
 
 
         return ScaffoldResult(success=True, component_id=name, target_dir=target_dir, created_files=created)
@@ -685,7 +661,6 @@ frequency: 1
         cfg_file.write_text(cfg_yaml, encoding="utf-8")
         created.append(cfg_file)
 
-        meta_file = target_dir / ".theta_component.json"
         meta = {
             "id": name,
             "name": class_name,
@@ -699,9 +674,7 @@ frequency: 1
             "compatibility": {"theta": ">=2.0.0"},
             "paradigms": paradigms,
         }
-        self._native_metadata(meta, target_dir, code_file, class_name, cfg_file)
-        meta_file.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-        created.append(meta_file)
+        created.append(self._write_native_manifest(meta, target_dir, code_file, class_name, cfg_file))
 
 
         return ScaffoldResult(success=True, component_id=name, target_dir=target_dir, created_files=created)
@@ -763,7 +736,6 @@ output_dir: null
         config_file.write_text(config_content, encoding="utf-8")
         created.append(config_file)
 
-        meta_file = target_dir / ".theta_component.json"
         meta = {
             "id": name,
             "name": class_name,
@@ -777,9 +749,7 @@ output_dir: null
             "compatibility": {"theta": ">=2.0.0"},
             "paradigms": paradigms,
         }
-        self._native_metadata(meta, target_dir, code_file, class_name, config_file)
-        meta_file.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-        created.append(meta_file)
+        created.append(self._write_native_manifest(meta, target_dir, code_file, class_name, config_file))
 
 
         return ScaffoldResult(success=True, component_id=name, target_dir=target_dir, created_files=created)

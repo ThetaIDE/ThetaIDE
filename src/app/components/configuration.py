@@ -103,12 +103,14 @@ class ConfigurationFiles:
         """
         import json
 
-        from src.app.config_resolution import selector_path
+        from src.app.config_resolution import CORE_CONFIG, GROUP_DEFAULTS, selector_path
         from src.app.core.provider_catalog import file_hash
 
         from .transactions import FileTransaction, workspace_lock, write_json
 
         relative = selector_path(selector)
+        if relative.as_posix() == CORE_CONFIG:
+            raise ValueError(f"Theta's own {CORE_CONFIG} cannot be copied; set workspace defaults in experiment/{GROUP_DEFAULTS}")
         target = self.paths.config / relative
         record_file = self.paths.data_dir / "config_overrides.json"
         with workspace_lock(self.paths):

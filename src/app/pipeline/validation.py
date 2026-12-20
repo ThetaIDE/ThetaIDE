@@ -22,6 +22,7 @@ from src.app.pipeline.config import (
 )
 from src.app.pipeline.exceptions import ConfigurationError
 from src.app.telemetry.selection import selection_errors
+from src.app.verifier.language import profile_identity, selection_name
 from src.app.verifier.problems import Problem
 
 # ---------------------------------------------------------------------------
@@ -211,14 +212,14 @@ def check_experiment(
     checkpoint_key = next((key for key in CHECKPOINT_KEYS if cfg.get(key) is not None), SAVE_KEY)
     problems += [Problem(text, (checkpoint_key,)) for text in checkpoint_errors(cfg)]
 
-    tuning = cfg.get("tuning")
     tuning_metric = None
     if cfg.get("objective") is not None:
         from src.app.objectives.api import validate_objective
         with checking(("objective",), "Invalid objective: "):
             validate_objective(cfg, paths=paths)  # The component validates its own input metrics.
-    elif is_sweep and hasattr(tuning, "get"):
-        tuning_metric = tuning.get("metric")
+    elif is_sweep:
+        from src.app.pipeline.objective import reported_metric
+        tuning_metric = reported_metric(cfg)
     problems += [Problem(text, ("telemetry", "metrics")) for text in selection_errors(cfg, tuning_metric)]
     from src.app.telemetry.monitors import monitor_errors
     problems += [Problem(text, ("telemetry", "monitors")) for text in monitor_errors(cfg)]
@@ -231,10 +232,10 @@ def check_experiment(
     # Selections that resolve to no component come first: compatibility rules about
     # them would only describe a component that is not there.
     with checking():
-        missing = find_missing_components(cfg, paths=paths)
-        selections = [entry for entry in missing if not entry.startswith("dataset:")]
-        if selections:
-            problems.append(Problem(_missing_components(experiment_name, selections)))
+        unavailable = _missing_selections(
+            cfg, methods, lambda kind, name: _provider_exists(kind, name, paths=paths), paths=paths)
+        if unavailable:
+            problems.extend(unavailable)
         else:
             with checking():
                 notices.extend(compatibility_notices(cfg, paths=paths))
@@ -357,11 +358,6 @@ def single_seed_tuning_notice(cfg: Any) -> str | None:
             "same drawn seed set, and rerun the chosen settings on held-out seeds.")
 
 
-def _missing_components(experiment_name, entries):
-    return (f"Experiment '{experiment_name}' references missing component(s): {', '.join(entries)}. "
-            "Install them via the Component Hub.")
-
-
 def _validate_tuning(cfg: Any, *, paths=None) -> list[str]:
     """Raise on an invalid sweep; return its notices (also printed)."""
     from src.app.pipeline.tuners import get_tuner, tuner_name
@@ -469,7 +465,7 @@ def find_missing_components(cfg_or_dict: Any, *, paths=None) -> list[str]:
 
 
 def find_unavailable_components(cfg_or_dict: Any, *, paths=None) -> list[str]:
-    """Editor availability check. Runtime validation still loads executable providers."""
+    """Check bundle availability from metadata without loading executable providers."""
     from src.app.core.provider_discovery import provider_discovery_snapshot
     from src.app.core.provider_loader import find_provider
 
@@ -479,120 +475,72 @@ def find_unavailable_components(cfg_or_dict: Any, *, paths=None) -> list[str]:
         )
 
 
-def _find_missing_components(cfg_or_dict: Any, provider_exists: Callable[[str, str], bool], *, paths=None) -> list[str]:
-    if not cfg_or_dict or "MagicMock" in type(cfg_or_dict).__name__:
+def _find_missing_components(cfg: Any, provider_exists: Callable[[str, str], bool], *, paths=None) -> list[str]:
+    if not cfg:
         return []
-    missing: list[str] = []
+    methods = cfg.get("methods", {})
+    missing = []
+    for problem in _missing_selections(cfg, methods, provider_exists, paths=paths):
+        if problem.missing_component is None:
+            missing.append("environment: (none configured)")
+            continue
+        kind, selector = problem.missing_component
+        label = {"env": "environment", "algorithm": "agent"}.get(kind, kind)
+        missing.append(f"{label}: {selector}")
+    if hasattr(methods, "items") and paradigm_uses_static_dataset(cfg.get("paradigm"), paths=paths):
+        from src.app.pipeline.datasets import resolve_dataset_for_method
 
-    # Extract methods
-    if hasattr(cfg_or_dict, "methods"):
-        methods = cfg_or_dict.methods
-    elif isinstance(cfg_or_dict, dict):
-        methods = cfg_or_dict.get("methods", {})
-    else:
-        methods = {}
-
-    # Extract environment
-    env_obj = None
-    if hasattr(cfg_or_dict, "env"):
-        env_obj = cfg_or_dict.env
-    elif isinstance(cfg_or_dict, dict):
-        env_obj = cfg_or_dict.get("env")
-
-    env_val = None
-    if isinstance(env_obj, str):
-        env_val = env_obj
-    elif isinstance(env_obj, dict):
-        candidate_env = env_obj.get("name") or env_obj.get("env_id")
-        env_val = candidate_env if isinstance(candidate_env, str) else None
-    elif env_obj is not None:
-        candidate_env = getattr(env_obj, "name", None) or getattr(env_obj, "env_id", None)
-        env_val = candidate_env if isinstance(candidate_env, str) else None
-
-    # If env was not resolved from object, check defaults overrides
-    if not env_val:
-        defaults = (
-            getattr(cfg_or_dict, "defaults", None)
-            if hasattr(cfg_or_dict, "defaults")
-            else (cfg_or_dict.get("defaults") if isinstance(cfg_or_dict, dict) else None)
-        )
-        if defaults and isinstance(defaults, (list, tuple)):
-            for d in defaults:
-                if isinstance(d, dict) and "override /env" in d:
-                    env_val = d["override /env"]
-                elif isinstance(d, str) and d.startswith("override /env:"):
-                    env_val = d.split(":", 1)[1].strip()
-
-    paradigm = (
-        getattr(cfg_or_dict, "paradigm", None)
-        if hasattr(cfg_or_dict, "paradigm")
-        else (cfg_or_dict.get("paradigm") if isinstance(cfg_or_dict, dict) else None)
-    )
-
-    if env_val and env_val != "unknown" and not provider_exists("env", str(env_val)):
-        missing.append(f"environment: {env_val}")
-    elif not env_val and paradigm_uses_live_environment(str(paradigm) if paradigm else None, paths=paths):
-        missing.append("environment: (none configured)")
-
-    # Check static datasets for offline paradigms
-    if paradigm and paradigm_uses_static_dataset(str(paradigm), paths=paths):
-        if hasattr(methods, "items"):
+        for name, method in methods.items():
+            if not method or not hasattr(method, "get") or not method_is_enabled(method):
+                continue
             try:
-                from src.app.pipeline.datasets import resolve_dataset_for_method
-
-                for m_name, m_spec in methods.items():
-                    if not m_spec or not hasattr(m_spec, "get"):
-                        continue
-                    if not method_is_enabled(m_spec):
-                        continue
-                    try:
-                        ds = resolve_dataset_for_method(m_name, m_spec, cfg_or_dict, paths=paths)
-                        if not ds.exists():
-                            missing.append(f"dataset: {ds}")
-                    except Exception:
-                        ds_name = (cfg_or_dict.get("dataset_path") if hasattr(cfg_or_dict, "get")
-                                   else getattr(cfg_or_dict, "dataset_path", None))
-                        missing.append(f"dataset: {ds_name or m_name}")
+                dataset = resolve_dataset_for_method(name, method, cfg, paths=paths)
+                if not dataset.exists():
+                    missing.append(f"dataset: {dataset}")
             except Exception:
-                pass
+                missing.append(f"dataset: {cfg.get('dataset_path') or name}")
+    return list(dict.fromkeys(missing))
+
+
+def _missing_selections(cfg, methods, provider_exists, *, paths=None) -> list[Problem]:
+    problems = []
+
+    def check(kind, name, path):
+        if name and not provider_exists(kind, name):
+            problems.append(Problem(f"This config references missing component {name!r}. Install it via the Component Hub.",
+                                    path, missing_component=(kind, name)))
+
+    env = cfg.get("env")
+    name = selection_name(env)
+    if not name and hasattr(env, "get"):
+        name = env.get("env_id")
+    if not name:
+        for entry in cfg.get("defaults") or ():
+            if hasattr(entry, "get") and entry.get("override /env"):
+                name = entry["override /env"]
+            elif isinstance(entry, str) and entry.startswith("override /env:"):
+                name = entry.split(":", 1)[1].strip()
+    if name and name != "unknown":
+        check("env", str(name), ("env",))
+    elif not name and paradigm_uses_live_environment(cfg.get("paradigm"), paths=paths):
+        problems.append(Problem("This paradigm requires an environment. Select one in the experiment config.", ("env",)))
 
     if hasattr(methods, "items"):
-        for m_name, m_spec in methods.items():
-            if not m_spec or not hasattr(m_spec, "get"):
+        for name, method in methods.items():
+            if not method or not hasattr(method, "get") or not method_is_enabled(method):
                 continue
-            if not method_is_enabled(m_spec):
-                continue
-
-            # Check agent
-            ag = m_spec.get("agent")
-            if isinstance(ag, dict) or hasattr(ag, "get"):
-                ag_str = ag.get("name") or ag.get("algorithm") or ag.get("type")
-            elif ag:
-                ag_str = str(ag)
-            else:
-                ag_str = None
-            if ag_str and not provider_exists("algorithm", ag_str):
-                missing.append(f"agent: {ag_str}")
-
-            # Check model
-            mo = m_spec.get("model")
-            mo_str = None
-            if isinstance(mo, str):
-                mo_str = mo
-            elif isinstance(mo, dict) or hasattr(mo, "get"):
-                mo_str = mo.get("name") or mo.get("architecture") or mo.get("type") or mo.get("base")
-                if not mo_str and len(mo) == 1:
-                    first_k = next(iter(mo))
-                    mo_str = first_k
-                    val = mo[first_k]
-            if mo_str and not provider_exists("model", mo_str):
-                missing.append(f"model: {mo_str}")
-
-    effective_model = cfg_or_dict.get('model') if hasattr(cfg_or_dict,'get') else getattr(cfg_or_dict,'model',None)
-    if hasattr(effective_model,'get'):
-        selected = effective_model.get('architecture') or effective_model.get('type') or effective_model.get('name')
-        if isinstance(selected,str) and not provider_exists("model", selected): missing.append(f'model: {selected}')
-    return list(dict.fromkeys(missing))
+            agent = method.get("agent")
+            check("algorithm", selection_name(agent) or profile_identity("algorithm", agent),
+                  ("methods", str(name), "agent"))
+            model = method.get("model")
+            selected = selection_name(model) or profile_identity("model", model)
+            if not selected and hasattr(model, "get") and len(model) == 1:
+                selected = str(next(iter(model)))
+            check("model", selected, ("methods", str(name), "model"))
+    model = cfg.get("model")
+    if hasattr(model, "get"):
+        check("model", profile_identity("model", model), ("model",))
+    return problems
 
 
 def _validate_offline_dataset_paths(cfg: Any, notices: list[str], *, paths=None) -> None:

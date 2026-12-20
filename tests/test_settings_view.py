@@ -169,6 +169,33 @@ class TestSettingsViewStructureAndNavigation(unittest.TestCase):
             name = entry.get("text") or entry.get("short")
             self.assertLessEqual(visible.count(name), 1, name)
 
+    def test_reopen_and_restart_each_choose_their_own_panel(self):
+        sm, tabs = self.window.settings_manager, self.window.tabs
+        reopen = self.settings.start_panel_combos["reopen_panel"]
+        restart = self.settings.start_panel_combos["restart_panel"]
+        self.assertEqual((reopen.currentData(), restart.currentData()), ("last", "last"))
+        reopen.setCurrentIndex(reopen.findData("terminal"))
+        self.assertEqual(sm.get("sidebar", "reopen_panel"), "terminal")
+        self.assertEqual(sm.get("sidebar", "restart_panel", default="last"), "last")
+
+        tabs.setCurrentWidget(tabs.tabs["results"]["widget"])
+        self.window.save_session()
+        self.assertFalse(sm.get("session", "restarting"))
+        self.window.restore_session()
+        self.assertIs(tabs.currentWidget(), tabs.tabs["terminal"]["widget"])  # a reopen
+
+        tabs.setCurrentWidget(tabs.tabs["results"]["widget"])
+        self.window._frontend_reload_pending = True
+        try:
+            self.window.save_session()
+        finally:
+            self.window._frontend_reload_pending = False
+        self.assertTrue(sm.get("session", "restarting"))
+        tabs.setCurrentWidget(tabs.tabs["config"]["widget"])
+        self.window.restore_session()
+        self.assertIs(tabs.currentWidget(), tabs.tabs["results"]["widget"])  # a restart: the last panel
+        self.assertFalse(sm.get("session", "restarting"))  # the next start is a reopen again
+
     def test_startup_zoom_posts_no_status_message_but_user_zoom_does(self):
         """A message posted before the window is visible doesn't hide the status bar's own widgets,
         so it was drawn over the theme label. Startup has nothing to confirm; user zooms still do."""
@@ -231,6 +258,15 @@ class TestLogoAndF1OpenTheDocs(unittest.TestCase):
         self.tabs.set_tab_visible("documentation", False)
         self.window.menu_actions["open_docs"].trigger()
         self.assertTrue(self.docs_open())
+
+    def test_launcher_uses_the_help_menu_binding_for_the_declared_command(self):
+        from frontend.launcher import collect_items
+
+        self.window.show_docs()
+        keys = {item.key: item for item in collect_items(self.window)}
+        self.assertIn("command:open_docs", keys)
+        self.assertEqual(keys["command:open_docs"].shortcut, "F1")
+        self.assertNotIn("cmd:help.documentation", keys)
 
     def test_the_gear_is_the_only_button_below_the_tabs(self):
         self.assertFalse(hasattr(self.tabs, "logo_button"))
@@ -375,6 +411,29 @@ class TestHotkeysSettingsPage(unittest.TestCase):
         self.assertEqual(edit.text(), "Action + Action")
         self.assertEqual(self.window.settings_manager.hotkey_bindings["terminal"], "Action + Action")
         self.assertFalse(self.window.hotkey_manager._leader_active)
+
+    def test_previous_pane_controls_persist(self):
+        from PyQt6.QtTest import QTest
+        from frontend.settings import PREVIOUS_PANE_BINDING, SettingsManager
+
+        sm = self.window.settings_manager
+        sm.set("hotkeys", "bindings", {"config": "Action + 2"})
+        toggle = self.settings.slider_repeat_pane
+        edit = self.settings.pane_hotkey_edits[PREVIOUS_PANE_BINDING]
+        self.assertFalse(toggle.isChecked())
+        self.assertEqual(edit.text(), "Action + ;")
+
+        toggle.click()
+        edit.clear_binding()
+        reloaded = SettingsManager(self.data_dir)
+        self.assertTrue(reloaded.hotkeys_repeat_returns_to_previous_pane)
+        self.assertEqual(reloaded.hotkey_bindings[PREVIOUS_PANE_BINDING], "")
+
+        QTest.keyClick(edit, Qt.Key.Key_Semicolon)
+        self.assertEqual(edit.text(), "Action + ;")
+        self.assertEqual(sm.hotkey_bindings[PREVIOUS_PANE_BINDING], "Action + ;")
+        sm.set("hotkeys", "repeat_returns_to_previous_pane", False)
+        self.assertFalse(toggle.isChecked())
 
     def test_conflict_warning_detection_and_resolution(self):
         """Assigning duplicate combos triggers the conflict banner and row warnings."""

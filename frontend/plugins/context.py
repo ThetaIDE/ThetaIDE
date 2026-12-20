@@ -134,8 +134,11 @@ class PluginContext:
         if tab_id in self._registered_tabs:
             self._registered_tabs.remove(tab_id)
 
-    def select_sidebar_tab(self, tab_id: str) -> None:
-        """Switch the active view to the specified sidebar tab."""
+    def select_sidebar_tab(self, tab_id: str, *, reveal: bool = False) -> None:
+        """Switch to a sidebar tab, optionally revealing it in the sidebar."""
+        if reveal:
+            self._window.switch_to_pane(tab_id)
+            return
         if hasattr(self._window, "tabs") and self._window.tabs is not None:
             entry = self._window.tabs.tabs.get(tab_id)
             if entry and "widget" in entry:
@@ -381,6 +384,7 @@ class PluginContext:
         prepare_copy: Optional[Callable[[], bool]] = None,
         *,
         make_default: bool = False,
+        actions: tuple[QWidget, Callable[[str], Any]] | None = None,
     ) -> None:
         """Offer this plugin as a text-editor provider for host file actions.
 
@@ -388,11 +392,13 @@ class PluginContext:
         opens a component folder; ``prepare_copy()`` may refuse a component copy while
         unsaved buffers exist. ``make_default`` selects this provider as the user's
         default editor (do so only when the user enabled the plugin explicitly).
+        Pass ``actions=(panel, callback)`` to receive editor menu actions while that
+        panel is active.
         """
         service = getattr(self._window, "editor_service", None)
         if service is None:
             return
-        service.register(self.plugin_id, name, open_file, open_folder, prepare_copy)
+        service.register(self.plugin_id, name, open_file, open_folder, prepare_copy, actions=actions)
         self._editor_registered = True
         settings = getattr(self._window, "settings_manager", None)
         if make_default and settings is not None:

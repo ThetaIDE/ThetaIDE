@@ -118,7 +118,7 @@ def test_missing_methods_online_rl(mock_cfg_online):
 
 def test_supervised_paradigm_passes_without_component_plugins(mock_cfg_supervised, monkeypatch):
     """Paradigm validation can be tested without requiring optional model or dataset plugins."""
-    monkeypatch.setattr("src.app.pipeline.validation.find_missing_components", lambda _cfg, **kwargs: [])
+    monkeypatch.setattr("src.app.pipeline.validation._missing_selections", lambda *args, **kwargs: [])
     monkeypatch.setattr("src.app.pipeline.validation._validate_offline_dataset_paths", lambda _cfg, _notices, **kwargs: None)
     notices = check(mock_cfg_supervised)
     assert isinstance(notices, list)

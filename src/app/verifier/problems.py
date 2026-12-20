@@ -18,11 +18,33 @@ class Problem:
     path: tuple[str, ...] = ()
     source: str = ""
     """The config file that sets it, when it is not the experiment's own file."""
+    missing_component: tuple[str, str] | None = None
+    """The capability kind and selector, when a referenced component is unavailable."""
 
     def __str__(self):
         where = ".".join(self.path)
         text = f"{where}: {self.message}" if where else self.message
         return f"{text} (set in {self.source})" if self.source else text
+
+    def as_dict(self, stage: str) -> dict[str, Any]:
+        result: dict[str, Any] = {"stage": stage, "message": str(self), "path": list(self.path),
+                                  "problem": self.message, "source": self.source}
+        if self.missing_component:
+            kind, selector = self.missing_component
+            result.update(code="missing_component", component={"kind": kind, "selector": selector})
+        return result
+
+
+def composition_problem(error: Exception) -> Problem:
+    from hydra.errors import MissingConfigException
+
+    from src.app.config_resolution import GROUP_KINDS
+
+    if isinstance(error, MissingConfigException):
+        group, _, selector = (error.missing_cfg_file or "").partition("/")
+        if group in GROUP_KINDS and selector:
+            return Problem(str(error), missing_component=(GROUP_KINDS[group], selector))
+    return Problem(str(error))
 
 
 @dataclass

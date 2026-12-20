@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import json
+import tempfile
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -14,6 +15,7 @@ from pathlib import Path
 
 from src.app.core.provider_catalog import DuplicateProvider, get_catalog, owner_selected
 from src.app.core.provider_discovery import current_snapshot
+from src.app.pipeline.exceptions import ConfigurationError
 from src.app.workspace import WorkspacePaths
 
 # Group defaults: one file per experiment folder, at any depth. An experiment gets the group defaults
@@ -22,9 +24,23 @@ from src.app.workspace import WorkspacePaths
 # inherits from contributes its own file only, so a parent never re-applies a farther folder's values
 # over a nearer one's. A group defaults file itself gets those of the folders above it.
 GROUP_DEFAULTS = "_base.yaml"
+# Hydra's starting config. Only the core's copy is read: a workspace or package cannot replace it.
+CORE_CONFIG = "config.yaml"
 # Internal config paths the composer reads them through (see `experiment_config`).
 _GROUP_DEFAULTS_PATH = "_theta_group_defaults"
 _PARENT_PATH = "_theta_parent"
+
+
+def core_choice(paths, group) -> str | None:
+    """The option of a config group that the core config selects by default, as in ``site: local/default``."""
+    import yaml
+    data = yaml.safe_load((paths.framework_config / CORE_CONFIG).read_text(encoding="utf-8")) or {}
+    for entry in data.get("defaults") or []:
+        if isinstance(entry, dict):
+            for key, value in entry.items():
+                if str(key).removeprefix("optional ").strip() == group:
+                    return value
+    return None
 
 
 def is_group_defaults(selector) -> bool:
@@ -110,6 +126,11 @@ def _resolver(paths, config_root):
 
 @contextmanager
 def configuration_context(paths, config_root=None):
+    """Compose with the workspace's configs. Every composition (launch, worker, preview) enters it."""
+    if (paths.config / CORE_CONFIG).is_file():
+        # Browsing still works; only composing an experiment stops.
+        raise ConfigurationError(f"{paths.config / CORE_CONFIG} is Theta's own config; "
+                                 f"move your defaults to config/experiment/{GROUP_DEFAULTS} and delete it.")
     resolver = _resolver(paths, config_root)
     resolver.validate()
     token = _COMPOSITION_SOURCE.set(resolver.search_uri())
@@ -141,6 +162,18 @@ def selector_path(relative):
     if path.suffix not in (".yaml", ".yml"):
         path = Path(str(path) + ".yaml")
     return path
+
+
+@contextmanager
+def experiment_overlay(experiment: str, text: str):
+    """A temporary config root containing just the experiment being previewed."""
+    relative = selector_path(f"experiment/{experiment}.yaml")
+    with tempfile.TemporaryDirectory(prefix="theta-config-preview-") as directory:
+        root = Path(directory).resolve()
+        file = root / relative
+        file.parent.mkdir(parents=True)
+        file.write_text(text, encoding="utf-8")
+        yield root
 
 
 @dataclass(frozen=True)
@@ -209,6 +242,8 @@ class ConfigResolver:
 
     def _resolve(self, relative, *, required=False):
         relative = selector_path(relative).as_posix()
+        if relative == CORE_CONFIG:
+            return ResolvedConfig(relative, self.paths.framework_config / relative, "framework")
         package, source = self.owner(relative)
         for root in self.user_roots:
             user = root / relative

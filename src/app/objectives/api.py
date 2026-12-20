@@ -65,6 +65,37 @@ class TrialResults:
     runs: list[RunResult]
     config: dict[str, Any]
 
+    def final_metric(self, metric: str) -> ObjectiveResult:
+        """Average the final observation from each completed seed."""
+        from src.app.pipeline.objective import objective_value
+
+        values = []
+        for run in self.runs:
+            if run.status != "completed":
+                raise ValueError(f"Training seed {run.seed} did not complete: {run.error}")
+            values.append(objective_value(run.metrics, metric))
+        if not values:
+            raise ValueError("A reported-metric objective requires at least one completed training seed")
+        value = sum(values) / len(values)
+        if not math.isfinite(value):
+            raise ValueError("Objective must return a finite scalar")
+        return ObjectiveResult(value, {"per_run": values})
+
+    def metric_progress(self, metric: str) -> ObjectiveProgress | None:
+        """Average the observations at the latest checkpoint reached by every seed."""
+        for run in self.runs:
+            if run.status in STOPPED:
+                raise ValueError(f"Training seed {run.seed} did not complete: {run.error}")
+        progress = self.common_progress(metric, axis="step")
+        if progress is None:
+            return None
+        step, _ = progress
+        values = [run.curve(metric, axis="step")[step][1] for run in self.runs]
+        value = sum(values) / len(values)
+        if not math.isfinite(value):
+            raise ValueError("Objective progress must be a finite scalar")
+        return ObjectiveProgress(step, value, {"per_run": values})
+
     def common_progress(self, metric: str, axis: str = "transitions") -> tuple[int, float] | None:
         """The latest evaluation checkpoint every unfailed seed has reached.
 
@@ -77,7 +108,7 @@ class TrialResults:
         index = min(len(curve) for curve in curves) - 1
         return index, min(curve[index][0] for curve in curves)
 
-    def snapshot(self) -> "TrialResults":
+    def snapshot(self) -> TrialResults:
         """The panel as if every unfailed seed had finished now, for scoring at a horizon."""
         import dataclasses
         return TrialResults([run if run.status in STOPPED or run.status == "completed"
@@ -245,24 +276,31 @@ def validate_objective(cfg, *, workspace=None, paths=None):
         params = OmegaConf.to_container(params, resolve=True)
     params = component.parameters(params)
     requirements = component.metadata.get("requires", {})
-    from src.app.telemetry.selection import evaluation_off, selection_from_config
-    selection = selection_from_config(cfg)
+    from src.app.telemetry.selection import evaluation_off
     metrics = list(requirements.get("metrics", []))
     if requirements.get("metric_parameter"):
         metrics.append(params[requirements["metric_parameter"]])
-    for metric in metrics:
-        if not selection.keeps(metric):
-            off = str(metric).startswith("eval/") and evaluation_off(cfg)
-            raise ValueError(f"Objective requires recorded metric {metric!r}"
-                             + (", but evaluation is off (eval frequency 0)" if off else ""))
+    validate_objective_metrics(cfg, metrics)
     if requirements.get("episode_outcomes") and (cfg.get("paradigm") != "online_rl" or int(cfg.get("eval_episodes") or 0) < 1
                                                  or evaluation_off(cfg)):
         raise ValueError("Objective requires online evaluation with eval_episodes > 0 and an eval frequency above 0")
     if requirements.get("episode_outcomes"):
-        from src.app.pipeline.engine import resolve_engine, runner_supports_episode_outcomes
         from src.app.pipeline.config import parse_methods_dict
+        from src.app.pipeline.engine import resolve_engine, runner_supports_episode_outcomes
         for name, method in parse_methods_dict(cfg, paths=paths).items():
             resolve_engine(method, cfg, paths=paths)
             if not runner_supports_episode_outcomes({**dict(cfg.items()), **method}, paths=paths):
                 raise ValueError(f"Method {name!r} does not supply the episode outcomes required by this objective")
     return component, params
+
+
+def validate_objective_metrics(cfg, metrics):
+    """Require the objective's inputs to be present in the recorded telemetry."""
+    from src.app.telemetry.selection import evaluation_off, selection_from_config
+
+    selection = selection_from_config(cfg)
+    for metric in metrics:
+        if not selection.keeps(metric):
+            off = str(metric).startswith("eval/") and evaluation_off(cfg)
+            raise ValueError(f"Objective requires recorded metric {metric!r}"
+                             + (", but evaluation is off (eval frequency 0)" if off else ""))

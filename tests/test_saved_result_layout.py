@@ -112,8 +112,6 @@ def test_timestamp_queue_ids_always_nest_and_handle_collisions(tmp_path, monkeyp
     assert second == first + '-2'
     assert app.Window.unique_experiment_id(window, 'nested/run') == first + '-3'
     assert app.Window.unique_experiment_id(window, first, is_recover=True) == first
-    window.composed_config = {'experiment_stamp_format': '%Y%m%d-%H%M%S'}
-    assert app.Window.unique_experiment_id(window, 'nested/run') == 'nested/run/20261130-111150'
 
 
 def test_results_tree_groups_nested_saves_and_keeps_siblings_apart():
@@ -338,7 +336,8 @@ def test_catalog_and_results_tree_show_untuned_seeds_directly_below_the_method(t
     explorer.deleteLater()
 
 
-def test_untuned_objective_scores_the_method_with_seed_folders_below_it(tmp_path, monkeypatch):
+@pytest.mark.parametrize("explicit_objective", [True, False])
+def test_untuned_objective_scores_the_method_with_seed_folders_below_it(tmp_path, monkeypatch, explicit_objective):
     from src.app.pipeline.repeated_task import run_objective
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv('THETA_WORKSPACE', str(tmp_path))
@@ -346,16 +345,18 @@ def test_untuned_objective_scores_the_method_with_seed_folders_below_it(tmp_path
     identity = 'run/20261112-120000'
 
     def execute(child, directory):
-        (directory / 'metrics.csv').write_text(f'step,score\n1,{child.seed}\n')
+        (directory / 'metrics.csv').write_text(f'step,val/loss\n1,{child.seed}\n')
 
     cfg = OmegaConf.create({
         'group': 'g', 'experiment_id': identity, 'seed': 1, 'model': {'name': 'm'},
-        'objective': {'component': 'final_metric', 'params': {'metric': 'score'}},
+        'objective': {'component': 'final_metric', 'params': {'metric': 'val/loss'}} if explicit_objective else None,
         'variability': {'training_seeds': [3, 4], 'parallel_runs': 1}})
     assert run_objective(cfg, execute=execute) == 3.5
     method = tmp_path / workspace_layout('results', 'logs/g') / identity / 'm'
     assert sorted(p.name for p in method.iterdir() if p.is_dir()) == ['seed_3', 'seed_4']
     assert (method / 'objective.json').is_file()
     record = __import__('json').loads((method / 'objective.json').read_text())
+    assert record['params'] == {'metric': 'val/loss'}
+    assert record['objective'] == (OmegaConf.to_container(cfg.objective) if explicit_objective else None)
     assert record['runs'] and all('events' not in run and 'artifacts' in run for run in record['runs'])
     assert not list(method.glob('trial_*'))

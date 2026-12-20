@@ -21,7 +21,6 @@ from workspace_helpers import workspace
 
 def project(root):
     (root / workspace_layout('config')).mkdir(parents=True)
-    (root / workspace_layout('config', 'config.yaml')).write_text('defaults: [{site: local}]\n')
     workspace(root)
     from component_fixtures import install_fixture
     install_fixture(root, 'batch-scheduler', root.parent / (root.name + '-archives'))

@@ -134,10 +134,6 @@ class WorkspacePaths:
         return read_identity(self.root)["id"]
 
     @property
-    def primary_config(self):
-        return self.config if (self.config / 'config.yaml').is_file() else self.framework_config
-
-    @property
     def framework_config(self):
         inputs = self.launch_inputs_snapshot()
         return Path(inputs["framework_config"]) if inputs is not None and "framework_config" in inputs else self.application / "src/app/config_defaults"

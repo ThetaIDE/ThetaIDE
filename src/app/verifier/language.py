@@ -8,7 +8,6 @@ the component's manifest.
 from __future__ import annotations
 
 from src.app.core.execution import REMOVED_SELECTORS
-from src.app.pipeline.result_paths import EXPERIMENT_STAMP_FORMAT, LEGACY_EXPERIMENT_STAMP_FORMAT
 
 MAX_SEED = 2**32 - 1
 
@@ -89,12 +88,6 @@ OPEN = {"type": ["object", "null"]}
 # A telemetry sink instance: the host reads `component` and `enabled`; the sink owns every other key.
 SINK_INSTANCE = {"type": ["object", "null"], "properties": {"component": text(), "enabled": flag()}}
 
-RESOURCES = _block(
-    "Hardware this experiment asks a scheduler for, over the site's own values.",
-    partition=text(), account=text(), qos=text(), cores=count(minimum=1), memory={"type": ["string", "integer", "null"]},
-    time={"type": ["string", "integer", "null"]}, gpus=count(), nodes=count(minimum=1), ntasks=count(minimum=1),
-    gpu_type=text(), gres=text(), no_gres=_setting(["boolean", "null"]))
-
 TRAINER = _block(
     "Training device and Lightning trainer arguments.",
     accelerator=text("cpu, gpu, mps or auto."), devices={"type": ["integer", "string", "array", "null"]},
@@ -121,11 +114,12 @@ ENV = {
     "symbolic_name": text(), "preprocess_on_load": flag(), "preprocess_script": text(),
 }
 
-# Settings of a site that the core reads. The site's profile and its scheduler define the others.
+# Settings of a site that the core reads. The site's profile and its scheduler define the others, such
+# as the resources an allocation asks for.
 SITE = {
     "name": text(), "scheduler": text(), "python_executable": text(), "venv_dir": text(),
     "threads_per_worker": count(minimum=1), "module_loads": items(), "extra_pythonpath": items(),
-    "extra_env_vars": OPEN, "dataset_search_dirs": items(), "resources": RESOURCES,
+    "extra_env_vars": OPEN, "dataset_search_dirs": items(),
     "execution": OPEN, "shortcuts": OPEN, "connection": OPEN,
 }
 
@@ -151,7 +145,6 @@ EXPERIMENT = {
     "total_timesteps": _setting(["integer", "null"], minimum=1),
     "epochs": count(minimum=1), "eval_every_n_epochs": count(),
     "eval_episodes": count(), "eval_freq_steps": count("0 turns evaluation off."),
-    "parallel_eval": flag(),
     "variability": _block("Repeated training runs.", training_runs=count(minimum=1),
                           training_seeds=_setting(["array", "null"], "Seeds to reproduce a run; launches draw them.",
                                                   items={"type": "integer", "minimum": 0, "maximum": MAX_SEED},
@@ -162,7 +155,6 @@ EXPERIMENT = {
     "save_models": _setting(["boolean", "null"]), "save_dataset": flag(),
     "checkpoint": CHECKPOINT, "checkpoint_every_steps": count(), "num_checkpoints": count(),
     "timestamp_experiment": flag(),
-    "experiment_stamp_format": {"enum": [EXPERIMENT_STAMP_FORMAT, LEGACY_EXPERIMENT_STAMP_FORMAT]},
     # What it records and scores
     "telemetry": _block(
         "Recorded metrics.", metrics={"type": ["array", "string", "null"]},
@@ -177,11 +169,15 @@ EXPERIMENT = {
     # How it runs
     "run_in_parallel": flag(), "one_job_per_method": flag(), "recover": flag(),
     "trainer": TRAINER, "precision": {"type": ["string", "integer", "null"]},
-    "resources": RESOURCES, "partition": text(), "consolidate": _setting(["boolean", "null"]), "python": text(),
+    "python": text(),
     # Launch switches, normally given on the command line
     "dry_run": flag(), "plot_only": flag(), "remake": flag(), "wipe": flag(), "use_cache": flag(),
     "dash": flag(), "dash_only": flag(),
 }
+
+# Switches a launch takes on the command line (key=true). The core config declares them so that
+# Hydra accepts them without a `+`.
+LAUNCH_SWITCHES = frozenset({"dry_run", "plot_only", "remake", "wipe", "use_cache", "dash", "dash_only"})
 
 # Keys the launcher and schedulers pass to the processes they start. They are not part of
 # the language: a config file that sets one is in error.

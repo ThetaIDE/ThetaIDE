@@ -18,13 +18,14 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLayout,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
-    QTabBar,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -155,6 +156,14 @@ def _disabled_button_css():
     )
 
 
+def _set_action_label(button, label, *, show_text=False):
+    button.setToolTip(label)
+    button.setAccessibleName(label)
+    button.setText(label if show_text else "")
+    if show_text:
+        button.setIcon(QIcon())
+
+
 class HubComponentCard(QFrame):
     """One package with its description, management actions and primary install control."""
 
@@ -205,15 +214,18 @@ class HubComponentCard(QFrame):
         titles = QVBoxLayout()
         titles.setSpacing(2)
         self.title_label = QLabel()
+        self.title_label.setObjectName("hubCardTitle")
         self.title_label.setTextFormat(Qt.TextFormat.PlainText)
         self.title_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         titles.addWidget(self.title_label)
         self.meta_label = QLabel()
+        self.meta_label.setObjectName("hubCardMeta")
         self.meta_label.setTextFormat(Qt.TextFormat.PlainText)
         self.meta_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         details = QHBoxLayout()
         details.addWidget(self.meta_label, 1)
         self.source_label = QLabel()
+        self.source_label.setObjectName("hubCardSource")
         self.source_label.setTextFormat(Qt.TextFormat.PlainText)
         details.addWidget(self.source_label)
         titles.addLayout(details)
@@ -221,12 +233,14 @@ class HubComponentCard(QFrame):
         layout.addLayout(header)
 
         self.desc_label = QLabel(self.component.description)
+        self.desc_label.setObjectName("hubCardDescription")
         self.desc_label.setWordWrap(True)
         self.desc_label.setTextFormat(Qt.TextFormat.PlainText)
         self.desc_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         self.desc_label.setToolTip(self.component.description)
         layout.addWidget(self.desc_label, 1)
         self.operation_error = QLabel()  # shown in place of the description after a failure
+        self.operation_error.setObjectName("hubCardDescription")
         self.operation_error.setWordWrap(True)
         self.operation_error.setTextFormat(Qt.TextFormat.PlainText)
         self.operation_error.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
@@ -260,6 +274,10 @@ class HubComponentCard(QFrame):
         layout.addLayout(actions)
         layout.addWidget(self.progress_bar)
 
+        # Fonts come from the window's stylesheet (typography roles), which reaches a card once it
+        # joins the window and again on every typography change: measure text again each time.
+        for label in (self.title_label, self.meta_label, self.desc_label):
+            label.installEventFilter(self)
         self.update_action_state()
         self._apply_theme()
 
@@ -321,8 +339,8 @@ class HubComponentCard(QFrame):
         member_layout.setContentsMargins(12, 10, 12, 10)
         member_layout.setSpacing(6)
         heading = QLabel(f"{self.component.name} includes")
+        heading.setObjectName("hubMembersHeading")
         heading.setTextFormat(Qt.TextFormat.PlainText)
-        heading.setStyleSheet("font-weight: 700;")
         member_layout.addWidget(heading)
         for child in children:
             row = QHBoxLayout()
@@ -337,8 +355,10 @@ class HubComponentCard(QFrame):
             self.child_rows[child.id] = (child, button)
         bulk = QHBoxLayout()
         bulk.addStretch()
-        self.btn_install_all = QPushButton("Install all")
-        self.btn_uninstall_all = QPushButton("Uninstall all")
+        self.btn_install_all = QPushButton()
+        self.btn_uninstall_all = QPushButton()
+        _set_action_label(self.btn_install_all, "Install all")
+        _set_action_label(self.btn_uninstall_all, "Uninstall all")
         for button in (self.btn_install_all, self.btn_uninstall_all):
             button.setFixedHeight(26)
             bulk.addWidget(button)
@@ -362,6 +382,17 @@ class HubComponentCard(QFrame):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self._elide_texts()
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.FontChange:
+            self._fit_text()
+        return super().eventFilter(watched, event)
+
+    def _fit_text(self):
+        lines = QFontMetrics(self.desc_label.font()).lineSpacing() * DESCRIPTION_LINES
+        self.desc_label.setMaximumHeight(lines + 2)
+        self.operation_error.setMaximumHeight(lines + 2)
         self._elide_texts()
 
     def _meta_text(self):
@@ -390,13 +421,11 @@ class HubComponentCard(QFrame):
         _, _, icon, role = _kind_info(self.component)
         self.icon_tile.setStyleSheet(f"background: {_tint(theme_color(role), 0.16)}; border-radius: 9px;")
         self.icon_tile.setPixmap(svg_icon(icon, {(QIcon.Mode.Normal, QIcon.State.Off): role}, size=22).pixmap(22, 22))
-        self.title_label.setStyleSheet(f"color: {theme_color('text')}; font-size: 17px; font-weight: 700;")
-        self.meta_label.setStyleSheet(f"color: {theme_color('comment')}; font-size: 11px;")
-        self.desc_label.setStyleSheet(f"color: {theme_color('text')}; font-size: 12px;")
-        lines = QFontMetrics(self.desc_label.font()).lineSpacing() * DESCRIPTION_LINES
-        self.desc_label.setMaximumHeight(lines + 2)
-        self.operation_error.setMaximumHeight(lines + 2)
-        self.operation_error.setStyleSheet(f"color: {DANGER}; font-size: 12px;")
+        # Colors only: fonts belong to the window's stylesheet, where typography themes set them.
+        self.title_label.setStyleSheet(f"color: {theme_color('text')};")
+        self.meta_label.setStyleSheet(f"color: {theme_color('comment')};")
+        self.desc_label.setStyleSheet(f"color: {theme_color('text')};")
+        self.operation_error.setStyleSheet(f"color: {DANGER};")
         icon_colors = {(QIcon.Mode.Normal, QIcon.State.Off): "text",
                        (QIcon.Mode.Disabled, QIcon.State.Off): "disabled"}
         for action in (self.act_uninstall, self.act_edit, self.act_copy, self.act_repo):
@@ -405,32 +434,43 @@ class HubComponentCard(QFrame):
             self.btn_members.setIcon(svg_icon("kind_package", icon_colors, size=15))
         self._style_source()
         self._style_action_button()
-        self._elide_texts()
+        self._fit_text()
 
     def _style_source(self):
         role = "primary" if self.component.has_update else "muted"
-        self.source_label.setStyleSheet(
-            f"color: {theme_color(role)}; font-size: 11px; font-weight: 600;")
+        self.source_label.setStyleSheet(f"color: {theme_color(role)};")
 
     def _style_action_button(self):
         """Color the action buttons for their role. Leaves text and enabled state alone, so a theme
         switch during an install doesn't reset "Installing…" or re-enable the button."""
         role = self.btn_action.objectName()
         install = theme_color("primary")
-        install_css = _filled_button_css(install, theme_color("primary_hover"), _text_on(install))
+        install_ink = _text_on(install)
+        install_css = _filled_button_css(install, theme_color("primary_hover"), install_ink)
+        uninstall_css = _outline_button_css(DANGER)
+        install_icon = svg_icon("download", {(QIcon.Mode.Normal, QIcon.State.Off): install_ink,
+                                            (QIcon.Mode.Disabled, QIcon.State.Off): "disabled"}, size=16)
+        uninstall_icon = svg_icon("trash", {(QIcon.Mode.Normal, QIcon.State.Off): "text",
+                                          (QIcon.Mode.Disabled, QIcon.State.Off): "disabled"}, size=16)
         if role == "actionUninstall":
-            css = _outline_button_css(DANGER)
+            css = uninstall_css
         elif role == "actionUpdate":
             update = theme_color("secondary")
             css = _filled_button_css(update, _hover(update), _text_on(update))
         else:
             css = install_css
         self.btn_action.setStyleSheet(css)
+        if not self.btn_action.text():
+            self.btn_action.setIcon(uninstall_icon if role == "actionUninstall" else install_icon)
         if self.has_members:
             self.btn_install_all.setStyleSheet(install_css)
-            self.btn_uninstall_all.setStyleSheet(_outline_button_css(DANGER))
+            self.btn_install_all.setIcon(install_icon)
+            self.btn_uninstall_all.setStyleSheet(uninstall_css)
+            self.btn_uninstall_all.setIcon(uninstall_icon)
             for child, button in self.child_rows.values():
-                button.setStyleSheet(_outline_button_css(DANGER) if child.is_installed else install_css)
+                button.setStyleSheet(uninstall_css if child.is_installed else install_css)
+                if not button.text():
+                    button.setIcon(uninstall_icon if child.is_installed else install_icon)
 
     # ── State ────────────────────────────────────────────────────────────────
     def update_action_state(self):
@@ -442,17 +482,15 @@ class HubComponentCard(QFrame):
         unmanaged = comp.is_installed and not comp.is_managed
 
         if comp.is_installed and comp.has_update:
-            self.btn_action.setText("Update")
+            _set_action_label(self.btn_action, "Update", show_text=True)
             self.btn_action.setToolTip(f"Update to v{comp.version}")
             self.btn_action.setObjectName("actionUpdate")
         elif comp.is_installed:
-            self.btn_action.setText("Uninstall")
+            _set_action_label(self.btn_action, "Uninstall")
             self.btn_action.setObjectName("actionUninstall")
         else:
-            self.btn_action.setText("Install")
+            _set_action_label(self.btn_action, "Install")
             self.btn_action.setObjectName("actionInstall")
-        if not comp.has_update:
-            self.btn_action.setToolTip("")
         self.btn_action.setVisible(not unmanaged)
         self.btn_action.setEnabled(True)
 
@@ -485,7 +523,7 @@ class HubComponentCard(QFrame):
             for child_id, (child, button) in list(self.child_rows.items()):
                 child = (self.client.get_component(child_id) or child) if self.client is not None else child
                 self.child_rows[child_id] = (child, button)
-                button.setText("Uninstall" if child.is_installed else "Install")
+                _set_action_label(button, "Uninstall" if child.is_installed else "Install")
                 button.setVisible(not child.is_installed or child.is_managed)
                 button.setEnabled(not busy and (self.client is None or child.id not in self.client._busy))
             rows = [child for child, _ in self.child_rows.values()]
@@ -501,7 +539,7 @@ class HubComponentCard(QFrame):
         self._elide_texts()
         if self.client is not None and comp.id in self.client._busy:
             self.btn_action.setEnabled(False)
-            self.btn_action.setText("Working…")
+            _set_action_label(self.btn_action, "Working…", show_text=True)
             self.progress_bar.show()
 
     def set_progress(self, percent: int):
@@ -524,7 +562,7 @@ class HubComponentCard(QFrame):
         if self.component.is_installed and not self.component.has_update:
             self._prompt_and_uninstall()
         else:
-            self.btn_action.setText("Installing…")
+            _set_action_label(self.btn_action, "Installing…", show_text=True)
             self.progress_bar.setValue(0)
             self.progress_bar.show()
             self.client.install_async(self.component)
@@ -535,7 +573,7 @@ class HubComponentCard(QFrame):
             return
         self.clear_error()
         self.btn_action.setEnabled(False)
-        self.btn_action.setText("Uninstalling…")
+        _set_action_label(self.btn_action, "Uninstalling…", show_text=True)
         self.client.uninstall_async(self.component)
 
     def _member_action(self, component_id):
@@ -545,11 +583,11 @@ class HubComponentCard(QFrame):
         if child.is_installed:
             if UninstallComponentDialog(child.name, parent=self).exec() != QDialog.DialogCode.Accepted:
                 return
-            button.setText("Uninstalling…")
+            _set_action_label(button, "Uninstalling…", show_text=True)
             button.setEnabled(False)
             self.client.uninstall_async(child)
         else:
-            button.setText("Installing…")
+            _set_action_label(button, "Installing…", show_text=True)
             button.setEnabled(False)
             self.client.install_async(child)
 
@@ -575,7 +613,8 @@ class HubComponentCard(QFrame):
         child = self._bulk_queue.pop(0)
         self._bulk_current = child.id
         self.update_action_state()
-        self.child_rows[child.id][1].setText("Installing…" if self._bulk_install else "Uninstalling…")
+        _set_action_label(self.child_rows[child.id][1],
+                          "Installing…" if self._bulk_install else "Uninstalling…", show_text=True)
         if self._bulk_install:
             self.client.install_async(child)
         else:
@@ -619,16 +658,18 @@ class UninstallComponentDialog(QDialog):
         layout.setSpacing(14)
         layout.setContentsMargins(20, 20, 20, 20)
         title = QLabel(f"Uninstall {component_name}?")
+        title.setObjectName("hubDialogTitle")
         title.setTextFormat(Qt.TextFormat.PlainText)
-        title.setStyleSheet(f"font-size: 15px; font-weight: bold; color: {theme_color('text')};")
+        title.setStyleSheet(f"color: {theme_color('text')};")
         layout.addWidget(title)
         desc = QLabel(
             "The installed package, including its default profiles, will be removed. It can be "
             "installed again from the Hub. Your files in the workspace config tree, including "
             "overrides of this package's profiles, are kept."
         )
+        desc.setObjectName("hubCardDescription")
         desc.setWordWrap(True)
-        desc.setStyleSheet(f"color: {theme_color('muted')}; font-size: 12px;")
+        desc.setStyleSheet(f"color: {theme_color('muted')};")
         layout.addWidget(desc)
         buttons = QHBoxLayout()
         cancel = QPushButton("Cancel")
@@ -687,23 +728,6 @@ class HubView(QWidget):
             self.heading.setContentsMargins(0, 8, 0, 8)
             main_layout.addWidget(self.heading)
 
-        self.kind_tabs = QTabBar(self)
-        self.kind_tabs.setAccessibleName("Component kinds")
-        self.kind_tabs.setDrawBase(False)
-        self.kind_tabs.setExpanding(False)
-        self.kind_tabs.setUsesScrollButtons(True)
-        self.kind_tabs.setElideMode(Qt.TextElideMode.ElideNone)
-        self.kind_tabs.setStyleSheet("QTabBar::scroller { width: 42px; } QTabBar QToolButton { padding: 0; }")
-        self.kind_tabs.currentChanged.connect(self._kind_changed)
-        if self.audience == "components":
-            policy = self.kind_tabs.sizePolicy()
-            policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
-            policy.setRetainSizeWhenHidden(True)
-            self.kind_tabs.setSizePolicy(policy)
-            self.kind_tabs.setMinimumWidth(90)
-        self.kind_tabs.hide()
-        top_bar.addWidget(self.kind_tabs, 1)
-
         self.search_input = QLineEdit(self)
         search_label = "Search plugins" if self.audience == "plugins" else "Search components"
         self.search_input.setPlaceholderText(search_label)
@@ -711,7 +735,6 @@ class HubView(QWidget):
         self.search_input.setClearButtonEnabled(True)
         self.search_input.setMinimumWidth(100 if self.heading is not None else 140)
         self.search_input.textChanged.connect(self._apply_filters)
-        top_bar.addWidget(self.search_input, 0 if self.audience == "components" else 1)
         if self.audience == "components":
             self.search_input.hide()
             self.search_input.installEventFilter(self)
@@ -724,6 +747,8 @@ class HubView(QWidget):
             self.btn_layout.setCheckable(True)
             self.btn_layout.toggled.connect(self._toggle_layout)
             top_bar.addWidget(self.btn_layout)
+        else:
+            top_bar.addWidget(self.search_input, 1)
 
         self.btn_filter = self._toolbar_button("Sort and filter")
         self.btn_filter.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -738,6 +763,7 @@ class HubView(QWidget):
             self.sort_actions.addAction(action)
         self.sort_actions.triggered.connect(lambda action: self.set_sort(action.data()))
         self.show_installed = QAction("Show installed components", menu, checkable=True)
+        self.show_installed.setChecked(True)
         self.local_only = QAction("Local components only", menu, checkable=True)
         if self.audience == "components":
             menu.addSection("Show")
@@ -751,12 +777,34 @@ class HubView(QWidget):
         self.btn_refresh = self._toolbar_button("Reload the registry")
         self.btn_refresh.clicked.connect(self._reload_registry)
         top_bar.addWidget(self.btn_refresh)
+        if self.audience == "components":
+            top_bar.addWidget(self.search_input, 1)
+            top_bar.addStretch()
         main_layout.addLayout(top_bar)
 
+        body = QHBoxLayout()
+        body.setSpacing(12)
+        main_layout.addLayout(body, 1)
+
+        self.kind_list = QListWidget(self)
+        self.kind_list.setAccessibleName("Component categories")
+        self.kind_list.setFrameShape(QFrame.Shape.NoFrame)
+        self.kind_list.setFixedWidth(156)
+        self.kind_list.setSpacing(2)
+        self.kind_list.setUniformItemSizes(True)
+        self.kind_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.kind_list.currentItemChanged.connect(self._kind_changed)
+        self.kind_list.hide()
+        body.addWidget(self.kind_list)
+
+        results = QVBoxLayout()
+        body.addLayout(results, 1)
+
         self.status_label = QLabel("Loading the registry…")
+        self.status_label.setObjectName("hubStatus")
         self.status_label.setTextFormat(Qt.TextFormat.PlainText)
         self.status_label.setWordWrap(True)
-        main_layout.addWidget(self.status_label)
+        results.addWidget(self.status_label)
 
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
@@ -766,6 +814,9 @@ class HubView(QWidget):
         outer = QVBoxLayout(self.card_container)
         outer.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         outer.setContentsMargins(0, 2, 4, 2)
+        self.scroll_area.setMinimumWidth(
+            CARD_MIN_WIDTH + outer.contentsMargins().right() + self.scroll_area.verticalScrollBar().sizeHint().width()
+        )
         self.grid = QGridLayout()
         self.grid.setSpacing(GRID_SPACING)
         outer.addLayout(self.grid)
@@ -776,7 +827,7 @@ class HubView(QWidget):
         outer.addStretch()
         self.scroll_area.setWidget(self.card_container)
         self.scroll_area.viewport().installEventFilter(self)
-        main_layout.addWidget(self.scroll_area, 1)
+        results.addWidget(self.scroll_area, 1)
 
         self.btn_close = None
         if show_close:
@@ -815,7 +866,24 @@ class HubView(QWidget):
         if self.btn_search is not None:
             self.btn_search.setIcon(svg_icon("search", normal, size=18))
             self._update_layout_icon()
-        self.status_label.setStyleSheet(f"color: {theme_color('comment')}; font-size: 11px;")
+        self.kind_list.setStyleSheet(f"""
+            QListWidget {{ background: transparent; color: {theme_color('muted')}; }}
+            QListWidget::item {{
+                border: 1px solid transparent;
+                border-radius: 6px;
+                padding: 8px 10px;
+            }}
+            QListWidget::item:hover {{
+                background: {theme_color('surface')};
+                color: {theme_color('text')};
+            }}
+            QListWidget::item:selected {{
+                background: {theme_color('surface')};
+                border-color: {theme_color('accent')};
+                color: {theme_color('accent')};
+            }}
+        """)
+        self.status_label.setStyleSheet(f"color: {theme_color('comment')};")
         self.empty_label.setStyleSheet(f"color: {theme_color('muted')}; padding: 40px;")
 
     def eventFilter(self, watched, event):
@@ -886,14 +954,19 @@ class HubView(QWidget):
         """Select a kind by ID ("all" for every kind). Before the registry loads, the
         request is kept and applied when the kinds are known."""
         self.active_kind = None if kind_id == "all" else kind_id
-        for index in range(self.kind_tabs.count()):
-            kinds = self.kind_tabs.tabData(index)
+        for index in range(self.kind_list.count()):
+            item = self.kind_list.item(index)
+            kinds = item.data(Qt.ItemDataRole.UserRole)
             if (kind_id == "all" and kinds is None) or (kinds and kind_id in kinds):
-                self.kind_tabs.setCurrentIndex(index)
+                self.kind_list.setCurrentItem(item)
                 return
 
-    def _kind_changed(self, index):
-        kinds = self.kind_tabs.tabData(index)
+    def _selected_kinds(self):
+        item = self.kind_list.currentItem()
+        return item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+
+    def _kind_changed(self):
+        kinds = self._selected_kinds()
         self.active_kind = kinds[0] if kinds else None
         self._apply_filters()
 
@@ -908,18 +981,20 @@ class HubView(QWidget):
             return
         self._kind_choices = choices
         selected = self.active_kind
-        self.kind_tabs.blockSignals(True)
-        while self.kind_tabs.count():
-            self.kind_tabs.removeTab(self.kind_tabs.count() - 1)
-        self.kind_tabs.addTab("All kinds")
+        self.kind_list.blockSignals(True)
+        self.kind_list.clear()
+        self.kind_list.addItem("All kinds")
         for label, kinds in choices:
-            self.kind_tabs.setTabData(self.kind_tabs.addTab(label), kinds)
+            item = QListWidgetItem(label, self.kind_list)
+            item.setToolTip(label)
+            item.setData(Qt.ItemDataRole.UserRole, kinds)
+        self.kind_list.setCurrentRow(0)
         if selected:
             self._select_kind(selected)
-        kinds = self.kind_tabs.tabData(self.kind_tabs.currentIndex())
+        kinds = self._selected_kinds()
         self.active_kind = kinds[0] if kinds else None
-        self.kind_tabs.blockSignals(False)
-        self.kind_tabs.setVisible(len(choices) > 1)
+        self.kind_list.blockSignals(False)
+        self.kind_list.setVisible(len(choices) > 1)
 
     def set_sort(self, mode: str):
         self.sort_mode = mode
@@ -928,7 +1003,7 @@ class HubView(QWidget):
         self._apply_filters()
 
     def _apply_filters(self):
-        kinds = self.kind_tabs.tabData(self.kind_tabs.currentIndex())
+        kinds = self._selected_kinds()
         include_installed = self.audience == "plugins" or self.show_installed.isChecked()
         matched = [c for c in self.client.search(query=self.search_input.text(),
                                                  local_only=self.local_only.isChecked())

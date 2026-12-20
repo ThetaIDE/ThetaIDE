@@ -1,8 +1,6 @@
 """Documentation Core Plugin for Theta-IDE."""
 from __future__ import annotations
 
-from typing import Optional
-
 from src.app.api.desktop import Plugin, PluginContext, PluginManifest
 
 from .panel import DocumentationPanel
@@ -26,6 +24,11 @@ class DocumentationPlugin(Plugin):
             title="Documentation",
             icon_name="documentation",
             short_label="Docs",
+        )
+        context.register_command(
+            "help.documentation", "Open Documentation",
+            lambda: context.select_sidebar_tab("documentation", reveal=True),
+            keywords=("docs", "doc", "guide"), category="Help", icon="documentation",
         )
         context.log("Documentation core plugin activated.")
 

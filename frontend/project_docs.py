@@ -24,8 +24,7 @@ from .breadcrumbs import tree_choices
 from .document_tabs import DocumentTabs, DocumentTree
 from .sidetabs import svg_icon
 from .theme import theme_color
-from .tree_tools import (TOOL_ICON_COLORS, DraggableToolButton, FileTreeItem, FileTreeWidget, folder_icon, refresh_tool_icons,
-                         style_tool_button)
+from .tree_tools import TOOL_ICON_COLORS, FileTreeItem, FileTreeWidget, folder_icon, refresh_tool_icons
 
 TEXT_SUFFIXES = {".md", ".markdown", ".txt", ".rst", ".yaml", ".yml", ".json", ".toml", ".csv", ".log", ".py"}
 MARKDOWN_SUFFIXES = {".md", ".markdown"}
@@ -125,9 +124,6 @@ class DocsTree(FileTreeWidget):
         self._connect_file_tree(self.tree)
         layout.addWidget(self.tree, 1)
 
-    def _tool_button(self, icon_name, tooltip, button_id):
-        return style_tool_button(DraggableToolButton(button_id), icon_name, tooltip)
-
     def _toolbar_groups(self):
         return {
             "row1_left": [self.btn_refresh, self.btn_collapse, self.btn_expand, self.btn_search],
@@ -145,12 +141,7 @@ class DocsTree(FileTreeWidget):
     # ── Contents ─────────────────────────────────────────────────────────────
 
     def items(self):
-        def walk(item):
-            for i in range(item.childCount()):
-                child = item.child(i)
-                yield child
-                yield from walk(child)
-        return list(walk(self.tree.invisibleRootItem()))
+        return list(self._tree_items())
 
     def item_for(self, path):
         path = str(Path(path))

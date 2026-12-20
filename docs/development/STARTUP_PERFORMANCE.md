@@ -7,6 +7,11 @@ renderer initialize when opened. Commands and editor-service registration remain
 available immediately; opening a file or an explicit SSH/upload shell initializes
 the required view directly.
 
+After the window is shown, the backend establishes a config revision on a worker
+thread. Subsequent polls refresh component choices only when relevant files
+change. Ordinary experiment recipes are excluded from this revision, while group
+defaults and component profiles are included.
+
 ## Measuring a developer launch
 
 From the checkout root on macOS:
@@ -51,10 +56,18 @@ directory. Before each request it fingerprints provider inputs (authored Python 
 manifests in the workspace, every package manifest, provider selection and
 enablement); only when that changes does it re-import provider modules and clear
 its compose cache, so source edits and installs/removals remain visible while
-config edits never pay for a reload. Results are cached on the full inputs
-fingerprint, which also covers every effective config file, so switching back to an
-experiment or undoing an edit reuses its report. Training dependencies stay in that
-interpreter.
+config edits never pay for a reload. The worker passes that same provider revision
+to the compose cache and reuses content hashes for files whose identity, change
+time, modification time, and size still match. Results are cached on the full inputs
+fingerprint, including every effective config file, so switching back to an experiment
+or undoing an edit can reuse its report. Training dependencies stay in that interpreter.
+On Windows, the worker still hashes file contents for each request because Python
+does not provide a reliable metadata change time there.
+
+A draft previews one temporary experiment file. The config resolver still reads
+the workspace, group defaults, and provider profiles from their usual locations.
+The GUI uses the returned problem paths and missing-component selectors to show
+diagnostics and update the launch controls.
 
 Each check is one discovery read: `compose_experiment`, `validate_composed`,
 `method_plans`, the cached services and `prepare_launch` run inside

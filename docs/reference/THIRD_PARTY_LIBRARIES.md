@@ -65,6 +65,7 @@ Worth settling before any public release.
 | Package | Version in use | Licence | Declared as |
 |---|---|---|---|
 | [arxiv](https://github.com/lukasschwab/arxiv.py) | 4.0.1 | MIT | `arxiv>=2.1` |
+| [Markdown](https://Python-Markdown.github.io/) | 3.11 | BSD-3-Clause | `Markdown>=3.5,<4` |
 | [pyobjc-framework-Cocoa](https://pyobjc.readthedocs.io/en/latest/) | 12.2.2 | MIT | `pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'` |
 | [PyQt6](https://www.riverbankcomputing.com/software/pyqt/) | 6.11.0 | GPL-3.0-only | `PyQt6>=6.7,<7` |
 | [PyQt6-WebEngine](https://www.riverbankcomputing.com/software/pyqtwebengine/) | 6.11.0 | GPL-3.0-only | `PyQt6-WebEngine>=6.7,<7` |

@@ -15,7 +15,6 @@ from workspace_helpers import workspace_paths
 def workspace(tmp_path, monkeypatch):
     live = tmp_path / workspace_layout("config")
     (live / "experiment/G").mkdir(parents=True)
-    (live / "config.yaml").write_text("seed: null\n")
     (live / "experiment/G/sweep.yaml").write_text("total_timesteps: 120000\n")
     monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
     monkeypatch.delenv(CONFIG_SNAPSHOT_ENV, raising=False)
@@ -27,7 +26,7 @@ def test_a_launch_composes_from_its_snapshot_while_the_live_config_changes(tmp_p
     paths, live = workspace(tmp_path, monkeypatch)
     with frozen_config(paths) as snapshot:
         assert os.environ[CONFIG_SNAPSHOT_ENV] == str(snapshot)
-        assert paths.config == snapshot and paths.primary_config == snapshot
+        assert paths.config == snapshot
         (live / "experiment/G/sweep.yaml").write_text("total_timesteps: 300000\n")
         selected = paths.config_file(workspace_layout("config", "experiment/G/sweep.yaml"))
         assert selected == (snapshot / "experiment/G/sweep.yaml").resolve()
@@ -157,6 +156,5 @@ def test_archive_only_workspace_can_snapshot_without_a_live_config_directory(tmp
     with frozen_config(paths) as snapshot:
         assert snapshot.is_dir()
         assert paths.config == snapshot
-        assert paths.primary_config == paths.framework_config
 
     assert not live.exists()

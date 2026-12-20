@@ -122,6 +122,13 @@ def component(kind: str, name: str, paths) -> Component | None:
                      dict(metadata.get("experiment_settings") or {}), misdeclared)
 
 
+def scheduler_settings(site, paths) -> dict:
+    """The experiment-level settings the scheduler of `site` (a site's config) declares, by key."""
+    name = site.get("scheduler") if isinstance(site, dict) else None
+    found = component("scheduler", name, paths) if isinstance(name, str) and name else None
+    return dict(found.experiment_settings) if found else {}
+
+
 def uses_core_runner(agent: str, paths) -> bool:
     """Whether the core's Lightning runner trains this algorithm, or a method without one."""
     if not agent:

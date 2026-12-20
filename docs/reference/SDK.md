@@ -1,4 +1,4 @@
-# Theta SDK (version 3.8)
+# Theta SDK (version 3.9)
 
 Packages import host functionality only from `src.app.api`. That covers components, app plugins and authored user packages. Everything else under `src.app` or `frontend` is private host implementation and may change without notice. The SDK became the supported surface in phase 3 of the [layer boundary plan](../archive/plans/LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md).
 
@@ -42,16 +42,24 @@ Discussion passes the selected experiment or stamped run's full result identity 
 | `get_setting`, `set_setting` | Plugin-scoped persistent values |
 | `spawn_process`, `track_process`, `parent_widget` | Supervised child processes; a parent for dialogs and Qt objects |
 | `workspace_paths`, `get_workspace_dir`, `get_data_dir` | The host's selected workspace and state directory |
-| `register_editor`, `unregister_editor`, `activated_explicitly` | Offer a text editor for host file actions. Pass `make_default=context.activated_explicitly`, so restoring saved state never overrides the user's default |
+| `register_editor`, `unregister_editor`, `activated_explicitly` | Offer a text editor for host file actions. Pass `actions=(panel, callback)` to handle document menu actions while that pane is active. Pass `make_default=context.activated_explicitly` to preserve the user's default editor when restoring a session |
 | `editor_preference`, `set_editor_preference`, `ui_zoom`, `ui_text_styles`, `add_appearance_listener`, `remove_appearance_listener` | Follow the user's editor and appearance settings. `ui_text_styles(*roles)` returns a font family and display-pixel size for each typography role, including display scale. |
 | `config_catalog`, `notify_config_files_changed`, `is_managed_file` | Read the parsed configuration catalog, report edited config files, and avoid editing installed package files |
 | `hub_components`, `add_hub_index_listener`, `remove_hub_index_listener` | Read the Component Hub index (`id`, `name`, `kind`, `tags`, `description`) and follow updates |
 | `tree_toolbar_store` | Persistence for `TreeToolbarPersistence` widgets, limited to the shared tree-toolbar settings section |
 | `get_current_experiment`, `get_active_config_path`, `add_experiment_change_listener`, `open_settings`, `open_component_hub`, `log`, `show_status_message`, `mark_startup` | Follow the open experiment, open host pages and report to the user |
 
+To make a command available before its plugin is active, declare its ID in the
+`commands` list in the app-plugin metadata. Register the same ID with
+`context.register_command` during activation. When the host invokes a declared
+command, it activates the unique declaring plugin and calls its registered
+handler. A conflicting declaration is reported. **Help → Documentation** uses
+`help.documentation`. A handler can call
+`context.select_sidebar_tab(tab_id, reveal=True)` to open and reveal its pane.
+
 ## Versioning and compatibility checks
 
-`src.app.api.SDK_VERSION` is `3.8`. Minor versions only add exports or context services; a major version may remove them.
+`src.app.api.SDK_VERSION` is `3.9`. Minor versions only add exports or context services; a major version may remove them.
 
 Every app plugin declares the range it was written for, such as `"sdk": ">=3.0,<4"`, in `plugin.json` or in its capability metadata. Before importing any plugin code, the host checks the range and refuses activation with a logged reason when it is missing, malformed or unsatisfied. All four bundled plugins declare `>=3.0,<4`.
 
@@ -72,6 +80,7 @@ Backend-specific glue, such as the SB3 post-update monitor hook, belongs to the 
 | 3.6 | Added the `theta.transitions/v1` dataset exports `TransitionReader`, `TransitionWriter`, `dataset_dir`, `read_manifest` and `TRANSITIONS_CONTRACT` to `src.app.api.data` (see [transition datasets](DATA_LOADER_CONTRACT.md#transition-datasets)), and `EnvironmentEvaluator` to `src.app.api.evaluation` (see [environment evaluation](EXECUTION_CONTRACT.md#environment-evaluation)). |
 | 3.7 | Added the capability field `experiment_settings`: the experiment-level settings a component reads, which the [config verifier](CONFIG_LANGUAGE.md) accepts only in experiments that select it. A package that declares it needs `"sdk": ">=3.7,<4"`, because earlier hosts reject the field. Components are named only as the [config language](CONFIG_LANGUAGE.md#naming-a-component) says: `build_model` with a mapping reads its `name` (or a profile's `architecture`) and passes the remaining settings, and `load_selected` passes a selection's settings the same way. A `type` key no longer names a model. |
 | 3.8 | Added `Sink` and `SinkContext` to `src.app.api.telemetry` for the capability kind `telemetry_sink`, the one way a package sends a run's records somewhere (see [telemetry sinks](MONITOR_CONTRACT.md#telemetry-sinks)). Added `visible` to `PluginContext.add_sidebar_tab`. It replaced the capability kind `run_logger`, the `thetaide.run_loggers` entry-point group and the experiment key `logging.backends`, which reached only Lightning runs. A package that declares a `telemetry_sink` needs `"sdk": ">=3.8,<4"`. |
+| 3.9 | A scheduler capability's `experiment_settings` apply to every experiment that runs on a site naming that scheduler (`site.scheduler`). The core config is Theta's own: a workspace's `config/config.yaml` stops composition, and workspace-wide defaults go in `config/experiment/_base.yaml`. The core no longer defines `resources`, `partition` or `consolidate`: a scheduler that reads an experiment's allocation declares it. A scheduler that declares `experiment_settings` needs `"sdk": ">=3.9,<4"`, because earlier hosts check its settings only against the core's. |
 
 ## Enforcement
 
@@ -82,6 +91,6 @@ The same test checks every package the repository tracks (optional components, b
 - `package_errors`: the implementation files (the manifest's `payload.implementations`, without `test_*` files) import no private host module, import no other package's module by its location (`src.usr`, `src.plugins`; packages share code through declared exports, `provider_export`), and do not reach into the host window.
 - `undeclared_imports`: every unconditional third-party import is provided by the application's requirements (with the `gui` extra, for desktop contributions) or the package's `dependencies.pip`. Imports under `try/except ImportError` or an `if` are optional. A module maps to its distribution through the environment's metadata, or to its own name when that distribution is not installed.
 
-It also checks that core, the desktop and the Hydra adapters import no package by path (the provider loader excepted) and name no optional or authored package ID (the registered Hydra sweeper adapter excepted). Behavior tests with differently named providers (a scheduler `lattice-batch`, tuners `lattice` and `fixture-grid`) cover dispatch, forms and bundles.
+It also checks that core, the desktop and the Hydra adapters import no package by path (the provider loader excepted) and name no optional or authored package ID (the registered Hydra sweeper adapter excepted). Comparisons and keyed dispatch may not use bundled package IDs. Behavior tests with differently named providers (a scheduler `lattice-batch`, tuners `lattice` and `fixture-grid`) cover dispatch, forms and bundles.
 
 The installer refuses an archive whose implementation code fails `package_errors`, and the exporter refuses to export one. The maintained Hub package sources are checked when they are built: `theta-plugins/scripts/package_plugins.py` runs both checks on every package. Scaffolded packages pass them.
