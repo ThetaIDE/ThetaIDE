@@ -25,6 +25,7 @@ COPYLEFT = ("GPL", "LGPL", "AGPL", "MPL")
 COPYLEFT_NOTES = {
     "pyqt6": "The GUI is built on it. Riverbank dual-licenses PyQt6: GPL-3.0, or a paid commercial licence. "
              "Distributing a binary that links it under GPL terms means the combined work is offered under the GPL.",
+    "pyqt6-pdf": "Same terms; used by the Discussion PDF preview.",
     "pyqt6-webengine": "Same terms; used by the embedded terminal and documentation views.",
     "tqdm": "Weak copyleft, file-level. Unmodified use imposes no obligation on the rest of the project.",
     "pygame": "Optional `video` extra. LGPL allows use from non-GPL code; redistributing pygame itself carries LGPL obligations.",
