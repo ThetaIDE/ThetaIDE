@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple, Union
 from zipfile import ZipFile
 
-
 from src.app.workspace import WorkspacePaths
 
 from .dependencies import (

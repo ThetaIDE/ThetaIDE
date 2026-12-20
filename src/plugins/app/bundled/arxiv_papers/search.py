@@ -42,7 +42,7 @@ class Paper:
     pdf_url: str = ""
 
     @classmethod
-    def from_result(cls, result) -> "Paper":
+    def from_result(cls, result) -> Paper:
         return cls(
             arxiv_id=result.get_short_id(),
             title=" ".join(result.title.split()),

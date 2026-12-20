@@ -1,18 +1,18 @@
 """Frozen queue inputs, shared content-addressed staging and local launch tickets."""
-from collections.abc import Sequence
 import json
-from pathlib import Path
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import uuid
+from collections.abc import Sequence
+from pathlib import Path
 
-from src.app.workspace import WorkspacePaths
+from src.app.workspace import WorkspacePaths, workspace_layout
+
 from . import bundle, transfer
 from .storage import digest, read_json, record_lock, safe_path, transfer_lock, workspace_id, write_json
-from src.app.workspace import workspace_layout
 
 REMOTE = '.thetaide/site-launch'
 
@@ -35,6 +35,7 @@ def freeze(root, directory, site, experiment, overrides=()):
     """Capture config roots now. The worker fills in code and builds the bundle later."""
     from src.app.core.provider_catalog import get_catalog
     from src.app.core.workspace_resources import workspace_directories
+
     from .catalog import all_profiles, load, normalize
     from .scheduler_api import get_scheduler
     paths = WorkspacePaths(root)

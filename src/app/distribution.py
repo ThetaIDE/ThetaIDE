@@ -17,6 +17,7 @@ def application_project(application=PROJECT_ROOT, extras=()):
         requirements = list(project.get('dependencies', [])) + [value for extra in extras for value in optional[extra]]
         return {'name': project.get('name'), 'version': project.get('version')}, requirements
     from importlib import metadata
+
     from packaging.requirements import Requirement
     names = metadata.packages_distributions().get('run_pipeline') or []
     if len(names) != 1:

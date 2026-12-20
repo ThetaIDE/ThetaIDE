@@ -11,8 +11,8 @@ import hydra
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import OmegaConf, open_dict
 
-from src.app.pipeline.variability import make_plan, run_execution
 from src.app.pipeline.result_paths import owns_run_folder, trial_result_version
+from src.app.pipeline.variability import make_plan, run_execution
 from src.app.services.cancellation import TrainingCancelled
 from src.app.workspace import WorkspacePaths
 
@@ -60,7 +60,7 @@ def run_objective(cfg, *, execute=None):
     """Run an objective: execution is shared; the scoring component only sees results."""
     from src.app.objectives.api import validate_objective
     from src.app.objectives.evaluation import score_execution
-    from src.app.pipeline.trial_artifacts import trial_log_version, trial_checkpoint_dir_from_config
+    from src.app.pipeline.trial_artifacts import trial_checkpoint_dir_from_config, trial_log_version
     if cfg.get("objective") is not None:
         validate_objective(cfg)
     name = str(OmegaConf.select(cfg, "agent.name") or OmegaConf.select(cfg, "model.name") or "run").replace("/", "_")

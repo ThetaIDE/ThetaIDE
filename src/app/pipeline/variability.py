@@ -16,11 +16,15 @@ from pathlib import Path
 
 from omegaconf import OmegaConf, open_dict
 
+from src.app.pipeline.config import method_result_dir, normalize_agent_name
 from src.app.pipeline.engine import resolve_engine, runner_supports_episode_outcomes
 from src.app.pipeline.exceptions import ConfigurationError
-from src.app.pipeline.config import method_result_dir, normalize_agent_name
 from src.app.pipeline.result_paths import (
-    EXPERIMENT_STAMP_FORMAT, is_seed_version, owns_run_folder, saved_run_id, seed_result_version,
+    EXPERIMENT_STAMP_FORMAT,
+    is_seed_version,
+    owns_run_folder,
+    saved_run_id,
+    seed_result_version,
 )
 from src.app.workspace import WorkspacePaths
 
@@ -162,7 +166,7 @@ def run_execution(cfg, context, plan, *, dispatch=None, parent=None, raise_on_fa
         resource_pool = ResourcePool(os.environ['THETA_RESOURCE_POOL'], os.environ.get('THETAIDE_SETTINGS_FILE'))
 
     def execute(run):
-        from src.app.services.cancellation import requested, TrainingCancelled
+        from src.app.services.cancellation import TrainingCancelled, requested
         targets = [f"replicate:{run['run_id']}", f"method:{normalize_agent_name(run['method'])}"]
         if parent and parent.get("kind") == "trial":
             targets.append(f"trial:{parent['log_version']}")

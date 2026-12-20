@@ -242,8 +242,8 @@ class LocalComponents:
 
     def archive_authored(self, component, installer=None):
         """Explicit development operation: retain a user implementation, then retire owned files."""
+        from src.app.components.transactions import FileTransaction, assert_idle, remove, workspace_lock
         from src.app.core.provider_catalog import get_catalog
-        from src.app.components.transactions import workspace_lock, assert_idle, FileTransaction, remove
         owner = get_catalog(self.paths).package(component.id)
         if owner is None or not owner.writable:
             raise ValueError("Only confirmed user-owned implementations can be archived")
@@ -262,7 +262,7 @@ class LocalComponents:
 
     def restore_authored(self, component):
         """Explicit development restore into user/config roots, without invoking installation."""
-        from src.app.components.transactions import workspace_lock, assert_idle, FileTransaction
+        from src.app.components.transactions import FileTransaction, assert_idle, workspace_lock
         package = Path(self.state()['records'][component.id]['package'])
         from src.app.components.archive import validate_native_package
         meta = json.loads((package / '.theta_component.json').read_text())

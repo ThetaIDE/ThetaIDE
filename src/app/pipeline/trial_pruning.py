@@ -75,6 +75,7 @@ class ProgressPruning:
 def progress_pruning(cfg, scoring_cfg, version, output, *, paths):
     """The watcher for an active pruning trial, or None when pruning is off."""
     from omegaconf import OmegaConf
+
     from src.app.objectives.api import validate_objective
     from src.app.objectives.evaluation import ProgressScorer
     from src.app.pipeline.tuners import trial_monitor

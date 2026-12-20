@@ -7,4 +7,5 @@ Separation:
 
 # Authored and installed package modules import under src.plugins._workspace.
 from src.app.core.provider_loader import install_namespace_finder as _install_namespace_finder
+
 _install_namespace_finder()

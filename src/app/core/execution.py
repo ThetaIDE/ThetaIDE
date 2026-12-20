@@ -91,9 +91,10 @@ def reject_selectors(value, location):
 
 def algorithm_selection(cfg, *, paths=None):
     """Resolve an agent profile and explicit overrides once, without importing it."""
-    from src.app.workspace import WorkspacePaths
-    from src.app.core.provider_catalog import get_catalog
     import yaml
+
+    from src.app.core.provider_catalog import get_catalog
+    from src.app.workspace import WorkspacePaths
     paths = paths or WorkspacePaths.for_process()
     agent = cfg.get("agent") or {}
     selector = agent if isinstance(agent, str) else agent.get("algorithm") or agent.get("name")
@@ -148,7 +149,7 @@ def execution_backend(cfg, *, paths=None):
 
 def execute_backend(cfg, context):
     backend, selected = execution_backend(cfg, paths=context.workspace)
-    from src.app.pipeline.tuning_features import validate_tuning_compatibility, validate_pruning_runner
+    from src.app.pipeline.tuning_features import validate_pruning_runner, validate_tuning_compatibility
     if validate_tuning_compatibility(cfg, paths=context.workspace):
         validate_pruning_runner(cfg, paths=context.workspace)
     context.metadata["backend"] = backend

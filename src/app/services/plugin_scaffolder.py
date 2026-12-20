@@ -177,6 +177,7 @@ class PluginScaffolder:
 
     def _native_metadata(self, meta, target_dir, code_file, class_name, cfg_file):
         import shutil
+
         from src.app.core.provider_catalog import kind_name
         relative = 'configs/' + cfg_file.relative_to(self.paths.config).as_posix()
         packaged = target_dir / relative

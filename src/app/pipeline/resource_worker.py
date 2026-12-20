@@ -1,5 +1,6 @@
 """Execute an explicit preprocessing resource, outside method training dispatch."""
 import sys
+
 from src.app.pipeline.provider_worker import run
 
 if __name__ == '__main__':

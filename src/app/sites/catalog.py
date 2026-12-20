@@ -1,11 +1,15 @@
 """Component-owned site defaults and named Hydra profiles."""
-from pathlib import Path
 import json
+from pathlib import Path
+
 import yaml
 from omegaconf import OmegaConf
-from .storage import safe_path
+
 from src.app.core.provider_discovery import discovery_cached
 from src.app.workspace import workspace_layout
+
+from .storage import safe_path
+
 
 @discovery_cached
 def all_profiles(paths):

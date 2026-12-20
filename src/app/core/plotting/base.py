@@ -1,7 +1,5 @@
 import os
 import sys
-
-
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -253,7 +251,7 @@ class BasePlotter:
                 candidates.append(self.workspace.resolve_config(f"experiment/{group_hint}/{clean_base}.yaml"))
             candidates.extend([self.workspace.resolve_config(selector) for selector in self.workspace.config_resolver().selectors("experiment") if Path(selector).name == f"{clean_base}.yaml"])
 
-        candidates.append(self.workspace.resolve_config(f"experiment") / f"{exp_id}.yaml")
+        candidates.append(self.workspace.resolve_config("experiment") / f"{exp_id}.yaml")
         if group_hint:
             candidates.append(self.workspace.resolve_config(f"experiment/{group_hint}/{clean_exp}.yaml"))
         candidates.extend(

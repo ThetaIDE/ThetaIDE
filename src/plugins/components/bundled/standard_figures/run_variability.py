@@ -1,7 +1,17 @@
 """Run variability (figure/vega-lite-v1): one panel per method, every run and the mean."""
 
-from src.app.api.plotting import (BasePlotter, aggregate, auto_text, by_method, hover_param, metric_runs, smooth,
-                                  thin_xy, vega_lite_figure, zoom_param)
+from src.app.api.plotting import (
+    BasePlotter,
+    aggregate,
+    auto_text,
+    by_method,
+    hover_param,
+    metric_runs,
+    smooth,
+    thin_xy,
+    vega_lite_figure,
+    zoom_param,
+)
 
 from .common import data_title, load_runs, method_styles, metric_title, tooltip, x_axis, y_encoding
 

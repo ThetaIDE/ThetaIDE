@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from functools import partial
 import json
 import logging
+from functools import partial
 
 from PyQt6.QtCore import QObject, QPointF, QRunnable, QSignalBlocker, Qt, QThreadPool, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices, QIcon
@@ -29,12 +29,13 @@ from src.app.api.desktop import (
     FileTreeItem,
     FileTreeWidget,
     Plugin,
+    copy_entry,
     label,
     refresh_tool_icons,
     style_tool_button,
     svg_icon,
+    timestamp,
 )
-from src.app.api.desktop import copy_entry, timestamp
 
 from .library import CollectionSelection, ZoteroError, ZoteroLibrary
 

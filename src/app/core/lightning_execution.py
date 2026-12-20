@@ -1,7 +1,6 @@
+import logging
 import os
 import sys
-
-import logging
 import time
 from pathlib import Path
 
@@ -28,12 +27,10 @@ except (AttributeError, TypeError) as e:
 except Exception as e:
     logger.debug("Unexpected error registering safe globals: %s", e)
 
-from src.app.core.lightning_builder import build_trainer, finalize_training
 from src.app.core.agent_registry import auto_discover, get_agent_class
-
-
-from src.app.workspace import WorkspacePaths
 from src.app.core.execution import RunResult
+from src.app.core.lightning_builder import build_trainer, finalize_training
+from src.app.workspace import WorkspacePaths
 
 
 def execute(cfg, context):
@@ -47,9 +44,8 @@ def execute(cfg, context):
     paradigm_def = load_paradigm_definition(paradigm_name)
 
     # 1. Resolve Data Module from explicit config (CLI > experiment > group > env) or paradigm fallback
-    from src.app.core.datamodule_registry import get_datamodule_class
-
     from src.app.core.data_loaders import data_loader_errors, loader_selection
+    from src.app.core.datamodule_registry import get_datamodule_class
     errors = data_loader_errors(cfg)
     if errors:
         raise ValueError(" ".join(errors))

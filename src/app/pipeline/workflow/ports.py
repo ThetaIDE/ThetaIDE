@@ -10,6 +10,7 @@ formats it reads there. The workflow never names a component.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any, cast
 
 METRICS = "metrics"
 
@@ -102,8 +103,8 @@ _NOT_SETTINGS = {"hydra", "methods", "site", "defaults"}
 def scalar_settings(cfg) -> dict:
     """The composed experiment's scalar settings, top-level and one level down, as dotted keys."""
     from omegaconf import OmegaConf
-    data = OmegaConf.to_container(cfg, resolve=False)
-    settings = {}
+    data = cast(dict[str, Any], OmegaConf.to_container(cfg, resolve=False))
+    settings: dict[str, Any] = {}
     for key, value in data.items():
         if key in _NOT_SETTINGS or key.startswith("theta_"):
             continue

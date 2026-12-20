@@ -59,6 +59,7 @@ class VectorizedBaseEnv(ABC):
     def from_name(name: str, **kwargs):
         """Instantiate a declared environment provider lazily."""
         import inspect
+
         from src.app.core.provider_loader import resolve_provider
         provider = resolve_provider("env", name)
         if provider is None: raise ValueError(f"No declared environment provider: {name!r}")

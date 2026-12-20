@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import importlib.util
-from pathlib import Path
 import re
 import socket
 import sys
+from pathlib import Path
 from threading import Thread
 from typing import Optional
 
@@ -35,8 +35,8 @@ class TensorBoardServer(QObject):
     ready = pyqtSignal(str)  # url
     stopped = pyqtSignal(str)  # error text, or "" when stopped intentionally
 
-    def __init__(self, python: Optional[str] = None, logdir: Optional[Path] = None, parent: Optional[QObject] = None,
-                 working_dir: Optional[Path] = None):
+    def __init__(self, python: str | None = None, logdir: Path | None = None, parent: QObject | None = None,
+                 working_dir: Path | None = None):
         super().__init__(parent)
         self.python = python or sys.executable
         if logdir is None or working_dir is None:
@@ -46,8 +46,8 @@ class TensorBoardServer(QObject):
             working_dir = working_dir or paths.root
         self.logdir = Path(logdir)
         self.working_dir = Path(working_dir)
-        self.process: Optional[QProcess] = None
-        self.url: Optional[str] = None
+        self.process: QProcess | None = None
+        self.url: str | None = None
         self._output = ""
         self._stopping = False
         self._tracker_callback = None

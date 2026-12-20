@@ -27,7 +27,7 @@ def _copy(source, target):
 
 
 def capture_inputs(paths, launch):
-    from src.app.core.provider_catalog import get_catalog, provider_hash, content_hash
+    from src.app.core.provider_catalog import content_hash, get_catalog, provider_hash
     from src.app.core.workspace_resources import declarations
 
     catalog = get_catalog(paths)

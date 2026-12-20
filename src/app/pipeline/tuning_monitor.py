@@ -1,7 +1,7 @@
 """Read-only, headless study summaries shared by queues and desktop monitors."""
-from pathlib import Path
 import json
 import math
+from pathlib import Path
 
 
 def _results(project_root):

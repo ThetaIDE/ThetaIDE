@@ -4,20 +4,20 @@ Exposes composable phase functions driven by the structured methods: dict.
 Each method in cfg.methods is dispatched individually with proper overrides.
 """
 
-import sys
 import os
+import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from src.app.workspace import WorkspacePaths
 
 from src.app.pipeline.commands import build_method_overrides
 from src.app.pipeline.config import normalize_agent_name
 from src.app.pipeline.datasets import fast_purge_dir, resolve_dataset_for_method, run_experiment
 from src.app.pipeline.engine import resolve_engine
 from src.app.pipeline.experiment_snapshot import save_experiment_snapshot, save_run_config
-from src.app.pipeline.tuners import get_tuner, tuner_name
-from src.app.pipeline.validation import paradigm_uses_static_dataset
 from src.app.pipeline.plot_config import should_run_plotting
+from src.app.pipeline.tuners import get_tuner, tuner_name
 from src.app.pipeline.tuning_config import require_runnable_tuning, tuning_enabled
+from src.app.pipeline.validation import paradigm_uses_static_dataset
+from src.app.workspace import WorkspacePaths
 
 # ---------------------------------------------------------------------------
 # Shared setup
@@ -170,7 +170,7 @@ def _run_methods_sequential(cfg, context) -> None:
             workspace=paths,
         )
 
-        if method_is_sweep:
+        if tuner is not None and study_name is not None:
             tuner.prepare(cfg, storage_url, study_name)
 
         engine_script, engine_python = resolve_engine(method_cfg, cfg, paths=paths)
@@ -181,7 +181,9 @@ def _run_methods_sequential(cfg, context) -> None:
             repeated = True
         if repeated:
             import json
+
             from omegaconf import OmegaConf
+
             from src.app.pipeline.commands import _format_hydra_val
             def objective_override(value):
                 if isinstance(value, str):
@@ -222,6 +224,7 @@ def _run_methods_sequential(cfg, context) -> None:
                 raise
             if repeated:
                 import os
+
                 from src.app.pipeline.variability import finish_trial_runs
                 finish_trial_runs(cfg.group, cfg.experiment_id, None, "cancelled",
                                   owner_pid=int(os.environ.get("THETA_PIPELINE_PID", os.getpid())), method=agent_name,
@@ -231,7 +234,7 @@ def _run_methods_sequential(cfg, context) -> None:
                 cancel(cfg, agent_name, storage_url, study_name)
             print(f"Cancelled {method_name}", flush=True)
             continue
-        if method_is_sweep:
+        if tuner is not None and study_name is not None:
             tuner.finalize(cfg.group, cfg.experiment_id, agent_name, storage_url, study_name)
 
 

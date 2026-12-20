@@ -3,8 +3,19 @@
 import math
 import re
 
-from src.app.api.plotting import (NUMBER_FORMAT, QUALITATIVE_PALETTE, auto_text, color_encoding, format_run_path, hover_opacity,
-                                  hover_param, legend_opacity, legend_param, load_selected_metrics, zoom_param)
+from src.app.api.plotting import (
+    NUMBER_FORMAT,
+    QUALITATIVE_PALETTE,
+    auto_text,
+    color_encoding,
+    format_run_path,
+    hover_opacity,
+    hover_param,
+    legend_opacity,
+    legend_param,
+    load_selected_metrics,
+    zoom_param,
+)
 
 
 def load_runs(plotter, exp_id: str, params: dict) -> tuple[str, dict]:

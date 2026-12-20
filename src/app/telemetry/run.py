@@ -15,20 +15,20 @@ sampling interval (0 turns it off) and `telemetry.metrics` chooses which metrics
 from __future__ import annotations
 
 import atexit
-from contextlib import contextmanager
-from contextvars import ContextVar
 import math
 import os
 import platform
 import sys
 import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from .monitors import available_monitors, monitors_from_config, system_monitors
 from .records import is_finite_number, record, scalar
 from .selection import MetricSelection, selection_from_config
-from .monitors import available_monitors, monitors_from_config, system_monitors
 from .sinks import DEFAULT_SINKS, Sink, package_sinks, resolve_sink
 from .system import DEFAULT_INTERVAL, SystemSampler
 

@@ -8,6 +8,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from omegaconf import OmegaConf
+
 from src.app.objectives.api import RunResult, TrialResults, validate_objective
 
 
