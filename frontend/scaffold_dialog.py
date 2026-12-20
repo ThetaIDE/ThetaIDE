@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from src.app.services.plugin_scaffolder import PluginScaffolder, ScaffoldOptions, ScaffoldResult
+from src.app.services.plugin_scaffolder import PACKAGE_KINDS, PluginScaffolder, ScaffoldOptions, ScaffoldResult
 from src.app.workspace import workspace_layout
 from .theme import theme_color
 from .widgets import label
@@ -74,6 +74,8 @@ class ScaffoldPluginDialog(QDialog):
         self.combo_kind.addItem(f"Evaluator & Verification Hook ({workspace_layout('evaluator')}/)", "evaluator")
         self.combo_kind.addItem(f"Experiment Monitor ({workspace_layout('monitor')}/)", "monitor")
         self.combo_kind.addItem("Plotter & Visualization (plot/)", "plotter")
+        self.combo_kind.addItem(f"Telemetry Sink ({workspace_layout('package')}/)", "telemetry_sink")
+        self.combo_kind.addItem(f"Desktop Panel ({workspace_layout('package')}/)", "plugin")
         self.combo_kind.currentIndexChanged.connect(self._on_kind_changed)
         layout.addWidget(self.combo_kind)
 
@@ -84,8 +86,9 @@ class ScaffoldPluginDialog(QDialog):
         self.edit_name.textChanged.connect(self._update_preview)
         layout.addWidget(self.edit_name)
 
-        # Paradigms Checkboxes
-        layout.addWidget(label("COMPATIBLE PARADIGMS", "eyebrow"))
+        # Paradigms Checkboxes (sinks and panels serve every paradigm)
+        self.paradigm_label = label("COMPATIBLE PARADIGMS", "eyebrow")
+        layout.addWidget(self.paradigm_label)
         paradigm_row = QHBoxLayout()
         paradigm_row.setSpacing(16)
         for p_id, p_label in [
@@ -113,7 +116,8 @@ class ScaffoldPluginDialog(QDialog):
         author_col = QVBoxLayout()
         author_col.setSpacing(4)
         author_col.addWidget(label("AUTHOR", "eyebrow"))
-        self.edit_author = QLineEdit("Theta Researcher")
+        self.edit_author = QLineEdit()
+        self.edit_author.setPlaceholderText("Optional")
         author_col.addWidget(self.edit_author)
         meta_row.addLayout(author_col)
         layout.addLayout(meta_row)
@@ -170,6 +174,10 @@ class ScaffoldPluginDialog(QDialog):
     def _on_kind_changed(self):
         kind = self.combo_kind.currentData()
         self._set_default_paradigms(kind)
+        packaged = kind in PACKAGE_KINDS
+        self.paradigm_label.setVisible(not packaged)
+        for box in self.paradigm_boxes.values():
+            box.setVisible(not packaged)
         self._update_preview()
 
     def _update_preview(self):
@@ -215,6 +223,17 @@ class ScaffoldPluginDialog(QDialog):
         elif kind == "monitor":
             lines = [f"• {workspace_layout('monitor', f'{name}/monitor.py')}", f"• {workspace_layout('monitor', f'{name}/catalog.py')}",
                      f"• {workspace_layout('monitor', f'{name}/.theta_component.json')}", f"• {workspace_layout('config', f'monitor/{name}.yaml')}"]
+        elif kind in PACKAGE_KINDS:
+            source = "sink.py" if kind == "telemetry_sink" else "panel.py"
+            extra = [] if kind == "telemetry_sink" else [f"• {workspace_layout('package', f'{name}/plugin.json')}"]
+            lines = [
+                f"• {workspace_layout('package', f'{name}/{source}')}",
+                f"• {workspace_layout('package', f'{name}/__init__.py')}",
+                f"• {workspace_layout('package', f'{name}/.theta_component.json')}",
+                *extra,
+                "To author it in a repository of its own, run `theta component new` with --path there "
+                "and `theta component link` that folder.",
+            ]
         elif kind in ("plotter", "plot"):
             lines = [
                 f"• {workspace_layout('plotter', f'{name}/{name}_plotter.py')}",
@@ -234,14 +253,16 @@ class ScaffoldPluginDialog(QDialog):
             return
 
         selected_paradigms = [p for p, cb in self.paradigm_boxes.items() if cb.isChecked()]
-        if not selected_paradigms:
+        if self.combo_kind.currentData() in PACKAGE_KINDS:
+            selected_paradigms = []
+        elif not selected_paradigms:
             QMessageBox.warning(self, "Invalid Selection", "Please select at least one compatible learning paradigm.")
             return
 
         opts = ScaffoldOptions(
             name=name,
             kind=self.combo_kind.currentData(),
-            author=self.edit_author.text().strip() or "Theta Researcher",
+            author=self.edit_author.text().strip(),
             version=self.edit_version.text().strip() or "0.1.0",
             paradigms=selected_paradigms,
         )

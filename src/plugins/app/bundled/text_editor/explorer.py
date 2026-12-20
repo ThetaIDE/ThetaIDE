@@ -24,6 +24,7 @@ except ImportError:
     from PyQt6.QtWidgets import QFileSystemModel
 
 from src.app.api.desktop import (
+    BreadcrumbChoice,
     NO_ACTIVITY,
     DraggableToolButton,
     FileTreeWidget,
@@ -128,6 +129,7 @@ class FileExplorer(FileTreeWidget):
     fileActivated = pyqtSignal(object)
     pathTrashed = pyqtSignal(object)
     openFolderRequested = pyqtSignal()
+    rootChanged = pyqtSignal()
     actionRequested = pyqtSignal(str)
     toggleRequested = pyqtSignal()
     delete_toolbar_group = "row2_right"
@@ -204,9 +206,6 @@ class FileExplorer(FileTreeWidget):
         self.action_buttons["wrap"].setCheckable(True)
         self._init_tree_toolbar(layout)
         self.action_buttons["recover"].hide()
-        title = QLabel("EXPLORER")
-        title.setObjectName("explorerHeading")
-        layout.addWidget(title)
         self.empty_label = QLabel("Open a folder to browse files.")
         self.empty_label.setWordWrap(True)
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignTop)
@@ -398,6 +397,7 @@ class FileExplorer(FileTreeWidget):
         self._update_delete_action()
         self.setToolTip(str(root))
         self._apply_file_sort()
+        self.rootChanged.emit()
 
     def _apply_file_sort(self):
         self._activity_reset = True
@@ -472,6 +472,30 @@ class FileExplorer(FileTreeWidget):
     def collapse_all(self):
         self.source_tree.collapseAll()
         self.related_tree.collapseAll()
+
+    def breadcrumb_path(self, path):
+        """Read one directory per open title menu, even before Qt loads its tree rows."""
+        base = self.root if self.root and path.is_relative_to(self.root) else path.parent
+        relative = path.relative_to(base)
+
+        def choices(depth):
+            parent = base.joinpath(*relative.parts[:depth])
+            return self._breadcrumb_files(parent, path)
+
+        return relative.parts, choices
+
+    def _breadcrumb_files(self, directory, current):
+        try:
+            entries = sorted(directory.iterdir(), key=lambda entry: (not entry.is_dir(), entry.name.casefold()))
+        except OSError:
+            return
+        for entry in entries:
+            if entry.is_dir():
+                if entry.name not in _GENERATED_DIRECTORIES:
+                    yield BreadcrumbChoice(entry.name, children=lambda entry=entry: self._breadcrumb_files(entry, current))
+            elif entry.is_file():
+                yield BreadcrumbChoice(entry.name, lambda entry=entry: self.fileActivated.emit(entry),
+                                       current=entry == current)
 
     def reveal(self, path):
         """Follow document tabs; programmatic selection never opens another file."""

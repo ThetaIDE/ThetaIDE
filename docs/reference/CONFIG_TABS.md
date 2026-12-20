@@ -8,8 +8,8 @@ The Experiment pane follows Obsidian's tab model. `ConfigWorkspace` in `frontend
 
 | Target | Tree gesture | Result |
 | --- | --- | --- |
-| `OPEN_HERE` | click, double-click, **Open** | If the file is open, focus its tab (the active pane's first). Otherwise show it in the active tab. If that tab is pinned, or holds edits that could not be saved, open a new tab after it instead. |
-| `OPEN_TAB` | Option-click, middle-click, **Open in New Tab** | Focus the file's tab in the active pane, else open a new tab after the current one. The file may then be open in two panes. |
+| `OPEN_HERE` | Single-click, **Open** | If the file is open, focus its tab (the active pane's first). Otherwise show it in the active tab. If that tab is pinned, or holds edits that could not be saved, open a new tab after it instead. |
+| `OPEN_TAB` | Double-click, Option-click, middle-click, **Open in New Tab** | Focus the file's tab in the active pane, else open a new tab after the current one. The file may then be open in two panes. |
 | `OPEN_SPLIT` | Option-Shift-click, **Open to the Right** | Open it in a new pane to the right of the active pane. |
 
 Cmd/Ctrl-click and Shift-click stay with the tree's multi-selection. The tree emits `file_selected` for `OPEN_HERE` and `file_open_requested(path, rel, target)` for the other two. Before an active tab's content is replaced, its pending auto-save is written.

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Model: a small layered network -->
+  <circle cx="5" cy="7" r="2"/><circle cx="5" cy="17" r="2"/>
+  <circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/>
+  <circle cx="19" cy="12" r="2"/>
+  <path d="M7 7.5l3-2M7 8l3 3.5M7 16l3-3.5M7 16.5l3 2M14 5.8l3.4 5M14 12h3M14 18.2l3.4-5"/>
+</svg>

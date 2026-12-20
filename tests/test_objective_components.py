@@ -88,7 +88,9 @@ def test_workspace_objective_discovery_does_not_depend_on_launch_directory(tmp_p
     import src.app.workspace
     from src.app.objectives.api import available_objectives
 
+    from src.app.workspace import create_identity
     workspace = tmp_path / "workspace"
+    create_identity(workspace)
     component = create_objective("custom", workspace=workspace)
     launch_directory = tmp_path / "launcher"
     launch_directory.mkdir()

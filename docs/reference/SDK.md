@@ -1,4 +1,4 @@
-# Theta SDK (version 3.7)
+# Theta SDK (version 3.8)
 
 Packages import host functionality only from `src.app.api`. That covers components, app plugins and authored user packages. Everything else under `src.app` or `frontend` is private host implementation and may change without notice. The SDK became the supported surface in phase 3 of the [layer boundary plan](../archive/plans/LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md).
 
@@ -11,7 +11,7 @@ Every export is the canonical host object, so identity checks and pickles behave
 | `src.app.api.config` | Recipes, editable profiles and [compatibility findings](COMPATIBILITY_REQUIREMENTS.md) | `compose_experiment`, `parse_methods_dict`, `ConfigurationFiles`, `compatibility` |
 | `src.app.api.execution` | Algorithm adapters ([execution contract](EXECUTION_CONTRACT.md)), engines, worker processes, interpreters, resource admission | `RunResult`, `TrainingCancelled`, `algorithm_selection`, `execute_backend`, `resolve_engine`, `provider_worker_command`, `PROVIDER_WORKER_MODULE`, `task_worker_main`, `task_worker_command`, `TASK_WORKER_MODULE`, `saved_run_id`, `get_python_executable`, `ProcessOutput`, `kill_process_tree`, `cancellation_requested`, `ResourcePool`, `host_capacity`, `workload_estimate`, `uses_accelerator` |
 | `src.app.api.tuning` | [Portable tuner execution](TUNER_EXECUTION_CONTRACT.md), objectives, trial artifacts | `ObjectiveResult`, `ObjectiveProgress`, `RunResult`, `TrialResults`, `TunerExecutionPlan`, `TunerArtifact`, `TunerLaunchBindings`, `prepare_plan`, `launch_bindings`, `apply_overrides`, `record_plan`, `record_config`, `record_overrides`, `sqlite_snapshot`, `check_artifact_admission`, `request_artifact_snapshot`, `commit_artifact`, `objective_metric`, `objective_value`, `trial_log_version`, `trial_checkpoint_dir`, `trial_checkpoint_dir_from_config`, `finish_trial_runs`, `trial_monitor`, `tuning_enabled` |
-| `src.app.api.telemetry` | Metrics from training engines outside Lightning | `init`, `Run`, `settings_from_config`, `selection_from_config` |
+| `src.app.api.telemetry` | Metrics from training engines outside Lightning; [telemetry sinks](MONITOR_CONTRACT.md#telemetry-sinks) | `init`, `Run`, `settings_from_config`, `selection_from_config`, `Sink`, `SinkContext` |
 | `src.app.api.results` | Read-only run results of the selected workspace (`WorkspacePaths.results`); see [result storage](RESULT_STORAGE.md) | `list_runs`, `run_metrics`, `run_manifest`, `read_run_file` |
 | `src.app.api.monitoring` | [Mechanistic monitors](MONITOR_CONTRACT.md): monitor providers, and training engines outside Lightning | `MonitorManager`, `preserve_rng`, `Result`, `Context`, `ProbeSet`, `ModelAccess`, `action_difference`, `capture`, `effective_rank`, `layers_for`, `linear_cka`, `replace_units`, `validate_params`, `state_digest`, `write_snapshot`, `validate_visual_data` |
 | `src.app.api.sites` | Remote sites for [scheduler components](SCHEDULER_CONTRACT.md) | `profiles`, `site_name`, `load_site`, `defaults_path`, `connection`, `push`, `ssh_arguments`, `rsync_shell`, `safe_path`, `digest`, `read_json`, `write_json`, `record_lock`, `transfer_lock`, `prepare_bundle`, `verify_bundle`, `current_bundle`, `extract_bundle`, `BUNDLE_ARCHIVES`, `BUNDLE_REQUIREMENTS`, `receipt_path`, `close_unfinished_runs`, `TERMINAL`, `pin_continuation`, `restore_continuation`, `resolve_policy`, `stage_inputs`, `own_work_root`, `assert_local_scratch`, `Publisher`, `site_cli_command`, `SITE_CLI_MODULE` |
@@ -22,7 +22,7 @@ Every export is the canonical host object, so identity checks and pickles behave
 | `src.app.api.evaluation` | Evaluator providers and environment evaluation | `register_evaluator`, `EnvironmentEvaluator` |
 | `src.app.api.plotting` | Plotter capabilities, shared figure styling and [Discussion figures](FIGURE_CONTRACT.md) | `BasePlotter`, `PanelSpec`, `QUALITATIVE_PALETTE`, `clean_label`, `get_style`, `get_style_info`, `get_method_aliases`, `get_canonical_method_name`, `moving_average`, `deep_update`, `FIGURE_CONTRACT`, `thin_xy`; figure data: `load_selected_metrics`, `metric_runs`, `Run`, `by_method`, `smooth`, `aggregate`, `final_scores`, `iqm`, `STATISTICS`, `bootstrap_interval`, `performance_profile`, `study_summaries`, `X_QUANTITIES`, `X_LABELS`, `SMOOTHING`, `BANDS`; figure specs: `vega_lite_figure`, `live_params`, `auto_text`, `zoom_param`, `legend_param`, `legend_opacity`, `hover_param`, `hover_opacity`, `color_encoding`, `VEGA_LITE_SCHEMA`, `LEGEND_POSITIONS`, `NUMBER_FORMAT` |
 | `src.app.api.packages` | [Declared cross-package exports](PLUGIN_STORAGE.md#cross-package-exports), exports a configuration names (`export://<package>/<name>`), environment resources, selected capabilities, [component references and workspace resources](COMPATIBILITY_REQUIREMENTS.md) | `provider_export`, `configured_export`, `environment_resource`, `selected_capability`, `load_selected`, `resource_entries`, `resource_entry` |
-| `src.app.api.desktop` | App plugins and contributed Qt widgets (loads Qt) | `Plugin`, `PluginManifest`, `PluginContext`, `label`, `ComboBox`, `SpinBox`, `DoubleSpinBox`, `svg_icon`, `theme_color`, `current_theme`, `style_tool_button`, `refresh_tool_icons`, `FileTreeWidget`, `TreeHeaderWidget`, `DraggableToolButton`, `TreeToolbarPersistence` |
+| `src.app.api.desktop` | App plugins and contributed Qt widgets (loads Qt) | `Plugin`, `PluginManifest`, `PluginContext`, `label`, `ComboBox`, `SpinBox`, `DoubleSpinBox`, `svg_icon`, `theme_color`, `current_theme`, `typography_style`, `style_tool_button`, `refresh_tool_icons`, `FileTreeWidget`, `TreeHeaderWidget`, `DraggableToolButton`, `TreeToolbarPersistence`, `BreadcrumbTitle`, `BreadcrumbChoice`, `DocumentTabs`, `DocumentTree` |
 
 Scheduler components own submission, polling and cancellation. The host keeps transport, snapshots, receipts, publication and the user's resource and site policy. Start host processes with the command helpers (`provider_worker_command`, `task_worker_command`, `site_cli_command`) rather than writing host module paths. Use the `run_pipeline.py site ssh SITE` command for interactive login shortcuts.
 
@@ -36,14 +36,14 @@ Discussion passes the selected experiment or stamped run's full result identity 
 
 | Services | Use |
 | --- | --- |
-| `add_sidebar_tab`, `remove_sidebar_tab`, `select_sidebar_tab`, `contribute_to_slot`, `remove_from_slot` | Contribute panels and slot actions |
+| `add_sidebar_tab`, `remove_sidebar_tab`, `select_sidebar_tab`, `contribute_to_slot`, `remove_from_slot` | Contribute panels and slot actions. `add_sidebar_tab(..., visible=False)` starts a panel hidden until the user shows it in Settings; the host names no plugin panel in its own defaults, so this is how a plugin keeps a seldom-used panel out of the sidebar |
 | `register_command`, `unregister_command`, `command_hotkey` | Launcher commands with an application-wide hotkey. `default_hotkey` applies until the user sets `[shortcuts] <command_id>` (a dotted ID nests); the binding follows settings changes, and an empty setting disables it |
 | `add_dock_widget`, `remove_dock_widget` | Dock a panel beside the editor area (right side by default). The plugin may show, hide and resize the returned `QDockWidget`; removing it detaches the plugin's widget without deleting it |
 | `get_setting`, `set_setting` | Plugin-scoped persistent values |
 | `spawn_process`, `track_process`, `parent_widget` | Supervised child processes; a parent for dialogs and Qt objects |
 | `workspace_paths`, `get_workspace_dir`, `get_data_dir` | The host's selected workspace and state directory |
 | `register_editor`, `unregister_editor`, `activated_explicitly` | Offer a text editor for host file actions. Pass `make_default=context.activated_explicitly`, so restoring saved state never overrides the user's default |
-| `editor_preference`, `set_editor_preference`, `ui_zoom`, `add_appearance_listener`, `remove_appearance_listener` | Follow the user's editor, zoom and theme settings |
+| `editor_preference`, `set_editor_preference`, `ui_zoom`, `ui_text_styles`, `add_appearance_listener`, `remove_appearance_listener` | Follow the user's editor and appearance settings. `ui_text_styles(*roles)` returns a font family and display-pixel size for each typography role, including display scale. |
 | `config_catalog`, `notify_config_files_changed`, `is_managed_file` | Read the parsed configuration catalog, report edited config files, and avoid editing installed package files |
 | `hub_components`, `add_hub_index_listener`, `remove_hub_index_listener` | Read the Component Hub index (`id`, `name`, `kind`, `tags`, `description`) and follow updates |
 | `tree_toolbar_store` | Persistence for `TreeToolbarPersistence` widgets, limited to the shared tree-toolbar settings section |
@@ -51,7 +51,7 @@ Discussion passes the selected experiment or stamped run's full result identity 
 
 ## Versioning and compatibility checks
 
-`src.app.api.SDK_VERSION` is `3.7`. Minor versions only add exports or context services; a major version may remove them.
+`src.app.api.SDK_VERSION` is `3.8`. Minor versions only add exports or context services; a major version may remove them.
 
 Every app plugin declares the range it was written for, such as `"sdk": ">=3.0,<4"`, in `plugin.json` or in its capability metadata. Before importing any plugin code, the host checks the range and refuses activation with a logged reason when it is missing, malformed or unsatisfied. All four bundled plugins declare `>=3.0,<4`.
 
@@ -71,6 +71,7 @@ Backend-specific glue, such as the SB3 post-update monitor hook, belongs to the 
 | 3.5 | Added `src.app.api.dynamic` and the runner contracts for transition budgets, PPO schedule replay and peer transfer used by [the local tuning examples](../guides/LOCAL_RL_TUNING.md). |
 | 3.6 | Added the `theta.transitions/v1` dataset exports `TransitionReader`, `TransitionWriter`, `dataset_dir`, `read_manifest` and `TRANSITIONS_CONTRACT` to `src.app.api.data` (see [transition datasets](DATA_LOADER_CONTRACT.md#transition-datasets)), and `EnvironmentEvaluator` to `src.app.api.evaluation` (see [environment evaluation](EXECUTION_CONTRACT.md#environment-evaluation)). |
 | 3.7 | Added the capability field `experiment_settings`: the experiment-level settings a component reads, which the [config verifier](CONFIG_LANGUAGE.md) accepts only in experiments that select it. A package that declares it needs `"sdk": ">=3.7,<4"`, because earlier hosts reject the field. Components are named only as the [config language](CONFIG_LANGUAGE.md#naming-a-component) says: `build_model` with a mapping reads its `name` (or a profile's `architecture`) and passes the remaining settings, and `load_selected` passes a selection's settings the same way. A `type` key no longer names a model. |
+| 3.8 | Added `Sink` and `SinkContext` to `src.app.api.telemetry` for the capability kind `telemetry_sink`, the one way a package sends a run's records somewhere (see [telemetry sinks](MONITOR_CONTRACT.md#telemetry-sinks)). Added `visible` to `PluginContext.add_sidebar_tab`. It replaced the capability kind `run_logger`, the `thetaide.run_loggers` entry-point group and the experiment key `logging.backends`, which reached only Lightning runs. A package that declares a `telemetry_sink` needs `"sdk": ">=3.8,<4"`. |
 
 ## Enforcement
 

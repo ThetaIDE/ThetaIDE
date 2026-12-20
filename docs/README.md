@@ -18,11 +18,11 @@ Documentation is organized by purpose and shared by human contributors and codin
 
 ## Reference
 
-- [Theta SDK](reference/SDK.md) — SDK 3.7: the supported `src.app.api` import surface for components and app plugins, the `PluginContext` host facade, SDK version checks and boundary enforcement.
+- [Theta SDK](reference/SDK.md) — SDK 3.8: the supported `src.app.api` import surface for components and app plugins, the `PluginContext` host facade, SDK version checks and boundary enforcement.
 - [Discussion figure contract](reference/FIGURE_CONTRACT.md) — Vega-Lite plot components, live parameters, regeneration and storage.
 - [Layer ownership and configuration provenance](reference/LAYER_BOUNDARIES.md) — active architecture contract, source-aware resolution, the exception register and inventory command.
 - [Method execution contract v1](reference/EXECUTION_CONTRACT.md) — provider features, experience datasets (`save_dataset`), environment evaluation for offline learners, resource hints and tuner objective/pruning compatibility.
-- [Compatibility requirements](reference/COMPATIBILITY_REQUIREMENTS.md) — capability `requires`/`provides`/`preflight`, component references, workspace resources and run logger result categories; how validation, forms and the run record use the findings.
+- [Compatibility requirements](reference/COMPATIBILITY_REQUIREMENTS.md) — capability `requires`/`provides`/`preflight`, component references, workspace resources and telemetry sink result categories; how validation, forms and the run record use the findings.
 - [Extension contributions and readiness v1](reference/EXTENSION_CONTRIBUTIONS.md) — metadata-only discovery, enablement, lifecycle cleanup and tuner controls/monitor availability.
 - [Scheduler component contract](reference/SCHEDULER_CONTRACT.md) — explicit `site.scheduler` selection, runtime methods, receipt ownership and installing the optional Slurm component.
 - [Cluster storage and sync](reference/CLUSTER_STORAGE.md) — storage roots, publication from the allocation, sync transport and budgets.

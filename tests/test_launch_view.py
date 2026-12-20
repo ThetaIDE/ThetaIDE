@@ -54,9 +54,9 @@ def test_the_jobs_of_a_launch_list_as_one_run(tmp_path, monkeypatch):
 
 def test_the_monitor_title_shows_three_characters_of_a_stamp():
     from frontend.monitor.panel import short_run_name
-    assert short_run_name('LunarLander/Ruleset/Gate Fixes Sweep/' + '415f3895' * 4) == 'LunarLander/Ruleset/Gate Fixes Sweep/415…'
+    assert short_run_name('LunarLander/Ruleset/Demo Sweep/' + '415f3895' * 4) == 'LunarLander/Ruleset/Demo Sweep/415…'
     assert short_run_name('exp/20261120-082337_1a2b3c4d') == 'exp/202…'
-    assert short_run_name('Gate Fixes Sweep') == 'Gate Fixes Sweep'
+    assert short_run_name('Demo Sweep') == 'Demo Sweep'
     assert short_run_name('stamp') == 'stamp'
 
 

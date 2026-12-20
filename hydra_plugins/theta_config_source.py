@@ -3,7 +3,13 @@ from hydra.plugins.config_source import ConfigSource, ConfigResult
 from hydra.core.object_type import ObjectType
 from omegaconf import OmegaConf
 
-from src.app.config_resolution import composition_source, register_results_resolver, resolver_from_uri
+from src.app.config_resolution import (
+    composition_source,
+    experiment_config,
+    internal_config,
+    register_results_resolver,
+    resolver_from_uri,
+)
 from hydra.plugins.search_path_plugin import SearchPathPlugin
 
 # Hydra imports this module during plugin discovery, before it resolves run and sweep dirs.
@@ -27,15 +33,22 @@ class ThetaConfigSource(ConfigSource):
         self.resolver = resolver_from_uri(self.path)
 
     def load_config(self, config_path):
-        resolved = self.resolver.resolve(config_path, required=True)
+        selector = internal_config(config_path) or config_path
+        resolved = self.resolver.resolve(selector, required=True)
         text = resolved.file.read_text(encoding="utf-8")
-        return ConfigResult(config=OmegaConf.create(text), path=self.full_path(), provider=self.provider,
+        config = OmegaConf.create(text)
+        if str(selector).startswith("experiment/"):
+            config = experiment_config(self.resolver, config_path, config)
+        return ConfigResult(config=config, path=self.full_path(), provider=self.provider,
                             header=self._get_header_dict(text))
 
     def is_config(self, config_path):
-        return self.resolver.resolve(config_path) is not None if config_path else False
+        if not config_path:
+            return False
+        return self.resolver.resolve(internal_config(config_path) or config_path) is not None
 
     def is_group(self, config_path):
+        config_path = internal_config(config_path) or config_path
         prefix = config_path.rstrip("/") + "/" if config_path else ""
         return any(name.startswith(prefix) for name in self.resolver.selectors())
 
@@ -43,6 +56,7 @@ class ThetaConfigSource(ConfigSource):
         return True
 
     def list(self, config_path, results_filter):
+        config_path = internal_config(config_path) or config_path
         prefix = config_path.rstrip("/") + "/" if config_path else ""
         results = set()
         for name in self.resolver.selectors():

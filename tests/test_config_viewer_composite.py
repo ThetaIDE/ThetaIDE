@@ -4,6 +4,7 @@ Runs against the fixture workspace: ``blendrl-dev`` is the composite model (its
 ``neural`` and ``symbolic`` parameters select models), ``sb3-dev``/``d3rlpy-dev``
 supply the algorithms and ``test-models`` supplies ``basics/dnn``.
 """
+import json
 from pathlib import Path
 
 import pytest
@@ -173,37 +174,67 @@ def section_titles(viewer):
 
 def test_top_box_defaults_hidden_until_added(qapp, tmp_path):
     viewer, _ = online(tmp_path)
-    assert viewer.run_logger_toggles == {}
     assert (viewer.chk_save_ds, viewer.chk_recover, viewer.chk_no_plot) == (None,) * 3
-
-    viewer.raw_data["logging"] = {"backends": {"tensorboard": {"enabled": True}}}
+    viewer.raw_data["telemetry"] = {"sinks": {"tensorboard": {}}}
     viewer._render_boxes()
-    assert viewer.run_logger_toggles["tensorboard"].isChecked()
-    assert (viewer.chk_save_ds, viewer.chk_recover, viewer.chk_no_plot) == (None,) * 3
-    assert "++logging.backends.tensorboard.enabled=true" in viewer.get_overrides()
-
-    viewer.raw_data.pop("logging", None)
-    viewer._render_boxes()
-    assert viewer.run_logger_toggles == {}
+    assert (viewer.chk_save_ds, viewer.chk_recover, viewer.chk_no_plot) == (None,) * 3  # sinks are not runtime flags
 
 
-def test_run_logger_toggle_edits_its_backend_switch(qapp, tmp_path):
-    """Each run-logger toggle owns logging.backends.<id>.enabled; other logging settings keep their section."""
+def tracker_sink(workspace):
+    """A user sink that declares its settings."""
+    root = workspace / "packages" / "tracker"
+    root.mkdir(parents=True)
+    (root / "sink.py").write_text("def create_sink(settings, context):\n    raise RuntimeError\n")
+    schema = {"type": "object", "properties": {
+        "project": {"type": "string", "default": "demo"},
+        "mode": {"type": "string", "enum": ["online", "offline"], "default": "online"},
+        "entity": {"type": "string"}}}
+    (root / ".theta_component.json").write_text(json.dumps({
+        "id": "tracker", "name": "Tracker", "kind": "package", "version": "1.0.0", "storage_version": 3,
+        "api_version": 1, "capabilities": [{"id": "tracker", "kind": "telemetry_sink",
+                                            "entry_point": "sink.py:create_sink", "label": "Track runs",
+                                            "parameter_schema": schema}],
+        "payload": {"implementations": ["sink.py"], "resources": [], "configs": {}}}))
+
+
+def test_destinations_box_adds_toggles_and_removes_sink_instances(qapp, tmp_path, workspace):
+    tracker_sink(workspace)
     viewer, _ = online(tmp_path)
-    viewer.raw_data["logging"] = {"backends": {"tensorboard": {"enabled": True}, "wandb": {"enabled": True}}}
-    viewer._render_boxes()
-    assert list(viewer.run_logger_toggles) == ["tensorboard"]  # wandb has no provider in this workspace
-    assert "logging" in section_titles(viewer)  # so it is still rendered generically
+    assert "Destinations" not in section_titles(viewer)  # absent until added
 
-    viewer.run_logger_toggles["tensorboard"].setChecked(False)
-    assert viewer.raw_data["logging"] == {"backends": {"wandb": {"enabled": True}}}
-    assert "tensorboard" not in viewer.raw_data
+    viewer.add_block("sinks")
+    assert viewer.raw_data["telemetry"] == {"sinks": {}}
+    assert "Destinations" in section_titles(viewer)
 
-    viewer.raw_data["logging"] = {"backends": {"tensorboard": {"enabled": True}}}
+    viewer._add_sink_instance("tracker")  # named after the sink, with its declared defaults
+    viewer._add_sink_instance("tracker")  # a second instance names its sink
+    qapp.processEvents()
     viewer._render_boxes()
-    assert "logging" not in section_titles(viewer)
-    viewer.run_logger_toggles["tensorboard"].setChecked(False)
-    assert "logging" not in viewer.raw_data
+    assert viewer.raw_data["telemetry"]["sinks"] == {
+        "tracker": {"project": "demo", "mode": "online"},
+        "tracker_2": {"component": "tracker", "project": "demo", "mode": "online"}}
+    assert "Track runs" in labels(viewer) and "Track runs · tracker_2" in labels(viewer)
+    assert viewer._component_parameter_schema(("telemetry", "sinks", "tracker_2", "mode"))["enum"] == ["online", "offline"]
+    assert "telemetry" not in section_titles(viewer)  # the box owns telemetry.sinks
+
+    viewer.field_widgets["telemetry.sinks.tracker.enabled"].setChecked(False)
+    assert viewer.raw_data["telemetry"]["sinks"]["tracker"]["enabled"] is False
+
+    viewer._remove_sink_instance("tracker_2")
+    assert list(viewer.raw_data["telemetry"]["sinks"]) == ["tracker"]
+    viewer.remove_block("sinks")
+    assert "telemetry" not in viewer.raw_data
+    assert "Destinations" not in section_titles(viewer)
+
+
+def test_an_instance_without_its_sink_stays_editable(qapp, tmp_path):
+    viewer, _ = online(tmp_path)
+    viewer.raw_data["telemetry"] = {"sinks": {"absent": {"project": "p"}}}
+    viewer._render_boxes()
+    assert "absent (not installed)" in labels(viewer)
+    from PyQt6.QtWidgets import QWidget
+    editors = [w for w in viewer.findChildren(QWidget) if w.property("parameterPath") == "telemetry.sinks.absent.project"]
+    assert editors  # its settings are still edited in place
 
 
 def test_method_card_duplicate_and_header_plus_icons(qapp, tmp_path):

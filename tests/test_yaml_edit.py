@@ -11,7 +11,7 @@ TEXT = """\
 # @package _global_
 # what this file is for
 defaults:
-- /experiment/group/_base
+- /experiment/group/parent
 - override /env: demo/env   # the task
 - _self_
 

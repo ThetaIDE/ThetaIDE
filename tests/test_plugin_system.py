@@ -253,18 +253,8 @@ class TestPluginSystem(unittest.TestCase):
         view = dialog.hub_view
         client.indexLoaded.disconnect(view._on_index_loaded)
         view._populate_cards([c1, c2])
-
-        # Sort by uninstalled first
-        idx = view.sort_combo.findData("uninstalled_first")
-        self.assertGreaterEqual(idx, 0)
-        view.sort_combo.setCurrentIndex(idx)
-
-        # Search / filter run
-        view._apply_filters()
-        # Card for comp_uninst should be positioned before comp_inst in card layout
-        idx_uninst = view.card_layout.indexOf(view.cards["comp_uninst"])
-        idx_inst = view.card_layout.indexOf(view.cards["comp_inst"])
-        self.assertLess(idx_uninst, idx_inst)
+        view.set_sort("uninstalled_first")
+        self.assertEqual(view.visible_ids(), ["comp_uninst", "comp_inst"])
         dialog.close()
 
 

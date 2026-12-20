@@ -6,7 +6,9 @@ belong to the application, not to a workspace: they resolve from its package sto
 `src/plugins/components/installed/<id>` or `src/plugins/app/installed/<id>` in the
 application unless `THETA_STORE` names another store (`<store>/components/installed`,
 `<store>/app/installed`). Every workspace sees the same installed packages. Authored
-packages live in the workspace's component folders (`models/`, `algorithms/`, …). The
+packages live in the workspace's component folders (`models/`, `algorithms/`, …), or in
+folders outside it that `theta component link` recorded in the workspace's
+`.thetaide/linked_packages.json`; a linked package is authored like any other. The
 workspace's `config/` holds the user's configurations and explicit overrides of package
 profiles, `datasets/` holds input data, and `results/` holds run output. A custom data directory holds state, never implementations.
 
@@ -160,6 +162,10 @@ source, modes and ownership records. A managed package with local edits is copie
 to `retained_packages` in the state directory before an update replaces it.
 Python dependency installation uses the existing workflow, outside filesystem
 rollback. No dependency solver or per-plugin environments are introduced.
+
+A package's root `plugin.json` holds its panel's desktop metadata and is allowed only when
+the manifest declares a `plugin` capability, so one package may hold a panel beside its other
+capabilities (a telemetry sink and the panel that browses its runs, for example).
 
 Editable copies receive new package/capability identities and provenance, retain
 relative imports and owned resources, and export as native packages. Exports use

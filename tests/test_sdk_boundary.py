@@ -26,10 +26,10 @@ def guarded_files():
 
 
 def package_roots():
-    """Every package this repository tracks: bundled and fixtures."""
-    listed = subprocess.run(["git", "ls-files", "*.theta_component.json"], cwd=ROOT, capture_output=True,
-                            text=True, check=True).stdout.split()
-    return sorted((ROOT / name).parent for name in listed)
+    """Every package in this checkout's working tree that Git does not ignore: bundled and fixtures."""
+    listed = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "*.theta_component.json"],
+                            cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+    return sorted({(ROOT / name).parent for name in listed if (ROOT / name).is_file()})
 
 
 def application_requirements():
@@ -194,7 +194,7 @@ def test_sdk_exports_are_canonical_host_objects():
     from src.app.api import config as sdk_config, packages
     from src.app.core import requirements, provider_loader
     from src.app.api import SDK_VERSION
-    assert SDK_VERSION == "3.7"
+    assert SDK_VERSION == "3.8"
     assert sdk_config.compatibility is requirements.compatibility
     assert packages.load_selected is requirements.load_selected
     assert packages.resource_entries is provider_loader.resource_entries

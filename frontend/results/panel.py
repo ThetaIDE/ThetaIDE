@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import html
 from pathlib import PurePosixPath
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
@@ -19,7 +18,10 @@ from PyQt6.QtWidgets import (
 )
 
 from ..tree_tools import refresh_tool_icons
-from ..widgets import ElidedLabel, label
+from ..breadcrumbs import BreadcrumbTitle
+from ..method_labels import RunLegendLabel
+from ..run_legend import RunLegend
+from ..widgets import label
 from .artifacts import ArtifactBrowser
 from .config_diff import run_config_path
 from .data import Source, summary_rows
@@ -29,7 +31,7 @@ from .loader import ResultsLoader
 from .metrics_catalog import AXIS_COLUMNS
 from .plot_grid import PlotGrid, chart_title
 from .summary import SummaryView
-from src.app.pipeline.result_paths import format_run_path, result_experiment_id
+from src.app.pipeline.result_paths import SEED_NAME, TRIAL_NAME, format_run_path
 
 PALETTE = (
     "#b8bb26",
@@ -61,6 +63,23 @@ def duration(seconds: float) -> str:
     return f"{seconds:.1f}s"
 
 
+def _saved_legend_labels(sources):
+    labels = {}
+    for source in sources:
+        experiment = format_run_path(source.experiment_id).split("/")
+        version = source.version.split("/") if source.version else []
+        seed = None
+        for index, part in enumerate(version):
+            if match := SEED_NAME.fullmatch(part):
+                seed = int(match[1])
+                version[index] = f"Seed {match[1]}"
+            elif match := TRIAL_NAME.fullmatch(part):
+                version[index] = f"Trial {match[1]}"
+        tooltip = "/".join(part for part in (source.run_key, source.agent, source.version) if part)
+        labels[source] = RunLegendLabel((source.group, *experiment, source.agent, *version), tooltip, seed)
+    return labels
+
+
 class ResultsPanel(QWidget):
     """Everything the ticked runs produced.
 
@@ -71,7 +90,7 @@ class ResultsPanel(QWidget):
     pulls a run that ran on a site other than local.
 
     `backend` needs get(path, callback); `settings` (optional) is the app's settings manager, which
-    keeps the run tree's header layout.
+    keeps the tab order and run tree's header layout.
     `load_config(run_key)` (optional) puts a run's saved builder config into the experiment builder and
     returns None, or returns why it could not.
     """
@@ -111,34 +130,31 @@ class ResultsPanel(QWidget):
         self.tabs.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         self.tabs.setMinimumWidth(360)
         self.tabs.setDocumentMode(True)
+        self.tabs.setMovable(True)
         self.tab_corner = QWidget()  # buttons a layout puts beside the tabs (the Control rail's Export)
         QHBoxLayout(self.tab_corner).setContentsMargins(0, 0, 4, 0)
         self.tabs.setCornerWidget(self.tab_corner)
         self.curves_page = QWidget()
         QVBoxLayout(self.curves_page).setContentsMargins(8, 6, 0, 0)
         self.curves_body: QWidget | None = None
-        self.legend = label("", "muted")
-        self.legend.setWordWrap(True)
-        self.legend.setTextFormat(Qt.TextFormat.RichText)
+        self.legend = RunLegend()
+        self.legend.visibility_changed.connect(self.redraw)
+        self.legend.hide()
         self.grid = PlotGrid(show_actions=False)
+        self.grid.configure(collapsible=True)
         self.grid.point_hovered.connect(self._point_hovered)
         self._parking = QWidget(self)  # holds the widgets the current layout leaves out; never shown
         self._parking.hide()
         self.inspector = PointInspector(self._parking)
-        self.tabs.addTab(self.curves_page, "Monitors")
         self.diagnostics_page = QWidget()
         QVBoxLayout(self.diagnostics_page).setContentsMargins(0, 0, 0, 0)
         self.diagnostics_view = None
-        self.tabs.addTab(self.diagnostics_page, "Diagnostics")
-        self.tabs.setTabVisible(self.tabs.indexOf(self.diagnostics_page), False)
         self.summary = SummaryView()
         self.summary.changed.connect(self.update_summary)
         self.summary.setParent(self._parking)
         self.sweeps_page = QWidget()
         QVBoxLayout(self.sweeps_page).setContentsMargins(0, 0, 0, 0)
         self.sweeps_view = None
-        self.tabs.addTab(self.sweeps_page, "Sweeps")
-        self.tabs.setTabVisible(self.tabs.indexOf(self.sweeps_page), False)
         # Artifact tabs start empty and build their browser when first opened: each one is hundreds of
         # widgets, and the app restyles every widget when its theme is applied.
         self.browsers: dict[str, ArtifactBrowser] = {}
@@ -147,16 +163,12 @@ class ResultsPanel(QWidget):
             page = QWidget()
             QVBoxLayout(page).setContentsMargins(0, 0, 0, 0)
             self._pages[name] = page
-            if name == "Files":
-                self.tabs.insertTab(0, page, name)
-                self.tabs.setCurrentWidget(page)
-            else:
-                self.tabs.addTab(page, name)
+        self._build_tabs()
+        self._select_first_tab()
+        self._keep_tab_on_show = False
         self.tabs.currentChanged.connect(self._tab_opened)
-        # The selected run's name above the tabs, as Monitor titles its run; the full paths are on the tooltip.
-        self.run_title = ElidedLabel("")
-        self.run_title.setObjectName("heading")
-        self.run_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.tabs.tabBar().tabMoved.connect(self._save_tab_order)
+        self.run_title = BreadcrumbTitle()
         self.run_title.hide()
 
         self.root = QVBoxLayout(self)
@@ -195,7 +207,7 @@ class ResultsPanel(QWidget):
         self._pending_log = None
         self._pending_artifact = None
         self._linked_run = None
-        self.browser("Files")
+        self._tab_opened(self.tabs.currentIndex())
         self.redraw()
         self.refresh_timer = QTimer(self)
         self.refresh_timer.setInterval(4000)
@@ -203,6 +215,36 @@ class ResultsPanel(QWidget):
         self.refresh_timer.start()
 
     # ── Layouts ──────────────────────────────────────────────────────────────
+
+    def _build_tabs(self):
+        pages = {
+            "files": ("Files", self._pages["Files"]),
+            "monitors": ("Monitors", self.curves_page),
+            "diagnostics": ("Diagnostics", self.diagnostics_page),
+            "sweeps": ("Sweeps", self.sweeps_page),
+            "config": ("Config", self._pages["Config"]),
+        }
+        saved = self.settings.get("results", "tab_order") if self.settings is not None else None
+        preferred = []
+        if isinstance(saved, list):
+            preferred = [key for key in saved if isinstance(key, str) and key in pages]
+        for key in dict.fromkeys((*preferred, *pages)):
+            title, page = pages[key]
+            index = self.tabs.addTab(page, title)
+            self.tabs.tabBar().setTabData(index, key)
+            if key in {"diagnostics", "sweeps"}:
+                self.tabs.setTabVisible(index, False)
+
+    def _save_tab_order(self, _from, _to):
+        if self.settings is not None:
+            bar = self.tabs.tabBar()
+            self.settings.persist_key("results", "tab_order", [bar.tabData(index) for index in range(bar.count())])
+
+    def _select_first_tab(self):
+        for index in range(self.tabs.count()):
+            if self.tabs.isTabVisible(index):
+                self.tabs.setCurrentIndex(index)
+                break
 
     def _compose(self):
         """Arrange the run explorer and grouped metric charts."""
@@ -383,10 +425,10 @@ class ResultsPanel(QWidget):
         )
 
     def open_run(self, group, experiment, failure=False, job_id=None):
-        """Show a run on the Curves tab once its catalog listing arrives."""
+        """Open a run's Monitors or failure logs once its catalog listing arrives."""
         self._pending_open_run = (group, experiment)
         self._pending_log = (f"{group}/{experiment}", job_id) if failure else None
-        self.tabs.setCurrentWidget(self._pages["Files"] if failure else self.curves_page)
+        self._open_target_tab(self._pages["Files"] if failure else self.curves_page)
         self.loader.list_runs()
 
     def open_artifact(self, run_key, path):
@@ -395,7 +437,7 @@ class ResultsPanel(QWidget):
         self._pending_open_run = None
         self._pending_log = None
         self._pending_artifact = (run_key, path)
-        self.tabs.setCurrentWidget(self._pages["Files"])
+        self._open_target_tab(self._pages["Files"])
         self.explorer.select_run(group, experiment)
         if run_key in self.loader.manifests:
             self._finish_artifact_link(run_key)
@@ -507,24 +549,14 @@ class ResultsPanel(QWidget):
         self.update_artifacts()
 
     def _update_title(self):
-        """Title the selected run "group / experiment/run", as Monitor does; several runs share one line."""
         keys = self.run_keys()
         if not keys:
             self.run_title.hide()
             return
-        runs = [tuple(key.split("/", 1)) for key in keys]
-        if len(runs) == 1:
-            group, run = runs[0]
-            text = f"{group} / {format_run_path(run)}"
-        else:
-            experiments = {(group, result_experiment_id(run)) for group, run in runs}
-            where = ""
-            if len(experiments) == 1:
-                group, experiment = next(iter(experiments))
-                where = f"{group} / {format_run_path(experiment)} · "
-            text = f"{where}{len(runs)} runs"
+        tree = self.explorer.tree
+        self.run_title.set_tree_path(tree, tree.currentItem(), self.explorer.open_breadcrumb_item,
+                                     openable=self.explorer.breadcrumb_openable)
         from .explorer import _results_label
-        self.run_title.setText(text)
         self.run_title.setToolTip("\n".join(f"{_results_label()}/logs/{key}" for key in keys))
         self.run_title.show()
 
@@ -557,6 +589,7 @@ class ResultsPanel(QWidget):
 
     def refresh_icons(self):
         self.explorer.refresh_icons()
+        self.legend.refresh_colors()
         for browser in self.browsers.values():
             refresh_tool_icons(browser)
 
@@ -564,6 +597,10 @@ class ResultsPanel(QWidget):
         self.refresh()
         self.redraw()
         self.update_artifacts()
+
+    def _open_target_tab(self, page):
+        self._keep_tab_on_show = not self.isVisible()
+        self.tabs.setCurrentWidget(page)
 
     def _tab_opened(self, index):
         name = self.tabs.tabText(index)
@@ -671,7 +708,8 @@ class ResultsPanel(QWidget):
 
     def _point_hovered(self, x):
         if self.axis:
-            self.inspector.show_point(self.axis, x, self.loaded_tables(), None)
+            tables = [(source, table) for source, table in self.loaded_tables() if self.legend.includes(source)]
+            self.inspector.show_point(self.axis, x, tables, None)
 
     # ── Drawing ──────────────────────────────────────────────────────────────
 
@@ -689,8 +727,18 @@ class ResultsPanel(QWidget):
     def redraw(self):
         tables = self.loaded_tables()
         axis = next((axis for axis in AXIS_COLUMNS if any(axis in t.columns for _, t in tables)), None)
+        known_tables = dict(tables)
+        colors = {
+            source: PALETTE[index % len(PALETTE)] for index, source in enumerate(self.sources)
+            if source.agent and source.run_key not in self.unfinished
+            and (source not in known_tables or known_tables[source].metrics())
+        }
+        self.legend.set_runs(frozenset(self.run_keys()), colors, _saved_legend_labels)
+        self.legend.setVisible(bool(colors))
+        visible = [(source, table, colors[source]) for source, table in tables
+                   if source in colors and self.legend.includes(source)]
         key = self.loader._generation, tuple(self.sources), tuple((s, id(t)) for s, t in tables), frozenset(
-            s.run_key for s in self.sources if s.run_key in self.unfinished)
+            s.run_key for s in self.sources if s.run_key in self.unfinished), tuple(source for source, _, _ in visible)
         if key == self._draw_key:
             return
         self._draw_key = key
@@ -708,11 +756,11 @@ class ResultsPanel(QWidget):
             empty = "The ticked runs have no numeric metrics."
         def prepare():
             if axis:
-                for _, table in tables:
+                for _, table, _ in visible:
                     table.axis_index(axis)
             return {
-                metric: [(source.label, points, PALETTE[index % len(PALETTE)])
-                         for index, (source, table) in enumerate(tables)
+                metric: [(source.label, points, color)
+                         for source, table, color in visible
                          if (points := table.drawn_series(metric, axis))]
                 for metric in metrics
             }
@@ -739,6 +787,9 @@ class ResultsPanel(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        if not self._keep_tab_on_show:
+            self._select_first_tab()
+        self._keep_tab_on_show = False
         if self._pending_draw is not None:
             QTimer.singleShot(0, self._show_prepared_curves)
 
@@ -750,14 +801,11 @@ class ResultsPanel(QWidget):
         self._draw_curves(metrics, empty, curves)
 
     def _draw_curves(self, metrics, empty, curves):
-        self.grid.configure(collapsible=True)
-        self.grid.set_metrics(metrics, empty)
+        self.grid.show_metrics(metrics, empty)
         self.curves = curves
         for metric, chart in self.grid.charts().items():
             chart.set_metric(metric, chart_title(metric))
             chart.set_series(self.curves.get(metric, []))
-        drawn = list(dict.fromkeys((name, color) for series in self.curves.values() for name, _, color in series))
-        self.legend.setText("   ".join(f'<span style="color:{color}">■</span> {html.escape(name)}' for name, color in drawn))
         for metric, card in self.grid.cards.items():
             card.set_value(*self.latest(metric))
         if self.summary.isVisible() or not callable(getattr(self.loader.backend, "prepare_view", None)):

@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QMenu,
     QSizePolicy,
+    QSpacerItem,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -35,12 +36,17 @@ from ..widgets import ElidedLabel, label
 CONTENT_WIDTH = 960
 # Margins and spacing of a page of ConfigBox cards (Experiment, Discussion, Workflows).
 PAGE_MARGINS = (12, 10, 12, 16)
+# A centered column of boxes under a header (Experiments, Components, Settings): PAGE_MARGINS with
+# room above the first box.
+BOX_COLUMN_MARGINS = (12, 24, 12, 16)
 PAGE_SPACING = 14
 NUMBER_FIELD_WIDTH = 140
 TEXT_FIELD_WIDTH = 220
 HIERARCHY_INDENT = 12
 PARAM_LABEL_WIDTH = 180
 PARAM_FIELD_WIDTH = 220
+# A row's + or × button and its spacing; right-justified editors reserve it in every row.
+ACTION_SLOT_WIDTH = 28
 
 SUBTLE_ICON_COLORS = {
     (QIcon.Mode.Normal, QIcon.State.Off): "muted",
@@ -430,7 +436,7 @@ def _parameter_header(title, *, add=None, remove=None, heading=True, leading=Non
 
 
 class ParameterLabel(QLabel):
-    """Clip long labels; reveal overflow above the editor on label hover only."""
+    """A one-line parameter caption that keeps its whole text in view."""
 
     def __init__(self, text):
         super().__init__(text)
@@ -452,7 +458,6 @@ class ParameterLabel(QLabel):
             else self._caption
         )
         if self.text() != readable:
-            self._hide_overflow()
             self.setText(readable)
         self.setToolTip(self.detail_tooltip)
 
@@ -469,56 +474,81 @@ class ParameterLabel(QLabel):
         return False
 
     def sizeHint(self):
-        width = self.maximumWidth() if self.maximumWidth() < 16777215 else PARAM_LABEL_WIDTH
-        return QSize(width, super().sizeHint().height())
+        hint = super().sizeHint()
+        width = self.maximumWidth() if self.maximumWidth() < 16777215 else hint.width()
+        return QSize(width, hint.height())
 
-    def _hide_overflow(self):
-        overlay = getattr(self, "_hover_overlay", None)
-        if overlay is not None and not sip.isdeleted(overlay):
-            overlay.hide()
 
-    def enterEvent(self, event):
-        super().enterEvent(event)
-        text_width = self.fontMetrics().horizontalAdvance(self.text())
-        if text_width <= self.contentsRect().width():
-            return
-        host = self.window()
-        overlay = getattr(self, "_hover_overlay", None)
-        if overlay is None or sip.isdeleted(overlay):
-            overlay = QLabel(host)
-            overlay.setObjectName("parameterLabelOverflow")
-            overlay.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            self.destroyed.connect(overlay.deleteLater)
-            self._hover_overlay = overlay
-        overlay.setText(self.text())
-        overlay.setFont(self.font())
-        overlay.setAlignment(self.alignment())
-        overlay.setStyleSheet(
-            f"QLabel {{ background: {theme_color('surface')}; color: {self.palette().color(self.foregroundRole()).name()}; border: none; padding: 3px 5px; }}"
+class _ActionGutter(QSpacerItem):
+    """Trailing space that keeps right-justified editors in one box on one right edge.
+
+    Every row in a box reserves room for the widest set of actions any of its rows has, and
+    at least one action slot. Actions revealed on hover, or added after the row was built,
+    take their room from the gutter instead of moving the editor.
+    """
+
+    def __init__(self, row):
+        super().__init__(0, 0, QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Minimum)
+        self._row = weakref.ref(row)
+
+    def _actions(self):
+        row = self._row()
+        if row is None or sip.isdeleted(row):
+            return []
+        widgets = [row.itemAt(i).widget() for i in range(row.count())]
+        widgets = [widget for widget in widgets if widget is not None]
+        if not widgets:
+            return []
+        actions = [(widget, row.spacing()) for widget in widgets[1:]]
+        inner = QWidget.layout(widgets[0]) if getattr(widgets[0], "_parameter_editor", None) is not None else None
+        if inner is not None:
+            # An editor wrapped with its own hover actions grows by them; count them here too.
+            nested = [inner.itemAt(i).widget() for i in range(inner.count())]
+            actions += [(widget, inner.spacing()) for widget in nested[1:] if widget is not None]
+        return actions
+
+    @staticmethod
+    def _width_of(widget, spacing):
+        return min(max(widget.sizeHint().width(), widget.minimumWidth()), widget.maximumWidth()) + spacing
+
+    def total(self):
+        return sum(self._width_of(widget, spacing) for widget, spacing in self._actions())
+
+    def _reserve(self):
+        row = self._row()
+        box = row.parentWidget() if row is not None and not sip.isdeleted(row) else None
+        while box is not None and not box.property("configBox"):
+            box = box.parentWidget()
+        if box is None:
+            return max(ACTION_SLOT_WIDTH, self.total())
+        reserve = box.__dict__.get("_action_reserve")
+        if reserve is None:
+            # One scan per box per layout pass; the next event-loop turn measures again.
+            reserve = max([ACTION_SLOT_WIDTH, *(
+                gutter.total() for layout in box.findChildren(QHBoxLayout)
+                if (gutter := getattr(layout, "_action_gutter", None)) is not None and not sip.isdeleted(gutter)
+            )])
+            box._action_reserve = reserve
+            owner = weakref.ref(box)
+            QTimer.singleShot(0, lambda: owner() is not None and owner().__dict__.pop("_action_reserve", None))
+        return reserve
+
+    def _width(self):
+        shown = sum(
+            self._width_of(widget, spacing)
+            for widget, spacing in self._actions()
+            if not widget.isHidden() or widget.sizePolicy().retainSizeWhenHidden()
         )
-        origin = self.mapTo(host, self.contentsRect().topLeft())
-        overlay.setGeometry(
-            max(0, origin.x() - 5), max(0, origin.y() - 3),
-            min(text_width + 12, host.width() - max(0, origin.x() - 5)), self.contentsRect().height() + 6
-        )
-        overlay.show()
-        overlay.raise_()
+        return max(0, self._reserve() - shown)
 
-    def leaveEvent(self, event):
-        self._hide_overflow()
-        super().leaveEvent(event)
+    def sizeHint(self):
+        return QSize(self._width(), 0)
 
-    def hideEvent(self, event):
-        self._hide_overflow()
-        super().hideEvent(event)
+    def minimumSize(self):
+        return self.sizeHint()
 
-    def resizeEvent(self, event):
-        self._hide_overflow()
-        super().resizeEvent(event)
-
-    def mousePressEvent(self, event):
-        self._hide_overflow()
-        super().mousePressEvent(event)
+    def maximumSize(self):
+        return self.sizeHint()
 
 
 class ParameterForm(QFormLayout):
@@ -529,6 +559,7 @@ class ParameterForm(QFormLayout):
         self.compact = compact
         self.field_width = field_width
         self.label_width = label_width
+        self.fields_right = False
         self._declared_groups = None
         self.setContentsMargins(0, 0, 0, 0)
         self.setVerticalSpacing(8)
@@ -552,6 +583,8 @@ class ParameterForm(QFormLayout):
                 item.widget().setWordWrap(True)
                 self._sync_label_widths()
             self._configure(items[1])
+            if self.fields_right:
+                self._justify_field(self.rowCount() - 1)
             if isinstance(items[1], QHBoxLayout) and item and item.widget():
                 items[1]._parameter_caption = weakref.ref(item.widget())
             editor = getattr(items[1], "editor", items[1])
@@ -567,6 +600,8 @@ class ParameterForm(QFormLayout):
             form = getattr(item, "form_layout", None)
             if isinstance(form, ParameterForm):
                 form.set_compact(self.compact, field_width=self.field_width)
+                if self.fields_right:
+                    form.justify_fields_right()
             else:
                 configure_editor(item, compact=self.compact, field_width=self.field_width)
         elif isinstance(item, QLayout):
@@ -580,32 +615,81 @@ class ParameterForm(QFormLayout):
         for index in range(self.rowCount()):
             caption = self.itemAt(index, QFormLayout.ItemRole.LabelRole)
             if caption and caption.widget():
-                caption.widget().setFixedWidth(self.preferred_label_width())
+                self._size_caption(caption.widget())
             field = self.itemAt(index, QFormLayout.ItemRole.FieldRole)
             if field is None:
                 field = self.itemAt(index, QFormLayout.ItemRole.SpanningRole)
             if field:
                 self._configure(field.widget() or field.layout())
 
-    def preferred_label_width(self, *, compact=None):
-        if self.label_width is not None:
-            return self.label_width
-        compact = self.compact if compact is None else compact
-        base = 120 if compact else PARAM_LABEL_WIDTH
-        widths = [base]
+    def justify_fields_right(self):
+        """Put each row's field at the right edge of its column, here and in nested forms."""
+        self.fields_right = True
+        for index in range(self.rowCount()):
+            caption = self.itemAt(index, QFormLayout.ItemRole.LabelRole)
+            if caption and caption.widget():
+                self._size_caption(caption.widget())
+            self._justify_field(index)
+            span = self.itemAt(index, QFormLayout.ItemRole.SpanningRole)
+            nested = getattr(span.widget(), "form_layout", None) if span and span.widget() else None
+            if isinstance(nested, ParameterForm):
+                nested.justify_fields_right()
+
+    def _justify_field(self, index):
+        field = self.itemAt(index, QFormLayout.ItemRole.FieldRole)
+        if field is None:
+            return
+        row = field.layout()
+        if row is None:
+            widget = field.widget()
+            nested = getattr(widget, "form_layout", None)
+            if isinstance(nested, ParameterForm):
+                nested.justify_fields_right()
+                return
+            if widget is None or widget.property("parameterExpands"):
+                return
+            self.removeWidget(widget)
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(6)
+            row.addWidget(widget)
+            self.setLayout(index, QFormLayout.ItemRole.FieldRole, row)
+        if not isinstance(row, QHBoxLayout) or not row.count() or getattr(row, "_fields_right", False):
+            return
+        row._fields_right = True
+        if any(row.stretch(i) for i in range(row.count()) if row.itemAt(i).widget() is not None):
+            return
+        last = row.itemAt(row.count() - 1)
+        if last.spacerItem() is not None:
+            row.takeAt(row.count() - 1)
+        row.insertStretch(0, 1)
+        row._action_gutter = _ActionGutter(row)
+        row.addItem(row._action_gutter)
+
+    def preferred_label_width(self):
+        widths = [self.label_width or (120 if self.compact else PARAM_LABEL_WIDTH)]
         for index in range(self.rowCount()):
             item = self.itemAt(index, QFormLayout.ItemRole.LabelRole)
             caption = item.widget() if item else None
             if isinstance(caption, QLabel):
                 widths.append(caption.fontMetrics().horizontalAdvance(caption.text()) + 4)
-        return min(240, max(widths))
+            elif caption is not None:
+                widths.append(caption.minimumSizeHint().width())
+        return max(widths)
+
+    def _size_caption(self, caption):
+        """One label column per form; beside right-justified editors, each label takes its own width."""
+        if self.fields_right:
+            caption.setMinimumWidth(0)
+            caption.setMaximumWidth(16777215)
+        else:
+            caption.setFixedWidth(self.preferred_label_width())
 
     def _sync_label_widths(self):
-        width = self.preferred_label_width()
         for index in range(self.rowCount()):
             item = self.itemAt(index, QFormLayout.ItemRole.LabelRole)
             if item and item.widget():
-                item.widget().setFixedWidth(width)
+                self._size_caption(item.widget())
 
     def add_parameter(self, identity, caption, field, *, children=None):
         """Declare one logical subtree, including child membership, at construction."""

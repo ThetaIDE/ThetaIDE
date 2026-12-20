@@ -25,7 +25,7 @@ try:
     from frontend.config_panel.sections.problems import mark_fields
     from frontend.settings import SettingsManager
     from frontend.theme import GREEK_THEMES, stylesheet
-    from frontend.theme_gallery import ThemeCard
+    from frontend.theme_gallery import ThemeCard, ThemeStrip
     HAS_PYQT6 = True
 except ImportError:
     HAS_PYQT6 = False
@@ -71,9 +71,17 @@ class TestThemeSwitchRestylesWindow(unittest.TestCase):
         app.processEvents()
         self.assertEqual(self.window.styleSheet(), stylesheet(theme, zoom=1.2))
 
-    def test_typography_preview_is_live_reversible_and_persisted(self):
+    def choose_typography(self, key):
+        card = self.window.settings_view.typography_gallery.cards[key]
+        QTest.mouseClick(card, Qt.MouseButton.LeftButton)
+        app.processEvents()
+        self.assertTrue(card.isChecked())
+        self.assertEqual(SettingsManager(None).typography_theme, key)
+
+    def test_typography_themes_restyle_the_window_live_and_persist(self):
         self.window.show_settings("appearance")
-        toggle = self.window.settings_view.typography_preview_toggle
+        cards = self.window.settings_view.typography_gallery.cards
+        self.assertEqual(list(cards), ["theta", "editorial", "terminal"])
         parameter = ParameterLabel("learning_rate")
         parameter.setToolTip("Inherited from defaults.yaml")
         parameter.setParent(self.window)
@@ -85,31 +93,32 @@ class TestThemeSwitchRestylesWindow(unittest.TestCase):
         group.setProperty("typographyRole", "breadcrumb")
         for widget in (parameter, heading, title, group):
             widget.ensurePolished()
-        self.assertFalse(toggle.isChecked())
+        table = self.window.results_view.inspector.table
+        self.assertTrue(cards["theta"].isChecked())
         self.assertEqual(heading.font().pixelSize(), 23)
         standard_title_family = QFontInfo(title.font()).family()
         standard_parameter_family = QFontInfo(parameter.font()).family()
 
-        QTest.keyClick(toggle, Qt.Key.Key_Space)
-        self.assertTrue(SettingsManager(None).typography_preview)
+        self.choose_typography("editorial")
         self.assertEqual(parameter.text(), "Learning rate")
         self.assertEqual(parameter.toolTip(), "learning_rate\nInherited from defaults.yaml")
-        self.assertEqual(heading.font().pixelSize(), 16)
-        self.assertEqual(QFontInfo(title.font()).family(), "Manrope")
-        self.assertEqual(QFontInfo(group.font()).family(), "Manrope")
-        self.assertEqual(QFontInfo(heading.font()).family(), "Manrope")
-        self.assertEqual(QFontInfo(parameter.font()).family(), "IBM Plex Sans")
-        self.assertEqual(QFontInfo(self.window.results_view.inspector.table.font()).family(), "JetBrains Mono")
+        self.assertEqual(heading.font().pixelSize(), 19)
+        for widget in (title, group, heading):
+            self.assertEqual(QFontInfo(widget.font()).family(), "Source Serif 4")
+        self.assertEqual(title.font().weight(), 400)
+        self.assertEqual(QFontInfo(parameter.font()).family(), "DM Sans")
+        self.assertEqual(QFontInfo(table.font()).family(), "DM Sans")
         font_picker = self.window.settings_view.typography_font
-        self.assertEqual(font_picker.itemText(0), "IBM Plex Sans (default)")
-        self.assertEqual([font_picker.itemText(i) for i in range(1, 4)], ["IBM Plex Sans", "JetBrains Mono", "Manrope"])
+        self.assertEqual(font_picker.itemText(0), "DM Sans (default)")
+        self.assertEqual([font_picker.itemText(i) for i in range(1, 7)],
+                         ["DM Sans", "IBM Plex Sans", "JetBrains Mono", "Manrope", "Source Serif 4", "VT323"])
         self.assertLess(title.minimumSizeHint().width(), title.sizeHint().width())
         self.assertEqual(group.font().pixelSize(), title.font().pixelSize())
         self.assertEqual(group.font().weight(), title.font().weight())
         self.assertEqual(group.palette().color(group.foregroundRole()), title.palette().color(title.foregroundRole()))
         self.assertFalse(group.elideTitle)
         self.assertTrue(self.window.config_tree.tree.compactTypography)
-        self.assertTrue(self.window.results_view.inspector.table.comparisonTypography)
+        self.assertTrue(table.comparisonTypography)
 
         parameter.setProperty("parameterIdentity", '["learning_rate"]')
         form = SimpleNamespace(container=self.window, problems=[
@@ -121,23 +130,32 @@ class TestThemeSwitchRestylesWindow(unittest.TestCase):
         mark_fields(form)
         self.assertEqual(parameter.toolTip(), "learning_rate\nInherited from defaults.yaml")
 
-        self.switch_to_another_theme()
-        self.window.set_zoom(1.25, persist=False)
-        self.assertEqual(heading.font().pixelSize(), 20)
-        self.assertEqual(parameter.text(), "Learning rate")
-
-        QTest.keyClick(toggle, Qt.Key.Key_Space)
-        self.assertFalse(SettingsManager(None).typography_preview)
+        self.choose_typography("terminal")
+        self.assertFalse(cards["editorial"].isChecked())
         self.assertEqual(parameter.text(), "learning_rate")
         self.assertEqual(parameter.toolTip(), "Inherited from defaults.yaml")
-        self.assertEqual(heading.font().pixelSize(), 23)
+        self.assertEqual(QFontInfo(title.font()).family(), "VT323")
+        self.assertEqual(QFontInfo(heading.font()).family(), "VT323")
+        self.assertEqual(QFontInfo(parameter.font()).family(), "JetBrains Mono")
+        self.assertEqual(QFontInfo(table.font()).family(), "JetBrains Mono")
+        self.assertEqual(heading.font().pixelSize(), 24)
+        self.assertEqual(font_picker.itemText(0), "JetBrains Mono (default)")
+
+        self.switch_to_another_theme()
+        self.window.set_zoom(1.25)
+        self.assertEqual(heading.font().pixelSize(), 30)
+        self.assertEqual(QFontInfo(title.font()).family(), "VT323")
+
+        self.choose_typography("theta")
+        self.assertEqual(parameter.text(), "learning_rate")
+        self.assertEqual(heading.font().pixelSize(), 29)
         self.assertEqual(QFontInfo(title.font()).family(), standard_title_family)
         self.assertEqual(QFontInfo(parameter.font()).family(), standard_parameter_family)
         self.assertFalse(title.elideTitle)
         self.assertFalse(self.window.config_tree.tree.compactTypography)
-        self.assertFalse(self.window.results_view.inspector.table.comparisonTypography)
+        self.assertFalse(table.comparisonTypography)
 
-    def test_typography_font_and_size_are_saved_per_style(self):
+    def test_typography_choices_are_saved_per_theme_and_style(self):
         self.window.show_settings("appearance")
         view = self.window.settings_view
         title = TitleLabel("Experiment name", self.window)
@@ -156,51 +174,63 @@ class TestThemeSwitchRestylesWindow(unittest.TestCase):
         fonts.setCurrentIndex(index)
         fonts.activated.emit(index)
         size.setValue(27)
-        self.assertEqual(group.font().pixelSize(), 23)
-
-        QTest.keyClick(view.typography_preview_toggle, Qt.Key.Key_Space)
         self.assertEqual(group.font().family(), family)
         self.assertEqual(group.font().pixelSize(), 27)
         self.assertEqual(title.font().pixelSize(), 23)
-        self.assertEqual(heading.font().pixelSize(), 16)
-        self.assertEqual(SettingsManager(None).typography["breadcrumb"], {"family": family, "size": 27})
+        self.assertEqual(heading.font().pixelSize(), 23)
+        self.assertEqual(SettingsManager(None).typography["theta"]["breadcrumb"], {"family": family, "size": 27})
 
+        self.choose_typography("editorial")
+        self.assertEqual(group.font().pixelSize(), 26)
+        self.assertEqual(QFontInfo(group.font()).family(), "Source Serif 4")
+        self.assertEqual(size.value(), 26)
+        self.assertEqual(fonts.currentData(), "")
         role.setCurrentIndex(role.findData("section"))
-        self.assertEqual(size.value(), 16)
-        size.setValue(19)
-        self.assertEqual(heading.font().pixelSize(), 19)
-        self.assertEqual(group.font().pixelSize(), 27)
-        self.window.set_zoom(1.25)
-        self.assertEqual(group.font().pixelSize(), 34)
-        self.assertEqual(heading.font().pixelSize(), 24)
-
-        QTest.keyClick(view.typography_preview_toggle, Qt.Key.Key_Space)
-        self.assertEqual(group.font().pixelSize(), 29)
         self.assertEqual(size.value(), 19)
-        QTest.keyClick(view.typography_preview_toggle, Qt.Key.Key_Space)
+        size.setValue(21)
+        self.assertEqual(heading.font().pixelSize(), 21)
+        self.window.set_zoom(1.25)
+        self.assertEqual(heading.font().pixelSize(), 26)
+        self.assertEqual(group.font().pixelSize(), 32)
+
+        self.choose_typography("theta")
+        self.assertEqual(group.font().pixelSize(), 34)
+        self.assertEqual(size.value(), 16)
         role.setCurrentIndex(role.findData("breadcrumb"))
         self.assertEqual(fonts.currentData(), family)
         self.assertEqual(size.value(), 27)
 
-        reset = next(button for button in view.findChildren(QPushButton)
-                     if button.text() == "Reset selected text style")
+        reset = next(button for button in view.findChildren(QPushButton) if button.text() == "Reset theme")
         reset.click()
         self.assertEqual(size.value(), 23)
         self.assertEqual(fonts.currentData(), "")
         self.assertEqual(group.font().pixelSize(), 29)
-        self.assertEqual(heading.font().pixelSize(), 24)
+        self.assertEqual(SettingsManager(None).typography["theta"], {})
 
-    def test_view_menu_opens_gallery_with_greek_themes_first(self):
+        self.choose_typography("editorial")
+        self.assertEqual(heading.font().pixelSize(), 26)
+        reset.click()
+        self.assertEqual(heading.font().pixelSize(), 24)
+        self.assertEqual(SettingsManager(None).typography["editorial"], {})
+
+    def test_view_menu_opens_gallery_with_scrollable_theme_rows(self):
         self.window.show_settings("hotkeys")
         view_menu = next(action.menu() for action in self.window.menuBar().actions() if action.text() == "View")
         next(action for action in view_menu.actions() if action.text() == "Themes…").trigger()
         view = self.window.settings_view
         self.assertEqual(view.active_tab_id, "appearance")
         gallery = view.theme_gallery
-        self.assertEqual([label.text() for label in gallery.findChildren(QLabel)],
-                         ["Greek themes", "Other built-in themes"])
-        self.assertEqual([card.name for card in gallery.findChildren(ThemeCard)][:len(GREEK_THEMES)],
-                         list(GREEK_THEMES))
+        self.assertFalse(gallery.findChildren(QLabel))
+        basic, greek, other = gallery.findChildren(ThemeStrip)
+        self.assertEqual([card.name for card in basic.findChildren(ThemeCard)], ["Theta Light", "Theta Dark"])
+        self.assertEqual([card.name for card in greek.findChildren(ThemeCard)], list(GREEK_THEMES))
+        self.assertTrue(all(card.image is not None for card in greek.findChildren(ThemeCard)))
+        self.assertTrue(all(card.image is None for card in basic.findChildren(ThemeCard) + other.findChildren(ThemeCard)))
+        self.assertIn("Dracula", [card.name for card in other.findChildren(ThemeCard)])
+        app.processEvents()
+        self.assertEqual(len({card.y() for card in other.findChildren(ThemeCard)}), 1)
+        self.assertGreater(other.horizontalScrollBar().maximum(), 0)
+        self.assertEqual(other.verticalScrollBar().maximum(), 0)
 
     def test_gallery_selection_applies_persists_and_follows_settings(self):
         self.window.show_settings("appearance")
@@ -219,7 +249,7 @@ class TestThemeSwitchRestylesWindow(unittest.TestCase):
         gallery = self.window.settings_view.theme_gallery
         theme = {"name": "Marble & Ink", "colors": dict(GREEK_THEMES["Athena"]["colors"])}
         self.manager.commit(theme)
-        self.assertEqual(gallery.findChildren(QLabel)[-1].text(), "Custom themes")
+        self.assertEqual(len(gallery.findChildren(ThemeStrip)), 4)
         [card] = [card for card in gallery.findChildren(ThemeCard) if card.name == theme["name"]]
         self.assertTrue(card.isChecked())
         self.assertEqual(card.accessibleName(), theme["name"])

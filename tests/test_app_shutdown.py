@@ -66,11 +66,12 @@ def test_cancel_unsaved_work_keeps_desktop_connected():
 def test_removing_tray_does_not_pump_events_during_close(monkeypatch):
     process_events = Mock()
     monkeypatch.setattr(QApplication, "processEvents", process_events)
-    tray = SimpleNamespace(icon=SimpleNamespace(hide=Mock()))
+    tray = SimpleNamespace(icon=SimpleNamespace(hide=Mock()), _mac_notifications=SimpleNamespace(close=Mock()))
 
     TrayController.remove(tray)
 
     tray.icon.hide.assert_called_once_with()
+    tray._mac_notifications.close.assert_called_once_with()
     process_events.assert_not_called()
 
 

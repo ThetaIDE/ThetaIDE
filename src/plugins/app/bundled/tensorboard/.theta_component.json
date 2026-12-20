@@ -1,24 +1,43 @@
 {
   "id": "tensorboard",
   "name": "TensorBoard",
-  "kind": "plugin",
-  "version": "1.0.0",
+  "kind": "package",
+  "version": "2.0.0",
   "storage_version": 3,
   "api_version": 1,
+  "compatibility": {
+    "sdk": ">=3.8,<4"
+  },
   "capabilities": [
     {
       "id": "tensorboard",
       "kind": "plugin",
-      "entry_point": "__init__.py:TensorBoardPlugin"
+      "entry_point": "plugin.py:TensorBoardPlugin"
+    },
+    {
+      "id": "tensorboard",
+      "kind": "telemetry_sink",
+      "entry_point": "sink.py:create_sink",
+      "label": "Log to TensorBoard",
+      "results": {
+        "category": "tensorboard",
+        "patterns": [
+          "events.out.tfevents*"
+        ]
+      }
     }
   ],
   "payload": {
     "implementations": [
-      "server.py",
       "__init__.py",
-      "panel.py"
+      "plugin.py",
+      "panel.py",
+      "server.py",
+      "sink.py"
     ],
-    "resources": [],
+    "resources": [
+      "tensorboard.svg"
+    ],
     "configs": {}
   },
   "config_paths": []

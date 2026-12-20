@@ -275,7 +275,7 @@ my_model = "my_plugin.models:MyModel"
 
 The groups are `theta.models`, `theta.agents`, `theta.environments`, `theta.datamodules`, `theta.evaluators`,
 `theta.plotters`, `theta.monitors`, `theta.tuners`, `theta.schedulers`, `theta.components` and
-`thetaide.run_loggers`. An entry point carries no profiles, parameter schema, compatibility rules or execution
+`theta.telemetry_sinks`. An entry point carries no profiles, parameter schema, compatibility rules or execution
 features, so prefer a component package for anything that needs a form or a default configuration. App plugins need
 `plugin.json`; an entry point does not activate one.
 

@@ -14,8 +14,9 @@ from PyQt6.QtWidgets import QApplication, QSplitter
 
 app = QApplication.instance() or QApplication(sys.argv[:1])
 
-from frontend.config_panes import OPEN_SPLIT, OPEN_TAB, TAB_HEIGHT, TAB_MIME, ConfigWorkspace, _restorable
+from frontend.config_panes import OPEN_SPLIT, OPEN_TAB, TAB_MIME, ConfigWorkspace, _restorable
 from frontend.config_viewer import ConfigViewer
+from frontend.document_tabs import TAB_HEIGHT
 from src.app.workspace import WorkspacePaths
 
 
@@ -62,7 +63,7 @@ class TestOpening(ConfigTabsCase):
         self.assertEqual(self.labels(self.ws.active_pane()), ["exp2"])
         self.assertEqual(second.raw_data["seed"], 7)
 
-    def test_repeated_and_double_clicks_never_add_tabs(self):
+    def test_repeated_single_opens_reuse_one_tab(self):
         for number in (1, 1, 1, 2, 2, 3):
             self.open(number)
         self.assertEqual(self.ws.count(), 1)
@@ -243,6 +244,15 @@ class TestPanes(ConfigTabsCase):
         self.open(1)
         self.open(2, OPEN_SPLIT)
         self.open(1, OPEN_TAB)
+        self.assertEqual([self.labels(p) for p in self.ws.panes()], [["exp1"], ["exp2", "exp1"]])
+
+    def test_double_click_uses_the_same_pane_as_the_first_click(self):
+        self.open(1)
+        right = self.open(2, OPEN_SPLIT)
+        keep_previous = self.ws.open_from_tree(self.f1, self.rel(1), False)
+        self.assertEqual(self.ws.current_viewer().current_rel_path, self.rel(1))
+        keep_previous()
+        self.assertIs(self.ws.active_pane(), self.ws.pane_of(right))
         self.assertEqual([self.labels(p) for p in self.ws.panes()], [["exp1"], ["exp2", "exp1"]])
 
     def test_a_save_in_one_pane_reloads_the_files_other_tabs(self):

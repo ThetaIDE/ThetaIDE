@@ -1,10 +1,15 @@
 """Browse saved themes and compare their palettes in Appearance settings."""
 
+from pathlib import Path
+
 from PyQt6.QtCore import QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QButtonGroup,
+    QFrame,
+    QHBoxLayout,
     QPushButton,
+    QSizePolicy,
     QStyle,
     QStyleOptionButton,
     QStylePainter,
@@ -12,14 +17,18 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from .theme import BUILTINS, GREEK_THEMES, ThemeManager, theme_color
-from .widgets import WrappingFlowWidget, label
+from .settings_controls import settings_rule
+from .theme import BASIC_THEMES, BUILTINS, GREEK_THEMES, ThemeManager, theme_color
+from .widgets import SmoothScrollArea
+
+# Artwork for the Greek themes, one picture per god in that theme's colors, named after the theme.
+THEME_IMAGES = Path(__file__).with_name("images") / "themes"
 
 
 class ThemeCard(QPushButton):
-    """A checkable theme choice with a miniature workspace and palette swatches."""
+    """A checkable theme choice with a miniature workspace, or artwork, and palette swatches."""
 
-    def __init__(self, theme):
+    def __init__(self, theme, image=None):
         name = theme["name"]
         super().__init__(name.replace("&", "&&"))
         self.name = name
@@ -30,9 +39,13 @@ class ThemeCard(QPushButton):
         self.setAccessibleName(self.name)
         self.setToolTip(self.name)
         self.colors = theme["colors"]
+        self.image = QPixmap(str(image)) if image else None
+        if self.image is not None and self.image.isNull():
+            raise FileNotFoundError(f"Missing theme artwork: {image}")
+        self._preview_height = 78 if self.image is not None else 51  # Artwork keeps its 16:9 frame.
 
     def sizeHint(self):
-        return QSize(154, 84 + self.fontMetrics().height())
+        return QSize(154, self._preview_height + 33 + self.fontMetrics().height())
 
     def minimumSizeHint(self):
         return self.sizeHint()
@@ -46,14 +59,19 @@ class ThemeCard(QPushButton):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         width = self.width() - 16
-        self._paint_workspace(painter, QRectF(8, 8, width, 51))
+        preview = QRectF(8, 8, width, self._preview_height)
+        if self.image is not None:
+            self._paint_image(painter, preview)
+        else:
+            self._paint_workspace(painter, preview)
+        swatch_top = preview.bottom() + 6
 
         swatches = ("base", "surface", "text", "accent", "secondary", "primary", "number")
         swatch_width = (width - 3 * (len(swatches) - 1)) / len(swatches)
         painter.setPen(Qt.PenStyle.NoPen)
         for index, role in enumerate(swatches):
             painter.setBrush(QColor(self.colors[role]))
-            painter.drawRoundedRect(QRectF(8 + index * (swatch_width + 3), 65, swatch_width, 8), 2, 2)
+            painter.drawRoundedRect(QRectF(8 + index * (swatch_width + 3), swatch_top, swatch_width, 8), 2, 2)
 
         if self.isChecked():
             x, y = self.width() - 26, 13
@@ -69,10 +87,22 @@ class ThemeCard(QPushButton):
             check.lineTo(x + 10, y + 5)
             painter.drawPath(check)
 
-        caption = QRectF(8, 78, width, self.fontMetrics().height())
+        caption = QRectF(8, swatch_top + 13, width, self.fontMetrics().height())
         painter.setPen(QColor(theme_color("text")))
         caption_text = self.fontMetrics().elidedText(self.name, Qt.TextElideMode.ElideRight, int(caption.width()))
         painter.drawText(caption, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, caption_text)
+
+    def _paint_image(self, painter, preview):
+        painter.save()
+        outline = QPainterPath()
+        outline.addRoundedRect(preview, 4, 4)
+        painter.setClipPath(outline)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.drawPixmap(preview, self.image, QRectF(self.image.rect()))
+        painter.restore()
+        painter.setPen(QColor(self.colors["border"]))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(preview, 4, 4)
 
     def _paint_workspace(self, painter, preview):
         colors = self.colors
@@ -101,6 +131,22 @@ class ThemeCard(QPushButton):
         painter.drawRoundedRect(preview, 4, 4)
 
 
+class ThemeStrip(SmoothScrollArea):
+    def __init__(self, cards):
+        super().__init__()
+        self.setObjectName("themeSection")
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.viewport().setObjectName("themeViewport")
+        self.setWidgetResizable(True)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setWidget(cards)
+
+    def sizeHint(self):
+        # Reserve room for the scrollbar so narrowing the page never clips the cards.
+        return QSize(0, self.widget().sizeHint().height() + self.horizontalScrollBar().sizeHint().height())
+
+
 class ThemeGallery(QWidget):
     theme_selected = pyqtSignal(str)
 
@@ -115,30 +161,31 @@ class ThemeGallery(QWidget):
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.setSpacing(14)
 
-        self._add_section("Greek themes", GREEK_THEMES)
-        other = {name: theme for name, theme in BUILTINS.items() if name not in GREEK_THEMES}
-        self._add_section("Other built-in themes", other)
+        self._add_section(BASIC_THEMES)
+        self._add_section(GREEK_THEMES, images=True)
+        other = {name: theme for name, theme in BUILTINS.items() if name not in BASIC_THEMES and name not in GREEK_THEMES}
+        self._add_section(other)
         self._custom_section = None
         manager.changed.connect(self._sync)
         self._sync()
 
-    def _add_section(self, title, themes):
-        section = QWidget()
-        section.setObjectName("themeSection")
-        layout = QVBoxLayout(section)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
-        layout.addWidget(label(title, "themeSectionTitle"))
-        cards = WrappingFlowWidget(spacing=8)
+    def _add_section(self, themes, images=False):
+        if self._layout.count():
+            self._layout.addWidget(settings_rule())
+        cards = QWidget()
         cards.setObjectName("themeCards")
-        layout.addWidget(cards)
-        self._layout.addWidget(section)
+        layout = QHBoxLayout(cards)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        layout.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         for theme in themes.values():
-            self._add_card(cards, theme)
+            image = THEME_IMAGES / f"{theme['name'].lower()}.jpg" if images else None
+            self._add_card(cards, theme, image)
+        self._layout.addWidget(ThemeStrip(cards))
         return cards
 
-    def _add_card(self, section, theme):
-        card = ThemeCard(theme)
+    def _add_card(self, section, theme, image=None):
+        card = ThemeCard(theme, image)
         self._cards[card.name] = card
         section.layout().addWidget(card)
         self._group.addButton(card)
@@ -149,7 +196,7 @@ class ThemeGallery(QWidget):
 
     def _sync(self):
         if self.manager.custom and self._custom_section is None:
-            self._custom_section = self._add_section("Custom themes", self.manager.custom)
+            self._custom_section = self._add_section(self.manager.custom)
         for name, theme in self.manager.custom.items():
             if name not in self._cards:
                 self._add_card(self._custom_section, theme)

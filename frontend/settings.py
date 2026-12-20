@@ -43,8 +43,8 @@ show_reload_button = false
 # Display zoom factor (1.0 = 100%). Use Cmd++ / Cmd+- to resize.
 zoom = 1.0
 
-# Preview the custom font families and sizes set in Appearance.
-typography_preview = false
+# Typography theme: "theta", "editorial" or "terminal".
+typography_theme = "theta"
 
 # Show all resolved group defaults in the experiment configuration panel.
 # When disabled (false), only explicit overrides and configured methods are shown.
@@ -63,13 +63,13 @@ show_all_default_params = false
 # Canonical panel IDs, in left-to-right display order.
 order = [
     "components",
+    "component_hub",
     "config",
     "workflows",
     "monitor",
     "results",
     "discussion",
     "knowledge",
-    "tensorboard",
     "terminal",
     "console",
 ]
@@ -78,6 +78,7 @@ order = [
 # via View → <Panel Name>.
 visible = [
     "components",
+    "component_hub",
     "config",
     "results",
     "discussion",
@@ -116,14 +117,13 @@ leader_timeout = 1.5
 # and shell keybindings (e.g. tmux prefix, ctrl/caps shortcuts) work uninterrupted.
 terminal_precedence = true
 
-# Pane navigation shortcuts: pane ID -> "Action + <key>" (a digit or a letter).
+# Pane navigation shortcuts: "Action + <key>" or "Action + Action" for a double tap.
 [hotkeys.bindings]
 settings = "Action + 0"
 components = "Action + 1"
 config = "Action + 2"
 monitor = "Action + 3"
 results = "Action + 4"
-tensorboard = "Action + 6"
 terminal = "Action + 7"
 console = "Action + 8"
 
@@ -436,11 +436,13 @@ class SettingsManager(QObject):
         return bool(self.get("appearance", "show_reload_button", default=False))
 
     @property
-    def typography_preview(self) -> bool:
-        return self.get("appearance", "typography_preview", default=False) is True
+    def typography_theme(self) -> str:
+        value = self.get("appearance", "typography_theme", default="theta")
+        return value if isinstance(value, str) else "theta"
 
     @property
     def typography(self) -> dict:
+        """Font family and size choices, by typography theme and then text role."""
         value = self.get("appearance", "typography", default={})
         return value if isinstance(value, dict) else {}
 

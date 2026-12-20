@@ -152,16 +152,30 @@ class TestConfigTree(unittest.TestCase):
         self.assertEqual(len(selected), 1)
         self.assertEqual(selected[0][1], "experiment/cartpole/exp1.yaml")
 
-    def test_click_opens_and_double_click_adds_nothing(self):
-        selected, requested = [], []
-        self.tree_widget.file_selected.connect(lambda path, rel: selected.append(rel))
-        self.tree_widget.file_open_requested.connect(lambda path, rel, target: requested.append((rel, target)))
-        self.tree_widget.select_file("experiment/cartpole/exp1.yaml", emit_signal=False)
-        item = self.tree_widget.tree.currentItem()
-        self.tree_widget._on_item_clicked(item, 0)
-        self.assertEqual(selected, ["experiment/cartpole/exp1.yaml"])
-        self.tree_widget._on_item_double_clicked(item, 0)
-        self.assertEqual((selected, requested), (["experiment/cartpole/exp1.yaml"], []))
+    def test_double_click_keeps_current_experiment_and_single_click_reuses_the_active_tab(self):
+        from PyQt6.QtTest import QTest
+        from frontend.config_panes import ConfigWorkspace
+        from src.app.workspace import WorkspacePaths
+
+        paths = WorkspacePaths.from_config_root(self.root)
+        viewer = ConfigWorkspace(workspace=paths, navigation_tree=self.tree_widget)
+        self.addCleanup(viewer.deleteLater)
+        self.tree_widget.file_selected.connect(viewer.open_file)
+        self.tree_widget.file_open_requested.connect(viewer.open_file)
+        self.tree_widget.resize(400, 500)
+        self.tree_widget.show()
+        self.tree_widget.select_file("experiment/cartpole/exp1.yaml")
+        tree = self.tree_widget.tree
+        config = tree.visualItemRect(self.tree_widget.find_file_item("config.yaml")).center()
+        QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=config)
+        self.assertEqual([v.current_rel_path for v in viewer.viewers()], ["config.yaml"])
+        QTest.mouseDClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=config)
+        self.assertEqual([v.current_rel_path for v in viewer.viewers()], ["experiment/cartpole/exp1.yaml", "config.yaml"])
+
+        agent = self.tree_widget.find_file_item("agent/ppo.yaml")
+        agent.parent().setExpanded(True)
+        QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=tree.visualItemRect(agent).center())
+        self.assertEqual([v.current_rel_path for v in viewer.viewers()], ["experiment/cartpole/exp1.yaml", "agent/ppo.yaml"])
 
     def test_option_click_middle_click_and_menu_request_new_tabs_and_panes(self):
         requested = []
@@ -364,25 +378,56 @@ class TestConfigTree(unittest.TestCase):
         finally:
             exp_tree.close()
 
-    def test_hyperparameter_sweepers_folder_renamed(self):
-        from PyQt6.QtWidgets import QTreeWidgetItem
-        (self.root / "hydra" / "sweeper").mkdir(parents=True)
-        (self.root / "hydra" / "sweeper" / "grid.yaml").write_text("n_trials: 10\n", encoding="utf-8")
+    def test_components_tree_groups_system_targets_and_tuners(self):
+        from frontend.workflows.tree import WorkflowTree
+
+        for relative in (
+            "paradigms/example.yaml",
+            "hydra/sweeper/grid.yaml",
+            "site/cluster/_defaults.yaml",
+            "site/cluster/batch.yaml",
+            "site/local/default.yaml",
+            "workflow/examples/saved.yaml",
+        ):
+            path = self.root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("{}\n", encoding="utf-8")
+
         tree = ConfigTreeWidget(root_dir=self.root, mode="components")
+        workflows = WorkflowTree(self.root / "workflow")
         try:
-            hydra = tree._directory_item("hydra")
-            hydra.setExpanded(True)
-            sweeper_items = []
-            def find_sweepers(parent):
-                count = parent.childCount() if isinstance(parent, QTreeWidgetItem) else parent.topLevelItemCount()
-                for i in range(count):
-                    child = parent.child(i) if isinstance(parent, QTreeWidgetItem) else parent.topLevelItem(i)
-                    if child.text(0) == "Hyperparameter Sweepers":
-                        sweeper_items.append(child)
-                    find_sweepers(child)
-            find_sweepers(tree.tree)
-            self.assertEqual(len(sweeper_items), 1)
+            headers = {item.text(0): item for item in (
+                tree.tree.topLevelItem(i) for i in range(tree.tree.topLevelItemCount())
+            )}
+            self.assertIsNone(tree._directory_item("hydra"))
+            system = headers["System"]
+            self.assertEqual([system.child(i).text(0) for i in range(system.childCount())],
+                             ["Global Defaults (config)", "paradigms"])
+            paradigms = system.child(1)
+            self.assertFalse(paradigms.icon(0).isNull())
+            self.assertTrue(tree.select_file("paradigms/example.yaml"))
+
+            self.assertTrue(tree.select_file("hydra/sweeper/grid.yaml"))
+            self.assertIs(tree.tree.currentItem().parent(), headers["Tuners"])
+
+            targets = headers["Targets"]
+            self.assertTrue(targets.data(0, Qt.ItemDataRole.UserRole)["is_group"])
+            self.assertTrue(targets.icon(0).isNull())
+            groups = {targets.child(i).text(0): targets.child(i) for i in range(targets.childCount())}
+            self.assertEqual(set(groups), {"cluster", "local"})
+            self.assertEqual({groups["cluster"].child(i).text(0) for i in range(groups["cluster"].childCount())},
+                             {"Defaults", "batch"})
+            self.assertTrue(tree.select_file("site/cluster/batch.yaml"))
+            self.assertIs(tree.tree.currentItem().parent(), groups["cluster"])
+            tree.refresh_icons()
+            self.assertTrue(targets.icon(0).isNull())
+            self.assertFalse(groups["cluster"].icon(0).isNull())
+            self.assertFalse(paradigms.icon(0).isNull())
+
+            self.assertFalse(tree.select_file("workflow/examples/saved.yaml"))
+            self.assertEqual(workflows.saved_files(), [self.root / "workflow/examples/saved.yaml"])
         finally:
+            workflows.close()
             tree.close()
 
     def test_search_materializes_matching_collapsed_branch_and_rename_reuses_neighbors(self):
@@ -491,7 +536,7 @@ class TestConfigViewer(unittest.TestCase):
     def test_config_viewer_header_has_no_save_button(self):
         from PyQt6.QtWidgets import QPushButton
         buttons = self.viewer.header_bar.findChildren(QPushButton)
-        self.assertEqual(len(buttons), 0)
+        self.assertTrue(all(self.viewer.breadcrumb.isAncestorOf(button) for button in buttons))
 
     def test_title_displayed_without_yaml(self):
         self.assertEqual(self.viewer.file_title.text(), "test_exp")
@@ -649,7 +694,7 @@ class TestConfigViewer(unittest.TestCase):
         self.viewer.load_file(exp_path, "experiment/cartpole/exp1.yaml")
         self.assertEqual(self.viewer.file_title.text(), "exp1")
         self.assertFalse(self.viewer.group_badge.isHidden())
-        self.assertFalse(self.viewer.breadcrumb_sep.isHidden())
+        self.assertEqual(self.viewer.breadcrumb.text(), "cartpole / exp1")
 
         base_path = Path(self.temp_dir.name) / "_base.yaml"
         base_path.write_text("paradigm: online_rl\n", encoding="utf-8")
@@ -657,7 +702,7 @@ class TestConfigViewer(unittest.TestCase):
         self.assertEqual(self.viewer.file_title.text(), "Group Defaults")
         self.assertEqual(self.viewer.group_badge.text(), "cartpole")
         self.assertFalse(self.viewer.group_badge.isHidden())
-        self.assertTrue(self.viewer.breadcrumb_sep.isHidden())
+        self.assertEqual(self.viewer.breadcrumb.text(), "cartpole / Group Defaults")
 
     def test_description_field_persistence_and_overrides(self):
         self.assertIsNotNone(self.viewer.txt_description)
@@ -751,7 +796,7 @@ class TestConfigViewer(unittest.TestCase):
         methods_lbl = methods_labels[0]
         self.assertEqual(methods_lbl.objectName(), "heading")
         self.assertEqual(methods_lbl.font().pixelSize(), 23)
-        self.assertEqual(self.viewer.file_title.objectName(), "heading")
+        self.assertEqual(self.viewer.file_title.objectName(), "breadcrumbButton")
 
         # Shared params title "Shared Parameters"
         shared_labels = [
@@ -1087,8 +1132,7 @@ app.exec()
 class TestComponentsPanel(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        # The real layout, the workspace config tree: the panel takes the workspace (and the Hub's
-        # .thetaide) from three levels up, which for a bare temp dir is "/" on Linux and unwritable
+        # Use the same config layout as a workspace.
         self.root = workspace(self.temp_dir.name) / workspace_layout("config")
         (self.root / "experiment" / "cartpole").mkdir(parents=True)
         (self.root / "agent").mkdir(parents=True)
@@ -1122,30 +1166,16 @@ class TestComponentsPanel(unittest.TestCase):
         self.assertTrue(self.panel.raw_panel.isHidden())
 
 
-    def test_reload_components_preserves_hub_view_on_install_and_uninstall(self):
-        # Open hub
-        self.panel.btn_hub.click()
-        self.assertTrue(self.panel.is_hub_active)
-        self.assertEqual(self.panel.content_stack.currentWidget(), self.panel.hub_view)
-
+    def test_reload_components_selects_installed_config_and_falls_back_after_uninstall(self):
         # Simulate install: new component created and reload_components called
         (self.root / "agent" / "new_dqn.yaml").write_text("gamma: 0.99\n", encoding="utf-8")
         self.panel.reload_components(target_rel_path="agent/new_dqn.yaml", ensure_expanded="agent")
-        # Must still be in the Hub!
-        self.assertTrue(self.panel.is_hub_active)
-        self.assertEqual(self.panel.content_stack.currentWidget(), self.panel.hub_view)
+        self.assertEqual(self.panel.active_rel_path, "agent/new_dqn.yaml")
 
         # Simulate uninstall: component deleted and reload_components called
         (self.root / "agent" / "new_dqn.yaml").unlink()
         self.panel.reload_components(target_rel_path=None, ensure_expanded="agent")
-        # Must still be in the Hub!
-        self.assertTrue(self.panel.is_hub_active)
-        self.assertEqual(self.panel.content_stack.currentWidget(), self.panel.hub_view)
-
-        # Only clicking a component in the tree brings you back to params
-        self.panel.components_tree.select_file("agent/ppo.yaml")
-        self.assertFalse(self.panel.is_hub_active)
-        self.assertEqual(self.panel.content_stack.currentWidget(), self.panel.content_splitter)
+        self.assertEqual(self.panel.active_rel_path, "agent/ppo.yaml")
 
     def test_hub_and_raw_yaml_buttons_in_tree_header(self):
         from PyQt6.QtWidgets import QToolButton

@@ -7,6 +7,7 @@ base configuration profiles, and .theta_component.json manifests for:
   - Environments, Groundings & Simulators
   - DataModules & Trajectory Samplers
   - Evaluators, Safety & Verification Hooks
+  - Telemetry sinks and desktop panels, in a package folder of their own (``new_package``)
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ class ScaffoldOptions:
 
     name: str
     kind: str  # "model", "agent", "env", "datamodule", "evaluator"
-    author: str = "Theta Researcher"
+    author: str = ""
     version: str = "0.1.0"
     description: str = ""
     paradigms: list[str] = field(default_factory=list)  # Supported paradigms (e.g. ['online_rl'])
@@ -45,6 +46,69 @@ class ScaffoldResult:
     target_dir: Path
     created_files: list[Path] = field(default_factory=list)
     error: str | None = None
+
+
+# Kinds whose code lives only in a package folder, which may sit outside the workspace (see
+# `theta component link`). Scaffolding one into an existing package adds its capability there.
+PACKAGE_KINDS = ("telemetry_sink", "plugin")
+SCAFFOLD_SDK = ">=3.8,<4"
+
+
+def _class_name(name):
+    return "".join(part.capitalize() for part in name.split("_")) or "Component"
+
+
+SINK_TEMPLATE = '''"""{title}: a Theta telemetry sink.
+
+Theta calls ``create_sink`` once per run for each ``telemetry.sinks`` instance that names this sink,
+and passes the instance's settings (every key but ``component`` and ``enabled``) unchanged.
+"""
+from __future__ import annotations
+
+from src.app.api.telemetry import SinkContext
+
+
+def create_sink(settings: dict, context: SinkContext):
+    return {cls}Sink(dict(settings), context)
+
+
+class {cls}Sink:
+    def __init__(self, settings: dict, context: SinkContext):
+        self.settings = settings
+        self.context = context  # group, experiment_id, method, seed, trial, config, version_dir
+
+    def start(self, rec: dict) -> None:
+        """The run's start record. Open connections and files here."""
+
+    def write(self, rec: dict) -> None:
+        """Every record after start. ``rec["type"]`` is metrics, system, event, artifact or config."""
+        if rec.get("type") == "metrics":
+            step, values = rec.get("step"), rec.get("data") or {{}}
+            # Send ``values`` (metric name -> number) at ``step``.
+
+    def finish(self, rec: dict) -> None:
+        """The finish record: ``status`` and ``summary``. Flush and close here."""
+'''
+
+PANEL_TEMPLATE = '''"""{title}: a Theta desktop panel."""
+from __future__ import annotations
+
+from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
+
+from src.app.api.desktop import Plugin, PluginContext
+
+
+class {cls}Plugin(Plugin):
+    def activate(self, context: PluginContext) -> None:
+        self.panel = QWidget()
+        layout = QVBoxLayout(self.panel)
+        layout.addWidget(QLabel("{title}"))
+        layout.addStretch(1)
+        context.add_sidebar_tab(tab_id="{id}", widget=self.panel, title="{title}")
+
+    def deactivate(self) -> None:
+        """Theta removes the tab; release anything else the panel holds."""
+'''
 
 
 class PluginScaffolder:
@@ -66,7 +130,8 @@ class PluginScaffolder:
                 error="Component name cannot be empty.",
             )
 
-        valid_kinds = {"site", "model", "agent", "algorithm", "env", "datamodule", "evaluator", "plotter", "plot", "monitor"}
+        valid_kinds = {"site", "model", "agent", "algorithm", "env", "datamodule", "evaluator", "plotter", "plot", "monitor",
+                       *PACKAGE_KINDS}
         if options.kind not in valid_kinds:
             return ScaffoldResult(
                 success=False,
@@ -76,6 +141,8 @@ class PluginScaffolder:
             )
 
         try:
+            if options.kind in PACKAGE_KINDS:
+                return self._scaffold_into_package(clean_name, options)
             if options.kind == "site":
                 return self._scaffold_site(clean_name, options)
             if options.kind == "monitor":
@@ -206,7 +273,7 @@ hidden_sizes: [64, 64]
             "kind": "model",
             "version": opts.version,
             "description": desc,
-            "author": {"name": opts.author},
+            **({"author": {"name": opts.author}} if opts.author else {}),
             "created_at": datetime.now(timezone.utc).isoformat(),
             "target_path": workspace_layout("model", name),
             "config_path": f"model/{name}.yaml",
@@ -324,7 +391,7 @@ epochs: 10
             "kind": "algorithm",
             "version": opts.version,
             "description": desc,
-            "author": {"name": opts.author},
+            **({"author": {"name": opts.author}} if opts.author else {}),
             "created_at": datetime.now(timezone.utc).isoformat(),
             "target_path": workspace_layout("algorithm", name),
             "config_path": f"agent/{name}.yaml",
@@ -458,7 +525,7 @@ env:
             "kind": "env",
             "version": opts.version,
             "description": desc,
-            "author": {"name": opts.author},
+            **({"author": {"name": opts.author}} if opts.author else {}),
             "created_at": datetime.now(timezone.utc).isoformat(),
             "target_path": workspace_layout("env", name),
             "config_path": f"env/{name}.yaml",
@@ -551,7 +618,7 @@ num_workers: 0
             "kind": "datamodule",
             "version": opts.version,
             "description": desc,
-            "author": {"name": opts.author},
+            **({"author": {"name": opts.author}} if opts.author else {}),
             "created_at": datetime.now(timezone.utc).isoformat(),
             "target_path": workspace_layout("datamodule", name),
             "config_path": f"data/{name}.yaml",
@@ -625,7 +692,7 @@ frequency: 1
             "kind": "evaluator",
             "version": opts.version,
             "description": desc,
-            "author": {"name": opts.author},
+            **({"author": {"name": opts.author}} if opts.author else {}),
             "created_at": datetime.now(timezone.utc).isoformat(),
             "target_path": workspace_layout("evaluator", name),
             "config_path": f"eval/{name}.yaml",
@@ -703,7 +770,7 @@ output_dir: null
             "kind": "plotter",
             "version": opts.version,
             "description": desc,
-            "author": {"name": opts.author},
+            **({"author": {"name": opts.author}} if opts.author else {}),
             "created_at": datetime.now(timezone.utc).isoformat(),
             "target_path": workspace_layout("plotter", name),
             "config_path": f"plot/{name}.yaml",
@@ -728,7 +795,7 @@ output_dir: null
         profile.parent.mkdir(parents=True, exist_ok=True)
         profile.write_text("component: " + name + "\nparams: {}\n")
         meta = {"id": name, "name": opts.name, "kind": "monitor", "version": opts.version,
-                "description": opts.description or "Custom experiment diagnostic monitor", "author": opts.author,
+                "description": opts.description or "Custom experiment diagnostic monitor", **({"author": {"name": opts.author}} if opts.author else {}),
                 "config_path": "monitor/" + name + ".yaml"}
         self._native_metadata(meta, target, source, "Monitor", profile)
         cap = meta["capabilities"][0]
@@ -741,6 +808,58 @@ output_dir: null
         manifest.write_text(json.dumps(meta, indent=2) + "\n")
         return ScaffoldResult(True, name, target, [source, catalog, manifest, profile])
 
+
+    def _scaffold_into_package(self, name, opts):
+        """Create ``<packages>/<name>`` (or ``opts.output_dir``), or add the capability to the package there."""
+        target = Path(opts.output_dir).expanduser().resolve() if opts.output_dir else self.paths.user("package") / name
+        manifest_path = target / ".theta_component.json"
+        title = opts.name.strip() if opts.name.strip() and opts.name.strip() != name else name.replace("_", " ").title()
+        if manifest_path.is_file():
+            meta = json.loads(manifest_path.read_text())
+        else:
+            if target.exists() and any(target.iterdir()):
+                raise ValueError(f"{target} exists and holds no package manifest")
+            meta = {"id": name, "name": title, "kind": "package", "version": opts.version,
+                    "description": opts.description or f"{title} for Theta", **({"author": {"name": opts.author}} if opts.author else {}),
+                    "storage_version": 3, "api_version": 1, "compatibility": {"sdk": SCAFFOLD_SDK},
+                    "capabilities": [], "payload": {"implementations": [], "resources": [], "configs": {}},
+                    "config_paths": []}
+        capability_id = name
+        if any(c.get("kind") == opts.kind and c.get("id") == capability_id for c in meta["capabilities"]):
+            raise ValueError(f"{meta['id']} already declares a {opts.kind} capability {capability_id!r}")
+        cls = _class_name(capability_id)
+        if opts.kind == "telemetry_sink":
+            source, code = target / "sink.py", SINK_TEMPLATE.format(title=title, cls=cls)
+            capability = {"id": capability_id, "kind": "telemetry_sink", "entry_point": "sink.py:create_sink",
+                          "label": f"Log to {title}"}
+        else:
+            source, code = target / "panel.py", PANEL_TEMPLATE.format(title=title, cls=cls, id=capability_id)
+            capability = {"id": capability_id, "kind": "plugin", "entry_point": f"panel.py:{cls}Plugin"}
+        if source.exists():
+            raise ValueError(f"{source} exists; scaffold into another package or remove it")
+        target.mkdir(parents=True, exist_ok=True)
+        created = []
+        init = target / "__init__.py"
+        if not init.exists():
+            init.write_text(f'"""{meta["name"]}."""\n')
+            created.append(init)
+        source.write_text(code)
+        created.append(source)
+        meta["capabilities"].append(capability)
+        implementations = meta["payload"]["implementations"]
+        implementations.extend(f for f in ("__init__.py", source.name) if f not in implementations)
+        if opts.kind == "plugin":
+            # The panel's desktop metadata; its SDK range repeats the manifest's.
+            panel = target / "plugin.json"
+            if panel.exists():
+                raise ValueError(f"{panel} exists: a package holds one panel")
+            panel.write_text(json.dumps({"id": capability_id, "name": title, "description": meta["description"],
+                                         **({"author": opts.author} if opts.author else {}), "default_enabled": True,
+                                         "sdk": meta.get("compatibility", {}).get("sdk", SCAFFOLD_SDK)}, indent=2) + "\n")
+            created.append(panel)
+        manifest_path.write_text(json.dumps(meta, indent=2) + "\n")
+        created.append(manifest_path)
+        return ScaffoldResult(True, meta["id"], target, created)
 
     def _scaffold_site(self, name, opts):
         from src.app.sites.catalog import create

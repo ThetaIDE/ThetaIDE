@@ -19,7 +19,9 @@ pytest.importorskip("PyQt6")
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from frontend.job_manager import JobManager  # noqa: E402
-from frontend.model import BASE_EXPERIMENT, Config, metric_points  # noqa: E402
+from frontend.model import Config, metric_points  # noqa: E402
+
+BASE_EXPERIMENT = "thetaide/cartpole_ppo_reference"
 from src.app.workspace import WorkspacePaths  # noqa: E402
 from src.app.services.config_service import LaunchError  # noqa: E402
 from src.app.services.job_store import JobStore  # noqa: E402

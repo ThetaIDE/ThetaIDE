@@ -26,26 +26,27 @@ ARTICLES: List[DocArticle] = [
 <h2>Welcome to Theta-IDE</h2>
 <p><b>Theta-IDE</b> is a general-purpose development environment and experimentation platform for <b>Reinforcement Learning (RL)</b>, <b>Deep Learning (DL)</b>, <b>Machine Learning (ML)</b>, and <b>modular algorithm benchmarking</b>.</p>
 
-<div style="background-color: rgba(254, 128, 25, 0.12); border-left: 4px solid #fe8019; padding: 10px 14px; margin: 12px 0; border-radius: 4px;">
-  <b>Core Philosophy:</b> Unify the entire research experimentation lifecycle into a single, cohesive workflow &mdash; from visual Hydra configuration composition and real-time training telemetry, to Slurm cluster job orchestration, interactive visualization analysis, and an extensible Component Hub.
-</div>
+<table class="callout" width="100%" border="1" cellpadding="12" cellspacing="0">
+  <tr><td><p><b>Core Philosophy:</b> Unify the entire research experimentation lifecycle into a single, cohesive workflow &mdash; from visual Hydra configuration composition and real-time training telemetry, to Slurm cluster job orchestration, interactive visualization analysis, and an extensible Component Hub.</p></td></tr>
+</table>
 
 <h3>Framework Architecture</h3>
 <ul>
   <li><b>Hydra Configuration Layer (the workspace's <code>config/</code> and package profiles):</b> Declarative, three-tier hierarchical configuration defining environments, agents, models, cluster resources, and experiment recipes.</li>
   <li><b>In-process pipeline services (<code>src/app/services/</code>) &amp; job manager (<code>frontend/job_manager.py</code>):</b> The app composes and validates configs in-process. A detached runner owns training child processes and queue scheduling; the desktop reconnects to durable status, logs and metrics. There is no HTTP server to start.</li>
   <li><b>Training runtimes:</b> The built-in PyTorch Lightning driver (<code>src/app/train.py</code>) provides automated checkpointing, device acceleration (CUDA/MPS/CPU), and structured logging. Method plugins can declare their own runner entrypoint in each agent profile.</li>
-  <li><b>Components from the Theta Hub:</b> A fresh clone provides the framework and generic IDE features without research algorithms, experiment recipes, trained results, or domain environments. Install the components required by an experiment from the <b>Theta Hub</b> (<a href="ide://components">Components</a> tab, globe button), or create your own with the <a href="authoring_plugins">Authoring Guide</a>. Each component supplies its own dependencies and integration points.</li>
+  <li><b>Components from the Theta Hub:</b> A fresh clone provides the framework and generic IDE features without research algorithms, experiment recipes, trained results, or domain environments. Install the components required by an experiment from the <a href="ide://component_hub">Component Hub</a>, or create your own with the <a href="authoring_plugins">Authoring Guide</a>. Each component supplies its own dependencies and integration points.</li>
   <li><b>Plugin System:</b> Core plugins (Documentation, TensorBoard, arXiv Papers) ship with the IDE and have no effect when switched off; community plugins install from the Theta Hub.</li>
 </ul>
 
-<p>Use the tree on the left to browse categories, articles, and sections. Its toolbar lets you search the documentation or expand and collapse the outline. Press <code>Esc</code> in the search field to close it.</p>
+<p>Use the tree on the left to browse articles by category. The article on the right starts with its title and summary. Its sections appear below the article title in the tree. Use the toolbar to search the documentation or expand and collapse categories. Press <code>Esc</code> in the search field to close it.</p>
 
 <p>Diagrams of how these pieces talk to each other are in <a href="architecture">System Architecture</a>.</p>
 
+<p>Click any segment of a file or run title to browse siblings at that level. Open a folder submenu to pick an item inside it. The Monitor title also lets you switch methods, sweep trials, and seeds when available. In configuration titles, the group and file menus include rename commands for editable items.</p>
 <h3>Key Workflows</h3>
 <ol>
-  <li><b>Install components:</b> In the <a href="ide://components">Components</a> tab, open the Theta Hub and install the components required by your experiment.</li>
+  <li><b>Install components:</b> Open the <a href="ide://component_hub">Component Hub</a> and install the components required by your experiment.</li>
   <li><b>Configure:</b> Create or open an experiment in the <a href="ide://config">Experiment Config</a> pane: pick a paradigm and an environment, and add methods (an algorithm and a model each). See <a href="managing_experiments">Creating Experiments</a>.</li>
   <li><b>Execute:</b> Press <code>F5</code> to train on your own machine, or submit Slurm batch jobs to an HPC cluster (see <a href="cluster_slurm">Cluster Execution</a>).</li>
   <li><b>Monitor:</b> Watch reward curves, losses and every other logged metric live in the <a href="ide://monitor">Training Monitor</a>.</li>
@@ -65,11 +66,11 @@ ARTICLES: List[DocArticle] = [
 <p>ThetaIDE has no server. The IDE imports the pipeline's services and calls them directly, and it runs training as child processes. Click a diagram to open it full size.</p>
 
 <h3>Processes and the files between them</h3>
-<p><a href="diagram:architecture_overview"><img src="diagram:architecture_overview" width="860"></a></p>
+<p><a href="diagram:architecture_overview"><img src="diagram:architecture_overview"></a></p>
 <p><i>Training never talks to the IDE except through its stdout. Everything else crosses through files. The highlighted path is the live one: the engine appends telemetry to <code>results/logs</code>, the IDE's file watcher picks it up, and the Monitor redraws. Runs started from the command line land in the same folders, so Results lists them too. The Theta Hub is the only network dependency.</i></p>
 
 <h3>What happens when you launch training</h3>
-<p><a href="diagram:launch_sequence"><img src="diagram:launch_sequence" width="860"></a></p>
+<p><a href="diagram:launch_sequence"><img src="diagram:launch_sequence"></a></p>
 <p><i>The config is composed twice through the same code (<code>src/app/pipeline/compose.py</code>): once in the IDE for the form and the pre-flight check (1&ndash;2), and again inside <code>run_pipeline.py</code> (5). That is why a recipe built in the IDE runs identically from the command line. Steps 7&ndash;9 repeat for as long as the engine trains.</i></p>
 
 <h3>Codebase map</h3>
@@ -127,14 +128,14 @@ python -m frontend</code></pre>
 <p>The active experiment opens first; other saved config tabs load their forms when selected. You can edit while the active experiment validates. <b>Run</b> stays disabled until that experiment passes validation and the local runner connects. Run summaries load in the background; Settings categories, terminal shells, and the text editor renderer initialize when opened.</p>
 
 <h3>3. Install Components</h3>
-<p>Open the <b>Theta Hub</b> from the <a href="ide://components">Components</a> tab and install the components required by your experiment. Installed components are shared across workspaces and can provide runners, environments, hooks, dependencies, and configuration.</p>
+<p>Open the <a href="ide://component_hub">Component Hub</a> and install the components required by your experiment. Installed components are shared across workspaces and can provide runners, environments, hooks, dependencies, and configuration.</p>
 
 <h3>Launch Options</h3>
-<table border="1" cellpadding="8" cellspacing="0" style="border-collapse: collapse; width: 100%; border-color: rgba(255,255,255,0.15);">
-  <tr style="background-color: rgba(255,255,255,0.05); font-weight: bold;">
-    <td>Option</td>
-    <td>Default</td>
-    <td>Purpose</td>
+<table width="100%" border="1" cellpadding="9" cellspacing="0">
+  <tr>
+    <th>Option</th>
+    <th>Default</th>
+    <th>Purpose</th>
   </tr>
   <tr><td><code>--data-dir &lt;path&gt;</code></td><td><code>.thetaide/runs/</code></td><td>Where run records and the job database are stored.</td></tr>
   <tr><td><code>--install-desktop-entry</code></td><td></td><td><b>Linux only:</b> add Theta-IDE to the application menu, then exit.</td></tr>
@@ -163,7 +164,7 @@ python -m frontend</code></pre>
         keywords=["new", "create", "rename", "delete", "duplicate", "experiment", "group", "save", "export", "config tree"],
         html_content=r"""
 <h2>Creating, Renaming & Deleting Experiments</h2>
-<p>Experiments live in <code>config/experiment/&lt;group&gt;/&lt;name&gt;.yaml</code>. Each group has a <code>_base.yaml</code> that sets the environment and paradigm its experiments inherit. Manage them from the config tree in the <a href="ide://config">Experiment Config</a> pane.</p>
+<p>Experiments live in <code>config/experiment/&lt;group&gt;/&lt;name&gt;.yaml</code>. Any folder can have a <code>_base.yaml</code>, its <b>group defaults</b>: settings every experiment in that folder and its subfolders inherits, such as the environment and paradigm. When folders at several levels have one, the nearest folder wins. Group defaults apply on their own; don't name them in an experiment's <code>defaults</code>. Right-click a folder and choose <b>Add Group Defaults</b> to start one. Manage them from the config tree in the <a href="ide://config">Experiment Config</a> pane.</p>
 
 <h3>Creating an Experiment</h3>
 <ol>
@@ -178,10 +179,10 @@ python -m frontend</code></pre>
 <p>Above the tree: refresh, collapse all, expand all and filter; <b>Launch</b>, <b>Export</b> and the YAML preview toggle; and new group, new subfolder, new experiment and duplicate. Drag the buttons to rearrange them; right-click the toolbar and choose <b>Reset Toolbar Layout</b> to put them back.</p>
 
 <h3>Right-Click Menu</h3>
-<table border="1" cellpadding="8" cellspacing="0" style="border-collapse: collapse; width: 100%; border-color: rgba(255,255,255,0.15);">
-  <tr style="background-color: rgba(255,255,255,0.05); font-weight: bold;">
-    <td>On</td>
-    <td>Actions</td>
+<table width="100%" border="1" cellpadding="9" cellspacing="0">
+  <tr>
+    <th>On</th>
+    <th>Actions</th>
   </tr>
   <tr><td>An experiment</td><td><b>Open</b>, <b>Open in New Tab</b>, <b>Open to the Right</b>, <b>Duplicate Experiment&hellip;</b>, <b>Rename&hellip;</b> (the <code>experiment_id</code> inside is updated to match), <b>Delete&hellip;</b></td></tr>
   <tr><td>A group</td><td><b>New Experiment in this group&hellip;</b>, <b>New Subfolder&hellip;</b>, <b>Refresh Group</b>, <b>Delete Group&hellip;</b></td></tr>
@@ -190,18 +191,15 @@ python -m frontend</code></pre>
 </table>
 
 <h3>Tabs</h3>
-<p>Clicking an experiment shows it in the current tab, replacing what that tab showed. If the experiment is already open, its tab comes to the front instead. If the current tab is pinned, the experiment opens in a new tab beside it. Double-clicking does the same as one click.</p>
+<p>Single-click an experiment to show it in the current tab. If the experiment is already open, that tab comes to the front. If the current tab is pinned, the experiment opens beside it. The tab strip appears when a pane has two or more tabs.</p>
 <ul>
-  <li><b>New tab:</b> <code>Option</code>-click or middle-click an experiment, or choose <b>Open in New Tab</b>.</li>
+  <li><b>New tab:</b> double-click, <code>Option</code>-click or middle-click an experiment, or choose <b>Open in New Tab</b>.</li>
   <li><b>Side by side:</b> <code>Option</code>-<code>Shift</code>-click an experiment, or choose <b>Open to the Right</b>. Right-click a tab for <b>Split Right</b> or <b>Split Down</b>, which show that tab's file in a new pane, or press <code>Cmd+\</code>. Drag a tab onto another pane's tabs to move it there.</li>
   <li><b>Pin:</b> double-click a tab, or right-click it and choose <b>Pin</b>. A pinned tab shows a pin and is never replaced; <b>Close Others</b> keeps it.</li>
   <li><b>Close:</b> the tab's &times;, a middle-click on the tab, or <i>File &rarr; Close tab</i> (<code>Ctrl+W</code>). A pane closes with its last tab.</li>
 </ul>
 <p>Clicks open files in the active pane, the one you last clicked in; its current tab is highlighted. The panes, their tabs and pins are restored on the next launch.</p>
 
-<div style="background-color: rgba(251, 73, 52, 0.12); border-left: 4px solid #fb4934; padding: 10px 14px; margin: 12px 0; border-radius: 4px;">
-  <b>Protected base files:</b> A group's <code>_base.yaml</code> can't be deleted while experiments in that group still inherit from it, because Hydra could no longer load them. Delete or move those experiments first.
-</div>
 <p>Deleted files are removed from your working tree. If the file was committed to git, you can restore it with <code>git checkout -- &lt;path&gt;</code>.</p>
 
 <h3>Saving & Exporting</h3>
@@ -239,8 +237,8 @@ python -m frontend</code></pre>
       <li><b>Naming a component:</b> a selection is a name (<code>model: basics/dnn</code>) or a mapping whose <code>name</code> is the component; its other keys are that component's settings. Keys such as <code>type</code> do not name a component.</li>
       <li><b>Methods</b>: one card per method, each with its algorithm, model and their parameters, plus optional <b>Shared Parameters</b> for every method.</li>
       <li><b>Add Overrides</b> adds a <b>Data Loaders</b>, <b>Evaluators</b> or <b>Figures and Tables</b> box to choose those components and their parameters, or <b>Checkpoint Settings</b> (the metric the best checkpoint is chosen by, <code>save_top_k</code> and how often to check).</li>
-      <li>Opening a group's <code>_base.yaml</code> edits the <b>Group Defaults</b> its experiments inherit.</li>
-      <li><b>Inherited Settings</b> lists every value the file gets from its parents and its environment and site profiles, under the config file that sets it. Expand it with the arrow; the <b>+</b> on a row sets that value in this file instead. <i>Settings &rarr; Appearance &rarr; Experiment Panel Configuration</i> can show every resolved default too.</li>
+      <li>Opening a folder's <code>_base.yaml</code> edits the <b>Group Defaults</b> the experiments below it inherit.</li>
+      <li><b>Inherited Settings</b> lists every value the file gets from its parents and its environment and site profiles, under the config file that sets it. Expand it with the arrow; the <b>+</b> on a row sets that value in this file instead. <i>Settings &rarr; Appearance &rarr; Layout &rarr; Experiment panel defaults</i> can show every resolved default too.</li>
     </ul>
   </li>
   <li><b>Hydra YAML Preview:</b> the composed configuration with syntax highlighting and validation errors. Toggle it from the tree's toolbar.</li>
@@ -253,6 +251,7 @@ python -m frontend</code></pre>
   <li><b>Several runs training at once:</b> a <b>TRAINING NOW</b> row of chips appears above the status row, one per running experiment with how far along it is. Click a chip to show that run; Stop stops the run shown.</li>
   <li><b>Status row:</b> the run's status, name, paradigm and seed, with timing and training speed shown on each method's Queue card. A running job that goes quiet for two minutes shows <b>STALLED</b> and when it last reported; a finished run shows when it last wrote. Hover the name for the environment, methods and where the run's files are.</li>
   <li><b>Main overview:</b> metric charts, saved-snapshot diagnostics and system monitors share one scrolling page. Optional sections appear when that run produces their data. Sweeps remain available through the method/trial selector.</li>
+  <li><b>Run legend:</b> labels show the parts that distinguish the displayed runs, such as their seed. The first five seeds by number in each method or trial are shown by default. Expand a group and use the switches to show or hide its runs. Scroll the legend to reach more rows, and hover a run label for its full name.</li>
   <li><b>Pipeline strip:</b> the run's methods in training order, one segment each (done, training with its progress, or waiting), with checkpoints &#9670;, the latest new best &#9733; and warnings &#9888; marked under it. Click a segment to show only that method's curves; click it again to show them all.</li>
   <li><b>Cards:</b> the metric the run is judged by, a second metric of your choice (pick it on the card), and the timestep budget.</li>
   <li><b>Charts:</b> a chart for every metric the run logs, in folding sections, one curve per agent: the evaluation section first, led by the headline chart (with its &plusmn;1 std band and the environment's maximum), losses four to a row. The evaluation section starts folded, since the headline card already shows its latest value: click its heading to show it, and it stays shown. While a run trains, its charts span its whole step budget (the part not reached yet is shaded), their y-axis only grows (a dashed line marks the highest value so far), and each curve still training has its newest point marked. <b>Hide</b> a chart or <b>Show all plots</b>. Hover over any chart: the inspector below lists every metric of every curve at that step. Values marked &asymp; come from the nearest other logged step (hover the cell to see which).</li>
@@ -273,20 +272,24 @@ python -m frontend</code></pre>
 <ul>
   <li>Full shell access with support for zsh, bash, and tmux. Open another shell from <b>+ New shell</b> at the end of the shell list; its arrow chooses a shell. Each shell has its own <b>×</b> close action beside its name.</li>
   <li>Terminal precedence mode: allows tmux prefix keys and terminal hotkeys to pass through uninterrupted.</li>
+  <li>Terminal programs can show ThetaIDE system notifications with OSC 9 or OSC 777, including from hidden Theta shells. On macOS, clicking a notification from the local ThetaIDE bundle brings its window forward and gives keyboard focus to the sending shell if it is still open. Allow ThetaIDE notifications when macOS asks. For programs that wrap notifications for tmux, enable tmux's <code>allow-passthrough</code> option. With the <code>on</code> setting, tmux forwards only from panes visible in tmux.</li>
   <li>On macOS, Option acts as Meta, so shortcuts such as <code>Option+.</code> and <code>Option+,</code> reach terminal programs as <code>Alt+.</code> and <code>Alt+,</code>.</li>
   <li><b>Every platform:</b> a pseudo-terminal on macOS and Linux, ConPTY on Windows (via <code>pywinpty</code>, which the <code>gui</code> extra installs there).</li>
   <li><b>Choosing the shell:</b> <i>Settings &rarr; Terminal</i>, or <code>shell</code> under <code>[terminal]</code> in <code>settings.toml</code> (e.g. <code>"pwsh -NoLogo"</code> or <code>"/bin/zsh -l"</code>). Empty picks one: PowerShell 7, then Windows PowerShell, then cmd on Windows; your login shell elsewhere. <code>cwd</code> sets the folder new shells start in. With <code>activate_venv = true</code> the project's <code>venv/</code> comes first on PATH.</li>
   <li><b>Startup command:</b> Enter a command in <i>Settings &rarr; Terminal</i>, or set <code>startup_command</code> under <code>[terminal]</code> in <code>settings.toml</code>. Each new or restarted interactive shell runs it once. For example, <code>tmux attach-session -t my-session</code> attaches to an existing tmux session.</li>
 </ul>
 
-<h3>5. Components &amp; the Theta Hub (<code>components</code>)</h3>
+<h3>5. Components (<code>components</code>)</h3>
 <p>Manage the building blocks experiments are made of:</p>
 <ul>
   <li><b>Components Tree &amp; Viewer:</b> Browse component configurations, including agent profiles, environment definitions, model architectures, data loaders, plotters, paradigms and site profiles. Hub-installed components are read-only in the IDE; make a component copy to edit its code and configurations. Components are grouped by package.</li>
+  <li><b>System</b> contains Global Defaults and the paradigms folder. <b>Targets</b> groups site profiles by where jobs run, and <b>Tuners</b> contains hyperparameter sweeper configs. Open saved workflows in the <b>Workflows</b> panel.</li>
   <li><b>Terminal development:</b> <code>python run_pipeline.py component --help</code> exposes shared headless inspection, model copying, configuration editing/validation, and export. Deep Copy and Copy YAML use the same services as terminal commands. Copying a model creates an independent implementation; copying YAML keeps its implementation shared. Active files remain in the existing research/configuration directories.</li>
-  <li><b>Theta Hub:</b> the globe button opens the Hub in this tab. Category tabs filter the component catalog; <b>Sort</b> orders the list and <b>Refresh</b> reloads the registry. Each card has <b>Install</b> or <b>Uninstall</b>. A suite can install a curated set of components together. <b>Back to Parameters</b> returns to the tree.</li>
   <li>A component's profiles stay inside its package. Uninstalling it removes them from the tree; your own copies and overrides under the workspace's <code>config/</code> are kept.</li>
 </ul>
+
+<h3>Component Hub (<code>component_hub</code>)</h3>
+<p>Open the <a href="ide://component_hub">Component Hub</a> with the globe in the sidebar or the globe button in Components. It lists experiment components: algorithms, models, environments, data loaders, tuners, suites and experiments. App plugins are in <b>Settings → Plugins → Browse plugins on the Hub</b>; both read the same registry. Use the category tabs to narrow the results or click the magnifying glass to search. The <b>Sites</b> tab lists site components and scheduler packages. Use the filter button to sort or show installed and local components. The reload button refreshes the registry. The layout icon switches between one column and a grid of up to three columns. Install, update and uninstall are at the bottom right of each card. Icons at the bottom left open the editor, create an editable copy, open the repository or uninstall a package that has an update available. <b>Contents</b> on a suite or experiment lists the packages it includes, each installable on its own. Uninstall removes the selected managed package and keeps workspace overrides and authored component source.</p>
 
 <h3>6. Results Browser (<code>results</code>)</h3>
 <p>Every metric, value and file your runs produced: tick runs to chart every metric they logged, compare them, and open their tables, figures, reports and configs. See <a href="results_browser">Results Browser</a>.</p>
@@ -297,8 +300,15 @@ python -m frontend</code></pre>
 <h3>8. Console (<code>console</code>)</h3>
 <p>Streams the pipeline's output and accepts a few quick commands. See <a href="console_pane">Console</a>.</p>
 
+<h3>9. Discussion (<code>discussion</code>)</h3>
+<p>Use the light bulb icon to open Discussion, where you can collect figures and notes about your experiments. Use the filter icon above the file tree to sort items or show and hide LaTeX documents and figures. A check mark next to a file type means it is shown.</p>
+<p>When a LaTeX document is open, use the layout button in the Preview toolbar to switch between side-by-side panes for writing and a full-width PDF above the source for reading. Use <b>Show build diagnostics</b> in the same toolbar to see errors, warnings and the raw log.</p>
+
 <h3>Plugin Tabs</h3>
-<p>Core plugins add their own tabs: <b>arXiv Papers</b> (on by default; see <a href="arxiv_papers">arXiv Papers</a>), <b>TensorBoard</b> (above) and <b>Documentation</b> (this tab, opened with <code>F1</code>). Switch any of them on or off in <i>Settings &rarr; Core Plugins</i>.</p>
+<p>Core plugins add their own tabs: <b>arXiv Papers</b> (on by default; see <a href="arxiv_papers">arXiv Papers</a>), <b>TensorBoard</b> (above) and <b>Documentation</b> (this tab, opened with <code>F1</code>). Switch any of them on or off in <i>Settings &rarr; Plugins</i>.</p>
+
+<h3>Keep several files or articles open</h3>
+<p>In <b>Components</b>, <b>Discussion</b>, <b>Project Docs</b> in Knowledge Base, and <b>Documentation</b>, single-click a tree item to show it in the current tab. Double-click it to open a new tab. Selecting an already open item focuses that tab. The strip appears when two or more tabs are open. Use <b>+</b> to open another item, drag tabs to reorder them, or click <b>×</b> to close one. The <i>Close tab</i> shortcut closes the active document in the panel you are using.</p>
 """,
     ),
     DocArticle(
@@ -312,12 +322,12 @@ python -m frontend</code></pre>
 <h2>Learning Paradigms</h2>
 <p>Theta-IDE strictly validates experiment compatibility using declared <b>paradigms</b>. Every experiment declares <code>paradigm: &lt;name&gt;</code>, which configures the training driver, callbacks, and validation rules.</p>
 
-<table border="1" cellpadding="8" cellspacing="0" style="border-collapse: collapse; width: 100%; border-color: rgba(255,255,255,0.15);">
-  <tr style="background-color: rgba(255,255,255,0.05); font-weight: bold;">
-    <td>Paradigm</td>
-    <td>Allowed Agents / Models</td>
-    <td>Evaluation Mechanism</td>
-    <td>Key Constraints</td>
+<table width="100%" border="1" cellpadding="9" cellspacing="0">
+  <tr>
+    <th>Paradigm</th>
+    <th>Allowed Agents / Models</th>
+    <th>Evaluation Mechanism</th>
+    <th>Key Constraints</th>
   </tr>
   <tr>
     <td><b><code>online_rl</code></b></td>
@@ -369,9 +379,9 @@ timestep     # the producer's transition index when the step happened</code></pr
 <h2>BlendRL: Authoring a Composite Model Plugin</h2>
 <p>Use BlendRL as an example of a model component that owns its own composition. The model registry constructs one registered model class and passes its configuration to that class. It does not infer child-model slots from keys such as <code>neural</code> or <code>symbolic</code>. The parent plugin decides what those keys mean and builds each child itself.</p>
 
-<div style="background-color: rgba(184, 187, 38, 0.12); border-left: 4px solid #b8bb26; padding: 10px 14px; margin: 12px 0; border-radius: 4px;">
-  <b>Status:</b> This is an authoring example, not a claim that a BlendRL implementation ships with a fresh checkout. Start with <b>File &rarr; Scaffold New Component Plugin</b> and choose <code>model</code>, or use the scaffold below as a template for your own registered components.
-</div>
+<table class="callout" width="100%" border="1" cellpadding="12" cellspacing="0">
+  <tr><td><p><b>Status:</b> This is an authoring example, not a claim that a BlendRL implementation ships with a fresh checkout. Start with <b>File &rarr; Scaffold New Component Plugin</b> and choose <code>model</code>, or use the scaffold below as a template for your own registered components.</p></td></tr>
+</table>
 
 <h3>1. Let the parent model own composition</h3>
 <p>A parent model can construct child models with <code>build_model()</code>. Each child must be registered in the model registry and return scores with a shape and meaning the parent can combine. Assign child <code>nn.Module</code>s as attributes so PyTorch includes their parameters in the parent model.</p>
@@ -506,11 +516,15 @@ symbolic:
   <li><b>Leader (Modal):</b> Tap the Action key, release it, and press a digit within 1.5 seconds.</li>
   <li><b>Chorded:</b> Hold the Action key and tap a digit simultaneously.</li>
 </ul>
+<p>To open a pane by tapping Action twice, go to <b>Settings &rarr; Hotkeys &rarr; Pane shortcuts</b>,
+select the pane's shortcut field, and press your Action key once to record <code>Action + Action</code>.
+The second tap must be within the leader timeout. With <b>Terminal takes precedence</b> enabled, Action presses
+go to the shell while the Terminal has focus.</p>
 
-<table border="1" cellpadding="8" cellspacing="0" style="border-collapse: collapse; width: 100%; border-color: rgba(255,255,255,0.15);">
-  <tr style="background-color: rgba(255,255,255,0.05); font-weight: bold;">
-    <td>Shortcut</td>
-    <td>Target Pane / Action</td>
+<table width="100%" border="1" cellpadding="9" cellspacing="0">
+  <tr>
+    <th>Shortcut</th>
+    <th>Target Pane / Action</th>
   </tr>
   <tr>
     <td><code>Action + 0</code></td>
@@ -518,7 +532,7 @@ symbolic:
   </tr>
   <tr>
     <td><code>Action + 1</code></td>
-    <td>Components (configs and Theta Hub)</td>
+    <td>Components</td>
   </tr>
   <tr>
     <td><code>Action + 2</code></td>
@@ -533,33 +547,22 @@ symbolic:
     <td>Results Browser</td>
   </tr>
   <tr>
-    <td><code>Action + 5</code></td>
-    <td>Plot & Visualization Viewer</td>
-  </tr>
-  <tr>
-    <td><code>Action + 6</code></td>
-    <td>TensorBoard Dashboard</td>
-  </tr>
-  <tr>
     <td><code>Action + 7</code></td>
-    <td>Job Queue Manager</td>
-  </tr>
-  <tr>
-    <td><code>Action + 8</code></td>
     <td>Interactive Terminal</td>
   </tr>
   <tr>
-    <td><code>Action + 9</code></td>
+    <td><code>Action + 8</code></td>
     <td>System Console Log</td>
   </tr>
 </table>
+<p>Plugins bind keys for their own panels; the TensorBoard plugin uses <code>Action + 6</code>. Change a plugin's key with <code>[shortcuts] &lt;command id&gt;</code> in <code>settings.toml</code>, for example <code>tensorboard.open</code>; an empty value turns it off.</p>
 
 
 <h3>Menu Shortcuts</h3>
-<table border="1" cellpadding="8" cellspacing="0" style="border-collapse: collapse; width: 100%; border-color: rgba(255,255,255,0.15);">
-  <tr style="background-color: rgba(255,255,255,0.05); font-weight: bold;">
-    <td>Shortcut</td>
-    <td>Action</td>
+<table width="100%" border="1" cellpadding="9" cellspacing="0">
+  <tr>
+    <th>Shortcut</th>
+    <th>Action</th>
   </tr>
   <tr><td><code>F1</code></td><td>Help &rarr; Documentation: open these docs</td></tr>
   <tr><td><code>Ctrl+Space</code></td><td>View &rarr; Open launcher</td></tr>
@@ -575,10 +578,10 @@ symbolic:
 
 <h3>Training Shortcuts</h3>
 <p>These work anywhere in the window; their buttons are in the <a href="ide://queue">Queue</a> tab.</p>
-<table border="1" cellpadding="8" cellspacing="0" style="border-collapse: collapse; width: 100%; border-color: rgba(255,255,255,0.15);">
-  <tr style="background-color: rgba(255,255,255,0.05); font-weight: bold;">
-    <td>Shortcut</td>
-    <td>Action</td>
+<table width="100%" border="1" cellpadding="9" cellspacing="0">
+  <tr>
+    <th>Shortcut</th>
+    <th>Action</th>
   </tr>
   <tr><td><code>F5</code></td><td>Launch now: train the open experiment</td></tr>
   <tr><td><code>Shift+F5</code></td><td>Stop the active run</td></tr>
@@ -609,7 +612,7 @@ symbolic:
 
 <h3>Tier 1: Defaults & Base Profiles</h3>
 <p>Provided by each installed package as the profiles <code>agent/&lt;package&gt;/&lt;algo&gt;.yaml</code> and <code>model/&lt;package&gt;/&lt;arch&gt;.yaml</code> (for example <code>agent/sb3/ppo.yaml</code> and <code>model/basics/dnn.yaml</code>). They are read from the package; to change one, create an override in the workspace's <code>config/</code> at the same path. These define the baseline algorithm and model parameters (e.g. default batch size, discount factor \(\gamma\), network layer dimensions). Experiments refer to them by that path: <code>agent: sb3/ppo</code>, <code>model: basics/dnn</code>.</p>
-<p>Each experiment group's <code>_base.yaml</code> sits between Tier 1 and the experiment: it sets the paradigm and environment, and anything its experiments share.</p>
+<p>Group defaults sit between Tier 1 and the experiment: the <code>_base.yaml</code> of each folder from <code>experiment/</code> down to the experiment's own, nearest last. They set the paradigm, environment and anything the experiments share. Next come the experiments a file names in its <code>defaults</code> (their own settings only), then the file itself.</p>
 
 <h3>Tier 2: Universal Experiment Parameters (<code>methods.params</code>)</h3>
 <p>Universal scalars and hyperparameters applied across all methods in a single experiment. The experiment editor shows them as <b>Shared Parameters</b> in the Methods box:</p>
@@ -698,11 +701,11 @@ symbolic:
 <p>Theta-IDE features a modular plugin architecture modeled on Obsidian's core/community plugin design.</p>
 
 <h3>Core Plugins vs. Community Plugins</h3>
-<table border="1" cellpadding="8" cellspacing="0" style="border-collapse: collapse; width: 100%; border-color: rgba(255,255,255,0.15);">
-  <tr style="background-color: rgba(255,255,255,0.05); font-weight: bold;">
-    <td>Aspect</td>
-    <td>Core Plugins (e.g. Documentation)</td>
-    <td>Community Plugins</td>
+<table width="100%" border="1" cellpadding="9" cellspacing="0">
+  <tr>
+    <th>Aspect</th>
+    <th>Core Plugins (e.g. Documentation)</th>
+    <th>Community Plugins</th>
   </tr>
   <tr>
     <td><b>Origin</b></td>
@@ -721,8 +724,7 @@ symbolic:
   </tr>
   <tr>
     <td><b>Settings Location</b></td>
-    <td><i>Settings &rarr; Core Plugins</i></td>
-    <td><i>Settings &rarr; Community Plugins</i></td>
+    <td colspan="2"><i>Settings &rarr; Plugins</i></td>
   </tr>
 </table>
 
@@ -736,10 +738,10 @@ symbolic:
 
 <h3>The Plugin Context</h3>
 <p><code>activate()</code> receives a <code>PluginContext</code>, the plugin's whole interface to the IDE:</p>
-<table border="1" cellpadding="8" cellspacing="0" style="border-collapse: collapse; width: 100%; border-color: rgba(255,255,255,0.15);">
-  <tr style="background-color: rgba(255,255,255,0.05); font-weight: bold;">
-    <td>Method</td>
-    <td>Use</td>
+<table width="100%" border="1" cellpadding="9" cellspacing="0">
+  <tr>
+    <th>Method</th>
+    <th>Use</th>
   </tr>
   <tr><td><code>add_sidebar_tab</code> / <code>remove_sidebar_tab</code> / <code>select_sidebar_tab</code></td><td>Contribute a sidebar panel, and show it</td></tr>
   <tr><td><code>register_command</code> / <code>unregister_command</code></td><td>Add a command to the launcher (<code>Ctrl+Space</code>)</td></tr>
@@ -757,12 +759,11 @@ symbolic:
 </table>
 <p>Whatever a plugin registers through the context is cleaned up when it is switched off.</p>
 
-<h3>Training Logger Integrations</h3>
-<p>Training logger providers run inside the Python process that executes <code>run_pipeline.py</code>, so they use a backend extension point. A provider package registers a callable in the <code>thetaide.run_loggers</code> Python entry-point group. The entry-point name is its config ID; the callable receives its backend settings and a <code>RunLoggerContext</code>, then returns a Lightning logger (or a list of them). A run-logger capability may declare an <code>activation_plugin</code>: while that plugin is disabled the logger does not start, and the experiment form hides its toggle. It may also declare a <code>label</code> for that toggle; without one the form shows the backend ID.</p>
-<pre><code># pyproject.toml in a logger integration package
-[project.entry-points."thetaide.run_loggers"]
-wandb = "thetaide_wandb:create_logger"</code></pre>
-<p>Configure a provider in an experiment with <code>logging.backends.&lt;id&gt;.enabled</code> and provider-specific keys. For example, a W&amp;B integration can use <code>logging.backends.wandb.project</code> and <code>logging.backends.wandb.entity</code>. Provider code and dependencies must be installed in the environment used to run training. Provider logging settings are separate from optional viewer panes; hiding a pane does not change a run's logger configuration. The experiment form shows one toggle per available backend (for example <i>Log to TensorBoard</i>), and it edits <code>logging.backends.&lt;id&gt;.enabled</code>.</p>
+<h3>Telemetry Sinks</h3>
+<p>A run always writes <code>metrics.csv</code> and the live feed. A package sends a run's records anywhere else with a <code>telemetry_sink</code> capability; every runner delivers to it, whatever engine trains. Its entry point is <code>create_sink(settings, context)</code> and returns an object with <code>start</code>, <code>write</code> and <code>finish</code>, each receiving one telemetry record. <code>context</code> (<code>src.app.api.telemetry.SinkContext</code>) names the run: its version folder, the results folder, group, experiment, method, seed, sweep trial and resolved configuration.</p>
+<pre><code>{"id": "wandb", "kind": "telemetry_sink", "entry_point": "sink.py:create_sink",
+ "label": "Log to Weights &amp; Biases"}</code></pre>
+<p>Turn a sink on in an experiment as a named instance under <code>telemetry.sinks</code>, for example <code>telemetry.sinks.wandb.project: offline-rl</code>. Theta reads <code>component</code> (which sink; the instance name by default) and <code>enabled</code>; every other key is passed to the sink as given. In the experiment form, <b>Add Overrides &rarr; Destinations</b> adds a box whose <b>+</b> lists the installed sinks; each instance has an on switch and its settings. A sink may declare a <code>parameter_schema</code> on its capability so the box shows its settings with their types and defaults. A sink that fails is reported once and left out; training goes on.</p>
 
 <h3>Plugin Lifecycle Hooks</h3>
 <pre><code>from src.app.api.desktop import Plugin, PluginContext, PluginManifest
@@ -812,16 +813,25 @@ python run_pipeline.py component config --help</code></pre>
 <p>Use profile paths returned by inspection with <code>component config show</code>, <code>set</code>, <code>copy</code> and <code>validate</code>. To check a configured experiment, use <code>component validate-experiment &lt;group&gt;/&lt;experiment&gt;</code>; it performs preflight and reports effective method model sources without starting training. Static validation is not a forward-pass or shape guarantee.</p>
 <p>GUI and terminal share headless component services in <code>src/app/components/</code>. Authored code lives in the workspace; managed code lives in <code>src/plugins/components/installed</code>; your configs and overrides live in the workspace's <code>config/</code>, while package profiles are read from their package. Retained packages under <code>.thetaide/components/packages/</code> are snapshots; generated context is refreshed under <code>.thetaide/components/context/&lt;id&gt;.md</code>. Managed uninstall leaves the workspace's <code>config/</code> untouched and never removes authored source.</p>
 
-<div style="background-color: rgba(69, 133, 136, 0.12); border-left: 4px solid #83a598; padding: 10px 14px; margin: 12px 0; border-radius: 4px;">
-  <b>Component Kinds:</b> Every Theta Hub component declares a <code>kind</code>, which decides how Theta uses it. The Hub installs every research component into <code>src/plugins/components/installed/&lt;id&gt;/</code> and every app plugin into <code>src/plugins/app/installed/&lt;id&gt;/</code>. A component's configs go in a folder named after its package, so experiments refer to them as <code>&lt;package&gt;/&lt;name&gt;</code> (e.g. <code>sb3/ppo</code>).
-</div>
+<h3>A package in a repository of its own</h3>
+<p>A package can live in any folder, such as its own Git repository. Scaffold it there, link it into a workspace to run it, check it as the installer would, and export an archive to release it:</p>
+<pre><code>theta component new telemetry_sink relay --path ~/code/theta-relay/relay
+theta component new plugin relay --path ~/code/theta-relay/relay   # adds a panel to the same package
+theta component link ~/code/theta-relay/relay                     # from inside a workspace
+theta component check ~/code/theta-relay/relay                    # exit status 1 on problems
+theta component export relay --out dist/relay-0.1.0.zip</code></pre>
+<p>Theta reads a linked package live from its folder, like a package authored in the workspace, and records the link in the workspace's <code>.thetaide/linked_packages.json</code>. <code>theta component unlink relay</code> removes the link and leaves the folder alone. Discovery does not follow a symlinked package folder; <code>theta component list</code> reports one on stderr and suggests linking it. <b>File &rarr; Scaffold New Component Plugin&hellip;</b> offers the same sink and panel scaffolds inside the workspace.</p>
 
-<table border="1" cellpadding="8" cellspacing="0" style="border-collapse: collapse; width: 100%; border-color: rgba(255,255,255,0.15);">
-  <tr style="background-color: rgba(255,255,255,0.05); font-weight: bold;">
-    <td>Kind</td>
-    <td>Where you author it</td>
-    <td>Config profiles</td>
-    <td>Registration</td>
+<table class="callout" width="100%" border="1" cellpadding="12" cellspacing="0">
+  <tr><td><p><b>Component Kinds:</b> Every Theta Hub component declares a <code>kind</code>, which decides how Theta uses it. The Hub installs every research component into <code>src/plugins/components/installed/&lt;id&gt;/</code> and every app plugin into <code>src/plugins/app/installed/&lt;id&gt;/</code>. A component's configs go in a folder named after its package, so experiments refer to them as <code>&lt;package&gt;/&lt;name&gt;</code> (e.g. <code>sb3/ppo</code>).</p></td></tr>
+</table>
+
+<table width="100%" border="1" cellpadding="9" cellspacing="0">
+  <tr>
+    <th>Kind</th>
+    <th>Where you author it</th>
+    <th>Config profiles</th>
+    <th>Registration</th>
   </tr>
   <tr>
     <td><b><code>plugin</code></b></td>
@@ -874,7 +884,7 @@ python run_pipeline.py component config --help</code></pre>
 </table>
 <p><b>File &rarr; Scaffold New Component Plugin&hellip;</b> (<code>Ctrl+Shift+P</code>) generates a working starting point for an algorithm, model, environment, data module, evaluator or plotter: its code, its default config and its Hub manifest.</p>
 
-<hr style="border: 0; border-top: 1px solid rgba(255,255,255,0.1); margin: 20px 0;" />
+<hr>
 
 <h3>1. Authoring UI / Frontend Plugins (<code>kind: "plugin"</code>)</h3>
 <p>UI plugins extend the Theta-IDE graphical interface by adding custom sidebar workstation tabs, status bar telemetry, or background tools.</p>
@@ -932,7 +942,7 @@ class MyToolPlugin(Plugin):
             self.widget = None
             self.context = None</code></pre>
 
-<hr style="border: 0; border-top: 1px solid rgba(255,255,255,0.1); margin: 20px 0;" />
+<hr>
 
 <h3>2. Authoring RL Method Plugins (<code>kind: "method"</code>)</h3>
 <p>Method plugins contribute algorithms and their configuration profiles. A plugin can use the built-in PyTorch Lightning driver or declare a separate runner entrypoint when its framework needs one.</p>
@@ -944,9 +954,9 @@ class MyToolPlugin(Plugin):
 ├── configs/agent/my_method.yaml  # Default Tier 1 hyperparameters (profile agent/my_method.yaml)
 └── .theta_component.json  # REQUIRED: manifest</code></pre>
 
-<div style="background-color: rgba(254, 128, 25, 0.12); border-left: 4px solid #fe8019; padding: 10px 14px; margin: 12px 0; border-radius: 4px;">
-  <b>Crucial Rule:</b> The directory <i>must</i> contain an <code>__init__.py</code> file. Declare package-relative entry points in the manifest. Discovery reads only the manifest; registration decorators run when an entry point loads.
-</div>
+<table class="callout" width="100%" border="1" cellpadding="12" cellspacing="0">
+  <tr><td><p><b>Crucial Rule:</b> The directory <i>must</i> contain an <code>__init__.py</code> file. Declare package-relative entry points in the manifest. Discovery reads only the manifest; registration decorators run when an entry point loads.</p></td></tr>
+</table>
 
 <h4>Python Implementation (<code>agent.py</code>)</h4>
 <pre><code>import torch
@@ -985,7 +995,7 @@ agent:
   batch_size: 256
   gamma: 0.99</code></pre>
 
-<hr style="border: 0; border-top: 1px solid rgba(255,255,255,0.1); margin: 20px 0;" />
+<hr>
 
 <h3>3. Authoring Model Architecture Plugins (<code>kind: "model"</code>)</h3>
 <p>A model plugin is a registered PyTorch model. It can be a single network or a parent that constructs child models itself. The framework resolves the parent model name and passes its other configuration values to the registered constructor; nested values remain the model author's responsibility. See <a href="blendrl_hybrid">BlendRL: Authoring a Composite Model Plugin</a> for a complete composition example.</p>
@@ -1032,7 +1042,7 @@ class MyModel(nn.Module):
   <li><b><code>HasModelCallbacks</code></b> for models that provide Lightning callbacks.</li>
 </ul>
 
-<hr style="border: 0; border-top: 1px solid rgba(255,255,255,0.1); margin: 20px 0;" />
+<hr>
 
 <h3>4. Authoring Environment Plugins (<code>kind: "env"</code>)</h3>
 <p>Environment plugins package simulator definitions, reward shaping wrappers, and domain valuation logic.</p>
@@ -1055,7 +1065,7 @@ env:
   obs_dim: 8
   n_actions: 4</code></pre>
 
-<hr style="border: 0; border-top: 1px solid rgba(255,255,255,0.1); margin: 20px 0;" />
+<hr>
 
 <h3>5. Authoring Experiment Recipe Plugins (<code>kind: "experiment"</code>)</h3>
 <p>Experiment recipes tie environments, agents, paradigms, and cluster resources into reproducible benchmarks.</p>
@@ -1090,7 +1100,7 @@ num_checkpoints: 10              # or checkpoint_every_steps: 10000 (one or the 
   metrics: [eval/reward, losses/]   # a name, or a section ending in /</code></pre>
 <p>Only the listed metrics reach <code>metrics.csv</code>, the live feed and TensorBoard; step, epoch and transitions are always kept. With no <code>eval/</code> entry, no evaluation episodes run (and no best-by-reward checkpoint is kept; the final model is still saved); with no <code>system/</code> entry, CPU and memory are not sampled. Leaving the list out records everything. A sweep must keep the metric it optimises. In the experiment editor, <b>+ &rarr; Recorded Metrics</b> adds a box of toggles: a section's own toggle records all of it, and the metrics under it are the ones this experiment's newest earlier run logged.</p>
 
-<hr style="border: 0; border-top: 1px solid rgba(255,255,255,0.1); margin: 20px 0;" />
+<hr>
 
 <h3>6. Packaging & Publishing to the Theta Hub</h3>
 
@@ -1112,7 +1122,7 @@ my_component = "my_pkg.components:MyRunnerOrCallback"</code></pre>
 <h4>Manual Release Archive & Hub Registry (<code>dist/index.json</code>)</h4>
 <p>The default Theta Hub feed is <code>https://raw.githubusercontent.com/ThetaIDE/ThetaHub/main/dist/index.json</code>; when it is unreachable the client shows its copy cached in <code>.thetaide/cache/hub/</code>. Check <code>DEFAULT_REGISTRY_URL</code> in <code>frontend/hub/client.py</code> and follow <code>docs/development/THETA_HUB_RELEASE_WORKFLOW.md</code> for production releases. To build an archive, export the component:</p>
 <pre><code>python run_pipeline.py component export my_method --out my_method-1.0.0.zip</code></pre>
-<p>Publishing requires a versioned archive, matching registry metadata and feeds, and client verification. Exporting a ZIP does not publish it. The GUI currently has no local-archive drag-and-drop/import action.</p>
+<p>Export keeps the package's declared version and author; <code>--version</code> releases a new version and updates an authored package's manifest to match. Publishing requires a versioned archive, matching registry metadata and feeds, and client verification. Exporting a ZIP does not publish it. Install an archive with <code>theta component install ARCHIVE.zip</code> or <b>File &rarr; Install Package from Archive&hellip;</b>.</p>
 """,
     ),
     DocArticle(
@@ -1149,10 +1159,10 @@ python run_pipeline.py <group>/<experiment></code></pre>
 <p>Each command-line run writes its results under the recipe's <code>experiment_id</code>, replacing the previous run with that ID; pass <code>experiment_id=&lt;new name&gt;</code> to keep both. In the IDE, enable Timestamp experiment to save each launch in a timestamped folder inside its experiment ID and keep previous results. Run <code>python run_pipeline.py --help</code> for the full list of orchestration overrides.</p>
 
 <h3>Common Overrides</h3>
-<table border="1" cellpadding="8" cellspacing="0" style="border-collapse: collapse; width: 100%; border-color: rgba(255,255,255,0.15);">
-  <tr style="background-color: rgba(255,255,255,0.05); font-weight: bold;">
-    <td>Override</td>
-    <td>Effect</td>
+<table width="100%" border="1" cellpadding="9" cellspacing="0">
+  <tr>
+    <th>Override</th>
+    <th>Effect</th>
   </tr>
   <tr><td><code>dry_run=true</code></td><td>Validate the config and exit</td></tr>
   <tr><td><code>plot_only=true</code></td><td>Run only the plotting phase</td></tr>
@@ -1203,12 +1213,13 @@ python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</c
         html_content=r"""
 <h2>Results Browser</h2>
 <p>The <a href="ide://results">Results</a> pane (<code>Action + 4</code>) shows everything your runs produced, from every logged value to every file, whichever engine trained them and however they were launched (Theta-IDE, the command line, or Slurm). It reads <code>results/</code> directly; the refresh button re-reads it.</p>
+<p>Drag the tabs across the top of Results to reorder them. Theta remembers the order and selects the first available tab when you open Results.</p>
 
 <h3>Choosing Runs</h3>
 <p>The tree groups saved runs by experiment. A stamped launch appears under its experiment, with methods and any recorded seeds or trial versions beneath the run. Check the rows you want to compare. Use the filter box to find runs by name.</p>
 
 <h3>Monitors</h3>
-<p>Monitors shows saved metric curves. Use <b>Plots ▾</b> to choose visible metrics and the chart controls to adjust axes, smoothing, and aggregation or export data. Open Diagnostics for saved diagnostic snapshots.</p>
+<p>Monitors shows saved metric curves. The first five seeds by number in each method or trial are shown by default. Use the run legend switches to show or hide individual curves or groups. Use <b>Plots ▾</b> to choose visible metrics and the chart controls to adjust axes, smoothing, and aggregation or export data. Open Diagnostics for saved diagnostic snapshots.</p>
 <p>Running experiments appear in the tree and their generated artifacts are refreshed while Results is visible. Their Monitors page says <b>In progress — see Monitor</b>; it does not stream live curves. The Sweeps tab appears only for runs with sweep artifacts.</p>
 <h3>Files and Config</h3>
 <p>Files lists the selected run's artifacts and previews supported files, including tables, images and text. Config shows the saved experiment and resolved configuration.</p>
@@ -1223,7 +1234,7 @@ python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</c
         keywords=["tensorboard", "logs", "dashboard", "scalars", "webengine", "browser"],
         html_content=r"""
 <h2>TensorBoard Tab</h2>
-<p>Enable the TensorBoard core plugin in <i>Settings &rarr; Core Plugins</i>, then turn on <b>Log to TensorBoard</b> in the experiment or set <code>logging.backends.tensorboard.enabled: true</code> using the nested <code>logging</code> mapping in YAML. Event logs go under <code>results/tensorboard/</code>. Open the <a href="ide://tensorboard">TensorBoard</a> tab from the View menu to serve those logs.</p>
+<p>Add <b>Log to TensorBoard</b> from the experiment's <b>Destinations</b> box, or set <code>telemetry.sinks.tensorboard: {}</code> in YAML. Every runner's metrics then go to event files under <code>results/tensorboard/</code>. To view them, enable the TensorBoard core plugin in <i>Settings &rarr; Plugins</i> and open the <a href="ide://tensorboard">TensorBoard</a> tab from the View menu.</p>
 
 <h3>How It Works</h3>
 <ul>
@@ -1234,12 +1245,12 @@ python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</c
 
 <h3>Requirements</h3>
 <ul>
-  <li>TensorBoard is an optional integration. Install <code>theta-ide[tensorboard]</code> in the training environment to enable its run logger; if the viewer dependency is missing, the plugin reports that instead of starting.</li>
+  <li>TensorBoard is an optional integration. Install <code>theta-ide[tensorboard]</code> in the training environment for its telemetry sink; if the viewer dependency is missing, the plugin reports that instead of starting.</li>
 </ul>
 
-<div style="background-color: rgba(254, 128, 25, 0.12); border-left: 4px solid #fe8019; padding: 10px 14px; margin: 12px 0; border-radius: 4px;">
-  <b>Force-quitting Theta-IDE</b> (killing its process) can leave the TensorBoard server running; see <a href="troubleshooting">Troubleshooting &amp; FAQ</a> to stop it.
-</div>
+<table class="callout" width="100%" border="1" cellpadding="12" cellspacing="0">
+  <tr><td><p><b>Force-quitting Theta-IDE</b> (killing its process) can leave the TensorBoard server running; see <a href="troubleshooting">Troubleshooting &amp; FAQ</a> to stop it.</p></td></tr>
+</table>
 """,
     ),
     DocArticle(
@@ -1255,10 +1266,10 @@ python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</c
 
 <h3>Commands</h3>
 <p>Type a command into the input line at the bottom and press Enter:</p>
-<table border="1" cellpadding="8" cellspacing="0" style="border-collapse: collapse; width: 100%; border-color: rgba(255,255,255,0.15);">
-  <tr style="background-color: rgba(255,255,255,0.05); font-weight: bold;">
-    <td>Command</td>
-    <td>What it does</td>
+<table width="100%" border="1" cellpadding="9" cellspacing="0">
+  <tr>
+    <th>Command</th>
+    <th>What it does</th>
   </tr>
   <tr><td><code>help</code></td><td>List the available commands</td></tr>
   <tr><td><code>status</code></td><td>Show the active run (its status, experiment ID and job ID, or <i>idle</i>) and how many run records there are</td></tr>
@@ -1275,7 +1286,7 @@ python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</c
         keywords=["arxiv", "papers", "literature", "citation", "bibtex", "abstract", "pdf", "tags", "research"],
         html_content=r"""
 <h2>arXiv Papers</h2>
-<p>The <a href="ide://arxiv_papers">arXiv Papers</a> tab searches <a href="https://arxiv.org">arXiv</a> for the literature behind your components. It comes from a core plugin that is on by default; switch it off in <i>Settings &rarr; Core Plugins</i>.</p>
+<p>The <a href="ide://arxiv_papers">arXiv Papers</a> tab searches <a href="https://arxiv.org">arXiv</a> for the literature behind your components. It comes from a core plugin that is on by default; switch it off in <i>Settings &rarr; Plugins</i>.</p>
 
 <h3>Searching</h3>
 <ol>
@@ -1305,14 +1316,13 @@ python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</c
 <p>Open Settings with <code>Action + 0</code> or <i>View &rarr; Settings</i>.</p>
 
 <h3>Settings Pages</h3>
-<table border="1" cellpadding="8" cellspacing="0" style="border-collapse: collapse; width: 100%; border-color: rgba(255,255,255,0.15);">
-  <tr style="background-color: rgba(255,255,255,0.05); font-weight: bold;">
-    <td>Page</td>
-    <td>What you can change</td>
+<table width="100%" border="1" cellpadding="9" cellspacing="0">
+  <tr>
+    <th>Page</th>
+    <th>What you can change</th>
   </tr>
-  <tr><td><b>Appearance</b></td><td>Color theme, display zoom, which sidebar panels are shown, auto-hide sidebar, <b>Experiment Panel Configuration</b> (show resolved defaults, algorithm and model defaults in methods, the visual layer editor), and the Results panel layout</td></tr>
-  <tr><td><b>Core Plugins</b></td><td>Turn built-in plugins (Text Editor, Documentation, TensorBoard, arXiv Papers) on or off</td></tr>
-  <tr><td><b>Community Plugins</b></td><td>Install, configure, or remove plugins from the Theta Hub</td></tr>
+  <tr><td><b>Appearance</b></td><td>Browse Themes, adjust display scale and fonts under Typography, or change sidebar behavior, panel visibility, and experiment defaults under Layout.</td></tr>
+  <tr><td><b>Plugins</b></td><td>Enable and configure bundled and community plugins. Use <b>Browse plugins on the Hub</b> below the plugin cards to find more. Experiment components (models, algorithms, environments, suites) are in the <b>Component Hub</b> sidebar panel.</td></tr>
   <tr><td><b>Hotkeys</b></td><td>Action key, terminal precedence, the <code>Action + digit</code> pane mapping, and menu shortcuts</td></tr>
   <tr><td><b>Training Pipeline</b></td><td>The Python environment that composes configs and runs training, with a <b>Check pipeline</b> button</td></tr>
   <tr><td><b>Terminal</b></td><td>The shell the Terminal tab starts, and whether the project venv comes first on PATH</td></tr>
@@ -1320,17 +1330,18 @@ python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</c
   <tr><td><b>Workspace &amp; Storage</b></td><td>Data and database locations, open the settings file, and reset the UI layout</td></tr>
 </table>
 
-<p>The Text Editor uses the same file tree and toolbar styling as the rest of Theta. Open a folder to browse its files. When a component owns files outside that folder, the editor lists them under <b>Related Files</b>.</p>
+<p>Uninstalling a component hides its configurations. Reinstall it to restore your edits and copied profiles.</p>
+<p>Use <b>Open folder</b> in the Text Editor toolbar to browse a folder. Its name appears above the file tree. When a component owns files outside that folder, the editor lists them under <b>Related Files</b>.</p>
 
 <h3>Settings Files</h3>
 <p><code>~/.config/thetaide/settings.toml</code> holds your shared IDE preferences. Custom themes live in the same directory. Each workspace saves its own session under <code>.thetaide/</code>.</p>
 <p>Choose <i>View &rarr; Preferences: Open Settings File</i> to edit shared preferences. Saved changes apply to open ThetaIDE windows.</p>
 
 <h3>Sections</h3>
-<table border="1" cellpadding="8" cellspacing="0" style="border-collapse: collapse; width: 100%; border-color: rgba(255,255,255,0.15);">
-  <tr style="background-color: rgba(255,255,255,0.05); font-weight: bold;">
-    <td>Section</td>
-    <td>Keys</td>
+<table width="100%" border="1" cellpadding="9" cellspacing="0">
+  <tr>
+    <th>Section</th>
+    <th>Keys</th>
   </tr>
   <tr><td><code>[appearance]</code></td><td><code>theme</code>, <code>zoom</code>, and the experiment panel's <code>show_resolved_defaults</code>, <code>show_method_agent_defaults</code>, <code>show_method_model_defaults</code>, <code>show_all_default_params</code></td></tr>
   <tr><td><code>[sidebar]</code></td><td><code>order</code> and <code>visible</code> pane lists, <code>bins</code>, <code>auto_hide</code></td></tr>
@@ -1356,21 +1367,26 @@ python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</c
 <h2>Themes & Theme Builder</h2>
 
 <h3>Switching Themes</h3>
-<p>Pick a theme from <i>View &rarr; Themes</i>, or from <i>Settings &rarr; Appearance &rarr; Active Theme</i>. The change applies immediately and is saved as <code>theme</code> under <code>[appearance]</code> in <code>settings.toml</code>.</p>
+<p>Pick a theme from <i>View &rarr; Themes</i>, or from <i>Settings &rarr; Appearance &rarr; Themes</i>. Scroll each row sideways to see more presets. The change applies immediately and is saved as <code>theme</code> under <code>[appearance]</code> in <code>settings.toml</code>.</p>
 
-<h3>Typography Preview</h3>
-<p>In <i>Settings &rarr; Appearance &rarr; Typography</i>, turn on <b>Preview custom typography</b> for Manrope headings, IBM Plex Sans interface text, and JetBrains Mono code and numbers. Choose a <b>Text style</b> to change its <b>Font family</b> or <b>Font size</b>. Sizes are relative to 100% display scale. The preview starts off, and switching it off keeps your choices for later. <b>Reset selected text style</b> restores the defaults for that style. Hover a renamed parameter to see its YAML key.</p>
+<h3>Typography Themes</h3>
+<p>In <i>Settings &rarr; Appearance &rarr; Typography</i>, choose a typography theme for all text in the app. <b>Theta</b> uses your platform's fonts at the standard sizes. <b>Editorial</b> sets light serif headlines, documentation and metric values over a clean sans, and shows readable parameter names; hover one to see its YAML key. <b>Terminal</b> sets everything in monospace with a phosphor display face for titles and metrics, and shows parameters by their YAML keys.</p>
+
+<p>Under <b>Customize theme</b>, choose a <b>Text style</b> to change its <b>Font family</b> or <b>Font size</b>. Sizes are relative to 100% display scale. Each typography theme keeps its own changes. <b>Reset theme</b> restores the theme's choices for every text style.</p>
+
+<p>The Documentation panel scrolls the title, summary, and article together. You can style titles, headings, and body text separately. Inline code and code blocks use <b>Code and logs</b>. Display scale also applies to documentation text.</p>
 
 <h3>Built-In Themes</h3>
-<table border="1" cellpadding="8" cellspacing="0" style="border-collapse: collapse; width: 100%; border-color: rgba(255,255,255,0.15);">
-  <tr style="background-color: rgba(255,255,255,0.05); font-weight: bold;">
-    <td>Family</td>
-    <td>Themes</td>
+<table width="100%" border="1" cellpadding="9" cellspacing="0">
+  <tr>
+    <th>Family</th>
+    <th>Themes</th>
   </tr>
-  <tr><td>Catppuccin</td><td>Catppuccin (default), Catppuccin Macchiato, Catppuccin Latte</td></tr>
-  <tr><td>Gruvbox</td><td>Gruvbox Dark, Gruvbox Light</td></tr>
+  <tr><td>Basic</td><td>Theta Light, Theta Dark</td></tr>
+  <tr><td>Catppuccin</td><td>Catppuccin, Catppuccin Macchiato, Catppuccin Latte</td></tr>
+  <tr><td>Gruvbox</td><td>Gruvbox Dark (default), Gruvbox Light</td></tr>
   <tr><td>Classic</td><td>Nord, Dracula, Paper</td></tr>
-  <tr><td>Olympian</td><td>Apollo, Athena, Ares, Dionysus, Poseidon</td></tr>
+  <tr><td>Olympian</td><td>Light: Zeus, Hera, Athena, Apollo, Aphrodite, Demeter, Hermes. Dark: Poseidon, Hades, Artemis, Ares, Hephaestus, Dionysus, Hestia</td></tr>
 </table>
 
 <h3>Theme Builder</h3>
@@ -1393,10 +1409,10 @@ python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</c
         html_content=r"""
 <h2>Sidebar & Layout</h2>
 
-<p>Click an icon in the left sidebar to open its panel. Hover over an icon to see the panel's name.</p>
+<p>Click an icon in the left sidebar to open its panel. A bright marker along the left edge identifies the active panel. Hover over an icon to see the panel's name.</p>
 
 <h3>Showing and Hiding Panels</h3>
-<p>To keep the sidebar short, some panels are <b>hidden by default</b>, such as Plots, TensorBoard and Queue. Turn any panel on or off with its switch in <i>Settings &rarr; Appearance &rarr; Sidebar Panels Visibility</i>. At least one panel must stay visible, so the last switch can't be turned off.</p>
+<p>To keep the sidebar short, some panels are <b>hidden by default</b>, such as Plots, TensorBoard and Queue. Turn any panel on or off with its switch in <i>Settings &rarr; Appearance &rarr; Layout &rarr; Sidebar panels</i>. At least one panel must stay visible, so the last switch can't be turned off.</p>
 <p>A hidden panel is still reachable: choose it from the <i>View</i> menu, or press its <code>Action + digit</code> hotkey.</p>
 
 <h3>Reordering Tabs</h3>
@@ -1414,12 +1430,12 @@ python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</c
 <p>Turn on <i>View &rarr; Auto-hide sidebar</i> (or the switch in <i>Settings &rarr; Appearance</i>) to give the panels the full window width. Hover over the left edge of the window to bring the sidebar back.</p>
 
 <h3>Restoring Defaults</h3>
-<table border="1" cellpadding="8" cellspacing="0" style="border-collapse: collapse; width: 100%; border-color: rgba(255,255,255,0.15);">
-  <tr style="background-color: rgba(255,255,255,0.05); font-weight: bold;">
-    <td>To reset</td>
-    <td>Use</td>
+<table width="100%" border="1" cellpadding="9" cellspacing="0">
+  <tr>
+    <th>To reset</th>
+    <th>Use</th>
   </tr>
-  <tr><td>Tab order and visibility</td><td><i>Settings &rarr; Appearance &rarr; Restore default sidebar</i> (the original order, with the default panels shown)</td></tr>
+  <tr><td>Tab order and visibility</td><td><i>Settings &rarr; Appearance &rarr; Layout &rarr; Sidebar panels &rarr; Restore default sidebar</i> (the original order, with the default panels shown)</td></tr>
   <tr><td>Pane sizes and docking</td><td><i>View &rarr; Restore default layout</i>, or <i>Settings &rarr; Workspace &amp; Storage &rarr; Reset UI layout</i></td></tr>
 </table>
 """,
@@ -1464,7 +1480,7 @@ python run_pipeline.py &lt;group&gt;/&lt;tuning_experiment&gt; dash_only=true</c
 
 <h3>5. How do I reset the IDE's layout or cached settings?</h3>
 <ul>
-  <li><b>Sidebar tabs:</b> <i>Settings &rarr; Appearance &rarr; Restore default sidebar</i> restores the original tab order and shows the default panels.</li>
+  <li><b>Sidebar tabs:</b> <i>Settings &rarr; Appearance &rarr; Layout &rarr; Sidebar panels &rarr; Restore default sidebar</i> restores the original tab order and shows the default panels.</li>
   <li><b>Pane sizes and docking:</b> <i>Settings &rarr; Workspace &amp; Storage &rarr; Reset UI layout</i>, or <i>View &rarr; Restore default layout</i>.</li>
   <li><b>Everything else:</b> edit or delete <code>.thetaide/settings.toml</code>. Theta-IDE recreates it with defaults. See <a href="settings_guide">Settings &amp; settings.toml</a>.</li>
 </ul>

@@ -107,7 +107,7 @@ class EnvironmentEvaluatorCallback(L.Callback):
             metrics["epoch"] = float(pl_module.current_epoch)
 
         log_step = self._lightning_log_step(trainer, transitions)
-        # trainer.logger is only the first logger when several are configured (CSV, then TensorBoard)
+        # trainer.logger is only the first logger when several are configured (CSV, then telemetry)
         for logger in trainer.loggers:
             logger.log_metrics(metrics, step=log_step)
 

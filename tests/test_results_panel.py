@@ -154,6 +154,62 @@ class FakeSettings:
         node[keys[-1]] = value
 
 
+def test_dragging_results_tabs_changes_the_default_and_persists_across_sessions(tmp_path, monkeypatch):
+    from PyQt6.QtCore import QPoint
+    from PyQt6.QtTest import QTest
+
+    from frontend.settings import SettingsManager
+
+    monkeypatch.setattr("frontend.settings.user_settings_path", lambda: tmp_path / "settings.toml")
+    settings = SettingsManager(None)
+    panel = ResultsPanel(FakeBackend(), settings)
+    panel.resize(1000, 600)
+    panel.show()
+    app.processEvents()
+    assert panel.tabs.currentWidget() is panel._pages["Files"]
+    bar = panel.tabs.tabBar()
+    monitors = bar.tabRect(panel.tabs.indexOf(panel.curves_page))
+    files = bar.tabRect(panel.tabs.indexOf(panel._pages["Files"]))
+    drop = QPoint(files.left() + 2, monitors.center().y())
+    QTest.mousePress(bar, Qt.MouseButton.LeftButton, pos=monitors.center())
+    QTest.mouseMove(bar, QPoint(monitors.left(), drop.y()))
+    QTest.mouseMove(bar, drop)
+    QTest.mouseRelease(bar, Qt.MouseButton.LeftButton, pos=drop)
+    assert bar.tabText(0) == "Monitors"
+
+    panel.tabs.setCurrentWidget(panel._pages["Config"])
+    panel.hide()
+    panel.show()
+    assert panel.tabs.currentWidget() is panel.curves_page
+
+    restored = ResultsPanel(FakeBackend(), SettingsManager(None))
+    assert [restored.tabs.tabText(i) for i in range(restored.tabs.count())] == [
+        "Monitors", "Files", "Diagnostics", "Sweeps", "Config",
+    ]
+    assert restored.tabs.currentWidget() is restored.curves_page
+    assert restored.browsers == {}
+    for widget in (restored, panel):
+        widget.close()
+        widget.deleteLater()
+
+
+def test_results_default_skips_hidden_tabs_and_preserves_explicit_run_navigation():
+    settings = FakeSettings({"results": {"tab_order": ["sweeps", "config", "files"]}})
+    panel = ResultsPanel(FakeBackend(), settings)
+    assert panel.tabs.tabText(0) == "Sweeps"
+    assert not panel.tabs.isTabVisible(0)
+    assert panel.tabs.currentWidget() is panel._pages["Config"]
+
+    panel.open_run("cartpole", "ppo_run")
+    panel.show()
+    assert panel.tabs.currentWidget() is panel.curves_page
+    panel.hide()
+    panel.show()
+    assert panel.tabs.currentWidget() is panel._pages["Config"]
+    panel.close()
+    panel.deleteLater()
+
+
 def test_artifact_link_opens_exact_file_without_a_run_listing():
     class DeferredManifestBackend(FakeBackend):
         def run_manifest(self, group, experiment_id, callback, *, completed_only=False):
@@ -631,6 +687,43 @@ def test_monitors_tab_has_no_controls_row():
     assert "eval/reward" in panel.grid.cards
     assert not panel.curves_page.findChildren(QComboBox) and not panel.curves_page.findChildren(QSlider)
     assert not [b for b in panel.curves_page.findChildren(QToolButton) if b.text().endswith("▾")]
+
+
+def test_saved_monitors_legend_filters_trial_seeds_without_reloading():
+    versions = [f"trial_1/seed_{i}" for i in range(7)]
+
+    class SeedBackend(FakeBackend):
+        def run_manifest(self, group, experiment_id, callback, *, completed_only=False):
+            if (group, experiment_id) == ("cartpole", "ppo_run"):
+                callback(_manifest("cartpole/ppo_run", versions), None)
+            else:
+                super().run_manifest(group, experiment_id, callback, completed_only=completed_only)
+
+    backend = SeedBackend()
+    panel = ResultsPanel(backend)
+    panel.refresh()
+    panel.loader.load_manifest("cartpole", "ppo_run")
+    assert panel.explorer.select_version("cartpole/ppo_run", "ppo", "trial_1")
+    sources = {source.version: source for source in panel.sources}
+    assert set(sources) == set(versions)
+    legend = panel.legend
+    seeds = {legend.topLevelItem(i).text(0): legend.topLevelItem(i) for i in range(legend.topLevelItemCount())}
+    assert set(seeds) == {f"Seed {i}" for i in range(7)}
+    assert seeds["Seed 0"].toolTip(0) == "cartpole/ppo_run/ppo/trial_1/seed_0"
+    chart = panel.grid.cards["eval/reward"].chart
+    visible = {sources[version].label for version in versions[:5]}
+    assert {name for name, _, _ in chart.series} == visible
+    assert not panel.loader.tables[sources[versions[6]]]._drawn
+
+    requests = list(backend.requests)
+    legend.itemWidget(seeds["Seed 0"], 1).click()
+    visible.remove(sources[versions[0]].label)
+    assert {name for name, _, _ in chart.series} == visible
+    legend.itemWidget(seeds["Seed 6"], 1).click()
+    visible.add(sources[versions[6]].label)
+    assert {name for name, _, _ in chart.series} == visible
+    assert backend.requests == requests
+    panel.close()
 
 
 def test_run_tree_sync_button_shows_only_for_a_run_on_a_remote_site(monkeypatch):

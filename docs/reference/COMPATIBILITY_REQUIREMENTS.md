@@ -79,9 +79,9 @@ The entries of resource `rules` are the directories `depth` levels below `rules`
 
 NSFR declares `rules` and exports `resolve_ruleset`, which NEUMANN and BlendRL use; MIMIC declares the same resource for its own rules.
 
-## Run logger results
+## Telemetry sink results
 
-A run logger declares the results category and file patterns it writes:
+A [telemetry sink](MONITOR_CONTRACT.md#telemetry-sinks) that writes files of its own declares their results category and file patterns:
 
 ```json
 "results": {"category": "tensorboard", "patterns": ["events.out.tfevents*"]}

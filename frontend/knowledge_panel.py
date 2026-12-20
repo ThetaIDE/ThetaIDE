@@ -223,6 +223,11 @@ class KnowledgePanel(QWidget):
     def open_project_docs(self):
         self.open_space(PROJECT_DOCS)
 
+    def close_current_tab(self):
+        active = self.space_body.itemAt(0)
+        close = getattr(active.widget(), "close_current_tab", None) if active is not None else None
+        return close() if callable(close) else False
+
     def _close_space(self):
         """Take the current space off the space page; a lent page goes back to its sidebar tab."""
         space_id = self.current_space

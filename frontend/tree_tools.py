@@ -532,18 +532,18 @@ class FileTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         self._following_folders = False
         self.sort_mode = "default"
         self.btn_sort = style_tool_button(DraggableToolButton("sort"), "sort", "Sort files")
-        menu = QMenu(self.btn_sort)
-        actions = QActionGroup(menu)
+        self.sort_menu = QMenu(self.btn_sort)
+        actions = QActionGroup(self.sort_menu)
         for mode, label in (("default", "Default"), ("name", "Alphabetical"),
                             ("created", "Last created"), ("updated", "Last updated")):
-            action = menu.addAction(label)
+            action = self.sort_menu.addAction(label)
             action.setCheckable(True)
             action.setChecked(mode == self.sort_mode)
             action.triggered.connect(lambda _checked, mode=mode: self._change_sort_mode(mode))
             actions.addAction(action)
-        menu.setAccessibleName("Sort files")
+        self.sort_menu.setAccessibleName("Sort files")
         self.btn_sort.clicked.connect(
-            lambda: menu.popup(self.btn_sort.mapToGlobal(QPoint(0, self.btn_sort.height()))))
+            lambda: self.sort_menu.popup(self.btn_sort.mapToGlobal(QPoint(0, self.btn_sort.height()))))
         self.btn_delete = style_tool_button(DraggableToolButton("trash"), "trash", "Delete selected items")
         self.btn_delete.setEnabled(False)
         self.btn_delete.clicked.connect(self._request_delete)

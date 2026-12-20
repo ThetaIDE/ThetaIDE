@@ -63,8 +63,8 @@ class TestUIAdjustments(unittest.TestCase):
             "experiment_id: test_exp\n"
             "paradigm: null\n"
             "env: null\n"
-            "logging:\n"
-            "  backends:\n"
+            "telemetry:\n"
+            "  sinks:\n"
             "    tensorboard:\n"
             "      enabled: true\n"
             "custom_bool: false\n"
@@ -87,8 +87,8 @@ class TestUIAdjustments(unittest.TestCase):
         """Boolean settings in Box 1 and runtime flags render as ToggleSlider."""
         sliders = self.viewer.findChildren(ToggleSlider)
         self.assertTrue(len(sliders) >= 1, "Expected at least one ToggleSlider for boolean flags/parameters")
-        self.assertIsInstance(self.viewer.run_logger_toggles["tensorboard"], ToggleSlider)
-        self.assertTrue(self.viewer.run_logger_toggles["tensorboard"].isChecked())
+        self.assertIsInstance(self.viewer.field_widgets["telemetry.sinks.tensorboard.enabled"], ToggleSlider)
+        self.assertTrue(self.viewer.field_widgets["telemetry.sinks.tensorboard.enabled"].isChecked())
 
     def test_item2_paradigm_env_labels_remove_required(self):
         """Labels for Paradigm and Environment should not contain '(Required)'."""
@@ -141,7 +141,7 @@ class TestUIAdjustments(unittest.TestCase):
         self.assertTrue(created_file.exists())
         data = yaml.safe_load(created_file.read_text(encoding="utf-8"))
         self.assertEqual(data["experiment_id"], "minimal_exp")
-        self.assertIn("cartpole/_base", data["defaults"])
+        self.assertNotIn("defaults", data)  # the folder's group defaults apply on their own
         self.assertNotIn("seed", data, "Redundant seed should not be written")
         self.assertNotIn("total_timesteps", data, "Redundant total_timesteps should not be written")
         self.assertNotIn("eval_episodes", data, "Redundant eval_episodes should not be written")
@@ -175,7 +175,7 @@ class TestUIAdjustments(unittest.TestCase):
         app_mock.compose_error = None
 
         Window.update_launch_state(app_mock)
-        self.assertIn("Base templates (_base.yaml) cannot be run directly", app_mock.start_button.toolTip())
+        self.assertIn("group defaults (_base.yaml) are not an experiment", app_mock.start_button.toolTip())
 
         app_mock.active_config_rel_path = ""
         Window.update_launch_state(app_mock)
@@ -269,7 +269,7 @@ class TestUIAdjustments(unittest.TestCase):
 
         # Now load an experiment in the same group and add a method
         exp_file = group_dir / "child_exp.yaml"
-        exp_file.write_text("# @package _global_\ndefaults: [/experiment/cartpole/_base, _self_]\nexperiment_id: child_exp\n", encoding="utf-8")
+        exp_file.write_text("# @package _global_\ndefaults: [_self_]\nexperiment_id: child_exp\n", encoding="utf-8")
         exp_viewer = ConfigViewer()
         exp_viewer.load_file(exp_file, "experiment/cartpole/child_exp.yaml")
         meth_name = exp_viewer.add_method()

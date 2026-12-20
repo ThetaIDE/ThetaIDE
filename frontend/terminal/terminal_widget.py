@@ -373,6 +373,13 @@ class TerminalBridge(QObject):
         if text:
             QApplication.clipboard().setText(text)
 
+    @pyqtSlot(str, str)
+    def show_notification(self, title: str, body: str):
+        """Forward OSC 9 and OSC 777 desktop notifications from the terminal page."""
+        widget = self.terminal_widget
+        if not widget._closed and (title or body):
+            widget.notification_requested.emit(title or "Terminal", body)
+
     @pyqtSlot()
     def terminal_ready(self):
         """Called when the terminal engine has loaded and mounted in the page."""
@@ -386,6 +393,7 @@ class TerminalWidget(QWidget):
     session_exited = pyqtSignal(int)
     closed = pyqtSignal()
     close_requested = pyqtSignal()
+    notification_requested = pyqtSignal(str, str)
 
     def __init__(self, cwd: Optional[str] = None, parent: Optional[QWidget] = None,
                  command: Optional[list[str]] = None, env: Optional[dict[str, str]] = None,
@@ -547,9 +555,11 @@ class TerminalWidget(QWidget):
 
     def focus_terminal(self):
         """Focus keyboard events on the terminal."""
+        if self._closed or not self.isVisible():
+            return
         self.web_view.setFocus()
         if self._is_ready:
-            self.web_view.page().runJavaScript("if (typeof term !== 'undefined' && term) term.focus();")
+            self.web_view.page().runJavaScript("if (typeof term !== 'undefined' && term) term.textarea.focus();")
 
     def showEvent(self, event):
         """Handle showing after tab switch to ensure layout coordinates are settled."""
@@ -746,6 +756,7 @@ class TerminalPanel(QWidget):
     """
 
     shells_changed = pyqtSignal()
+    notification_requested = pyqtSignal(int, str, str)
 
     def __init__(self, cwd: Optional[str] = None, parent: Optional[QWidget] = None,
                  command: Optional[list[str]] = None, env: Optional[dict[str, str]] = None, *,
@@ -848,6 +859,9 @@ class TerminalPanel(QWidget):
             term.chosen_shell = command is not None  # keeps its program when the Settings default changes
             term.shell_number = self._next_number
             self._next_number += 1
+            term.notification_requested.connect(
+                lambda title, body, number=term.shell_number: self.notification_requested.emit(number, title, body)
+            )
             if self._theme:
                 term.apply_theme(self._theme)
             if self._font_size:

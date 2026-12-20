@@ -65,7 +65,7 @@ Highest first:
 2. the node's `overrides`;
 3. the workflow's `params`;
 4. the experiment;
-5. its group defaults (`_base.yaml`);
+5. its group defaults (the `_base.yaml` of its folder and of the folders above it; see [the config language](CONFIG_LANGUAGE.md#where-an-experiments-settings-come-from));
 6. the framework defaults.
 
 Params and overrides are plain overrides, so a key a node's configuration lacks is rejected when it composes. The workflow owns result identity: `group`, `experiment_id`, `experiment_name` and `timestamp_experiment` are rejected in params and overrides. A key that a connection binds and that params or overrides also set is a preflight error. A `paired` connection also owns its target's seeds, so `seed`, `variability.training_seeds` and `variability.training_runs` in its params or overrides are errors too; it replaces any the experiment sets.

@@ -7,6 +7,7 @@ Theta keeps authored research code in the workspace's component folders, managed
 | You want to | Edit |
 | --- | --- |
 | Try an idea or build research code for this workspace | A package in the workspace: a scaffold, or a copy made with `component copy` |
+| Build a package to share, in a repository of its own | A linked package folder: see [Build a package in your own repository](#build-a-package-in-your-own-repository) |
 | Change a package published on the Hub | Its source in the sibling `theta-plugins` repository, then [release it](../development/THETA_HUB_RELEASE_WORKFLOW.md) |
 | Change only settings | A profile override under the workspace's `config/` |
 
@@ -47,7 +48,7 @@ python run_pipeline.py component config copy model/my_blendrl/default model/my_b
 
 A YAML copy still references shared code; a component copy creates an independent implementation. Copy operations refuse existing destinations. CLI config paths accept config-root-relative names, `config/...` paths, or absolute YAML paths within the workspace's `config/`; directory and symlink escapes are rejected.
 
-Hub originals are read-only in shared editing operations and retain filesystem protection. Local component/profile copies are editable. GUI config saves and Copy YAML call the same file/protection services. System Trash is injected by the desktop into the headless deletion service; core component operations never import Qt.
+Hub originals are read-only in shared editing operations and retain filesystem protection. Local component/profile copies are editable. GUI config saves and Copy YAML call the same file/protection services. The Components panel offers package removal for managed installations and keeps authored component source and profiles in the workspace.
 
 ## Validate and run
 
@@ -72,17 +73,84 @@ python /path/to/Theta-IDE/run_pipeline.py component --root /path/to/existing-che
 
 `python -m src.app.components` is the equivalent headless module entry point. Existing experiment launch syntax is unchanged.
 
+## Build a package in your own repository
+
+A package can live in any folder, such as a Git repository of its own. You author it there, link it into a
+workspace to run it, and export an archive when you release it. This walkthrough builds a telemetry sink
+with a desktop panel; [the monitor contract](../reference/MONITOR_CONTRACT.md#telemetry-sinks) describes sinks.
+
+1. **Scaffold.** `new` creates the package folder, or adds a capability to the package already there. It
+   needs no workspace.
+
+   ```bash
+   theta component new telemetry_sink relay --path ~/code/theta-relay/relay
+   theta component new plugin relay --path ~/code/theta-relay/relay
+   ```
+
+   The folder holds `.theta_component.json` (one `telemetry_sink` and one `plugin` capability, SDK
+   `>=3.8,<4`), `sink.py`, `panel.py` and the panel's `plugin.json`. Declare the libraries the code imports
+   under `dependencies.pip`.
+
+2. **Link.** From inside a workspace, `link` records the folder in the workspace's
+   `.thetaide/linked_packages.json`, which stays on this machine. Theta reads a linked package live from its
+   folder, as an authored package: edits take effect at the next launch, and every launch runs a private
+   copy. Discovery does not follow a symlinked package folder; it reports one and asks you to link it.
+
+   ```bash
+   theta component link ~/code/theta-relay/relay
+   ```
+
+3. **Run.** Add an instance to an experiment, from **Add Overrides → Destinations** in the desktop or in
+   YAML, and launch it. The panel appears in **Settings → Plugins**.
+
+   ```yaml
+   telemetry:
+     sinks:
+       relay: {}
+   ```
+
+4. **Check.** `check` runs the installer's checks without installing: the manifest, SDK-only imports and
+   undeclared libraries. It exits with status 1 when it finds problems, so CI can run it.
+
+   ```bash
+   theta component check ~/code/theta-relay/relay
+   ```
+
+5. **Export.** `export` takes a package ID or folder and keeps the declared version and author.
+   `--version` releases a new version and updates the source manifest to match.
+
+   ```bash
+   theta component export relay --out dist/relay-0.1.0.zip
+   theta component export relay --out dist/relay-0.2.0.zip --version 0.2.0
+   ```
+
+   Anyone can install the archive with `theta component install relay-0.1.0.zip` or **File → Install
+   Package from Archive…**. Before installing the archive into the workspace you author it in, run
+   `theta component unlink relay`, since a package ID has one owner.
+
+   `check` also takes the archive itself (`theta component check dist/relay-0.1.0.zip`), which is what
+   the Hub runs on a submission.
+
+6. **Submit to the Hub.** Host the archive on any https URL, such as a release asset of your
+   repository, and open a pull request on the Hub that adds a registry entry with its URL and SHA-256.
+   The Hub's CI downloads the archive, verifies the hash and runs `check` on it; a maintainer reads the
+   code before merging, since a package runs with its users' permissions. The Hub's README lists the
+   entry's fields. Theta refuses to install a downloaded release whose entry names no SHA-256.
+
 ## Export and lifecycle
 
 ```bash
 python run_pipeline.py component export my_blendrl --out my_blendrl.zip
 ```
 
+Export keeps the package's declared version and author; `--version` releases a new version and updates
+an authored package's manifest to match.
+
 Copying, editing, and exporting do not publish anything. Production publication remains a separate operation following [the release workflow](../development/THETA_HUB_RELEASE_WORKFLOW.md).
 
 Uninstalling a Hub component removes its installed source and any obsolete saved Hub-source snapshot. Installing it again downloads the published Hub archive. Hub package source is read-only and updates replace it; edited YAML profiles are preserved separately. Make an independent component copy to develop editable source.
 
-Private component copies retain their saved source for offline reinstall. A retained private snapshot is not an editable live source folder. Delete local component is a separate GUI action that moves owned local files to Trash. From a terminal, `component install ARCHIVE.zip` installs or updates from a local archive and `component uninstall ID` removes a managed package. Browsing the Hub, Hide and Delete are GUI actions.
+Private component copies retain their saved source for offline reinstall. A retained private snapshot is not an editable live source folder. From a terminal, `component install ARCHIVE.zip` installs or updates from a local archive and `component uninstall ID` removes a managed package. Browsing the Hub and Hide are GUI actions; the Hub uninstalls installed packages and never deletes your own components.
 
 ## Current storage map
 

@@ -45,7 +45,8 @@ class TestSettingsPageScrolling(unittest.TestCase):
     def test_short_page_is_not_padded_to_the_tallest_page(self):
         self.open("hotkeys")      # the tallest page
         self.open("backend")      # a short one
-        content = self.view.page_widgets["backend"].sizeHint().height()
+        margins = self.view.settings_window.pages_stack.contentsMargins()
+        content = self.view.page_widgets["backend"].sizeHint().height() + margins.top() + margins.bottom()
         self.assertLessEqual(self.bar.maximum(), max(0, content - self.area.viewport().height()))
 
     def test_scroll_range_matches_the_current_page(self):

@@ -1,11 +1,11 @@
 {
   "id": "tensorboard",
   "name": "TensorBoard",
-  "version": "1.0.0",
-  "description": "Inspect binary training event logs, computational graphs, and histograms in full fidelity.",
+  "version": "2.0.0",
+  "description": "Write every run's metrics as TensorBoard event files, and inspect them, graphs and histograms in full fidelity.",
   "author": "ThetaIDE Team",
   "default_enabled": true,
-  "icon": "tensorboard",
+  "icon": "tensorboard.svg",
   "entry_point": "TensorBoardPlugin",
   "dependencies": {
     "pip": [
@@ -15,5 +15,5 @@
   "kind": "plugin",
   "storage_version": 3,
   "api_version": 1,
-  "sdk": ">=3.0,<4"
+  "sdk": ">=3.8,<4"
 }

@@ -327,6 +327,18 @@ class RunExplorer(FileTreeWidget):
         for run in sorted(open_runs):
             self.manifest_wanted.emit(*run)
 
+    @staticmethod
+    def breadcrumb_openable(item):
+        return bool(item.flags() & Qt.ItemFlag.ItemIsSelectable)
+
+    def open_breadcrumb_item(self, item):
+        from ..breadcrumbs import reveal_tree_item
+
+        self.btn_history.setChecked(False)
+        if item.isHidden():
+            self.search.clear()
+        reveal_tree_item(self.tree, item)
+
     def select_run(self, group: str, experiment: str) -> bool:
         """Select all methods of one run."""
         target = next((item for item in self._items() if item.data(0, _RUN) == (group, experiment)), None)

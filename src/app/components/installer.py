@@ -112,7 +112,10 @@ class HubInstaller:
         expected_sha256: str | None = None,
         progress_callback: Callable[[int, int], None] | None = None,
     ) -> Path:
-        """Download an archive and verify its cryptographic SHA-256 checksum."""
+        """Download an archive and verify its cryptographic SHA-256 checksum. A Hub release may be hosted
+        anywhere, so one fetched over the network must name the hash that pins its content."""
+        if not url.startswith("file://") and not (expected_sha256 or "").strip():
+            raise ValueError(f"Refusing to install {url}: its release names no SHA-256")
         tmp_fd, tmp_path_str = tempfile.mkstemp(prefix="theta_pkg_", suffix=".zip")
         # Writes below reopen the file by path; an open handle would also block unlink() on Windows
         os.close(tmp_fd)

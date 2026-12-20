@@ -7,7 +7,9 @@ config as hand-written recipes, and that the builder's exported recipe round-tri
 
 import pytest
 
-from frontend.model import BASE_EXPERIMENT, Config
+from frontend.model import Config
+
+BASE_EXPERIMENT = "thetaide/cartpole_ppo_reference"
 from src.app.pipeline.compose import comparable_config, compose_experiment, validate_composed
 from src.app.workspace import workspace_layout
 
@@ -35,7 +37,7 @@ def export_recipe(fixture_workspace):
     written = []
 
     def write(config):
-        path = fixture_workspace / workspace_layout("config", "experiment") / "thetaide" / f"_pytest_export_{len(written)}.yaml"
+        path = fixture_workspace / workspace_layout("config", "experiment") / "thetaide" / f"pytest_export_{len(written)}.yaml"
         path.write_text(config.recipe_yaml(), encoding="utf-8")
         written.append(path)
         return f"thetaide/{path.stem}"
@@ -47,7 +49,7 @@ def export_recipe(fixture_workspace):
 
 def test_builder_command_is_a_valid_pipeline_invocation():
     config = CASES[0]
-    command = config.command()
+    command = config.command(BASE_EXPERIMENT)
     assert command.startswith(f"python run_pipeline.py {BASE_EXPERIMENT} ")
     assert f"++methods.{config.method_name}.model={config.model}" in command
     # Validate through the same in-process pipeline service used by the IDE.
@@ -69,12 +71,12 @@ def test_composed_tuning_inherits_group_defaults_and_null_masks_them(fixture_wor
     group.mkdir()
     (group / "_base.yaml").write_text("# @package _global_\ntuning: {component: search}\n")
     (group / "inherited.yaml").write_text(
-        "# @package _global_\ndefaults: [/experiment/implicit_tuning/_base, _self_]\n")
+        "# @package _global_\ndefaults: [_self_]\n")
     composed = compose_experiment("implicit_tuning/inherited")
     assert composed.is_sweep
     assert composed.cfg.tuning.component == "search"
     (group / "ordinary.yaml").write_text(
-        "# @package _global_\ndefaults: [/experiment/implicit_tuning/_base, _self_]\ntuning: null\n")
+        "# @package _global_\ndefaults: [_self_]\ntuning: null\n")
     composed = compose_experiment("implicit_tuning/ordinary")
     assert not composed.is_sweep
     assert composed.cfg.tuning is None

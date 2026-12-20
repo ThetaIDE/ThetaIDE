@@ -51,7 +51,7 @@ def test_the_box_edits_telemetry_metrics_and_trash_records_everything_again(tmp_
     from frontend.config_viewer import ConfigViewer
 
     path = tmp_path / "exp.yaml"
-    path.write_text("paradigm: online_rl\ntotal_timesteps: 1000\ntelemetry:\n  sinks: [csv, stream]\n"
+    path.write_text("paradigm: online_rl\ntotal_timesteps: 1000\ntelemetry:\n  system_interval: 2\n"
                     "methods:\n  ppo:\n    agent: ppo\n    model: dnn\n", encoding="utf-8")
     viewer = ConfigViewer()
     viewer.auto_save = False
@@ -62,7 +62,7 @@ def test_the_box_edits_telemetry_metrics_and_trash_records_everything_again(tmp_
     assert set(viewer.raw_data["telemetry"]["metrics"]) == {f"{s}/" for s in picker.section_boxes}  # all, at first
     for section in ("train", "losses", "diagnostics", "val", "test", "time", "system"):
         picker.section_boxes[section].setChecked(False)
-    assert viewer.raw_data["telemetry"] == {"sinks": ["csv", "stream"], "metrics": ["eval/"]}
+    assert viewer.raw_data["telemetry"] == {"system_interval": 2, "metrics": ["eval/"]}
     viewer.remove_block("metrics")
-    assert viewer.raw_data["telemetry"] == {"sinks": ["csv", "stream"]}  # other telemetry settings are kept
+    assert viewer.raw_data["telemetry"] == {"system_interval": 2}  # other telemetry settings are kept
     viewer.close()

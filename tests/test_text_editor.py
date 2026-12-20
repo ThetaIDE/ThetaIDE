@@ -160,6 +160,34 @@ def test_default_provider_routes_locations_and_falls_back(qapp, tmp_path):
         external.assert_called_once()
 
 
+def test_editor_title_opens_a_file_in_a_sibling_folder(qapp, tmp_path, monkeypatch):
+    from frontend.plugins.context import PluginContext
+
+    settings = SettingsManager(tmp_path)
+    theme = ThemeManager(tmp_path / ".appearance.json")
+    window = SimpleNamespace(settings_manager=settings, theme_manager=theme, workspace_paths=WorkspacePaths(tmp_path))
+    monkeypatch.setattr(TextEditorPanel, "_ensure_renderer", lambda self: None)
+    editor = TextEditorPanel(PluginContext("text_editor", window, tmp_path / "plugin.json"), lazy=True)
+    original = tmp_path / "first" / "one.py"
+    target = tmp_path / "second" / "two.py"
+    for path in (original, target):
+        path.parent.mkdir()
+        path.write_text("value = 1\n")
+
+    assert editor.open_file(original)
+    assert editor.title.text() == "first / one.py"
+    folder_menu = editor.title.buttons[0].menu()
+    folder_menu.aboutToShow.emit()
+    second = next(action.menu() for action in folder_menu.actions() if action.text() == "second")
+    second.aboutToShow.emit()
+    second.actions()[0].trigger()
+
+    assert editor.current_document.path == target
+    assert editor.title.text() == "second / two.py"
+    assert [doc.path for doc in editor.documents] == [original, target]
+    editor.cleanup()
+    editor.close()
+
 def evaluate(panel, script):
     values = []
     panel.web_view.page().runJavaScript(script, values.append)

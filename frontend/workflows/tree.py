@@ -179,6 +179,17 @@ class WorkflowTree(FileTreeWidget):
             self.tree.blockSignals(blocked)
         self._update_delete_action()
 
+    @staticmethod
+    def breadcrumb_openable(item):
+        return WorkflowTree._key(item) is not None
+
+    def open_breadcrumb_item(self, item):
+        from ..breadcrumbs import reveal_tree_item
+
+        if item.isHidden():
+            self.search.clear()
+        reveal_tree_item(self.tree, item)
+
     def filter_tree(self, text):
         query = text.strip().lower()
 

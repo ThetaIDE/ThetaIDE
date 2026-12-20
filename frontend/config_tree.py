@@ -28,6 +28,7 @@ from PyQt6.QtWidgets import (
 )
 
 from src.app.components.yaml_edit import edit_yaml
+from src.app.config_resolution import GROUP_DEFAULTS
 from src.app.core.provider_discovery import provider_discovery_snapshot
 from src.app.services.file_activity import NO_ACTIVITY, directory_activity, invalidate_activity, latest, path_activity
 from src.app.services.knowledge_archive import ArchiveMove, copy_entry, move_entry
@@ -42,6 +43,7 @@ from .config_model import (
     rename_experiment_text,
     unique_method_name,
 )
+from .document_tabs import DocumentTree
 from .sidetabs import svg_icon
 from .tree_tools import (
     TOOL_ICON_COLORS,
@@ -79,8 +81,6 @@ CATEGORY_ICONS = {
     "datamodule": "storage",
     "evaluator": "results",
     "plotter": "plots",
-    "paradigms": "hotkeys",
-    "site": "storage",
     "hydra": "gear",
     "sweeper": "gear",
     "hydra/sweeper": "gear",
@@ -105,7 +105,7 @@ class InlineGroupEditor(QLineEdit):
             self.lost_focus_empty.emit()
 
 
-class ComponentConfigTree(QTreeWidget):
+class ComponentConfigTree(DocumentTree):
     """Tree that moves component YAMLs on disk when users drag them to folders."""
 
     def __init__(self, parent=None):
@@ -270,67 +270,6 @@ class NewExperimentDialog(QDialog):
                 self.paradigm.currentText(), self.env.currentText())
 
 
-class ComponentDeleteDialog(QDialog):
-    """Dialog displayed when a user deletes a folder or file belonging to a Hub component."""
-
-    def __init__(self, rel_path: str, comp_name: str, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Uninstall Component?")
-        self.setFixedWidth(460)
-        self.choice = "cancel"
-
-        layout = QVBoxLayout(self)
-        layout.setSpacing(14)
-        layout.setContentsMargins(20, 20, 20, 20)
-
-        title = QLabel(f"Managed Hub Component: {comp_name}")
-        title.setStyleSheet("font-size: 15px; font-weight: bold; color: #ebdbb2;")
-        layout.addWidget(title)
-
-        desc = QLabel(
-            f"<b>'{rel_path}'</b> is managed by Theta Hub (<b>{comp_name}</b>).<br><br>"
-            f"Uninstalling removes the package and its default profiles. Your own config files, "
-            f"including overrides of its profiles, are kept. You can also delete only this folder."
-        )
-        desc.setWordWrap(True)
-        desc.setStyleSheet("color: #a89984; font-size: 12px; line-height: 1.4;")
-        layout.addWidget(desc)
-
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(8)
-
-        btn_cancel = QPushButton("Cancel")
-        btn_cancel.clicked.connect(self._on_cancel)
-        btn_row.addWidget(btn_cancel)
-
-        btn_row.addStretch()
-
-        btn_delete_only = QPushButton("Delete Folder Only")
-        btn_delete_only.setToolTip("Deletes only this folder from disk without uninstalling the component source code")
-        btn_delete_only.clicked.connect(self._on_delete_only)
-        btn_row.addWidget(btn_delete_only)
-
-        btn_uninstall = QPushButton("Uninstall Completely")
-        btn_uninstall.setStyleSheet("background-color: #cc241d; color: #ebdbb2; font-weight: bold;")
-        btn_uninstall.setToolTip("Uninstalls the component and hides its configurations until reinstall")
-        btn_uninstall.clicked.connect(self._on_uninstall)
-        btn_row.addWidget(btn_uninstall)
-
-        layout.addLayout(btn_row)
-
-    def _on_cancel(self):
-        self.choice = "cancel"
-        self.reject()
-
-    def _on_delete_only(self):
-        self.choice = "delete_only"
-        self.accept()
-
-    def _on_uninstall(self):
-        self.choice = "uninstall"
-        self.accept()
-
-
 def find_config_root():
     """Return the selected workspace's active configuration directory."""
     from src.app.workspace import WorkspacePaths
@@ -346,6 +285,7 @@ class ConfigTreeWidget(FileTreeWidget):
     file_open_requested = pyqtSignal(object, str, str)  # (Path, rel_path, "tab" | "split")
     file_deleted = pyqtSignal(str)           # (rel_path)
     dir_deleted = pyqtSignal(str)            # (rel_path)
+    file_renamed = pyqtSignal(str, str)      # (old_rel, new_rel)
     dir_renamed = pyqtSignal(str, str)       # (old_rel, new_rel)
     duplicate_requested = pyqtSignal(str)     # (rel_path)
     new_in_group_requested = pyqtSignal()
@@ -360,6 +300,7 @@ class ConfigTreeWidget(FileTreeWidget):
         self.mode = mode  # "all", "experiments", "components"
         self.settings_manager = settings_manager
         self.current_rel_path = None
+        self.document_opener = None
         self._dirty_paths = set()
         self.last_focused_group = None
         self._active_inline_item = None
@@ -438,9 +379,7 @@ class ConfigTreeWidget(FileTreeWidget):
             self.btn_deep_copy.clicked.connect(lambda: self.prompt_deep_copy_component())
 
             self.btn_hub = self._tool_button("hub", "Component Hub", button_id="hub")
-            self.btn_hub.setCheckable(True)
-            self.btn_hub.setChecked(False)
-            self.btn_hub.setToolTip("Browse and install new RL methods, models, and environments from the Community Hub")
+            self.btn_hub.setToolTip("Open the Component Hub")
 
             self.btn_toggle_raw = self._tool_button("raw_yaml", "View Raw YAML", button_id="raw_yaml")
             self.btn_toggle_raw.setCheckable(True)
@@ -533,7 +472,10 @@ class ConfigTreeWidget(FileTreeWidget):
         self.tree.setHeaderHidden(True)
         self.tree.setIndentation(14)
         self.tree.itemClicked.connect(self._on_item_clicked)
-        self.tree.itemDoubleClicked.connect(self._on_item_double_clicked)
+        self.tree.set_document_clicks(
+            lambda item: (item.data(0, Qt.ItemDataRole.UserRole) or {}).get("type") == "file",
+            self._open_clicked_config,
+        )
         self.tree.currentItemChanged.connect(self._on_tree_current_changed)
         self.tree.itemExpanded.connect(self._expand_directory)
         self.tree.itemCollapsed.connect(self._collapse_directory)
@@ -589,7 +531,7 @@ class ConfigTreeWidget(FileTreeWidget):
             return [("file", entry["rel_path"]) for entry in entries]
         if len(entries) == 1 and entries[0].get("type") == "dir":
             entry = entries[0]
-            if self.mode == "components" and entry.get("is_group"):
+            if self.mode == "components" and (entry.get("is_group") or Path(entry["rel_path"]).is_relative_to("site")):
                 return []
             if entry["rel_path"] != "system" or self.mode in ("experiments", "experiment"):
                 return [("dir", entry["rel_path"])]
@@ -679,9 +621,6 @@ class ConfigTreeWidget(FileTreeWidget):
             self._populate(ensure_expanded)
 
     def _populate(self, ensure_expanded):
-        if self.mode == "components":
-            from src.app.services.local_components import LocalComponents
-            self._hidden_component_paths = LocalComponents(self._workspace_paths()).hidden_config_paths()
         self._package_profiles = self._collect_package_profiles()
         self._profile_selectors = {path: selector for selector, path in self._package_profiles.items()}
         self._search_index = None
@@ -729,14 +668,6 @@ class ConfigTreeWidget(FileTreeWidget):
                 for f in other_files:
                     self._add_file_node(self.tree, f)
         elif self.mode == "components":
-            # Display all modular configuration directories and files OUTSIDE experiment
-            # 1. Component Headers (styled identically to experiment groups: is_group=True, bold large font, underline, no icon)
-            # agent -> Algorithms
-            # env -> Environments
-            # model -> Models
-            # data -> Data Loaders
-            # eval -> Evaluators
-            # plot -> Figures
             component_headers = [
                 ("agent", "Algorithms"),
                 ("env", "Environments"),
@@ -744,20 +675,20 @@ class ConfigTreeWidget(FileTreeWidget):
                 ("data", "Data Loaders"),
                 ("eval", "Evaluators"),
                 ("plot", "Figures"),
+                ("hydra/sweeper", "Tuners"),
             ]
-            standard_create = {"agent", "env", "model", "data", "eval", "plot"}
 
             for cat, header_title in component_headers:
                 cat_dir = self.root_dir / cat
                 if cat == "plot" and not cat_dir.is_dir() and (self.root_dir / "plots").is_dir():
                     cat_dir = self.root_dir / "plots"
 
-                if not cat_dir.is_dir() and cat in standard_create:
+                if not cat_dir.is_dir():
                     try:
                         cat_dir.mkdir(parents=True, exist_ok=True)
                     except OSError:
                         pass
-                if cat_dir.is_dir():
+                if cat_dir.is_dir() or self._has_package_profiles(cat_dir):
                     self._add_dir_node(
                         self.tree,
                         cat_dir,
@@ -768,8 +699,18 @@ class ConfigTreeWidget(FileTreeWidget):
                         custom_display_name=header_title,
                     )
 
-            # 2. System Header at the end
-            # "Put a System header at the end, and have the paradigm, site, hydra, and workflow config "groups" stay as they are under this system header."
+            self._add_site_components(self.tree, expanded_paths)
+
+            known_dirs = {Path(cat).parts[0] for cat, _ in component_headers}
+            known_dirs.update({"plots", "experiment", "experiments", "paradigms", "site", "workflow"})
+            for name, dir_path in sorted(existing_dirs.items()):
+                if name not in known_dirs:
+                    self._add_dir_node(self.tree, dir_path, expanded_set=expanded_paths,
+                                       has_previous_state=has_previous_state)
+            for file in top_files:
+                if file.name != "config.yaml":
+                    self._add_file_node(self.tree, file)
+
             system_node = FileTreeItem(self.tree, ["System"], folder=True)
             f = group_heading_font(self.tree.font())
             system_node.setFont(0, f)
@@ -780,58 +721,20 @@ class ConfigTreeWidget(FileTreeWidget):
                 "rel_path": "system",
                 "is_group": True,
             })
-            system_node.setToolTip(0, "System configurations (paradigms, site, hydra, workflow, and global defaults)")
+            system_node.setToolTip(0, "Global defaults and paradigms")
 
-            # Under System:
-            # - Global Pipeline Defaults (config.yaml) pinned at top
             global_config = self.root_dir / "config.yaml"
             if global_config.is_file():
                 self._add_file_node(system_node, global_config, custom_display_name="Global Defaults (config)", is_global_config=True)
 
-            # - System config groups (normal folder/category items with icons)
-            system_groups = ["paradigms", "site", "hydra", "workflow"]
-            for grp in system_groups:
-                grp_dir = self.root_dir / grp
-                if not grp_dir.is_dir() and grp in ("paradigms", "site", "hydra", "workflow"):
-                    try:
-                        grp_dir.mkdir(parents=True, exist_ok=True)
-                    except OSError:
-                        pass
-                if grp == 'site':
-                    self._add_site_components(system_node, expanded_paths)
-                    continue
-                if grp_dir.is_dir():
-                    self._add_dir_node(
-                        system_node,
-                        grp_dir,
-                        expand=False,
-                        expanded_set=expanded_paths,
-                        has_previous_state=has_previous_state,
-                        is_group=False,
-                    )
-
-            # Any other custom directories outside components, system groups, and experiment
-            all_known = set(c[0] for c in component_headers) | {"plots", "experiment", "experiments"} | set(system_groups)
-            for name, dir_path in sorted(existing_dirs.items()):
-                if name not in all_known:
-                    self._add_dir_node(
-                        system_node,
-                        dir_path,
-                        expand=False,
-                        expanded_set=expanded_paths,
-                        has_previous_state=has_previous_state,
-                        is_group=False,
-                    )
-
-            for f in top_files:
-                if f.name != "config.yaml":
-                    self._add_file_node(system_node, f)
-
-            if has_previous_state:
-                if "system" in expanded_paths:
-                    system_node.setExpanded(True)
-            else:
-                system_node.setExpanded(True)
+            paradigms = self.root_dir / "paradigms"
+            try:
+                paradigms.mkdir(exist_ok=True)
+            except OSError:
+                pass
+            self._add_dir_node(system_node, paradigms, expanded_set=expanded_paths,
+                               has_previous_state=has_previous_state)
+            system_node.setExpanded("system" in expanded_paths or not has_previous_state)
         else:
             # "all": Top-level directory ordering with experiment first
             preferred_order = ["experiment", "agent", "env", "model", "data", "eval", "plot", "paradigms", "site", "hydra"]
@@ -956,9 +859,6 @@ class ConfigTreeWidget(FileTreeWidget):
         rel_path = str(dir_path.relative_to(self.root_dir)).replace("\\", "/").strip("/")
 
         display_name = custom_display_name or name
-        if rel_path == "hydra/sweeper" or (name == "sweeper" and "hydra" in rel_path):
-            display_name = "Hyperparameter Sweepers"
-
         node = FileTreeItem(parent_widget, [display_name], folder=True, path=dir_path)
 
         if is_group is None:
@@ -1078,6 +978,10 @@ class ConfigTreeWidget(FileTreeWidget):
             except ValueError:
                 self.populate(ensure_expanded=ensure_expanded)
                 return
+            if self.mode == "components" and Path(rel_path).is_relative_to("site"):
+                # Site rows combine package profiles and workspace overrides.
+                self.populate(ensure_expanded=ensure_expanded)
+                return
             node = self._directory_item(rel_path, load=not changed_files)
             # Top-level entries have pane-specific grouping and ordering.
             if node is None:
@@ -1146,24 +1050,41 @@ class ConfigTreeWidget(FileTreeWidget):
                 return
         self._refresh_changed_dirs(*(path.parent for path in paths), changed_files=paths)
 
-    def _add_site_components(self, parent, expanded=()):
+    def _add_site_components(self, parent, expanded):
         from src.app.sites.catalog import all_profiles, normalize
-        from src.app.workspace import WorkspacePaths
-        paths = self._workspace_paths()
-        available = all_profiles(paths)
-        heading = FileTreeItem(parent, ["Sites"], folder=True)
-        heading.setData(0, Qt.ItemDataRole.UserRole, {'type': 'dir', 'path': str(self.root_dir / 'site'), 'rel_path': 'site', 'is_group': True, 'dir_loaded': True})
-        heading.setExpanded('site' in expanded)
+
+        def add_folder(parent_item, name, relative, *, is_group=False):
+            path = self.root_dir / relative
+            item = FileTreeItem(parent_item, [name], folder=True, path=path)
+            if is_group:
+                font = group_heading_font(self.tree.font())
+                item.setFont(0, font)
+                item.setData(0, Qt.ItemDataRole.FontRole, font)
+            else:
+                item.setIcon(0, folder_icon())
+            item.setData(0, Qt.ItemDataRole.UserRole, {
+                "type": "dir",
+                "path": str(path),
+                "rel_path": relative,
+                "is_group": is_group,
+                "dir_loaded": True,
+            })
+            return item
+
+        available = all_profiles(self._workspace_paths())
+        heading = add_folder(parent, "Targets", "site", is_group=True)
         groups = {}
         for selector, path in available.items():
-            if normalize(selector, available) != selector: continue
-            component = selector.split('/')[0]
-            if component not in groups:
-                node = FileTreeItem(heading, [component], folder=True)
-                node.setData(0, Qt.ItemDataRole.UserRole, {'type': 'dir', 'path': str(paths.user('site') / component), 'rel_path': 'site/' + component, 'is_group': True, 'dir_loaded': True})
-                node.setExpanded('site/' + component in expanded)
-                groups[component] = node
-            self._add_file_node(groups[component], path, custom_display_name='Defaults' if Path(selector).name == '_defaults' else Path(selector).name)
+            if normalize(selector, available) != selector:
+                continue
+            group, _, profile = selector.partition("/")
+            if group not in groups:
+                groups[group] = add_folder(heading, group, f"site/{group}")
+            name = Path(profile or selector).name
+            self._add_file_node(groups[group], path, custom_display_name="Defaults" if name == "_defaults" else name)
+        for group, item in groups.items():
+            item.setExpanded(f"site/{group}" in expanded)
+        heading.setExpanded("site" in expanded)
 
     def _workspace_paths(self):
         from src.app.workspace import WorkspacePaths
@@ -1191,7 +1112,6 @@ class ConfigTreeWidget(FileTreeWidget):
         from src.app.core.provider_catalog import DuplicateProvider
         try:
             resolver = self._workspace_paths().config_resolver()
-            hidden = {p.resolve() for p in getattr(self, "_hidden_component_paths", set())}
             result = {}
             for selector in resolver.profiles:
                 if selector.startswith("site/"):
@@ -1201,8 +1121,6 @@ class ConfigTreeWidget(FileTreeWidget):
                 except DuplicateProvider:
                     continue
                 if resolved is None or resolved.origin in ("workspace", "framework"):
-                    continue
-                if self.mode == "components" and resolved.file.resolve() in hidden:
                     continue
                 result[selector] = resolved.file
             return result
@@ -1260,9 +1178,6 @@ class ConfigTreeWidget(FileTreeWidget):
         return rel_path
 
     def _add_file_node(self, parent_node, file_path: Path, custom_display_name: str | None = None, is_global_config: bool = False):
-        if self.mode == "components":
-            if file_path.resolve() in getattr(self, "_hidden_component_paths", set()):
-                return
         name = file_path.name
         rel_path = self._config_relative_path(file_path)
         is_exp = rel_path.startswith("experiment/") and not name.startswith("_")
@@ -1299,6 +1214,8 @@ class ConfigTreeWidget(FileTreeWidget):
         return node
 
     def _on_item_clicked(self, item, column):
+        if self.tree.document_mouse_selection:
+            return
         data = item.data(0, Qt.ItemDataRole.UserRole)
         if not data:
             return
@@ -1345,17 +1262,15 @@ class ConfigTreeWidget(FileTreeWidget):
                 if grp:
                     self.last_focused_group = grp
 
-    def _on_item_double_clicked(self, item, column):
-        # The first click already opened the file; a double-click does nothing more.
+    def _open_clicked_config(self, item, new_tab):
         data = item.data(0, Qt.ItemDataRole.UserRole)
-        if not data:
-            return
-        if data.get("is_group"):
-            self.last_focused_group = Path(data.get("path", "")).name
-        elif data.get("rel_path"):
-            grp, _ = self._split_group_and_subpath(data["rel_path"])
-            if grp:
-                self.last_focused_group = grp
+        self.current_rel_path = data["rel_path"]
+        if self.document_opener is not None:
+            return self.document_opener(Path(data["path"]), self.current_rel_path, new_tab)
+        if new_tab:
+            self.open_item(item, "tab")
+        else:
+            self.file_selected.emit(Path(data["path"]), self.current_rel_path)
 
     def filter_tree(self, text):
         query = text.strip().lower()
@@ -1393,6 +1308,7 @@ class ConfigTreeWidget(FileTreeWidget):
         """Find a directory, optionally stopping at an unloaded ancestor."""
         parent = self.tree.invisibleRootItem()
         while True:
+            system = None
             for i in range(parent.childCount()):
                 child = parent.child(i)
                 data = child.data(0, Qt.ItemDataRole.UserRole) or {}
@@ -1402,8 +1318,8 @@ class ConfigTreeWidget(FileTreeWidget):
                 if path == rel_path:
                     return child
                 if path == "system" and data.get("is_group"):
-                    parent = child
-                    break
+                    system = child
+                    continue
                 if path and rel_path.startswith(path + "/"):
                     if load:
                         self._load_directory(child, self._expanded_dirs, True)
@@ -1412,7 +1328,9 @@ class ConfigTreeWidget(FileTreeWidget):
                     parent = child
                     break
             else:
-                return None
+                if system is None:
+                    return None
+                parent = system
 
     def _indexed_directories(self):
         """Index names and paths without creating Qt items for unopened folders."""
@@ -1440,8 +1358,6 @@ class ConfigTreeWidget(FileTreeWidget):
             return
         folders, files = self._dir_entries(directory)
         entries = [path.relative_to(self.root_dir).as_posix().lower() for path in folders]
-        if directory.name == "hydra" and any(path.name == "sweeper" for path in folders):
-            entries.append("hyperparameter sweepers")
         file_paths = [self._config_relative_path(path) for path in files]
         for relative in file_paths:
             entries.append(relative.lower())
@@ -1525,6 +1441,31 @@ class ConfigTreeWidget(FileTreeWidget):
         item.setData(0, Qt.ItemDataRole.ForegroundRole, None)
         item.setToolTip(0, data.get("rel_path", rel_path))
 
+    def breadcrumb_choices(self, rel_path, depth, *, new_tab=False):
+        from .breadcrumbs import tree_choices, tree_path
+
+        def data(item):
+            return item.data(0, Qt.ItemDataRole.UserRole) or {}
+
+        def load(item):
+            if data(item).get("type") == "dir":
+                self._load_directory(item, self._expanded_dirs, True)
+                if self._unsorted_directories:
+                    self._sort_file_items(self.tree)
+
+        def open_file(item):
+            if any(row.isHidden() for row in tree_path(item)):
+                self.search.clear()
+            if new_tab:
+                self.open_item(item, "tab")
+            else:
+                self.select_file(data(item)["rel_path"])
+
+        return tree_choices(self.tree, self.find_file_item(rel_path) if rel_path else None, depth, open_file,
+                            openable=lambda item: data(item).get("type") == "file",
+                            branch=lambda item: data(item).get("type") == "dir" or bool(item.childCount()),
+                            load=load)
+
     def select_file(self, target_rel_path: str, emit_signal: bool = True):
         """Find and select an item by its relative path."""
         found = self.find_file_item(target_rel_path)
@@ -1553,12 +1494,8 @@ class ConfigTreeWidget(FileTreeWidget):
             return None
 
     def _ensure_group_base(self, tree, group_name, paradigm, env):
-        """Write the group's _base.yaml if it has none.
-
-        An experiment inherits its environment and paradigm from the group base,
-        so creating one in a group without a base produces a config Hydra cannot
-        even load ("Could not load 'experiment/<group>/_base'").
-        """
+        """Write the group's _base.yaml if no group defaults apply to it yet, binding the chosen
+        paradigm and environment that its experiments then inherit."""
         group = tree.group(group_name)
         if group.has_base:
             return group.paradigm
@@ -1593,7 +1530,8 @@ class ConfigTreeWidget(FileTreeWidget):
                 # non-empty, and supervised satisfies that with model-only
                 # methods, so seed one instead of writing an invalid file.
                 model = default_method_model(
-                    tree.group(group_name), tree.models, paradigm=tree.paradigms.get(paradigm_name)
+                    tree.group("/".join(filter(None, (group_name, subpath)))), tree.models,
+                    paradigm=tree.paradigms.get(paradigm_name),
                 )
 
         if subpath:
@@ -1607,7 +1545,7 @@ class ConfigTreeWidget(FileTreeWidget):
             return None
         try:
             target_file.write_text(
-                experiment_yaml(group_name, exp_id, paradigm_obj, agent, model), encoding="utf-8"
+                experiment_yaml(exp_id, paradigm_obj, agent, model), encoding="utf-8"
             )
         except OSError as exc:
             QMessageBox.critical(self, "Error Creating Experiment", f"Could not create file:\n{exc}")
@@ -1889,7 +1827,7 @@ class ConfigTreeWidget(FileTreeWidget):
         Anything required not in group defaults is included with empty value (null).
         """
         tree = self._model()
-        group_obj = tree.group(group_name) if tree else None
+        group_obj = tree.group("/".join(filter(None, (group_name, subpath)))) if tree else None
         group_paradigm = group_obj.paradigm if group_obj else None
         group_env = group_obj.env if group_obj else None
 
@@ -1903,11 +1841,8 @@ class ConfigTreeWidget(FileTreeWidget):
             QMessageBox.warning(self, "File Exists", f"Experiment file already exists:\n{target_file}")
             return None
 
-        lines = [
+        lines = [  # the folder's group defaults apply on their own
             "# @package _global_",
-            "defaults:",
-            f"  - {group_name}/_base",
-            "",
             f"experiment_id: {exp_id}",
         ]
 
@@ -2078,8 +2013,9 @@ class ConfigTreeWidget(FileTreeWidget):
         there to dismiss it, so the caller reports the error instead.
         """
         path = self._config_file(rel_path)
-        if self._get_installer().is_installed_file(path):
-            return False, "Hub component files are read-only. Make a component copy to edit them."
+        installer = self._get_installer()
+        if installer is not None and installer.find_component_for_path(path):
+            return False, "This configuration belongs to a component package."
         blocked = deletion_blocked_reason(path)
         if blocked:
             return False, blocked
@@ -2120,6 +2056,7 @@ class ConfigTreeWidget(FileTreeWidget):
         invalidate_config_tree()
         new_rel = str(Path(rel_path).parent / new_name)
         self._refresh_changed_files(removed=[path], added=[target])
+        self.file_renamed.emit(rel_path, new_rel)
         self.select_file(new_rel)
         return new_rel, None
 
@@ -2268,6 +2205,9 @@ class ConfigTreeWidget(FileTreeWidget):
         target = self.root_dir / rel_path
         if not target.exists() or not target.is_dir():
             return False, f"Folder '{rel_path}' does not exist."
+        installer = self._get_installer()
+        if installer is not None and installer.find_component_for_path(target):
+            return False, "This folder belongs to a source package."
         blocked = deletion_blocked_reason(target)
         if blocked:
             return False, blocked
@@ -2363,42 +2303,27 @@ class ConfigTreeWidget(FileTreeWidget):
         installer = self._get_installer()
         comp_meta = installer.find_component_for_path(full_path) if installer else None
 
-        if comp_meta and comp_meta.get("kind") == "model":
-            from .component_actions import ComponentDevelopmentActions
-            from src.app.components.models import HubComponent
-            actions = ComponentDevelopmentActions(installer.workspace_dir, self)
-            component = HubComponent.from_dict(comp_meta)
-            record = actions.service.state()["records"].get(component.id, {})
-            if record.get("source") == "local":
-                if actions.delete_local(component, installer):
-                    self.dir_deleted.emit(rel_path)
-                    self.populate()
-                return
         if comp_meta:
-            comp_name = comp_meta.get("name") or comp_meta.get("id")
-            dlg = ComponentDeleteDialog(rel_path, comp_name, parent=self)
-            if dlg.exec() != QDialog.DialogCode.Accepted or dlg.choice == "cancel":
+            if comp_meta.get("origin") not in ("hub", "local_archive"):
+                QMessageBox.warning(self, "Cannot delete", "This folder belongs to a source package.")
                 return
-            if dlg.choice == "uninstall":
-                if comp_meta.get("kind") == "model":
-                    from src.app.components.models import HubComponent
-                    try:
-                        installer.uninstall(HubComponent.from_dict(comp_meta))
-                    except Exception as exc:
-                        QMessageBox.warning(self, "Uninstall failed", str(exc))
-                        return
-                    from .component_actions import ComponentDevelopmentActions
-                    ComponentDevelopmentActions(installer.workspace_dir, self).changed(comp_meta["id"], "uninstall")
-                else:
-                    installer.uninstall_by_metadata(comp_meta)
-                self.dir_deleted.emit(rel_path)
-                self.populate()
+            from .component_actions import component_host_attribute
+            from .hub.dialog import UninstallComponentDialog
+
+            comp_name = comp_meta.get("name") or comp_meta["id"]
+            if UninstallComponentDialog(comp_name, parent=self).exec() != QDialog.DialogCode.Accepted:
                 return
-            elif dlg.choice == "delete_only":
-                removed, err = self.delete_dir(rel_path)
-                if not removed:
-                    QMessageBox.critical(self, "Delete failed", err)
+            client = component_host_attribute(self, "hub_client")
+            if client is not None:
+                installer = client.installer
+            try:
+                installer.uninstall_by_metadata(comp_meta)
+            except Exception as exc:
+                QMessageBox.warning(self, "Uninstall failed", str(exc))
                 return
+            self.dir_deleted.emit(rel_path)
+            self.populate()
+            return
 
         blocked = deletion_blocked_reason(full_path)
         if blocked:
@@ -2453,8 +2378,9 @@ class ConfigTreeWidget(FileTreeWidget):
             action_select.triggered.connect(lambda: self._on_item_clicked(item, 0))
             action_new_tab = menu.addAction("Open in New Tab")
             action_new_tab.triggered.connect(lambda: self.open_item(item, "tab"))
-            action_split = menu.addAction("Open to the Right")
-            action_split.triggered.connect(lambda: self.open_item(item, "split"))
+            if self.mode != "components":
+                action_split = menu.addAction("Open to the Right")
+                action_split.triggered.connect(lambda: self.open_item(item, "split"))
             label_dup = (
                 "Copy YAML…" if self.mode == "components"
                 else "Duplicate Experiment…" if self.mode in ("experiments", "experiment")
@@ -2465,24 +2391,6 @@ class ConfigTreeWidget(FileTreeWidget):
                 (lambda: self.prompt_duplicate_component_yaml(data["rel_path"])) if self.mode == "components" else self.prompt_duplicate
             )
             if self.mode == "components":
-                from src.app.services.local_components import LocalComponents
-
-                from src.app.services.component_exporter import find_component_assets
-                config = Path(data.get("path") or self.root_dir / data["rel_path"])
-                from src.app.workspace import WorkspacePaths
-                paths = WorkspacePaths.from_config_root(self.root_dir)
-                assets = find_component_assets(config, data["rel_path"], workspace_dir=paths)
-                if assets.get("meta"):
-                    def hide_component():
-                        LocalComponents(paths.root).set_hidden(assets["comp_id"])
-                        from .config_panel.catalogs import invalidate_config_tree
-                        invalidate_config_tree()
-                        client = getattr(self.window(), "hub_client", None)
-                        if client:
-                            client.componentChanged.emit(assets["comp_id"], "visibility")
-                            client.indexLoaded.emit(client.components)
-                        self.populate()
-                    menu.addAction("Hide component", hide_component)
                 action_deep = menu.addAction("Create editable copy")
                 action_deep.triggered.connect(lambda: self.prompt_deep_copy_component(data["rel_path"]))
             rel = data["rel_path"]
@@ -2508,19 +2416,18 @@ class ConfigTreeWidget(FileTreeWidget):
                 action_new_folder.triggered.connect(lambda: self.prompt_new_folder(rel))
                 action_rename_dir = menu.addAction("Rename Folder…")
                 action_rename_dir.triggered.connect(lambda: self.prompt_rename_dir(rel))
-            else:
-                if rel == "system":
-                    action_new_folder = menu.addAction("New Subfolder…")
-                    action_new_folder.triggered.connect(lambda: self.prompt_new_folder(rel))
-                else:
-                    action_new = menu.addAction("New Component in this category…")
-                    cat_name = Path(data["rel_path"]).name
-                    action_new.triggered.connect(lambda: self._create_in_specific_component_category(cat_name))
-                    action_new_folder = menu.addAction("New Subfolder…")
-                    action_new_folder.triggered.connect(lambda: self.prompt_new_folder(rel))
-                    if not data.get("is_group"):
-                        action_rename_dir = menu.addAction("Rename Folder…")
-                        action_rename_dir.triggered.connect(lambda: self.prompt_rename_dir(rel))
+            elif rel != "system":
+                action_new = menu.addAction("New Component in this category…")
+                action_new.triggered.connect(lambda: self._create_in_specific_component_category(rel))
+                action_new_folder = menu.addAction("New Subfolder…")
+                action_new_folder.triggered.connect(lambda: self.prompt_new_folder(rel))
+                if not data.get("is_group") and not Path(rel).is_relative_to("site"):
+                    action_rename_dir = menu.addAction("Rename Folder…")
+                    action_rename_dir.triggered.connect(lambda: self.prompt_rename_dir(rel))
+            if is_exp and not (dir_path / GROUP_DEFAULTS).exists():
+                action_defaults = menu.addAction("Add Group Defaults")
+                action_defaults.setToolTip("Settings every experiment in this folder and its subfolders gets.")
+                action_defaults.triggered.connect(lambda: self.add_group_defaults(dir_path))
 
         menu.addSeparator()
         action_collapse = menu.addAction("Collapse All")
@@ -2528,13 +2435,30 @@ class ConfigTreeWidget(FileTreeWidget):
         action_expand = menu.addAction("Expand All")
         action_expand.triggered.connect(self.expand_all)
 
+    def add_group_defaults(self, folder: Path) -> str | None:
+        """Write an empty group defaults file in an experiment folder and open it."""
+        target = Path(folder) / GROUP_DEFAULTS
+        if target.exists():
+            return None
+        try:
+            target.write_text("# @package _global_\n", encoding="utf-8")
+        except OSError as exc:
+            QMessageBox.critical(self, "Error Creating Group Defaults", f"Could not create file:\n{exc}")
+            return None
+        rel_path = self._config_relative_path(target)
+        self._refresh_changed_files(added=[target])
+        self.select_file(rel_path, emit_signal=True)
+        return rel_path
+
     def _create_in_specific_group(self, group_name):
         self.prompt_new_in_group(group=group_name)
 
     def prompt_new_component(self):
         """Prompt to create a new component configuration (agent, env, model, etc.)."""
-        categories = ["agent", "env", "model", "data", "eval", "plot", "paradigms", "site", "hydra", "workflow"]
-        existing = [p.name for p in self.root_dir.iterdir() if p.is_dir() and not p.name.startswith(".") and p.name not in ("experiment", "experiments")]
+        categories = ["agent", "env", "model", "data", "eval", "plot", "paradigms", "site", "hydra/sweeper"]
+        existing = [p.name for p in self.root_dir.iterdir()
+                    if p.is_dir() and not p.name.startswith(".")
+                    and p.name not in ("experiment", "experiments", "hydra", "workflow")]
         for e in sorted(existing):
             if e not in categories:
                 categories.append(e)
@@ -2546,6 +2470,9 @@ class ConfigTreeWidget(FileTreeWidget):
         if not ok or not cat.strip():
             return
         cat = cat.strip()
+        if (self.root_dir / cat).resolve().is_relative_to(self.root_dir.resolve() / "workflow"):
+            QMessageBox.information(self, "New Workflow", "Create workflows in the Workflows panel.")
+            return
 
         name, ok2 = QInputDialog.getText(
             self, "New Component Name", f"Component name in '{cat}':",
@@ -2564,8 +2491,9 @@ class ConfigTreeWidget(FileTreeWidget):
             QMessageBox.warning(self, "File Exists", f"Component file already exists:\n{target_file}")
             return
 
+        package = "hydra.sweeper" if Path(cat).is_relative_to("hydra/sweeper") else cat.partition("/")[0]
         content = (
-            f"# @package {cat}\n"
+            f"# @package {package}\n"
             f"# Modular component configuration: {cat}/{filename}\n\n"
             f"name: {name.replace('.yaml', '')}\n"
         )
@@ -2592,8 +2520,9 @@ class ConfigTreeWidget(FileTreeWidget):
             QMessageBox.warning(self, "File Exists", f"Component file already exists:\n{target_file}")
             return
 
+        package = "hydra.sweeper" if Path(cat_name).is_relative_to("hydra/sweeper") else cat_name.partition("/")[0]
         content = (
-            f"# @package {cat_name}\n"
+            f"# @package {package}\n"
             f"# Modular component configuration: {cat_name}/{filename}\n\n"
             f"name: {name.replace('.yaml', '')}\n"
         )

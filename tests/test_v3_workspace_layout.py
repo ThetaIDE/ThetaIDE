@@ -92,7 +92,7 @@ def test_composition_from_src_usr_config(tmp_path):
     (config / "experiment/group/_base.yaml").write_text(
         "# @package _global_\ndefaults:\n  - override /model: nested/wide\n  - _self_\nno_plot: true\n")
     (config / "experiment/group/run.yaml").write_text(
-        "# @package _global_\ndefaults:\n  - /experiment/group/_base\n  - _self_\nexperiment_id: run\n")
+        "# @package _global_\ndefaults:\n  - _self_\nexperiment_id: run\n")
     composed = compose_experiment("group/run", workspace=paths)
     assert composed.cfg.seed == 321
     assert composed.cfg.model.architecture == "wide"

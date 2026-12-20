@@ -22,12 +22,11 @@ methods:
   Inherited: {agent: demo/agent, model: demo/model, lr: 0.5}
 """
 NESTED = """# @package _global_
-defaults: [/experiment/group/_base, _self_]
 total_timesteps: 7000
 save_models: false
 """
 TRIAL = """# @package _global_
-defaults: [/experiment/group/nested/_base, _self_]
+defaults: [_self_]
 description: a trial
 total_timesteps: 9000
 env: {num_envs: 4}
@@ -52,7 +51,7 @@ def paths(tmp_path, monkeypatch):
 
 
 def test_nested_parents_and_profiles_reach_the_file_with_their_sources(paths):
-    found = inherited_config(REL, ["/experiment/group/nested/_base", "_self_"], workspace=paths)
+    found = inherited_config(REL, ["_self_"], workspace=paths)
     assert found.error == ""
     assert found.values["paradigm"] == "online_rl"
     assert found.values["total_timesteps"] == 7000 and found.values["save_models"] is False
@@ -77,20 +76,38 @@ def test_the_files_own_settings_over_what_it_inherits_are_the_launch(paths):
 
 
 def test_a_files_own_selection_does_not_hide_what_its_parents_select(paths):
-    found = inherited_config(REL, ["/experiment/group/_base", {"override /env": "other"}], workspace=paths)
+    found = inherited_config(REL, [{"override /env": "other"}], workspace=paths)
     assert found.selections["env"] == "demo" and found.values["env"] == {"name": "Other-v0"}
 
 
 def test_an_unusable_selection_keeps_everything_else(paths):
-    found = inherited_config(REL, ["/experiment/group/_base", {"override /site": "nowhere"}], workspace=paths)
+    found = inherited_config(REL, [{"override /site": "nowhere"}], workspace=paths)
     assert "site/nowhere" in found.error and "theta://" not in found.error
-    assert found.values["total_timesteps"] == 5000 and found.selections["env"] == "demo"
-    missing = inherited_config(REL, ["/experiment/gone/_base"], workspace=paths)
-    assert "experiment/gone/_base" in missing.error and missing.values == {}
+    assert found.values["total_timesteps"] == 7000 and found.selections["env"] == "demo"
+    missing = inherited_config(REL, ["/experiment/gone/parent"], workspace=paths)
+    assert "experiment/gone/parent" in missing.error and missing.values == {}
+
+
+def test_naming_group_defaults_is_reported_not_composed(paths):
+    found = inherited_config(REL, ["/experiment/group/_base", "_self_"], workspace=paths)
+    assert "applies to the experiments below it on its own" in found.error
+
+
+def test_a_group_defaults_file_inherits_from_the_folders_above_it(paths):
+    found = inherited_config("experiment/group/nested/_base.yaml", [], workspace=paths)
+    assert found.values["paradigm"] == "online_rl" and found.values["total_timesteps"] == 5000
+    assert found.sources["paradigm",] == "experiment/group/_base.yaml"
+
+
+def test_adding_group_defaults_to_a_folder_reaches_its_experiments(paths):
+    first = inherited_config(REL, ["_self_"], workspace=paths)
+    assert "description" not in first.values
+    (paths.config / "experiment/_base.yaml").write_text("# @package _global_\ndescription: everything\n")
+    assert inherited_config(REL, ["_self_"], workspace=paths).values["description"] == "everything"
 
 
 def test_results_follow_edits_to_a_parent(paths):
-    defaults = ["/experiment/group/nested/_base", "_self_"]
+    defaults = ["_self_"]
     first = inherited_config(REL, defaults, workspace=paths)
     assert inherited_config(REL, defaults, workspace=paths) is first
     (paths.config / "experiment/group/_base.yaml").write_text(BASE.replace("online_rl", "offline_rl"))
@@ -158,9 +175,9 @@ def test_overriding_an_inherited_setting_writes_only_that_setting(viewer, paths)
 
 def test_panel_reports_a_parent_it_cannot_compose(viewer):
     from PyQt6.QtWidgets import QLabel
-    viewer.raw_data["defaults"] = ["/experiment/gone/_base"]
+    viewer.raw_data["defaults"] = ["/experiment/gone/parent"]
     viewer._render_boxes()
-    assert "experiment/gone/_base" in viewer.findChild(QLabel, "inheritanceError").text()
+    assert "experiment/gone/parent" in viewer.findChild(QLabel, "inheritanceError").text()
     assert viewer.raw_data["total_timesteps"] == 9000
 
 

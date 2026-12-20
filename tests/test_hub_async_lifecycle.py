@@ -1,3 +1,4 @@
+import json
 import threading
 import time
 
@@ -28,7 +29,7 @@ def test_async_update_batches_callbacks_and_replaces_stale_card(tmp_path, monkey
     monkeypatch.setattr(client, 'fetch_index_async', lambda **kw: None)
     installed = ['1.0.0']
     monkeypatch.setattr(client.installer, 'check_installed', lambda c: (True, installed[0]))
-    view = HubView(client, show_footer=False)
+    view = HubView(client)
     view._populate_cards(client.components)
     threads, finished, progress = [], [], []
     client.componentChanged.connect(lambda *args: threads.append(QThread.currentThread()))
@@ -68,7 +69,7 @@ def test_failed_update_is_visible_without_footer(tmp_path, monkeypatch):
         kwargs['progress_callback'](100, 100)
         raise ValueError('Local source changes must be preserved')
     monkeypatch.setattr(client.installer, 'install', fail)
-    view = HubView(client, show_footer=False)
+    view = HubView(client)
     view._populate_cards(client.components)
     finished = []
     client.installFinished.connect(lambda *args: finished.append(args))
@@ -94,3 +95,35 @@ def test_fetch_publishes_on_main_thread(tmp_path, monkeypatch):
     gate.set()
     wait_for(lambda: bool(seen))
     assert seen == [app.thread()]
+
+
+def test_first_open_displays_cached_cards_while_registry_revalidates(tmp_path, monkeypatch):
+    client = HubClient(tmp_path, tmp_path / '.thetaide')
+    client.cache_file.write_text(json.dumps({'components': [
+        {'id': 'suite', 'name': 'Data Suite', 'kind': 'suite', 'version': '1.0'},
+        {'id': 'cached', 'name': 'Cached', 'kind': 'datamodule', 'version': '1.0'},
+    ]}))
+    remote_ready = threading.Event()
+
+    def fetch(**kwargs):
+        remote_ready.wait(5)
+        return [
+            HubComponent(id='suite', name='Data Suite', kind='suite', version='1.1', extra={'provides': ['fresh']}),
+            HubComponent(id='fresh', name='Fresh', kind='datamodule', version='1.0'),
+        ]
+
+    monkeypatch.setattr(client, 'fetch_index_sync', fetch)
+    monkeypatch.setattr(HubClient, 'fetch_index_async', fetch_async)
+    view = HubView(client)
+    try:
+        wait_for(lambda: view.visible_ids() == ['suite', 'cached'])
+        assert client._fetching
+        assert view.status_label.isHidden()
+        suite = view.cards['suite']
+        assert suite.btn_members.isHidden()
+    finally:
+        remote_ready.set()
+    wait_for(lambda: view.visible_ids() == ['suite', 'fresh'])
+    assert view.cards['suite'] is suite
+    assert set(suite.child_rows) == {'fresh'}
+    view.deleteLater()

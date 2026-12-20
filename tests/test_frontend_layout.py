@@ -122,7 +122,7 @@ BUILTIN_PANES = [
     "components", "config", "workflows", "monitor", "results", "plots", "terminal", "console",
 ]
 DEFAULT_TAB_ORDER = [
-    "components", "config", "workflows", "monitor", "results", "plots", "tensorboard",
+    "components", "config", "workflows", "monitor", "results", "plots",
     "terminal", "console",
     # Registered after the panes settings.toml lists, so load_layout leaves it
     # at the end rather than in the position app.py adds it.
@@ -191,6 +191,38 @@ class TestWindowLayoutAndSliders(unittest.TestCase):
         self.assertFalse(self.window.pane_sliders["tensorboard"].isChecked())
         self.window.pane_sliders["tensorboard"].setChecked(True)
         self.assertTrue(self.window.tabs.is_tab_visible("tensorboard"))
+
+    def test_the_view_menu_lists_plugin_panels(self):
+        view = next(a.menu() for a in self.window.menuBar().actions() if a.text() == "View")
+        view.aboutToShow.emit()
+        view.aboutToShow.emit()  # rebuilt each time, never duplicated
+        texts = [a.text() for a in view.actions()]
+        self.assertEqual(texts.count("TensorBoard"), 1)
+        self.assertLess(texts.index("TensorBoard"), texts.index("Terminal"))
+        self.assertTrue(self.window.plugin_manager.disable_plugin("tensorboard"))
+        view.aboutToShow.emit()
+        self.assertNotIn("TensorBoard", [a.text() for a in view.actions()])
+
+    def test_a_package_with_a_panel_brings_it_in_when_installed(self):
+        from src.app.components.archive import component_from_archive
+        from src.app.components.development import ComponentDevelopment
+        from src.app.services.component_exporter import ComponentExporter, ComponentExportOptions
+        service = ComponentDevelopment(self.window.workspace_paths)
+        folder = self.data_dir / "repo" / "relay"
+        service.new("telemetry_sink", "relay", folder)
+        service.new("plugin", "relay", folder)
+        exported = ComponentExporter(service.paths).export(str(folder), ComponentExportOptions(output_path=self.data_dir / "relay.zip"))
+        self.assertTrue(exported.success, exported.error)
+        service.installer.install(component_from_archive(exported.export_path), install_dependencies=False)
+        self.window._on_hub_component_changed("relay", "install")
+        self.assertIn("relay", self.window.plugin_manager.manifests)
+        self.window.plugin_manager.enable_plugin("relay")
+        self.assertIn("relay", self.window.tabs.tabs)
+        self.window.plugin_manager.disable_plugin("relay")
+        service.installer.uninstall(component_from_archive(exported.export_path))
+        self.window._on_hub_component_changed("relay", "uninstall")
+        self.assertNotIn("relay", self.window.plugin_manager.manifests)
+        self.assertNotIn("relay", self.window.tabs.tabs)
 
     def test_a_plugin_switch_comes_and_goes_with_the_plugin(self):
         self.assertTrue(self.window.plugin_manager.disable_plugin("tensorboard"))

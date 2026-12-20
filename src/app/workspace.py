@@ -21,6 +21,9 @@ WORKSPACE_LAYOUT = {
     "docs": "docs",
     "state": ".thetaide",
     "identity": ".thetaide/workspace.json",
+    # Package folders outside the workspace that `theta component link` registered. Their paths are
+    # this machine's, so the file stays local state.
+    "links": ".thetaide/linked_packages.json",
 }
 # Installed packages belong to the application, not to a workspace: they live in its store,
 # ``src/plugins`` of the application unless THETA_STORE names another (a release build's
@@ -207,6 +210,13 @@ class WorkspacePaths:
     def app_roots(self):
         return (self.bundled_app, self.installed_app, self.user_app)
 
+    @property
+    def linked_packages(self):
+        """Authored package folders outside the workspace, as `theta component link` recorded them."""
+        import json
+        path = self.root / WORKSPACE_LAYOUT["links"]
+        return tuple(Path(p) for p in json.loads(path.read_text())["packages"]) if path.is_file() else ()
+
     def user(self, kind): return self.root / workspace_layout(kind)
 
     @property
@@ -252,6 +262,8 @@ class WorkspacePaths:
         candidates = sorted({p.resolve() for root in self.component_roots if root.is_dir()
                        for p in root.rglob(".theta_component.json")
                        if not any(part in ("__pycache__", ".git", "node_modules") for part in p.parts)}, key=lambda p: (len(p.parts), str(p)))
+        candidates += [(root / ".theta_component.json").resolve() for root in self.linked_packages
+                       if (root / ".theta_component.json").is_file()]
         result, package_roots = [], []
         for path in candidates:
             if any(path.is_relative_to(root) for root in package_roots): continue

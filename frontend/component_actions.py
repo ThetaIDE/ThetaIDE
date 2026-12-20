@@ -87,21 +87,15 @@ class DeleteComponentDialog(QDialog):
         self,
         comp_name: str,
         files_to_delete: List[Path],
-        is_component: bool = True,
         is_hub_installed: bool = False,
         parent=None,
     ):
         super().__init__(parent)
-        self.is_component = is_component
-        self.is_hub_installed = is_hub_installed
         self.dont_ask_again = False
 
         if is_hub_installed:
             self.setWindowTitle("Uninstall Component")
             action_verb = "Uninstall"
-        elif is_component:
-            self.setWindowTitle("Delete Component")
-            action_verb = "Delete"
         else:
             self.setWindowTitle("Delete Configuration")
             action_verb = "Delete"
@@ -130,18 +124,6 @@ class DeleteComponentDialog(QDialog):
                     f"Are you sure you want to uninstall Hub component <b>{comp_name}</b>?<br>"
                     "The source code will be removed and its YAML hidden. Edited YAML is preserved in ignored IDE "
                     "storage and restored when the component is reinstalled:"
-                )
-        elif is_component:
-            if configs_count > 1:
-                desc_text = (
-                    f"This file is part of local component <b>{comp_name}</b>, which provides "
-                    f"<b>{configs_count} configurations</b>.<br><br>"
-                    f"Are you sure you want to delete this component, including its source code directory and all configurations?"
-                )
-            else:
-                desc_text = (
-                    f"Are you sure you want to delete component <b>{comp_name}</b>?<br>"
-                    "This action cannot be undone. Its source code directory and configuration file will be permanently deleted:"
                 )
         else:
             desc_text = (
@@ -264,9 +246,6 @@ class ComponentDevelopmentActions:
             if begin is None and tree is not None:
                 begin = tree.begin_deep_copy_component
             if begin is not None:
-                show_params = component_host_attribute(self.parent, "show_params")
-                if show_params:
-                    show_params()
                 begin(Path(config))
             else:
                 self._begin_inline_copy(config)
@@ -344,7 +323,6 @@ class ComponentDevelopmentActions:
                 return
             panel = component_host_attribute(self.parent, "components_panel")
             if panel:
-                panel.show_params()
                 panel.components_tree._select_created_component_file(copied)
                 tabs = component_host_attribute(self.parent, "tabs")
                 if tabs:
@@ -358,19 +336,3 @@ class ComponentDevelopmentActions:
         editor.escape_pressed.connect(cancel)
         editor.lost_focus_empty.connect(cancel)
         editor.setFocus()
-
-    def delete_local(self, component, installer):
-        from PyQt6.QtWidgets import QMessageBox
-        try:
-            paths, references = self.service.deletion_details(component, installer)
-            detail = "Move these locations to Trash:\n" + "\n".join(map(str, paths))
-            detail += "\nReferenced experiments:\n" + ("\n".join(map(str, references)) or "None")
-            if QMessageBox.question(self.parent, "Delete local component", detail) != QMessageBox.StandardButton.Yes:
-                return False
-            from PyQt6.QtCore import QFile
-            self.service.delete(component, installer, trash=QFile.moveToTrash)
-            self.changed(component.id, "delete")
-            return True
-        except Exception as exc:
-            QMessageBox.warning(self.parent, "Delete failed", str(exc))
-            return False

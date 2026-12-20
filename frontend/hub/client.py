@@ -24,6 +24,7 @@ class HubClient(QObject):
     installFinished = pyqtSignal(str, bool, str)  # (component_id, success, message)
     uninstallFinished = pyqtSignal(str, bool, str)  # (component_id, success, message)
     componentChanged = pyqtSignal(str, str)  # (component_id, action: "install" | "uninstall")
+    _cachedIndexLoaded = pyqtSignal(list)
     _indexFetched = pyqtSignal(object, str)
     _operationDone = pyqtSignal(str, str, bool, str, object)
     _installerChanged = pyqtSignal(str, str)
@@ -42,7 +43,9 @@ class HubClient(QObject):
         self._busy = set()
         self._fetching = False
         self._refresh_pending = False
+        self._index_loaded = False
         self.registry_notice = ""  # set when the last fetch fell back to the cached registry
+        self._cachedIndexLoaded.connect(self._publish_index, Qt.ConnectionType.QueuedConnection)
         self._indexFetched.connect(self._accept_index, Qt.ConnectionType.QueuedConnection)
         self._operationDone.connect(self._finish_operation, Qt.ConnectionType.QueuedConnection)
         self._installerChanged.connect(self._handle_installer_change, Qt.ConnectionType.QueuedConnection)
@@ -107,16 +110,24 @@ class HubClient(QObject):
         if error:
             self.fetchFailed.emit(error)
         else:
-            self.components = components
-            try:
-                self.refresh_local_components()
-            except Exception as exc:
-                self.fetchFailed.emit(str(exc))
-            else:
-                self.indexLoaded.emit(self.components)
+            self._publish_index(components)
         if self._refresh_pending:
             self._refresh_pending = False
             self.fetch_index_async(force=True)
+
+    @pyqtSlot(list)
+    def _publish_index(self, components):
+        try:
+            self._replace_index(components)
+        except Exception as exc:
+            self.fetchFailed.emit(str(exc))
+        else:
+            self.indexLoaded.emit(self.components)
+
+    def _replace_index(self, components):
+        self.components = components
+        self.refresh_local_components()
+        self._index_loaded = True
 
     @pyqtSlot(str, str, bool, str, object)
     def _finish_operation(self, component_id, action, success, message, events):
@@ -210,21 +221,33 @@ class HubClient(QObject):
         if data is None:
             data = {"components": []}
 
-        raw_list = data if isinstance(data, list) else data.get("components", [])
-        components = [HubComponent.from_dict(item) for item in raw_list]
+        components = self._parse_index(data)
         if _publish:
-            self.components = components
-            self.refresh_local_components()
+            self._replace_index(components)
             return self.components
         return components
 
+    @staticmethod
+    def _parse_index(data):
+        raw_list = data if isinstance(data, list) else data.get("components", [])
+        return [HubComponent.from_dict(item) for item in raw_list]
+
     def fetch_index_async(self, force: bool = False) -> None:
-        """Fetch registry asynchronously in a background thread."""
+        """Show an available cached index on first open while revalidating it in the background."""
         if self._fetching:
             self._refresh_pending |= force
             return
         self._fetching = True
+        show_cache = not force and not self._index_loaded
+
         def worker():
+            if show_cache:
+                try:
+                    cached = self._parse_index(json.loads(self.cache_file.read_text(encoding="utf-8")))
+                except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                    pass  # A missing or invalid cache must not prevent the remote fetch.
+                else:
+                    self._safe_emit(self._cachedIndexLoaded, cached)
             try:
                 comps = self.fetch_index_sync(force=force, _publish=False)
                 self._safe_emit(self._indexFetched, comps, "")
@@ -257,18 +280,14 @@ class HubClient(QObject):
         kind: Optional[str] = None,
         tag: Optional[str] = None,
         include_internal: bool = False,
-        show_hidden: bool = False,
         local_only: bool = False,
     ) -> List[HubComponent]:
         """Filter components by search query, component kind, or tag."""
         q = query.strip().lower()
-        hidden = set() if show_hidden else set(self.local_components.state()["hidden"])
         results = []
 
         for comp in self.components:
             if local_only and comp.extra.get("local_source") != "local":
-                continue
-            if comp.id in hidden:
                 continue
             # Skip hidden and package-internal subcomponents from browser search.
             if not include_internal and (comp.is_grouped_component or comp.hidden):

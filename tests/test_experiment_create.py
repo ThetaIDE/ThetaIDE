@@ -121,53 +121,52 @@ class TestExperimentYaml(unittest.TestCase):
         self.online = self.tree.paradigms["online_rl"]
         self.offline = self.tree.paradigms["offline_rl"]
 
-    def test_inherits_the_group_base(self):
-        data = parse(experiment_yaml("cartpole", "demo", self.online))
-        self.assertEqual(data["defaults"], ["cartpole/_base"])
+    def test_leaves_the_group_defaults_to_apply_on_their_own(self):
+        self.assertNotIn("defaults", parse(experiment_yaml("demo", self.online)))
 
     def test_sets_experiment_id(self):
-        self.assertEqual(parse(experiment_yaml("cartpole", "demo", self.online))["experiment_id"], "demo")
+        self.assertEqual(parse(experiment_yaml("demo", self.online))["experiment_id"], "demo")
 
     def test_online_keeps_rollout_fields(self):
-        data = parse(experiment_yaml("cartpole", "demo", self.online))
+        data = parse(experiment_yaml("demo", self.online))
         self.assertNotIn("intervals_count", data)
         self.assertIn("eval_episodes", data)
 
     def test_offline_keeps_the_evaluation(self):
-        data = parse(experiment_yaml("mimic", "demo", self.offline))
+        data = parse(experiment_yaml("demo", self.offline))
         self.assertNotIn("intervals_count", data)
         self.assertIn("eval_episodes", data)
 
     def test_supervised_omits_forbidden_fields(self):
-        data = parse(experiment_yaml("mimic", "demo", self.tree.paradigms["supervised"]))
+        data = parse(experiment_yaml("demo", self.tree.paradigms["supervised"]))
         self.assertNotIn("intervals_count", data)
         self.assertNotIn("eval_episodes", data)
 
     def test_unknown_paradigm_keeps_both_fields(self):
         """With no paradigm to consult, stay permissive and let the backend rule."""
-        data = parse(experiment_yaml("cartpole", "demo", None))
+        data = parse(experiment_yaml("demo", None))
         self.assertNotIn("intervals_count", data)
         self.assertIn("eval_episodes", data)
 
     def test_methods_block_is_written(self):
-        data = parse(experiment_yaml("cartpole", "demo", self.online, agent="ppo", model="dnn"))
+        data = parse(experiment_yaml("demo", self.online, agent="ppo", model="dnn"))
         self.assertEqual(data["methods"]["ppo_dnn"], {"agent": "ppo", "model": "dnn"})
 
     def test_method_name_follows_agent_model_convention(self):
-        data = parse(experiment_yaml("mimic", "demo", self.offline, agent="cql", model="blendrl"))
+        data = parse(experiment_yaml("demo", self.offline, agent="cql", model="blendrl"))
         self.assertIn("cql_blendrl", data["methods"])
 
     def test_model_is_not_guessed_when_no_component_is_selected(self):
-        data = parse(experiment_yaml("cartpole", "demo", self.online, agent="ppo"))
+        data = parse(experiment_yaml("demo", self.online, agent="ppo"))
         self.assertEqual(data["methods"]["ppo"], {"agent": "ppo"})
 
     def test_no_methods_block_without_an_agent(self):
-        self.assertNotIn("methods", parse(experiment_yaml("cartpole", "demo", self.online)))
+        self.assertNotIn("methods", parse(experiment_yaml("demo", self.online)))
 
     def test_output_is_valid_yaml_for_every_paradigm(self):
         for name, paradigm in self.tree.paradigms.items():
             agents = [a.name for a in self.tree.agents_for(name)]
-            text = experiment_yaml("grp", "demo", paradigm, agents[0] if agents else None)
+            text = experiment_yaml("demo", paradigm, agents[0] if agents else None)
             self.assertIsInstance(parse(text), dict, f"{name} produced invalid YAML")
 
 
@@ -184,7 +183,7 @@ class TestGeneratedExperimentsMatchParadigmRules(unittest.TestCase):
             paradigm = tree.paradigms.get(group.paradigm)
             if paradigm is None:
                 continue
-            data = parse(experiment_yaml(name, "demo", paradigm))
+            data = parse(experiment_yaml("demo", paradigm))
             for field in ("intervals_count", "eval_episodes"):
                 if not paradigm.field_enabled(field):
                     self.assertNotIn(field, data, f"{name} ({group.paradigm}) wrote forbidden {field}")
@@ -274,12 +273,12 @@ class TestAgentlessParadigms(unittest.TestCase):
             self.assertNotIn("agent", spec, f"{name} unexpectedly names an agent")
 
     def test_a_model_alone_writes_a_methods_block(self):
-        data = parse(experiment_yaml("early_prediction", "demo", self.supervised, model="lstm"))
+        data = parse(experiment_yaml("demo", self.supervised, model="lstm"))
         self.assertEqual(data["methods"], {"lstm": {"model": "lstm"}})
 
     def test_a_model_only_method_omits_the_agent_key(self):
         """A null agent would fail the registry lookup rather than be ignored."""
-        data = parse(experiment_yaml("early_prediction", "demo", self.supervised, model="lstm"))
+        data = parse(experiment_yaml("demo", self.supervised, model="lstm"))
         self.assertNotIn("agent", data["methods"]["lstm"])
 
     def test_add_method_without_an_agent_is_named_for_the_model(self):
@@ -322,7 +321,7 @@ class TestAgentlessParadigms(unittest.TestCase):
 
     def test_a_generated_supervised_experiment_satisfies_non_empty_methods(self):
         self.assertFalse(self.supervised.allows_algorithm)
-        data = parse(experiment_yaml("early_prediction", "demo", self.supervised, model="lstm"))
+        data = parse(experiment_yaml("demo", self.supervised, model="lstm"))
         self.assertTrue(data["methods"])
 
 
@@ -346,20 +345,20 @@ class TestEveryAgentlessParadigm(unittest.TestCase):
     def test_each_generates_a_methods_block_from_a_model_alone(self):
         for name, paradigm in self.agentless.items():
             with self.subTest(paradigm=name):
-                data = parse(experiment_yaml("grp", "demo", paradigm, None, "lstm"))
+                data = parse(experiment_yaml("demo", paradigm, None, "lstm"))
                 self.assertEqual(data["methods"], {"lstm": {"model": "lstm"}})
 
     def test_none_of_them_writes_an_agent_key(self):
         for name, paradigm in self.agentless.items():
             with self.subTest(paradigm=name):
-                data = parse(experiment_yaml("grp", "demo", paradigm, None, "lstm"))
+                data = parse(experiment_yaml("demo", paradigm, None, "lstm"))
                 for spec in data["methods"].values():
                     self.assertNotIn("agent", spec)
 
     def test_each_omits_the_fields_it_forbids(self):
         for name, paradigm in self.agentless.items():
             with self.subTest(paradigm=name):
-                data = parse(experiment_yaml("grp", "demo", paradigm, None, "lstm"))
+                data = parse(experiment_yaml("demo", paradigm, None, "lstm"))
                 for field_name in ("eval_episodes",):
                     if not paradigm.field_enabled(field_name):
                         self.assertNotIn(field_name, data)

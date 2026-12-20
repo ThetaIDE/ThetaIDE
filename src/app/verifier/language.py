@@ -86,6 +86,9 @@ def settings_of(value) -> dict:
 SELECTION = {"type": ["string", "object", "null"]}
 OPEN = {"type": ["object", "null"]}
 
+# A telemetry sink instance: the host reads `component` and `enabled`; the sink owns every other key.
+SINK_INSTANCE = {"type": ["object", "null"], "properties": {"component": text(), "enabled": flag()}}
+
 RESOURCES = _block(
     "Hardware this experiment asks a scheduler for, over the site's own values.",
     partition=text(), account=text(), qos=text(), cores=count(minimum=1), memory={"type": ["string", "integer", "null"]},
@@ -162,9 +165,11 @@ EXPERIMENT = {
     "experiment_stamp_format": {"enum": [EXPERIMENT_STAMP_FORMAT, LEGACY_EXPERIMENT_STAMP_FORMAT]},
     # What it records and scores
     "telemetry": _block(
-        "Recorded metrics.", metrics={"type": ["array", "string", "null"]}, sinks={"type": ["array", "string", "null"]},
+        "Recorded metrics.", metrics={"type": ["array", "string", "null"]},
+        sinks=_setting(["object", "null"], "Package destinations for the run's records, by instance name.",
+                       additionalProperties=SINK_INSTANCE),
         system_interval=number(minimum=0), monitors=_block(enabled=flag(), disabled=items(type="string"), removed=items(type="string"))),
-    "monitors": OPEN, "logging": _block("Run loggers.", backends=OPEN),
+    "monitors": OPEN,
     "objective": _block("The score of a run or sweep trial.", component=text(), params=OPEN),
     "tuning": _block("A hyperparameter sweep.", component=text(), metric=text(),
                      direction={"enum": ["minimize", "maximize", None]}, options=OPEN),
