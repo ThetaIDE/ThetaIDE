@@ -91,9 +91,9 @@ Worth settling before any public release.
 |---|---|---|---|
 | mcp | — | not installed locally | `mcp>=1.12,<2` |
 
-### Vendored browser libraries
+### Vendored libraries and fonts
 
-Shipped as pinned files with their licence texts beside them (`LICENSE-<name>.txt`).
+Shipped as pinned files with their licence texts beside them (`LICENSE-<name>.txt`, or `<Font>-OFL.txt` for fonts).
 
 | Package | Version in use | Licence | Vendored as |
 |---|---|---|---|
@@ -103,3 +103,8 @@ Shipped as pinned files with their licence texts beside them (`LICENSE-<name>.tx
 | [libghostty-vt (Ghostty)](https://github.com/ghostty-org/ghostty) | c3203ea4b169 | MIT | `frontend/terminal/web/ghostty-vt.wasm` |
 | [ghostty-web (Coder, AurigaX fork 0.3.9; now Theta's own source)](https://github.com/aurigax-ai/ghostty-web) | 0.3.9 | MIT | `frontend/terminal/web/src` |
 | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | 2.304 | OFL-1.1 | `frontend/terminal/vendor/JetBrainsMono-Variable.ttf` |
+| [DM Sans](https://github.com/googlefonts/dm-fonts) | 4.004 | OFL-1.1 | `frontend/fonts/DMSans-Variable.ttf` |
+| [IBM Plex Sans](https://github.com/IBM/plex) | 3.201 | OFL-1.1 | `frontend/fonts/IBMPlexSans-Variable.ttf` |
+| [Manrope](https://github.com/googlefonts/manrope) | 4.505 | OFL-1.1 | `frontend/fonts/Manrope-Variable.ttf` |
+| [Source Serif 4](https://github.com/adobe-fonts/source-serif) | 4.004 | OFL-1.1 | `frontend/fonts/SourceSerif4-Variable.ttf` |
+| [VT323](https://github.com/phoikoi/VT323) | 2.000 | OFL-1.1 | `frontend/fonts/VT323-Regular.ttf` |

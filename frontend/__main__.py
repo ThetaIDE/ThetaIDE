@@ -10,29 +10,39 @@ def _relaunch_through_macos_app_bundle() -> bool:
     """From a source checkout, open its local .app bundle so macOS gives the GUI a real ThetaIDE identity."""
     repo_root = Path(__file__).resolve().parent.parent
     bundle_builder = repo_root / "scripts" / "create_macos_app.py"
+    bundle_path = repo_root / ".thetaide" / "ThetaIDE.app"
+    launcher = bundle_path / "Contents" / "MacOS" / "ThetaIDE"
+    bundle_python = repo_root / "venv" / "bin" / "python"
     if (
         sys.platform != "darwin"
         or not bundle_builder.is_file()
-        or os.environ.get("THETAIDE_APP_BUNDLE") == "1"
+        or not bundle_python.is_file()
+        or os.environ.get("THETAIDE_APP_BUNDLE") == str(launcher)
         or os.environ.get("THETAIDE_DIRECT") == "1"
         or os.environ.get("QT_QPA_PLATFORM") == "offscreen"
         or any(arg in {"-h", "--help"} for arg in sys.argv[1:])
     ):
         return False
 
-    bundle_path = repo_root / ".thetaide" / "ThetaIDE.app"
-    launcher = bundle_path / "Contents" / "MacOS" / "ThetaIDE"
     try:
         with (bundle_path / "Contents" / "Info.plist").open("rb") as stream:
-            url_types = plistlib.load(stream).get("CFBundleURLTypes", [])
+            metadata = plistlib.load(stream)
         bundle_is_current = (
-            "export THETAIDE_APP_BUNDLE=1" in launcher.read_text(encoding="utf-8")
-            and any("thetaide" in entry.get("CFBundleURLSchemes", []) for entry in url_types)
+            metadata.get("CFBundleVersion") == "3"
+            and launcher.stat().st_mtime_ns >= max(
+                bundle_builder.stat().st_mtime_ns,
+                bundle_builder.with_name("macos_launcher.m").stat().st_mtime_ns,
+                (repo_root / "frontend" / "app_icon.py").stat().st_mtime_ns,
+                (repo_root / "frontend" / "icons" / "theta_bracket_icon.svg").stat().st_mtime_ns,
+                bundle_python.stat().st_mtime_ns,
+            )
+            and (bundle_path / "Contents" / "Resources" / "ThetaIDE.icns").is_file()
+            and (bundle_path / "Contents" / "_CodeSignature" / "CodeResources").is_file()
         )
     except (OSError, ValueError, plistlib.InvalidFileException):
         bundle_is_current = False
     if not bundle_is_current:
-        subprocess.run([sys.executable, str(bundle_builder)], cwd=repo_root, check=True)
+        subprocess.run([str(bundle_python), str(bundle_builder)], cwd=repo_root, check=True)
 
     command = ["/usr/bin/open", "-n", str(bundle_path)]
     if sys.argv[1:]:

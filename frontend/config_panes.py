@@ -2,8 +2,7 @@
 
 Clicking a file opens it in the active tab, replacing what that tab showed. If the file is already
 open, its tab is focused instead. If the active tab is pinned, the file opens in a new tab beside it.
-A new tab or a new pane opens only when asked for, and a tab is pinned only by the user. No click or
-edit pins a tab implicitly.
+Double-clicking a file opens it in a new tab. A tab is pinned only by the user.
 """
 from pathlib import Path
 from typing import Callable, Optional
@@ -16,18 +15,17 @@ from PyQt6.QtWidgets import (
     QMenu,
     QMessageBox,
     QSplitter,
-    QTabBar,
     QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from .config_viewer import ConfigViewer
+from .document_tabs import DocumentTabBar
 from .sidetabs import svg_icon
 
 OPEN_HERE, OPEN_TAB, OPEN_SPLIT = "here", "tab", "split"
 TAB_MIME = "application/x-theta-config-tab"
-TAB_HEIGHT = 30
 DRAG_OUT_MARGIN = 12  # px a dragged tab must leave its bar vertically before it can move to another pane
 PIN_ICON_COLORS = {
     (QIcon.Mode.Normal, QIcon.State.Off): "accent",
@@ -44,7 +42,7 @@ def tab_label(rel_path: str) -> str:
     return f"{p.parent.name}/_base" if p.stem == "_base" else p.stem
 
 
-class ConfigTabBar(QTabBar):
+class ConfigTabBar(DocumentTabBar):
     """Tab bar for one pane. A tab dragged out of it can be dropped on another pane's bar."""
 
     def __init__(self, pane):
@@ -55,27 +53,15 @@ class ConfigTabBar(QTabBar):
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.setProperty("activePane", True)
 
-    def sizeHint(self):
-        hint = super().sizeHint()
-        hint.setHeight(TAB_HEIGHT)
-        return hint
-
-    def tabSizeHint(self, index):
-        hint = super().tabSizeHint(index)
-        hint.setHeight(TAB_HEIGHT)
-        return hint
-
     def mousePressEvent(self, event):
         workspace = self.pane.workspace
         workspace._set_active(self.pane, emit=False)
         index = self.tabAt(event.position().toPoint())
-        if event.button() == Qt.MouseButton.MiddleButton and index >= 0:
-            workspace.close_viewer(self.pane.widget(index))
-            return
         left = event.button() == Qt.MouseButton.LeftButton
         self._pressed_viewer = self.pane.widget(index) if left and index >= 0 else None
         super().mousePressEvent(event)
-        workspace._emit_current()
+        if event.button() != Qt.MouseButton.MiddleButton:
+            workspace._emit_current()
 
     def mouseMoveEvent(self, event):
         viewer = self._pressed_viewer
@@ -92,8 +78,6 @@ class ConfigTabBar(QTabBar):
 
     def mouseReleaseEvent(self, event):
         self._pressed_viewer = None
-        if event.button() == Qt.MouseButton.MiddleButton:
-            return  # the press already closed its tab; the tab now under the cursor stays
         super().mouseReleaseEvent(event)
 
     def _accepts(self, event):
@@ -126,6 +110,7 @@ class ConfigPane(QTabWidget):
     def __init__(self, workspace):
         super().__init__()
         self.workspace = workspace
+        self.setProperty("documentTabs", True)
         self.setTabBar(ConfigTabBar(self))
         self.setTabBarAutoHide(True)
         self.setTabsClosable(True)
@@ -134,11 +119,8 @@ class ConfigPane(QTabWidget):
         self.setAcceptDrops(True)
         # A click anywhere in the pane focuses something inside it, which makes it the active pane.
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
-        self.setStyleSheet(f"""
-            QTabBar {{ height: {TAB_HEIGHT}px; border: none; }}
-            QTabBar::tab {{ height: {TAB_HEIGHT}px; padding: 0 14px; border-bottom: 2px solid transparent; }}
-        """)
         bar = self.tabBar()
+        bar.setDrawBase(False)
         self.tabCloseRequested.connect(lambda index: workspace.close_viewer(self.widget(index)))
         self.currentChanged.connect(lambda _index: workspace._on_pane_current_changed(self))
         bar.tabBarDoubleClicked.connect(self._on_tab_double_clicked)
@@ -210,11 +192,11 @@ class ConfigWorkspace(QWidget):
     save_requested = pyqtSignal(object)            # the viewer that saved
     config_changed = pyqtSignal()
 
-    def __init__(self, settings_manager=None, parent=None, plugin_manager=None, *, workspace=None, workspace_open=True):
+    def __init__(self, settings_manager=None, parent=None, *, workspace=None, workspace_open=True, navigation_tree=None):
         super().__init__(parent)
         self.workspace = workspace
+        self.navigation_tree = navigation_tree
         self.settings_manager = settings_manager
-        self.plugin_manager = plugin_manager
         self.auto_save = True
         self.btn_save = None
 
@@ -236,6 +218,8 @@ class ConfigWorkspace(QWidget):
             self._active.setAcceptDrops(False)
             self._active.tabBar().setAcceptDrops(False)
             return
+        if navigation_tree is not None:
+            navigation_tree.document_opener = self.open_from_tree
 
         self._disk_contents: dict[str, bytes] = {}
         self._disk_stamps = {}
@@ -254,7 +238,7 @@ class ConfigWorkspace(QWidget):
 
         # Used when no tab is open, so current_viewer() is never None.
         self._fallback_viewer = ConfigViewer(
-            settings_manager=self.settings_manager, parent=self, plugin_manager=self.plugin_manager, workspace=self.workspace
+            settings_manager=self.settings_manager, parent=self, workspace=self.workspace
         )
         self._fallback_viewer.hide()
 
@@ -391,6 +375,39 @@ class ConfigWorkspace(QWidget):
 
     # ------------------------------------------------------------------ opening
 
+    def open_from_tree(self, file_path, rel_path, new_tab):
+        """Open a clicked file now and keep the replaced config if a double-click follows."""
+        if new_tab:
+            self.open_file(file_path, rel_path, OPEN_TAB)
+            return None
+        pane = self._active
+        previous = pane.currentWidget()
+        if previous is None:
+            self.open_file(file_path, rel_path)
+            return None
+        old_path, old_rel = previous.current_path, previous.current_rel_path
+        scroll = previous.scroll.verticalScrollBar().value()
+        viewer = self.open_file(file_path, rel_path)
+        if self._active is not pane:
+            def open_in_original_pane():
+                if not sip.isdeleted(pane) and not sip.isdeleted(viewer) and self.current_viewer() is viewer:
+                    self._set_active(pane, emit=False)
+                    self.open_file(file_path, rel_path, OPEN_TAB)
+
+            return open_in_original_pane
+        if old_path is None or viewer is not previous or viewer.current_rel_path == old_rel:
+            return None
+        opened_rel = viewer.current_rel_path
+
+        def keep_previous():
+            if (sip.isdeleted(viewer) or self._active is not pane or pane.currentWidget() is not viewer
+                    or viewer.current_rel_path != opened_rel or not old_path.is_file()):
+                return
+            if not any(other.current_rel_path == old_rel for other in pane.viewers()):
+                self._insert_deferred_viewer(pane, pane.indexOf(viewer), old_path, old_rel, scroll=scroll)
+
+        return keep_previous
+
     def open_file(self, file_path: Path | str, rel_path: str, target: str = OPEN_HERE) -> ConfigViewer:
         """Open a config.
 
@@ -442,8 +459,9 @@ class ConfigWorkspace(QWidget):
 
     def _create_viewer(self) -> ConfigViewer:
         viewer = ConfigViewer(
-            settings_manager=self.settings_manager, parent=self, plugin_manager=self.plugin_manager, workspace=self.workspace
+            settings_manager=self.settings_manager, parent=self, workspace=self.workspace
         )
+        viewer.navigation_tree = self.navigation_tree
         viewer.auto_save = self.auto_save
         viewer.btn_save = self.btn_save
         viewer.config_changed.connect(self.config_changed.emit)
@@ -460,6 +478,7 @@ class ConfigWorkspace(QWidget):
             return
         self._deferred_viewers.remove(viewer)
         viewer.load_file(viewer.current_path, viewer.current_rel_path)
+        viewer.scroll.verticalScrollBar().setValue(viewer._deferred_scroll)
         # Loading already discovers the current config generation.
         self._sync_file_watches()
 
@@ -854,16 +873,20 @@ class ConfigWorkspace(QWidget):
         splitter.addWidget(pane)
         leaves.append((pane, node["index"]))
         for tab in node["tabs"]:
-            viewer = self._create_viewer()
-            viewer._deferred_load = True
-            viewer.current_path = root_dir / tab["path"]
-            viewer.current_rel_path = tab["path"]
-            self._deferred_viewers.add(viewer)
-            if tab["pinned"]:
-                self._pinned.add(viewer)
-            pane.addTab(viewer, tab_label(tab["path"]))
-            self._update_tab(viewer)
+            self._insert_deferred_viewer(pane, pane.count(), root_dir / tab["path"], tab["path"], pinned=tab["pinned"])
         pane.setCurrentIndex(node["current"])
+
+    def _insert_deferred_viewer(self, pane, index, path, rel_path, *, pinned=False, scroll=0):
+        viewer = self._create_viewer()
+        viewer._deferred_load = True
+        viewer._deferred_scroll = scroll
+        viewer.current_path = path
+        viewer.current_rel_path = rel_path
+        self._deferred_viewers.add(viewer)
+        if pinned:
+            self._pinned.add(viewer)
+        pane.insertTab(index, viewer, tab_label(rel_path))
+        self._update_tab(viewer)
 
 
 def _restorable(node, root_dir: Path, counter: list) -> Optional[dict]:

@@ -253,6 +253,10 @@
         return false;
       };
 
+      term.onDesktopNotification(({ title, body }) => {
+        if (window.bridge) window.bridge.show_notification(title, body);
+      });
+
       // Keystrokes, pastes and the terminal's own replies (device attributes, cursor reports) go to the PTY.
       term.onData(send);
 

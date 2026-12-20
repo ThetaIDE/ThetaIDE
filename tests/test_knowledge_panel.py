@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
@@ -131,6 +132,40 @@ class TestProjectDocs(unittest.TestCase):
         view._on_link(QUrl("plans/PLAN.md"))
         self.assertEqual(view.current, self.docs / "plans" / "PLAN.md")
         self.assertIn("Step one.", view.browser.toPlainText())
+
+    def test_document_tabs_keep_the_source_editor_open_when_save_fails(self):
+        view = self.open_docs()
+        readme = self.docs / "README.md"
+        plan = self.docs / "plans" / "PLAN.md"
+        tabs = view.document_tabs
+        assert tabs.isHidden()
+        self.panel.resize(950, 600)
+        self.panel.show()
+        self.addCleanup(self.panel.close)
+        tree = view.docs_tree.tree
+        item = view.docs_tree.item_for(plan)
+        item.parent().setExpanded(True)
+        app.processEvents()
+        pos = tree.visualItemRect(item).center()
+        QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        assert view.current == plan and tabs.keys() == [plan] and tabs.isHidden()
+        QTest.mouseDClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        assert tabs.keys() == [readme, plan]
+        assert not tabs.isHidden()
+        view.start_edit()
+        view.editor.insertPlainText("Revised ")
+        with patch.object(view, "save", return_value=False):
+            tabs.bar.setCurrentIndex(0)
+            assert tabs.bar.currentIndex() == 1
+            assert view.current == plan and view.editing()
+            assert not self.panel.close_current_tab()
+        tabs.bar.setCurrentIndex(0)
+        assert view.current == readme
+        assert plan.read_text().startswith("# Revised ")
+        plan.unlink()
+        view.docs_tree.refresh()
+        assert tabs.keys() == [readme] and tabs.isHidden()
+        assert self.panel.close_current_tab() and view.current is None
 
     def test_expanding_a_folder_previews_its_only_nested_document(self):
         outer = self.docs / "reports"

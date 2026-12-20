@@ -68,7 +68,7 @@ uv pip install -e ".[dev,gui]"
 | `dev` | pytest (with coverage and timeouts), ruff, mypy, pre-commit, and the Optuna test dependencies |
 | `optuna` | Optuna hyperparameter tuning and the Hydra Optuna adapter |
 | `video` | pygame, vidmaker and OpenCV for rendering and recording |
-| `tensorboard` | TensorBoard for the optional built-in viewer plugin |
+| `tensorboard` | TensorBoard for the bundled TensorBoard package: its telemetry sink and its panel |
 | `all` | All of the above |
 
 The IDE composes and validates configurations in-process, then launches training in child processes.
@@ -129,8 +129,9 @@ theta-ide --workspace ~/research
 `scripts/verify_installed_distribution.py` builds this case end to end; see its docstring.
 
 There is no server to start first. The status bar shows **Pipeline ready** once the training pipeline has
-loaded. On macOS, the command automatically launches the local app bundle so the Dock and Mission Control
-associate the window with ThetaIDE instead of the Python interpreter.
+loaded. On macOS, a source checkout builds and opens its local app bundle with the Xcode Command Line
+Tools (`xcode-select --install`). Allow notifications when macOS asks so the app can post under
+**ThetaIDE** in Notification Center.
 
 Startup restores the active experiment first. Other saved config tabs load their
 forms when selected. You can edit while the active experiment validates; Run stays
@@ -147,15 +148,22 @@ See [Component development](COMPONENT_DEVELOPMENT.md) for the storage map.
 The existing `--data-dir` option selects application data paths; it does not migrate existing research files
 or establish an independent research-workspace lifecycle. IDE preferences and the selected theme are shared in `~/.config/thetaide/settings.toml`. Custom themes are also stored in `~/.config/thetaide/`.
 
-In **Settings → Appearance → Typography**, select a **Text style** to set its
-**Font family** and **Font size**. Sizes are relative to 100% display scale. Turn
-on **Preview custom typography** to apply your choices live. The preview is off
-by default, and turning it off keeps your choices for later. **Reset selected
-text style** restores the selected style's defaults. The preview includes
-[Manrope](https://github.com/googlefonts/manrope) for headings,
-[IBM Plex Sans](https://github.com/IBM/plex) for interface text, and
-[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) for code, paths,
-and numeric metrics. Hover a renamed parameter to see its YAML key.
+In **Settings → Appearance → Typography**, choose a typography theme. It sets the
+fonts, sizes and weights of all text in the app, and is saved as
+`appearance.typography_theme`:
+
+- **Theta** (`theta`) uses the platform's own fonts at Theta's standard sizes.
+- **Editorial** (`editorial`) sets light [Source Serif 4](https://github.com/adobe-fonts/source-serif)
+  headlines, documentation and metric values over [DM Sans](https://github.com/googlefonts/dm-fonts)
+  interface text, with readable parameter names. Hover a renamed parameter to see its YAML key.
+- **Terminal** (`terminal`) sets everything in [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono),
+  with [VT323](https://github.com/phoikoi/VT323) for titles, headings and metric values,
+  and shows parameters by their YAML keys.
+
+Under **Customize theme**, select a **Text style** to change its **Font family**
+and **Font size**. Sizes are relative to 100% display scale. Each typography theme
+keeps its own changes, under `[appearance.typography.<theme>]`. **Reset theme**
+restores the theme's choices for every text style.
 
 For frontend development, enable **Settings → Appearance → Developer → Show Reload
 button in footer** (`appearance.show_reload_button = true`). The **Reload** button
@@ -173,9 +181,13 @@ launch/reload timings and the deferred-service lifecycle.
 A fresh clone supplies the framework and built-in app support. Install research algorithms, models and
 environments from the Theta Hub:
 
-1. Open the **Components** tab and click the globe button at the top to open the Hub.
+1. Open **Component Hub** with the globe in the sidebar or the globe button in **Components**.
 2. Install **ThetaIDE Basics**. It brings Stable-Baselines3, d3rlpy, Gymnasium classic control, Atari and the
    basic network models.
+
+Click the magnifying glass to search or use the kind tabs to narrow the results. The layout icon switches between
+one column and a grid of up to three columns. To manage packages you already installed, turn on **Show installed components**
+in the filter menu.
 
 Managed components install into the application's `src/plugins/components/installed` and app extensions into `src/plugins/app/installed`, shared by every workspace; their profiles stay in the package. The workspace holds authored implementations, your configurations and profile overrides (the workspace's `config/`) and datasets (`datasets`). See [provider storage](../reference/PLUGIN_STORAGE.md). The
 README's [Run your first experiment](../../README.md#run-your-first-experiment) section continues from here.

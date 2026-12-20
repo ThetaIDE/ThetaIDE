@@ -13,11 +13,10 @@ Default action key: Ctrl+B (tmux-style prefix).
     Action + 2 → Experiment (config)
     Action + 3 → Training monitor
     Action + 4 → Results browser
-    Action + 5 → Plot viewer
-    Action + 6 → TensorBoard
-    Action + 7 → Job queue
-    Action + 8 → Terminal
-    Action + 9 → Console
+    Action + 7 → Terminal
+    Action + 8 → Console
+
+Plugins bind their own panels' keys through their commands' default hotkeys.
 
 Configure the action key, leader timeout, terminal precedence, and pane
 mappings in settings.toml under [hotkeys].
@@ -38,6 +37,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+DOUBLE_ACTION_SHORTCUT = "Action + Action"
+
 # ---------------------------------------------------------------------------
 # Launcher keywords for panes
 # ---------------------------------------------------------------------------
@@ -51,7 +52,6 @@ PANE_KEYWORDS: dict[str, str] = {
     "training_monitor": "monitor",
     "results_browser": "results",
     "history": "results",
-    "tb": "tensorboard",
     "job_queue": "queue",
     "term": "terminal",
     "docs": "documentation",
@@ -206,7 +206,8 @@ class HotkeyManager(QObject):
        press a digit within ``leader_timeout`` seconds → switch pane.
     2. **Chord**: hold Action key, press digit before releasing → switch pane.
 
-    Pressing Action a second time (or pressing Escape) cancels leader mode.
+    Pressing Action a second time switches to its assigned pane, if any.
+    An unassigned second tap or Escape cancels leader mode.
     Auto-repeated key events are ignored for the action trigger.
     """
 
@@ -218,6 +219,7 @@ class HotkeyManager(QObject):
         # Leader / chord state
         self._leader_active = False
         self._action_key_held = False  # True while action key is physically down
+        self._double_tap_key_held = False
 
         self._leader_timer = QTimer(self)
         self._leader_timer.setSingleShot(True)
@@ -242,6 +244,7 @@ class HotkeyManager(QObject):
 
         # Reset transient state on any settings change
         self._action_key_held = False
+        self._double_tap_key_held = False
         self._cancel_leader()
 
     def cleanup(self) -> None:
@@ -284,7 +287,7 @@ class HotkeyManager(QObject):
 
     # ── Key matching ──────────────────────────────────────────────────────
 
-    def _is_action_trigger(self, event: QKeyEvent) -> bool:
+    def is_action_key(self, event: QKeyEvent) -> bool:
         """Return True if *event* matches the configured action key.
 
         Modifier-only keys (CapsLock, Meta, Ctrl, …) are matched by key code
@@ -302,6 +305,11 @@ class HotkeyManager(QObject):
         if self.action_key_code is None:
             return False
         if key != self.action_key_code:
+            return False
+        if mods & Qt.KeyboardModifier.ShiftModifier and not (
+            key == Qt.Key.Key_Shift
+            or (self.action_modifier and self.action_modifier & Qt.KeyboardModifier.ShiftModifier)
+        ):
             return False
 
         # Modifier-only key: key code match is sufficient
@@ -349,6 +357,14 @@ class HotkeyManager(QObject):
             self._action_key_held = False
             return super().eventFilter(watched, event)
 
+        # The second tap may have moved focus to the terminal while still held.
+        if self._double_tap_key_held and isinstance(event, QKeyEvent) and event.key() == self.action_key_code:
+            if event.isAutoRepeat():
+                return True
+            self._double_tap_key_held = False
+            if etype == QEvent.Type.KeyRelease:
+                return True
+
         # When the terminal pane is active, let it handle all keys uninterrupted
         if self.terminal_precedence and self.is_in_terminal(watched):
             return super().eventFilter(watched, event)
@@ -363,21 +379,25 @@ class HotkeyManager(QObject):
     def _handle_key_press(self, watched: QObject, event: QKeyEvent) -> bool:
         key = event.key()
 
-        # Shift+digit (e.g. '!' from Shift+1) must not trigger navigation
-        if bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
-            return False
-
         # ── Step 1: action key pressed ────────────────────────────────────
-        if self._is_action_trigger(event):
+        if self.is_action_key(event):
             if event.isAutoRepeat():
                 return True  # swallow auto-repeat silently
             if self._leader_active:
-                # Second tap → cancel leader
+                pane_id = self._bound_pane("Action")
+                self._action_key_held = False
                 self._cancel_leader()
+                if pane_id:
+                    self._double_tap_key_held = True
+                    self.switch_to_pane(pane_id)
             else:
                 self._action_key_held = True
                 self._activate_leader()
             return True
+
+        # Shift+digit (e.g. '!' from Shift+1) must not trigger navigation
+        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            return False
 
         # ── Step 2: pure modifier keys never disturb leader state ─────────
         if self._is_modifier_key(key):
@@ -419,7 +439,7 @@ class HotkeyManager(QObject):
         key = event.key()
 
         # Action trigger released
-        if self._is_action_trigger(event):
+        if self.is_action_key(event):
             self._action_key_held = False
             # Do NOT cancel leader — tap-then-type still needs it active
             return True
@@ -445,8 +465,9 @@ class HotkeyManager(QObject):
         if sb:
             key_label = self.action_key_name.replace("_", "+").title()
             timeout_ms = int(self.leader_timeout * 1000) if self.leader_timeout > 0 else 0
+            second_tap = f"{key_label} to switch panes" if self._bound_pane("Action") else f"{key_label} to cancel"
             sb.showMessage(
-                f"Action [{key_label}]: Press [0-9] to switch pane  (Esc or {key_label} to cancel)…",
+                f"Action [{key_label}] · Press a pane shortcut · {second_tap} · Esc to cancel",
                 timeout_ms,
             )
 

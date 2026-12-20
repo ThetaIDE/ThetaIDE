@@ -419,7 +419,7 @@ def test_tree_lists_documents_at_every_level_and_creates_them(app, paths):
     assert tree.selected_document() == path and selected[-1] == path
     assert tree.selected_figure() is None and tree.selected_node() == "figs/online"
     menu = tree.build_context_menu(tree.tree.currentItem())
-    assert [a.text() for a in menu.actions()] == ["Rename…", "Duplicate", "", "Delete…"]
+    assert [a.text() for a in menu.actions()] == ["Rename…", "Duplicate", "Copy Theta Link", "", "Delete…"]
     copy = tree.duplicate_figure(path)
     assert copy.name == "report_copy.tex" and tree.selected_document() == copy
     tree.delete_figure(copy)
@@ -466,25 +466,44 @@ def test_selecting_a_document_shows_source_and_preview_in_place_of_the_figure(pa
     path = panel.tree.add_document("figs/online", "report")
     page = panel.document_page
     assert panel.document_stack.currentWidget() is page and page.path == path
-    assert panel.title.text() == "figs / online"
+    assert panel.title.text() == "figs / online / report"
     assert page.editor.toPlainText() == path.read_text()
     assert page.source_box.title_label.text() == "report"
     assert "Recompile to render" in page.preview.message_label.text()
     assert page.status_label.text() == "Not compiled yet"
     assert not page.tools["save_pdf"].isEnabled() and page.tools["compile"].isEnabled()
 
-    panel.tree.select_figure(paths.discussion / FIGURE)
+    from PyQt6.QtTest import QTest
+
+    panel.resize(1000, 700)
+    panel.show()
+    tree = panel.tree.tree
+    tabs = panel.document_tabs
+    assert tabs.isHidden()
+    figure = paths.discussion / FIGURE
+    pos = tree.visualItemRect(panel.tree._find(figure)).center()
+    QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+    assert tabs.keys() == [figure] and tabs.isHidden()
+    QTest.mouseDClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=pos)
     assert panel.body_stack.currentIndex() == panel.FIGURE_BODY
-    panel.tree.select_document(path)
+    assert tabs.keys() == [path, figure] and not tabs.isHidden()
+    tabs.bar.setCurrentIndex(0)
     assert panel.document_page is page
+    assert panel.tree.selected_document() == path
     panel.tree.tree.setCurrentItem(panel.tree._find("figs"))
+    assert panel.body_stack.currentIndex() == panel.FIGURE_BODY
+    assert tabs.current_key is None
+    tabs.bar.tabBarClicked.emit(0)
+    assert tabs.current_key == path and panel.document_page is page
+    assert panel.close_current_tab()
+    assert tabs.keys() == [figure] and tabs.isHidden()
     assert panel.body_stack.currentIndex() == panel.FIGURE_BODY
 
 
 def test_source_autosaves_and_save_compiles(panel, paths):
     path = panel.tree.add_document("", "report")
     page = panel.document_page
-    assert panel.title.text() == "Workspace"
+    assert panel.title.text() == "report"
     page.editor.setPlainText("\\documentclass{article}\n")
     assert path.read_text() != "\\documentclass{article}\n"
     assert wait_until(lambda: path.read_text() == "\\documentclass{article}\n", timeout=3)
@@ -498,6 +517,35 @@ def test_source_autosaves_and_save_compiles(panel, paths):
 
     panel.tree.select_figure(paths.discussion / FIGURE)
     assert not panel.save_and_compile()
+
+
+def test_document_split_switches_layout_without_reloading_source(panel, app):
+    panel.resize(1200, 800)
+    panel.show()
+    panel.tree.add_document("", "report")
+    page = panel.document_page
+    app.processEvents()
+    page.editor.insertPlainText("% unsaved edit\n")
+    button = page.tools["split"]
+    assert page.splitter.count() == 2
+    assert page.splitter.orientation() == Qt.Orientation.Horizontal
+    page.splitter.setSizes([300, 500])
+    writing_sizes = page.splitter.sizes()
+
+    button.click()
+    assert page.splitter.orientation() == Qt.Orientation.Vertical
+    assert page.splitter.widget(0) is page.preview_pane
+    preview, source = page.splitter.sizes()
+    assert preview > source > 0
+    assert button.accessibleName() == "Writing layout (side by side)"
+    assert not button.icon().isNull()
+
+    button.click()
+    assert page.splitter.orientation() == Qt.Orientation.Horizontal
+    assert page.splitter.widget(1) is page.preview_pane
+    assert page.splitter.sizes() == writing_sizes
+    assert page.editor.toPlainText().startswith("% unsaved edit\n")
+    assert page.build.started == []
 
 
 def test_pdf_fullscreen_moves_the_live_preview_and_restores_it(panel, paths, app):
@@ -515,7 +563,8 @@ def test_pdf_fullscreen_moves_the_live_preview_and_restores_it(panel, paths, app
     blank_pdf(pdf)
     page.open(path)
     app.processEvents()
-    sizes = page.right_splitter.sizes()
+    page.tools["split"].click()
+    sizes = page.splitter.sizes()
     assert fullscreen.isEnabled()
 
     fullscreen.click()
@@ -529,17 +578,20 @@ def test_pdf_fullscreen_moves_the_live_preview_and_restores_it(panel, paths, app
 
     QTest.keyClick(dialog, Qt.Key.Key_Escape)
     app.processEvents()
-    assert page.right_splitter.widget(0) is page.preview_box
-    assert page.right_splitter.sizes() == sizes
+    assert page.splitter.widget(0) is page.preview_pane
+    assert page.splitter.orientation() == Qt.Orientation.Vertical
+    assert page.splitter.sizes() == sizes
     assert page.preview.view.zoomFactor() == zoom
     assert page.preview.isVisible()
 
     fullscreen.click()
     fullscreen.click()
-    assert page.right_splitter.widget(0) is page.preview_box
+    assert page.splitter.widget(0) is page.preview_pane
 
 
-def test_build_results_show_the_pdf_and_link_problems_to_lines(panel, paths, tmp_path):
+def test_build_results_show_the_pdf_and_link_problems_to_lines(panel, paths):
+    from PyQt6.QtWidgets import QDialog, QListWidget, QPlainTextEdit, QTabWidget
+
     from frontend.discussion.document_view import BuildResult
     path = panel.tree.add_document("figs/online", "report")
     page = panel.document_page
@@ -555,19 +607,30 @@ def test_build_results_show_the_pdf_and_link_problems_to_lines(panel, paths, tmp
         LogEntry("error", "Missing $ inserted.", other, 4)], "raw log text", "pdflatex", 1))
     assert page.preview.has_pdf() and page.preview.page_count() == 1
     assert page.status_label.text() == "Compiled with 2 errors"
-    assert page.log_caption.text() == "Log · 2 errors, 1 warning"
-    assert [page.problems.item(i).text() for i in range(3)] == [
-        "Error · line 5 — Undefined control sequence.", "Warning · line 7 — Citation undefined",
-        "Error · notes.tex:4 — Missing $ inserted."]
     assert page.editor.problems == {5: "error", 7: "warning"}
     assert page.tools["save_pdf"].isEnabled()
-    page._problem_activated(page.problems.item(0))
+    assert page.findChild(QDialog) is None
+
+    diagnostics = page.tools["diagnostics"]
+    diagnostics.click()
+    dialog = page.findChild(QDialog)
+    problems = dialog.findChild(QListWidget)
+    assert [problems.item(i).text() for i in range(problems.count())] == [
+        "Error · line 5 — Undefined control sequence.", "Warning · line 7 — Citation undefined",
+        "Error · notes.tex:4 — Missing $ inserted."]
+    tabs = dialog.findChild(QTabWidget)
+    tabs.setCurrentIndex(1)
+    assert isinstance(tabs.currentWidget(), QPlainTextEdit)
+    assert tabs.currentWidget().toPlainText() == "raw log text"
+    tabs.setCurrentIndex(0)
+    problems.itemClicked.emit(problems.item(0))
     assert page.editor.textCursor().blockNumber() == 4
-    page.raw_button.click()
-    assert page.log_stack.currentWidget() is page.raw_log and page.raw_log.toPlainText() == "raw log text"
 
     # A document's problem in another file opens that file at the line.
-    page._problem_activated(page.problems.item(2))
+    diagnostics.click()
+    dialog = next(dialog for dialog in page.findChildren(QDialog) if dialog.isVisible())
+    problems = dialog.findChild(QListWidget)
+    problems.itemActivated.emit(problems.item(2))
     assert panel.document_page.path == other and panel.document_page.editor.textCursor().blockNumber() == 3
 
     # Reopening shows the last PDF without compiling.
@@ -595,6 +658,7 @@ def test_document_title_renames_and_insert_offers_figures(panel, paths):
     renamed = path.with_name("paper.tex")
     assert renamed.is_file() and not path.exists()
     assert page.path == renamed and panel.tree.selected_document() == renamed
+    assert panel.document_tabs.keys() == [renamed]
     assert renamed.read_text().endswith("{../../other/solo/fixture_curve}")  # pending text was saved first
     panel.start_rename(renamed)  # F2 and the context menu reuse the title editor
     assert page.source_box.name_editor is not None

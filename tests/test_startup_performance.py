@@ -161,9 +161,6 @@ def test_restore_loads_only_active_and_reads_latest_inactive_file(tmp_path):
         assert not any(manager.is_pinned(viewer) for viewer in manager.viewers())
         inactive = manager.viewers()[0]
         assert inactive.raw_data == {}
-        with patch.object(inactive, "_build_boxes") as build:
-            inactive._on_plugin_state_changed("tensorboard", True)
-            build.assert_not_called()
         replacement = folder / "one.tmp"
         replacement.write_text("experiment_id: one\nseed: 123\n")
         replacement.replace(folder / "one.yaml")
@@ -326,7 +323,7 @@ if saved_session:
     assert not window.start_button.isEnabled()
     assert window.compose_error == 'provider dependency unavailable'
 # Lazily built settings remain usable in any navigation order.
-for category in ('hotkeys', 'appearance', 'terminal', 'storage', 'backend', 'core_plugins', 'community_plugins', 'editor'):
+for category in ('hotkeys', 'appearance', 'terminal', 'storage', 'backend', 'plugins', 'editor'):
     window.settings_view.show_tab(category)
     assert category in window.settings_view.page_widgets
 window.close()

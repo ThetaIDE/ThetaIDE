@@ -82,11 +82,13 @@ def test_custom_themes_are_visible_and_updates_are_serialized(settings):
 
 def test_developer_reload_preference_persists_and_footer_button_invokes_reload(settings):
     from frontend.app import Window
+    from frontend.settings_controls import SettingsSection
 
     reload_action = Mock()
     host = SimpleNamespace(settings_manager=settings, reload_frontend=lambda: reload_action())
     view = SimpleNamespace(window=host)
-    card = SettingsView._build_developer_card(view)
+    card = SettingsSection("Layout")
+    SettingsView._add_developer_settings(view, card.add_subsection("Developer"))
     hidden_button = Window._make_reload_button(host)
     assert not settings.show_reload_button
     assert hidden_button.isHidden()

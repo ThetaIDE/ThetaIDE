@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List
 
@@ -19,7 +20,6 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
-    QSlider,
     QStackedWidget,
     QToolButton,
     QVBoxLayout,
@@ -28,14 +28,16 @@ from PyQt6.QtWidgets import (
 
 from src.app.workspace import PROJECT_ROOT
 
-from .hotkeys import parse_action_key
-from .settings_controls import SettingsSection, settings_page, settings_row
+from .hotkeys import DOUBLE_ACTION_SHORTCUT, parse_action_key
+from .config_panel.controls import BOX_COLUMN_MARGINS, CONTENT_WIDTH
+from .settings_controls import SettingsSection, settings_page, settings_row, settings_rule
 from .settings import default_hotkey_bindings
 from .theme import (
-    TYPOGRAPHY_ROLES, TYPOGRAPHY_SIZE_RANGE, default_typography_family, resolve_typography, theme_color,
-    typography_families,
+    DEFAULT_TYPOGRAPHY_THEME, TYPOGRAPHY_ROLES, TYPOGRAPHY_SIZE_RANGE, TYPOGRAPHY_THEMES, default_typography_family,
+    resolve_typography, theme_color, typography_families, typography_overrides,
 )
 from .theme_gallery import ThemeGallery
+from .typography_gallery import TypographyGallery
 from .widgets import SmoothScrollArea, SpinBox as QSpinBox, ToggleSlider, label
 
 if TYPE_CHECKING:
@@ -88,16 +90,10 @@ TAB_SPECS = [
         "icon": "appearance",
     },
     {
-        "id": "core_plugins",
-        "title": "Core Plugins",
-        "subtitle": "Enable and configure the plugins bundled with ThetaIDE.",
+        "id": "plugins",
+        "title": "Plugins",
+        "subtitle": "Manage bundled and community plugins",
         "icon": "plugins_core",
-    },
-    {
-        "id": "community_plugins",
-        "title": "Community Plugins",
-        "subtitle": "Installed plugins, extensions, and Community Hub",
-        "icon": "plugins_community",
     },
     {
         "id": "hotkeys",
@@ -137,6 +133,7 @@ ALL_TAB_SPECS = TAB_SPECS
 AVAILABLE_PANES = [
     ("settings", "Settings"),
     ("components", "Components"),
+    ("component_hub", "Component Hub"),
     ("config", "Experiment Builder"),
     ("monitor", "Training Monitor"),
     ("results", "Results Browser"),
@@ -186,6 +183,7 @@ DEFAULT_MENU_SHORTCUTS = [
 # Sidebar panes the app always has, in their default order; plugin tabs follow them.
 BUILT_IN_PANES = (
     ("components", "Components"),
+    ("component_hub", "Component Hub"),
     ("config", "Experiment Builder"),
     ("workflows", "Workflows"),
     ("monitor", "Training Monitor"),
@@ -251,7 +249,9 @@ class DynamicStackedWidget(QStackedWidget):
     A plain QStackedWidget's layout takes its minimum height from the tallest page, so inside a
     scroll area every short page gained the Hotkeys page's height of empty space to scroll into.
     Hidden pages get the Ignored size policy, which the stacked layout skips. Width is
-    unconstrained to prevent child sizeHint blowup in the QScrollArea.
+    unconstrained to prevent child sizeHint blowup in the QScrollArea. The height hints include the
+    stack's contents margins. The stack must be the scroll area's widget itself: a layout around it
+    would ask the stacked layout (tallest page) instead of heightForWidth below.
     """
 
     def __init__(self, parent=None):
@@ -278,10 +278,14 @@ class DynamicStackedWidget(QStackedWidget):
         if isinstance(area, QScrollArea):
             QApplication.sendEvent(area, QEvent(QEvent.Type.LayoutRequest))
 
+    def _vertical_margins(self) -> int:
+        margins = self.contentsMargins()
+        return margins.top() + margins.bottom()
+
     def minimumSizeHint(self) -> QSize:
         curr = self.currentWidget()
         h = curr.minimumSizeHint().height() if curr is not None else 0
-        return QSize(0, h)
+        return QSize(0, h + self._vertical_margins())
 
     def hasHeightForWidth(self) -> bool:
         return True
@@ -292,24 +296,24 @@ class DynamicStackedWidget(QStackedWidget):
         # current page only.
         curr = self.currentWidget()
         if curr is None:
-            return 0
-        hfw = curr.heightForWidth(width) if curr.hasHeightForWidth() else -1
-        return max(hfw, curr.minimumSizeHint().height())
+            return self._vertical_margins()
+        margins = self.contentsMargins()
+        inner = max(0, width - margins.left() - margins.right())
+        hfw = curr.heightForWidth(inner) if curr.hasHeightForWidth() else -1
+        return max(hfw, curr.minimumSizeHint().height()) + self._vertical_margins()
 
     def sizeHint(self) -> QSize:
         curr = self.currentWidget()
         h = curr.sizeHint().height() if curr is not None else 0
-        return QSize(0, h)
+        return QSize(0, h + self._vertical_margins())
 
 
 class SettingsDetailWindow(QFrame):
     """The settings page area: the active category's header over its scrollable page.
 
-    The page fills the content area up to a readable width (MAX_PAGE_WIDTH); wider windows leave
-    the rest empty rather than stretching every row across the screen.
+    The page's boxes form a centered column as wide as the Experiments and Components boxes
+    (CONTENT_WIDTH); wider windows leave the space on both sides empty.
     """
-
-    MAX_PAGE_WIDTH = 920
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -323,7 +327,6 @@ class SettingsDetailWindow(QFrame):
 
         self.card = QFrame(self)
         self.card.setObjectName("settingsDetailCard")
-        self.card.setMaximumWidth(self.MAX_PAGE_WIDTH)
         self.card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
         card_layout = QVBoxLayout(self.card)
@@ -361,11 +364,13 @@ class SettingsDetailWindow(QFrame):
             self.scroll_area.viewport().setAutoFillBackground(True)
 
         self.pages_stack = DynamicStackedWidget()
+        self.pages_stack.setMaximumWidth(CONTENT_WIDTH)
+        self.pages_stack.setContentsMargins(*BOX_COLUMN_MARGINS)
         self.scroll_area.setWidget(self.pages_stack)
+        self.scroll_area.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
         card_layout.addWidget(self.scroll_area, 1)
 
         self.outer_layout.addWidget(self.card, 1)
-        self.outer_layout.addStretch(0)
 
     def set_header(self, title: str, icon_name: str):
         self.title_label.setText(title)
@@ -393,6 +398,8 @@ def normalize_hotkey_combo(text: str) -> str:
     cleaned = cleaned.upper()
     if not cleaned:
         return ""
+    if cleaned == "ACTION":
+        return DOUBLE_ACTION_SHORTCUT
     return f"Action + {cleaned}"
 
 
@@ -419,14 +426,17 @@ class HotkeyComboEdit(QLineEdit):
     """Interactive hotkey input field for pane navigation chords.
 
     Accepts keyboard input directly (e.g. pressing '1' sets 'Action + 1',
-    pressing 'T' sets 'Action + T', Backspace/Delete clears).
+    pressing 'T' sets 'Action + T', pressing the leader sets 'Action + Action',
+    and Backspace/Delete clears).
     """
 
     comboChanged = pyqtSignal(str)
     _is_hotkey_editor = True
 
-    def __init__(self, canonical_combo: str = "", parent=None):
+    def __init__(self, canonical_combo: str = "", parent=None, *,
+                 is_action_key: Callable[[QKeyEvent], bool]):
         super().__init__(parent)
+        self._is_action_key = is_action_key
         self._canonical_combo = canonical_combo
         self.setText(canonical_combo)
         self.setPlaceholderText("Unassigned")
@@ -448,6 +458,12 @@ class HotkeyComboEdit(QLineEdit):
         self.blockSignals(False)
 
     def keyPressEvent(self, event):
+        if self._is_action_key(event):
+            if not event.isAutoRepeat():
+                self.set_canonical_combo(DOUBLE_ACTION_SHORTCUT)
+                self.comboChanged.emit(DOUBLE_ACTION_SHORTCUT)
+            return
+
         key = event.key()
         # Ignore pure modifiers alone
         if key in (Qt.Key.Key_Control, Qt.Key.Key_Shift, Qt.Key.Key_Alt, Qt.Key.Key_Meta):
@@ -671,8 +687,7 @@ class SettingsView(QWidget):
         self.page_widgets: Dict[str, QWidget] = {}
         self._page_builders = {
             "appearance": self._build_appearance_page,
-            "core_plugins": self._build_core_plugins_page,
-            "community_plugins": self._build_community_plugins_page,
+            "plugins": self._build_plugins_page,
             "hotkeys": self._build_hotkeys_page,
             "backend": self._build_backend_page,
             "terminal": self._build_terminal_page,
@@ -705,54 +720,17 @@ class SettingsView(QWidget):
     def _build_appearance_page(self) -> QWidget:
         page = settings_page()
         layout = page.layout()
-        theme = SettingsSection("Color theme")
+        theme = SettingsSection("Themes")
         self.theme_gallery = ThemeGallery(self.window.theme_manager)
         self.theme_gallery.theme_selected.connect(self.window.settings_theme_selected)
         theme.add_widget(self.theme_gallery)
-        theme.add_action("Customize palette…", self.window.show_theme_builder)
         layout.addWidget(theme)
-
-        zoom = SettingsSection("Display scale")
-        current_zoom = getattr(self.window, "zoom_factor", 1.0)
-        current_pct = int(round(current_zoom * 100))
-
-        zoom_row = QHBoxLayout()
-        zoom_row.setSpacing(10)
-
-        btn_zoom_out = QPushButton("−")
-        btn_zoom_out.setToolTip("Zoom out (decrease text size)")
-        btn_zoom_out.setAccessibleName("Zoom out")
-        btn_zoom_out.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_zoom_out.clicked.connect(self.window.zoom_out)
-        zoom_row.addWidget(btn_zoom_out)
-
-        self.window.zoom_slider = QSlider(Qt.Orientation.Horizontal)
-        self.window.zoom_slider.setAccessibleName("Display scale")
-        self.window.zoom_slider.setRange(60, 240)
-        self.window.zoom_slider.setSingleStep(10)
-        self.window.zoom_slider.setValue(current_pct)
-        self.window.zoom_slider.setToolTip("Drag to adjust display scaling factor (60% – 240%)")
-        self.window.zoom_slider.valueChanged.connect(lambda val: self.window.set_zoom(val / 100.0))
-        zoom_row.addWidget(self.window.zoom_slider, 1)
-
-        btn_zoom_in = QPushButton("+")
-        btn_zoom_in.setToolTip("Zoom in (increase text size)")
-        btn_zoom_in.setAccessibleName("Zoom in")
-        btn_zoom_in.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_zoom_in.clicked.connect(self.window.zoom_in)
-        zoom_row.addWidget(btn_zoom_in)
-
-        self.window.zoom_percent_label = label(f"{current_pct}%", "badge")
-        self.window.zoom_percent_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        zoom_row.addWidget(self.window.zoom_percent_label)
-
-        zoom.add_layout(zoom_row)
-        zoom.add_action("Reset to 100%", self.window.reset_zoom)
-        layout.addWidget(zoom)
 
         layout.addWidget(self._build_typography_section())
 
-        sidebar = SettingsSection("Sidebar and layout")
+        layout_section = SettingsSection("Layout")
+        layout.addWidget(layout_section)
+        sidebar = layout_section.add_subsection("Sidebar behavior")
         self.window.settings_button_logo_toggle = ToggleSlider(
             checked=self.window.settings_manager.settings_button_logo
         )
@@ -768,9 +746,8 @@ class SettingsView(QWidget):
         sidebar.add_setting("Auto-hide sidebar", self.window.auto_hide_slider,
                             help_text="Hover over the left edge to reveal the sidebar.")
         sidebar.add_action("Reset UI layout", self._reset_ui_layout, "Restore default pane sizes and layout")
-        layout.addWidget(sidebar)
 
-        panels = SettingsSection("Sidebar panels")
+        panels = layout_section.add_subsection("Sidebar panels")
         self.panes_grid = QVBoxLayout()
         self.panes_grid.setSpacing(8)
         panels.add_layout(self.panes_grid)
@@ -780,9 +757,8 @@ class SettingsView(QWidget):
             self.window.tabs.tabVisibilityChanged.connect(self._sync_pane_switch)
         panels.add_action("Restore default sidebar", self.window.reset_sidebar_layout,
                           "Show all panels and restore their original order")
-        layout.addWidget(panels)
 
-        defaults = SettingsSection("Experiment panel defaults")
+        defaults = layout_section.add_subsection("Experiment panel defaults")
         self.defaults_toggle = ToggleSlider(checked=self.window.settings_manager.show_resolved_defaults)
         self.defaults_toggle.toggled.connect(self._on_show_resolved_defaults_toggled)
         self.window.toggle_resolved_defaults = self.defaults_toggle
@@ -799,24 +775,22 @@ class SettingsView(QWidget):
         self.all_defaults_toggle = ToggleSlider(checked=self.window.settings_manager.show_all_default_params)
         self.all_defaults_toggle.toggled.connect(self._on_show_all_default_params_toggled)
         defaults.add_setting("Show all default parameters", self.all_defaults_toggle)
-        layout.addWidget(defaults)
-        layout.addWidget(self._build_developer_card())
+        developer = layout_section.add_subsection("Developer")
+        self._add_developer_settings(developer)
         return page
 
     def _reset_ui_layout(self):
         self.window.restoreState(self.window.default_layout)
         self.window.statusBar().showMessage("Restored default UI layout.", 4000)
 
-    def _build_developer_card(self) -> QFrame:
-        developer_card = SettingsSection("Developer")
+    def _add_developer_settings(self, section):
         self.reload_button_toggle = ToggleSlider(checked=self.window.settings_manager.show_reload_button)
         self.reload_button_toggle.setAccessibleName("Show Reload button in footer")
         self.reload_button_toggle.setToolTip("Show a button at the bottom right to restart ThetaIDE and load code changes.")
         self.reload_button_toggle.toggled.connect(
             lambda enabled: self.window.settings_manager.set("appearance", "show_reload_button", bool(enabled))
         )
-        developer_card.add_setting("Show reload button in footer", self.reload_button_toggle)
-        return developer_card
+        section.add_setting("Show reload button in footer", self.reload_button_toggle)
 
     def rebuild_pane_switches(self):
         """One visibility switch per sidebar tab: the built-in panes first, then any a plugin added."""
@@ -848,6 +822,7 @@ class SettingsView(QWidget):
             slider.toggled.connect(lambda chk, p=pid: self.window.on_pane_slider_toggled(p, chk))
             self.window.pane_sliders[pid] = slider
             row = QWidget()
+            row.setProperty("configBoxBody", True)
             row.setLayout(settings_row(name, slider))
             grid.addWidget(row)
         if hasattr(self.window, "update_pane_sliders_state"):
@@ -877,29 +852,17 @@ class SettingsView(QWidget):
         if hasattr(self.window, "settings_manager") and self.window.settings_manager:
             self.window.settings_manager.show_all_default_params = checked
 
-    def _build_core_plugins_page(self) -> QWidget:
+    def _build_plugins_page(self) -> QWidget:
         page = settings_page()
-        installed = SettingsSection("Bundled plugins")
-        self.window.core_plugins_grid = QVBoxLayout()
-        self.window.core_plugins_grid.setSpacing(10)
-        installed.add_layout(self.window.core_plugins_grid)
+        self.window.plugin_cards = QVBoxLayout()
+        self.window.plugin_cards.setSpacing(page.layout().spacing())
+        page.layout().addLayout(self.window.plugin_cards)
         self.window.refresh_plugins_ui()
-        page.layout().addWidget(installed)
-        return page
 
-    def _build_community_plugins_page(self) -> QWidget:
-        page = settings_page()
-        installed = SettingsSection("Installed plugins")
-        self.window.plugins_grid = QVBoxLayout()
-        self.window.plugins_grid.setSpacing(10)
-        installed.add_layout(self.window.plugins_grid)
-        self.window.refresh_plugins_ui()
-        installed.add_action("Browse Community Hub…", lambda: self.window.open_hub("plugin", mode="plugins"))
-        page.layout().addWidget(installed)
-        page.layout().addWidget(SettingsSection(
-            "Component configurations",
-            "Uninstalling a component hides its configurations. Reinstall it to restore your edits and copied profiles.",
-        ))
+        browse = QPushButton("Browse plugins on the Hub…")
+        browse.setCursor(Qt.CursorShape.PointingHandCursor)
+        browse.clicked.connect(lambda: self.window.open_plugin_hub())
+        page.layout().addWidget(browse, 0, Qt.AlignmentFlag.AlignLeft)
         return page
 
     def _build_hotkeys_page(self) -> QWidget:
@@ -925,12 +888,18 @@ class SettingsView(QWidget):
                            help_text="Send the action key to the shell when the terminal has focus.")
         page.layout().addWidget(action)
 
-        panes = SettingsSection("Pane shortcuts", "Select a shortcut and press a key to assign it.")
+        panes = SettingsSection(
+            "Pane shortcuts",
+            "Select a shortcut and press its second key. Press the leader key to assign a double tap.",
+        )
         self.conflict_banner, self.conflict_banner_label = self._shortcut_banner(panes)
         bindings = self.window.settings_manager.hotkey_bindings
         for pane in self._get_all_tracked_panes():
             pid, title = pane["id"], pane["title"]
-            edit = HotkeyComboEdit(bindings.get(pid) or "")
+            edit = HotkeyComboEdit(
+                bindings.get(pid) or "",
+                is_action_key=lambda event: self.window.hotkey_manager.is_action_key(event),
+            )
             edit.comboChanged.connect(lambda combo, p=pid: self._on_pane_hotkey_changed(p, combo))
             self.pane_hotkey_edits[pid] = edit
             self.pane_conflict_labels[pid] = self._add_shortcut(
@@ -1301,18 +1270,19 @@ class SettingsView(QWidget):
     def _build_typography_section(self):
         section = SettingsSection("Typography")
         settings = self.window.settings_manager
-        self.typography_preview_toggle = ToggleSlider(checked=settings.typography_preview)
-        self.typography_preview_toggle.setAccessibleName("Preview custom typography")
-        self.typography_preview_toggle.toggled.connect(
-            lambda enabled: settings.set("appearance", "typography_preview", enabled)
+        themes = section.add_subsection("Typography theme")
+        self.typography_gallery = TypographyGallery(settings.typography)
+        self.typography_gallery.theme_selected.connect(
+            lambda key: settings.set("appearance", "typography_theme", key)
         )
-        section.add_setting("Preview custom typography", self.typography_preview_toggle)
+        themes.add_widget(self.typography_gallery)
 
+        custom = section.add_subsection("Customize theme")
         self.typography_role = QComboBox()
         self.typography_role.setAccessibleName("Text style")
         for key, role in TYPOGRAPHY_ROLES.items():
             self.typography_role.addItem(role.label, key)
-        section.add_setting("Text style", self.typography_role)
+        custom.add_setting("Text style", self.typography_role)
 
         self.typography_font = QComboBox()
         self.typography_font.setAccessibleName("Font family")
@@ -1321,11 +1291,11 @@ class SettingsView(QWidget):
             self.typography_font.addItem(family, family)
         self.typography_font.activated.connect(
             lambda index: settings.set(
-                "appearance", "typography", self.typography_role.currentData(),
+                "appearance", "typography", self._typography_theme(), self.typography_role.currentData(),
                 "family", self.typography_font.itemData(index),
             )
         )
-        section.add_setting("Font family", self.typography_font)
+        custom.add_setting("Font family", self.typography_font)
 
         self.typography_size = QSpinBox()
         self.typography_size.setAccessibleName("Font size")
@@ -1333,30 +1303,64 @@ class SettingsView(QWidget):
         self.typography_size.setSuffix(" px")
         self.typography_size.setKeyboardTracking(False)
         self.typography_size.valueChanged.connect(
-            lambda size: settings.set("appearance", "typography", self.typography_role.currentData(), "size", size)
+            lambda size: settings.set(
+                "appearance", "typography", self._typography_theme(), self.typography_role.currentData(), "size", size,
+            )
         )
-        section.add_setting("Font size", self.typography_size, tooltip="Font size at 100% display scale")
-        section.add_action("Reset selected text style", self._reset_typography_role)
+        custom.add_setting("Font size", self.typography_size, tooltip="Font size at 100% display scale")
+        custom.add_action("Reset theme", self._reset_typography_theme,
+                          "Restore every text style of this typography theme")
         self.typography_role.currentIndexChanged.connect(self._sync_typography_controls)
         self._sync_typography_controls()
+        section.add_widget(settings_rule())
+        current_pct = int(round(getattr(self.window, "zoom_factor", 1.0) * 100))
+        zoom_control = QWidget()
+        zoom_control.setObjectName("displayScale")
+        zoom_row = QHBoxLayout(zoom_control)
+        zoom_row.setContentsMargins(0, 0, 0, 0)
+        zoom_row.setSpacing(10)
+
+        btn_zoom_out = QPushButton("−")
+        btn_zoom_out.setToolTip("Zoom out (decrease text size)")
+        btn_zoom_out.setAccessibleName("Zoom out")
+        btn_zoom_out.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_zoom_out.clicked.connect(self.window.zoom_out)
+        zoom_row.addWidget(btn_zoom_out)
+
+        self.window.zoom_percent_label = label(f"{current_pct}%", "badge")
+        self.window.zoom_percent_label.setAccessibleName("Display scale")
+        self.window.zoom_percent_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        zoom_row.addWidget(self.window.zoom_percent_label)
+
+        btn_zoom_in = QPushButton("+")
+        btn_zoom_in.setToolTip("Zoom in (increase text size)")
+        btn_zoom_in.setAccessibleName("Zoom in")
+        btn_zoom_in.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_zoom_in.clicked.connect(self.window.zoom_in)
+        zoom_row.addWidget(btn_zoom_in)
+        zoom_row.addStretch(1)
+
+        section.add_setting("Display scale", zoom_control, expand=True)
         return section
+
+    def _typography_theme(self):
+        key = self.window.settings_manager.typography_theme
+        return key if key in TYPOGRAPHY_THEMES else DEFAULT_TYPOGRAPHY_THEME
 
     def _sync_typography_controls(self):
         settings = self.window.settings_manager
-        key = self.typography_role.currentData()
-        styles = resolve_typography(settings.typography)
-        entry = styles[key]
-        with QSignalBlocker(self.typography_preview_toggle), QSignalBlocker(self.typography_size):
-            self.typography_preview_toggle.setChecked(settings.typography_preview)
-            self.typography_font.setItemText(0, f"{default_typography_family(key, styles)} (default)")
-            self.typography_font.setCurrentIndex(self.typography_font.findData(entry["family"]))
-            self.typography_size.setValue(entry["size"])
+        theme, key = self._typography_theme(), self.typography_role.currentData()
+        chosen = typography_overrides(theme, settings.typography)[key]
+        size = resolve_typography(theme, settings.typography)[key]["size"] or TYPOGRAPHY_ROLES[key].size
+        self.typography_gallery.sync(theme, settings.typography)
+        with QSignalBlocker(self.typography_size):
+            default = default_typography_family(key, theme, settings.typography)
+            self.typography_font.setItemText(0, f"{default} (default)")
+            self.typography_font.setCurrentIndex(self.typography_font.findData(chosen["family"]))
+            self.typography_size.setValue(size)
 
-    def _reset_typography_role(self):
-        key = self.typography_role.currentData()
-        self.window.settings_manager.set(
-            "appearance", "typography", key, {"family": "", "size": TYPOGRAPHY_ROLES[key].size},
-        )
+    def _reset_typography_theme(self):
+        self.window.settings_manager.set("appearance", "typography", self._typography_theme(), {})
 
     def sync_from_settings(self):
         """Keep UI in sync with settings_manager without triggering feedback loops."""
@@ -1419,14 +1423,10 @@ class SettingsView(QWidget):
         # 5. Zoom controls sync
         zoom_val = getattr(self.window, "zoom_factor", sm.zoom)
         zoom_pct = int(round(zoom_val * 100))
-        if hasattr(self.window, "zoom_slider") and self.window.zoom_slider:
-            self.window.zoom_slider.blockSignals(True)
-            self.window.zoom_slider.setValue(zoom_pct)
-            self.window.zoom_slider.blockSignals(False)
         if hasattr(self.window, "zoom_percent_label") and self.window.zoom_percent_label:
             self.window.zoom_percent_label.setText(f"{zoom_pct}%")
 
-        if hasattr(self, "typography_preview_toggle"):
+        if hasattr(self, "typography_gallery"):
             self._sync_typography_controls()
 
         # Settings sidebar icon
@@ -1741,7 +1741,7 @@ class SettingsView(QWidget):
         self.default_editor_combo.currentIndexChanged.connect(self._select_default_editor)
         self.editor_wrap_toggle.toggled.connect(lambda value: self.window.settings_manager.set("editor", "wrap_lines", value))
         card.add_widget(label("Enable the Text Editor plugin to edit files inside ThetaIDE.", "muted", wrap=True))
-        card.add_action("Manage core plugins", lambda: self.show_tab("core_plugins"))
+        card.add_action("Manage plugins", lambda: self.show_tab("plugins"))
         page.layout().addWidget(card)
         self.window.editor_service.providersChanged.connect(self._refresh_editor_settings)
         self.window.settings_manager.changed.connect(self._refresh_editor_settings)
@@ -1877,7 +1877,6 @@ class SettingsView(QWidget):
             QFrame#settingsDetailCard {{
                 background-color: {panel_col};
                 border: none;
-                border-right: 1px solid {border_col};
             }}
             QFrame#card {{
                 background-color: {surface_col};

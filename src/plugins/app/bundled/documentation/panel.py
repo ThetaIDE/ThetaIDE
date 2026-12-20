@@ -1,8 +1,8 @@
 """Interactive Documentation panel widget for Theta-IDE.
 
 Left: an outline of the documentation (category headers that collapse, articles, and each
-article's sections). Right: the article as one page, a header (category, title, summary) over
-the text, which wraps at a readable width.
+article's sections). Right: the article title, summary, and body scroll together in a
+column that wraps at a readable width.
 """
 from __future__ import annotations
 
@@ -11,15 +11,18 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QByteArray, QEvent, QRectF, QSignalBlocker, QSize, Qt, QUrl
+from PyQt6.QtCore import QByteArray, QEvent, QRectF, QSignalBlocker, QSize, Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPixmap, QTextDocument
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import (
     QDialog,
     QFrame,
+    QGridLayout,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QScrollArea,
+    QScrollBar,
     QSplitter,
     QTextBrowser,
     QTextEdit,
@@ -30,15 +33,18 @@ from PyQt6.QtWidgets import (
 )
 
 from src.app.api.desktop import (
+    BreadcrumbChoice,
+    DocumentTabs,
+    DocumentTree,
     DraggableToolButton,
     FileTreeItem,
     FileTreeWidget,
     current_theme,
-    label,
     refresh_tool_icons,
     style_tool_button,
     svg_icon,
     theme_color,
+    typography_style,
 )
 
 from .content import ARTICLES, DocArticle, search_articles
@@ -50,9 +56,12 @@ _OUTLINE_ICON_COLORS = {(QIcon.Mode.Normal, QIcon.State.Off): "text"}
 _CODE_BLOCK = re.compile(r"<pre><code>(.*?)</code></pre>", re.DOTALL)
 _SECTION = re.compile(r"<h3>(.*?)</h3>", re.DOTALL)
 _LEADING_H2 = re.compile(r"^\s*<h2>.*?</h2>", re.DOTALL)
+_HEADING = re.compile(r"<h([234])>(.*?)</h\1>", re.DOTALL)
 _TAG = re.compile(r"<[^>]+>")
 
-TEXT_WIDTH = 860  # px the article text wraps at: long lines across a wide window are hard to read
+TEXT_WIDTH = 780
+ARTICLE_TOP_MARGIN = 100
+_TEXT_ROLES = ("doc_title", "doc_heading", "doc_body", "code")
 
 # Articles embed diagrams/NAME.svg as <img src="diagram:NAME">; their colours are {{role}} placeholders
 DIAGRAM_DIR = Path(__file__).resolve().parent / "diagrams"
@@ -100,17 +109,24 @@ def article_sections(article: DocArticle) -> list[str]:
     return [html.unescape(_TAG.sub("", title)).strip() for title in _SECTION.findall(article.html_content)]
 
 
-def _anchored_sections(article_html: str) -> str:
-    """Put an anchor (sec-0, sec-1, …) before each section heading, for the outline to scroll to."""
+def _rendered_headings(article_html: str) -> str:
+    """Give headings explicit styles and anchor each section for the outline."""
     count = iter(range(1_000_000))
-    # Inside the heading: an anchor before it belongs to the previous paragraph, so jumps stopped short
-    return _SECTION.sub(lambda m: f'<h3><a name="sec-{next(count)}"></a>{m.group(1)}</h3>', article_html)
+
+    def heading(match):
+        level, title = match.groups()
+        anchor = f'<a name="sec-{next(count)}"></a>' if level == "3" else ""
+        style = "doc-subheading" if level == "4" else "doc-heading"
+        # Qt applies its own relative font size to h2–h4, overriding explicit pixel sizes.
+        return f'<p class="{style}">{anchor}{title}</p>'
+
+    return _HEADING.sub(heading, article_html)
 
 
 def article_body(article: DocArticle) -> str:
     """The article's HTML as the page shows it: without its opening <h2> (the page header already
     titles it), with anchored sections and boxed code blocks."""
-    return _boxed_code_blocks(_anchored_sections(_LEADING_H2.sub("", article.html_content, count=1)))
+    return _boxed_code_blocks(_rendered_headings(_LEADING_H2.sub("", article.html_content, count=1)))
 
 
 def diagram_svg(name: str) -> str | None:
@@ -150,10 +166,33 @@ def render_diagram(name: str, width: int, ratio: float = 1.0) -> QImage:
 class DocBrowser(QTextBrowser):
     """The article view. Supplies diagram:NAME images, drawn in the current theme at the text width."""
 
+    resized = pyqtSignal()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.resized.emit()
+
     def loadResource(self, kind, url):
         if url.scheme() == DIAGRAM_SCHEME and kind == QTextDocument.ResourceType.ImageResource.value:
             return render_diagram(url.path(), TEXT_WIDTH, self.devicePixelRatioF())
         return super().loadResource(kind, url)
+
+
+class DocPage(QFrame):
+    """Route wheel input over the page margins to the article."""
+
+    def __init__(self, browser: DocBrowser):
+        super().__init__()
+        self.browser = browser
+
+    def wheelEvent(self, event):
+        delta = event.pixelDelta().y()
+        if delta and not event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            bar = self.browser.verticalScrollBar()
+            bar.setValue(bar.value() - delta)
+            event.accept()
+        else:
+            self.browser.wheelEvent(event)
 
 
 class DiagramDialog(QDialog):
@@ -186,6 +225,13 @@ class DiagramDialog(QDialog):
         self.resize(width + 40, height)
 
 
+class OutlineTree(DocumentTree):
+    def drawBranches(self, painter, rect, index):
+        data = index.data(Qt.ItemDataRole.UserRole)
+        if not data or data[0] != ARTICLE:
+            super().drawBranches(painter, rect, index)
+
+
 class DocumentationOutline(FileTreeWidget):
     """Read-only article navigation with Theta's shared tree controls."""
 
@@ -201,9 +247,10 @@ class DocumentationOutline(FileTreeWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
-        self.btn_collapse = style_tool_button(DraggableToolButton("collapse_all"), "collapse_all", "Collapse all")
+        self.btn_collapse = style_tool_button(
+            DraggableToolButton("collapse_all"), "collapse_all", "Collapse all categories")
         self.btn_collapse.clicked.connect(self.collapse_all)
-        self.btn_expand = style_tool_button(DraggableToolButton("expand_all"), "expand_all", "Expand all")
+        self.btn_expand = style_tool_button(DraggableToolButton("expand_all"), "expand_all", "Expand all categories")
         self.btn_expand.clicked.connect(self.expand_all)
         self.btn_search = style_tool_button(DraggableToolButton("search"), "search", "Search documentation")
         self._init_tree_toolbar(layout)
@@ -214,7 +261,7 @@ class DocumentationOutline(FileTreeWidget):
         self.watch_search()
         layout.addWidget(self.search)
 
-        self.tree = QTreeWidget()
+        self.tree = OutlineTree()
         self.tree.setAccessibleName("Documentation contents")
         self.tree.setHeaderHidden(True)
         self.tree.setIndentation(20)
@@ -228,6 +275,18 @@ class DocumentationOutline(FileTreeWidget):
     def _toolbar_groups(self):
         return {"row1_left": [self.btn_collapse, self.btn_expand, self.btn_search]}
 
+    def expand_all(self):
+        self._set_categories_expanded(True)
+
+    def collapse_all(self):
+        self._set_categories_expanded(False)
+
+    def _set_categories_expanded(self, expanded: bool):
+        for i in range(self.tree.topLevelItemCount()):
+            item = self.tree.topLevelItem(i)
+            if item.childCount():
+                item.setExpanded(expanded)
+
 
 class DocumentationPanel(QWidget):
     """Main documentation browser panel in Theta-IDE."""
@@ -236,19 +295,20 @@ class DocumentationPanel(QWidget):
         super().__init__(parent)
         self.context = context
         self.setObjectName("documentationPanel")
-        self.current_article_id: str = "overview"
+        self.current_article_id: str | None = None
         self._styled_for = None
-        # What the user unfolded or folded, kept across outline rebuilds (search, filters, theme)
         self._collapsed_categories: set[str] = set()
-        self._expanded_articles: set[str] = {"overview"}
         self._anchor_tops: list[tuple[float, str]] | None = None  # (y, anchor) of each section; lazily
         self._last_heading_scroll: float | None = None
         self._active_section: str | None = None
         self._init_ui()
+        self._text_styles = self._resolve_text_styles()
         self._apply_theme()
         self._populate_articles()
         self._fit_contents_width()
         self.select_article("overview")
+        if context is not None:
+            context.add_appearance_listener(self._refresh_appearance)
 
     def _init_ui(self):
         root = QVBoxLayout(self)
@@ -262,122 +322,152 @@ class DocumentationPanel(QWidget):
         self.outline = DocumentationOutline(self.context)
         self.outline.search.textChanged.connect(self._on_search_changed)
         self.outline.tree.itemClicked.connect(self._on_outline_clicked)
+        self.outline.tree.currentItemChanged.connect(self._on_outline_selection)
+        self.outline.tree.itemActivated.connect(self._on_outline_activated)
+        self.outline.tree.set_document_clicks(self._opens_article, self._open_clicked_article)
         self.outline.tree.itemExpanded.connect(lambda item: self._remember_expansion(item, expanded=True))
         self.outline.tree.itemCollapsed.connect(lambda item: self._remember_expansion(item, expanded=False))
         splitter.addWidget(self.outline)
 
-        # Right: the article as one page (header over text), no box around each part
-        self.page = QFrame()
+        # Right: the article in a centered column with a scrollbar at the reader edge.
+        self.browser = DocBrowser()
+        self.page = DocPage(self.browser)
         self.page.setObjectName("docPage")
-        page_layout = QVBoxLayout(self.page)
-        page_layout.setContentsMargins(32, 26, 16, 0)
+        gutter_width = 24
+        reader_layout = QGridLayout(self.page)
+        reader_layout.setContentsMargins(gutter_width, 0, 0, 0)
+        reader_layout.setSpacing(0)
+        reader_layout.setColumnMinimumWidth(1, gutter_width)
+        reader_layout.setColumnStretch(0, 1)
+        self.reader_scroll_bar = QScrollBar(Qt.Orientation.Vertical)
+        reader_layout.addWidget(self.reader_scroll_bar, 0, 1, Qt.AlignmentFlag.AlignRight)
+
+        centered_column = QHBoxLayout()
+        centered_column.setSpacing(0)
+        reader_layout.addLayout(centered_column, 0, 0)
+        column = QWidget()
+        column.setObjectName("docColumn")
+        column.setMaximumWidth(TEXT_WIDTH)
+        centered_column.addStretch()
+        centered_column.addWidget(column, 1)
+        centered_column.addStretch()
+
+        page_layout = QVBoxLayout(column)
+        page_layout.setContentsMargins(0, 0, 0, 0)
         page_layout.setSpacing(0)
 
-        self.header = QWidget()
-        self.header.setObjectName("docHeader")
-        self.header.setMaximumWidth(TEXT_WIDTH)
-        header_layout = QVBoxLayout(self.header)
-        header_layout.setContentsMargins(0, 0, 0, 0)
-        header_layout.setSpacing(6)
-        self.badge_cat = label("Getting Started")  # breadcrumb: Category  ›  Article
-        self.badge_cat.setObjectName("docBreadcrumb")
-        header_layout.addWidget(self.badge_cat)
-        self.title_lbl = label("Welcome & Architecture Overview")
-        self.title_lbl.setObjectName("docTitle")
-        self.title_lbl.setWordWrap(True)
-        header_layout.addWidget(self.title_lbl)
-        self.summary_lbl = label("High-level architecture overview.")
-        self.summary_lbl.setObjectName("docSummary")
-        self.summary_lbl.setWordWrap(True)
-        header_layout.addWidget(self.summary_lbl)
-        page_layout.addWidget(self.header)
-
-        self.divider = QFrame()
-        self.divider.setObjectName("docDivider")
-        self.divider.setFixedHeight(1)
-        self.divider.setMaximumWidth(TEXT_WIDTH)
-        page_layout.addSpacing(18)
-        page_layout.addWidget(self.divider)
-        page_layout.addSpacing(6)
-
-        self.browser = DocBrowser()
         self.browser.setObjectName("docText")
         self.browser.setFrameShape(QFrame.Shape.NoFrame)
         self.browser.setOpenExternalLinks(False)
         self.browser.setOpenLinks(False)
         self.browser.anchorClicked.connect(self._on_anchor_clicked)
-        self.browser.setLineWrapMode(QTextEdit.LineWrapMode.FixedPixelWidth)
-        self.browser.setLineWrapColumnOrWidth(TEXT_WIDTH)
+        self.browser.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
+        self.browser.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.browser.document().setDocumentMargin(0)
+        browser_scroll_bar = self.browser.verticalScrollBar()
+        browser_scroll_bar.rangeChanged.connect(self._update_reader_scroll_bar)
+        browser_scroll_bar.valueChanged.connect(self.reader_scroll_bar.setValue)
+        self.reader_scroll_bar.valueChanged.connect(browser_scroll_bar.setValue)
         # The outline follows the reading position: the section whose heading has scrolled to the top
-        self.browser.verticalScrollBar().valueChanged.connect(self._sync_outline_to_scroll)
+        browser_scroll_bar.valueChanged.connect(self._sync_outline_to_scroll)
         self.browser.document().documentLayout().documentSizeChanged.connect(self._forget_anchor_tops)
-        self.browser.viewport().installEventFilter(self)  # resizes: keep the room after the last line
+        self.browser.resized.connect(self._on_reader_resized)
         page_layout.addWidget(self.browser, 1)
 
-        splitter.addWidget(self.page)
+        reader = QWidget()
+        reader_column = QVBoxLayout(reader)
+        reader_column.setContentsMargins(0, 0, 0, 0)
+        reader_column.setSpacing(0)
+        self.document_tabs = DocumentTabs(self._activate_tab, self._tab_choices)
+        reader_column.addWidget(self.document_tabs)
+        reader_column.addWidget(self.page, 1)
+        splitter.addWidget(reader)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         self.splitter = splitter
         root.addWidget(splitter, 1)
 
-    def _fit_contents_width(self, cap: int = 360):
+    def _fit_contents_width(self, cap: int = 320):
         """Open the outline wide enough for the longest article title (up to `cap` px)."""
         tree = self.outline.tree
         metrics = tree.fontMetrics()
         longest = max((metrics.horizontalAdvance(art.title) for art in ARTICLES), default=200)
-        chrome = 2 * tree.frameWidth() + 2 * tree.indentation() + tree.iconSize().width() + 24 + 16
+        chrome = 2 * tree.frameWidth() + 2 * tree.indentation() + 24 + 16
         self.splitter.setSizes([min(cap, longest + chrome), 900])
 
     # ── Theme ───────────────────────────────────────────────────────────────────
 
     def changeEvent(self, event):
-        # A theme switch sets the application palette, which reaches every widget as a PaletteChange
         super().changeEvent(event)
-        if (event.type() == QEvent.Type.PaletteChange and self._styled_for is not None
-                and self._styled_for != _theme_key()):
-            self._apply_theme()
+        if event.type() == QEvent.Type.PaletteChange and self._styled_for is not None and self.context is None:
+            self._refresh_appearance()
+
+    def _resolve_text_styles(self):
+        if self.context is not None:
+            return self.context.ui_text_styles(*_TEXT_ROLES)
+        return tuple(typography_style(role) for role in _TEXT_ROLES)
+
+    def _refresh_appearance(self):
+        theme_changed = self._styled_for != _theme_key()
+        styles = self._resolve_text_styles()
+        if not theme_changed and styles == self._text_styles:
+            return
+        bar = self.browser.verticalScrollBar()
+        scroll = bar.value()
+        anchor = self.current_section()
+        old_top = next((y for y, name in self._section_tops() if name == anchor), 0)
+        self._text_styles = styles
+        self._apply_theme()
+        if theme_changed:
             self._populate_articles()  # outline item colors
-            scroll = self.browser.verticalScrollBar().value()
-            self.select_article(self.current_article_id)  # the article's HTML carries theme colors
-            self.browser.verticalScrollBar().setValue(scroll)
+        self._render_article(next((art for art in ARTICLES if art.id == self.current_article_id), None))
+        new_top = next((y for y, name in self._section_tops() if name == anchor), 0)
+        bar.setValue(round(scroll + new_top - old_top))
+        self._mark_current_article()
 
     def _apply_theme(self):
-        """Colors for the panel's own widgets, all from the current theme."""
+        """Apply the reader's frame and outline colors."""
         self._styled_for = _theme_key()
-        border, accent = theme_color("border"), theme_color("accent")
+        border = theme_color("border")
         refresh_tool_icons(self.outline)
         self.page.setStyleSheet(
             f"QFrame#docPage {{ background: {theme_color('base')}; border: 1px solid {border}; border-radius: 10px; }} "
-            f"QLabel#docBreadcrumb {{ background: transparent; color: {accent}; font-size: 11px; font-weight: 600; "
-            "letter-spacing: 0.5px; } "
-            f"QLabel#docTitle {{ background: transparent; color: {theme_color('text')}; font-size: 24px; font-weight: 700; }} "
-            f"QLabel#docSummary {{ background: transparent; color: {theme_color('muted')}; font-size: 13px; }} "
-            f"QFrame#docDivider {{ background: {border}; border: 0; }} "
-            "QWidget#docHeader { background: transparent; } "
-            "QTextBrowser#docText { background: transparent; border: 0; padding: 0; font-size: 13px; }"
+            "QWidget#docColumn { background: transparent; } "
+            "QTextBrowser#docText { background: transparent; border: 0; padding: 0; }"
         )
 
     def _article_css(self) -> str:
-        """Styles for an article. Qt rich text supports a CSS subset (no border-radius, no rgba,
-        no :hover or :nth-child), so this keeps to what it renders, in theme colors."""
+        """Use QTextDocument's rich text styles for the full article."""
         text_col, accent_col, border = theme_color("text"), theme_color("accent"), theme_color("border")
-        mono = 'ui-monospace, Menlo, Consolas, "DejaVu Sans Mono", monospace'
+        surface = theme_color("surface")
+        (title_family, title_size), (heading_family, heading_size), (body_family, body_size), (code_family, code_size) = (
+            self._text_styles
+        )
         return f"""
-            body {{ color: {text_col}; font-size: 13px; }}
-            h2 {{ color: {text_col}; margin-top: 18px; margin-bottom: 10px; font-size: 18px; }}
-            h3 {{ color: {text_col}; margin-top: 22px; margin-bottom: 8px; font-size: 15px; font-weight: 600; }}
-            h4 {{ color: {theme_color('muted')}; margin-top: 14px; margin-bottom: 6px; font-size: 13px; }}
-            p {{ margin-top: 0; margin-bottom: 10px; }}
-            p, li {{ color: {text_col}; }}
-            li {{ margin-bottom: 4px; }}
-            code {{ color: {accent_col}; background-color: {theme_color('surface')}; font-family: {mono}; font-size: 12px; }}
-            pre {{ margin: 0; color: {text_col}; font-family: {mono}; font-size: 12px; }}
-            pre code {{ background-color: transparent; color: {text_col}; }}
-            a {{ color: {accent_col}; text-decoration: none; font-weight: 500; }}
-            table {{ margin-top: 10px; margin-bottom: 14px; border-collapse: collapse; }}
-            th, td {{ padding: 8px 12px; border: 1px solid {border}; text-align: left; }}
-            th {{ background-color: {theme_color('surface')}; }}
+            body {{ color: {text_col}; font-family: "{body_family}"; font-size: {body_size}px; }}
+            p, li {{ line-height: 150%; }}
+            p {{ margin-top: 0; margin-bottom: 14px; }}
+            ul, ol {{ margin-top: 4px; margin-bottom: 16px; }}
+            li {{ margin-bottom: 6px; }}
+            .doc-heading, .doc-subheading {{ font-family: "{heading_family}"; font-weight: 700; line-height: 125%; }}
+            .doc-heading {{ margin-top: 26px; margin-bottom: 10px; font-size: {heading_size}px; }}
+            .doc-subheading {{ margin-top: 18px; margin-bottom: 7px; font-size: {max(6, round(heading_size * 0.8))}px; }}
+            code, pre {{ font-family: "{code_family}"; font-size: {code_size}px; }}
+            code {{ background-color: {surface}; }}
+            pre {{ margin: 0; line-height: 135%; white-space: pre-wrap; }}
+            a {{ color: {accent_col}; text-decoration: underline; }}
+            img {{ max-width: 100%; }}
+            table {{ margin-top: 8px; margin-bottom: 16px; border-color: {border};
+                     border-style: solid; border-collapse: collapse; }}
+            th, td {{ border: 1px solid {border}; text-align: left; }}
+            th {{ background-color: {surface}; }}
+            table.callout td {{ background-color: {surface}; border-left: 3px solid {accent_col}; }}
+            table.callout p {{ margin: 0; }}
+            hr {{ background-color: {border}; margin-top: 20px; margin-bottom: 20px; }}
+            .doc-title {{ font-family: "{title_family}"; font-size: {title_size}px; font-weight: 700;
+                          margin-bottom: 8px; }}
+            .doc-summary {{ color: {theme_color("muted")}; margin-bottom: 0; }}
+            .doc-rule {{ margin-top: 18px; margin-bottom: 16px; }}
         """
 
     # ── Outline ─────────────────────────────────────────────────────────────────
@@ -391,13 +481,12 @@ class DocumentationPanel(QWidget):
 
         tree = self.outline.tree
         folder_icon = svg_icon("folder", _OUTLINE_ICON_COLORS)
-        file_icon = svg_icon("file", _OUTLINE_ICON_COLORS)
         category_font = _resized(tree.font(), 0.88)
         category_font.setBold(True)
         category_font.setCapitalization(QFont.Capitalization.AllUppercase)
         category_font.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 106)
         section_font = _resized(tree.font(), 0.95)
-        muted, section_color = QColor(theme_color("muted")), QColor(theme_color("comment"))
+        muted = QColor(theme_color("muted"))
 
         with QSignalBlocker(tree):
             tree.clear()
@@ -411,15 +500,14 @@ class DocumentationPanel(QWidget):
                 for art in articles:
                     art_item = FileTreeItem(cat_item, [art.title])
                     art_item.setData(0, Qt.ItemDataRole.UserRole, (ARTICLE, art.id, None))
-                    art_item.setIcon(0, file_icon)
                     art_item.setToolTip(0, f"{art.title}\n{art.summary}")
                     for i, section in enumerate(article_sections(art)):
                         sec_item = FileTreeItem(art_item, [section])
                         sec_item.setData(0, Qt.ItemDataRole.UserRole, (SECTION, art.id, f"sec-{i}"))
                         sec_item.setFont(0, section_font)
-                        sec_item.setForeground(0, section_color)
+                        sec_item.setForeground(0, muted)
                         sec_item.setToolTip(0, section)
-                    art_item.setExpanded(art.id in self._expanded_articles)
+                    art_item.setExpanded(art.id == self.current_article_id)
                 # Searching shows every match without recording temporary expansion.
                 cat_item.setExpanded(bool(query) or category not in self._collapsed_categories)
 
@@ -442,25 +530,29 @@ class DocumentationPanel(QWidget):
         if kind == CATEGORY:
             (self._collapsed_categories.discard if expanded else self._collapsed_categories.add)(item.text(0))
         elif kind == ARTICLE:
-            (self._expanded_articles.add if expanded else self._expanded_articles.discard)(article_id)
+            is_current = article_id == self.current_article_id
+            if expanded != is_current:
+                with QSignalBlocker(self.outline.tree):
+                    item.setExpanded(is_current)
 
     def _mark_current_article(self):
-        """Select the open article in the outline. Expansion is left as the user set it."""
-        tree = self.outline.tree
-        for item in self.article_items():
-            if item.data(0, Qt.ItemDataRole.UserRole)[1] == self.current_article_id:
-                tree.setCurrentItem(item)
-                tree.scrollToItem(item)
-                break
-        self._active_section = None
-        self._sync_outline_to_scroll()
+        """Resync the outline after rebuilding its rows or the article."""
+        self._sync_outline_to_scroll(force=True)
 
     # ── Following the reading position ──────────────────────────────────────────
 
-    def eventFilter(self, watched, event):
-        if watched is self.browser.viewport() and event.type() == QEvent.Type.Resize:
-            self._pad_document_end()
-        return super().eventFilter(watched, event)
+    def _on_reader_resized(self):
+        self._pad_document_end()
+        self._update_reader_scroll_bar()
+        self._sync_outline_to_scroll()
+
+    def _update_reader_scroll_bar(self):
+        source = self.browser.verticalScrollBar()
+        with QSignalBlocker(self.reader_scroll_bar):
+            self.reader_scroll_bar.setRange(source.minimum(), source.maximum())
+            self.reader_scroll_bar.setPageStep(source.pageStep())
+            self.reader_scroll_bar.setSingleStep(source.singleStep())
+            self.reader_scroll_bar.setValue(source.value())
 
     def _pad_document_end(self):
         """Leave just enough room after the last line for the last section to scroll to the top of the
@@ -488,7 +580,10 @@ class DocumentationPanel(QWidget):
         if self._anchor_tops is None:
             self._last_heading_scroll = None
             doc = self.browser.document()
+            if doc.textWidth() <= 0:
+                return []
             layout = doc.documentLayout()
+            layout.documentSize()  # Resolve lazy layout before measuring anchors.
             tops: dict[str, float] = {}
             block = doc.begin()
             while block.isValid():
@@ -515,11 +610,11 @@ class DocumentationPanel(QWidget):
                 current = name
         return current
 
-    def _sync_outline_to_scroll(self, *_):
+    def _sync_outline_to_scroll(self, _value=None, *, force=False):
         """Select the section being read (or the article, above its first section). This is the only
         indicator, so the selected entry is always where the page is."""
         anchor = self.current_section()
-        if anchor == self._active_section:
+        if anchor == self._active_section and not force:
             return
         self._active_section = anchor
         article = next((i for i in self.article_items()
@@ -528,21 +623,32 @@ class DocumentationPanel(QWidget):
             return
         target = next((article.child(j) for j in range(article.childCount())
                        if article.child(j).data(0, Qt.ItemDataRole.UserRole)[2] == anchor), article)
-        if not target.isHidden() and (target is article or article.isExpanded()):
-            self.outline.tree.setCurrentItem(target)
-            self.outline.tree.scrollToItem(target)
-        else:
-            self.outline.tree.setCurrentItem(article)  # its sections are folded away: the article stands for them
+        tree = self.outline.tree
+        with QSignalBlocker(tree):
+            tree.setCurrentItem(target)
+            if article.parent().isExpanded():
+                tree.scrollToItem(target)
+
+    def _on_outline_selection(self, item: QTreeWidgetItem | None, _previous):
+        if item is None or self.outline.tree.document_mouse_selection:
+            return
+        kind, article_id, _ = item.data(0, Qt.ItemDataRole.UserRole) or (None, None, None)
+        if kind == ARTICLE and article_id != self.current_article_id:
+            self.select_article(article_id)
+
+    def _on_outline_activated(self, item: QTreeWidgetItem, column: int):
+        data = item.data(0, Qt.ItemDataRole.UserRole)
+        if data and data[0] == SECTION:
+            self._on_outline_clicked(item, column)
 
     def _on_outline_clicked(self, item: QTreeWidgetItem, _column: int = 0):
+        if self.outline.tree.document_mouse_selection:
+            return
         kind, article_id, anchor = item.data(0, Qt.ItemDataRole.UserRole) or (None, None, None)
         if kind == CATEGORY:
             item.setExpanded(not item.isExpanded())
-        elif kind == ARTICLE:
-            if article_id == self.current_article_id:
-                item.setExpanded(not item.isExpanded())  # a second click folds its sections
-            else:
-                self.select_article(article_id)
+        elif kind == ARTICLE and article_id != self.current_article_id:
+            self.select_article(article_id)
         elif kind == SECTION:
             if article_id != self.current_article_id:
                 self.select_article(article_id)
@@ -557,31 +663,81 @@ class DocumentationPanel(QWidget):
 
     # ── Article ─────────────────────────────────────────────────────────────────
 
-    def select_article(self, article_id: str):
+    def _opens_article(self, item):
+        kind, article_id, _ = item.data(0, Qt.ItemDataRole.UserRole) or (None, None, None)
+        return kind in (ARTICLE, SECTION) and article_id != self.current_article_id
+
+    def _open_clicked_article(self, item, new_tab):
+        _, article_id, anchor = item.data(0, Qt.ItemDataRole.UserRole)
+
+        def open_article(separate):
+            if self.select_article(article_id, new_tab=separate) and anchor:
+                self.browser.scrollToAnchor(anchor)
+
+        return self.document_tabs.open_from_tree(
+            open_article, new_tab, scroll=self.browser.verticalScrollBar().value())
+
+    def _tab_choices(self):
+        categories = {}
+        for article in ARTICLES:
+            categories.setdefault(article.category, []).append(
+                BreadcrumbChoice(article.title, lambda article_id=article.id: self.select_article(article_id, new_tab=True)))
+        for category, articles in categories.items():
+            yield BreadcrumbChoice(category, children=lambda choices=articles: choices)
+
+    def _activate_tab(self, article_id):
+        if article_id is not None:
+            return self.select_article(article_id)
+        self.current_article_id = None
+        self._render_article(None)
+        with QSignalBlocker(self.outline.tree):
+            self.outline.tree.setCurrentItem(None)
+            for item in self.article_items():
+                item.setExpanded(False)
+        return True
+
+    def close_current_tab(self):
+        return self.document_tabs.close_current_tab()
+
+    def select_article(self, article_id: str, *, new_tab=False):
         article: DocArticle | None = next((art for art in ARTICLES if art.id == article_id), None)
         if not article:
-            return
-        if article_id != self.current_article_id or article_id not in self._expanded_articles:
-            self._expanded_articles.add(article_id)  # opening an article unfolds its sections
-            self._collapsed_categories.discard(article.category)
-            self._set_expanded_in_outline(article_id)
+            return False
+        if self.current_article_id == article_id:
+            return True
+        bar = self.browser.verticalScrollBar()
         self.current_article_id = article_id
-
-        self.badge_cat.setText(f"{article.category}  ›  {article.title}")
-        self.title_lbl.setText(article.title)
-        self.summary_lbl.setText(article.summary)
-
-        self.browser.document().setDefaultStyleSheet(self._article_css())
-        self.browser.setHtml(f"<html><body>{article_body(article)}</body></html>")
-        self._anchor_tops = None  # the new article's headings; measured by the padding below
-        self._pad_document_end()  # setHtml resets the root frame's format
-        self._mark_current_article()
-
-    def _set_expanded_in_outline(self, article_id: str):
+        scroll = self.document_tabs.show_document(article_id, article.title, scroll=bar.value(), new_tab=new_tab)
+        self._collapsed_categories.discard(article.category)
         for item in self.article_items():
-            if item.data(0, Qt.ItemDataRole.UserRole)[1] == article_id:
+            is_current = item.data(0, Qt.ItemDataRole.UserRole)[1] == article_id
+            if is_current:
                 item.parent().setExpanded(True)
-                item.setExpanded(True)
+            item.setExpanded(is_current)
+
+        self._render_article(article)
+        bar.setValue(scroll)
+        self._mark_current_article()
+        return True
+
+    def _render_article(self, article: DocArticle | None):
+        title = html.escape(article.title) if article else "Select an article"
+        content = f'<p class="doc-title">{title}</p>'
+        if article:
+            content += f'<p class="doc-summary">{html.escape(article.summary)}</p><hr class="doc-rule">'
+            content += article_body(article)
+        with QSignalBlocker(self.browser.verticalScrollBar()):
+            document = self.browser.document()
+            document.setDefaultStyleSheet(self._article_css())
+            self.browser.setHtml(f"<html><body>{content}</body></html>")
+            frame = document.rootFrame()
+            frame_format = frame.frameFormat()
+            frame_format.setTopMargin(ARTICLE_TOP_MARGIN)
+            frame.setFrameFormat(frame_format)
+            self._anchor_tops = None
+            self._pad_document_end()
+            self.browser.verticalScrollBar().setValue(0)
+        self._update_reader_scroll_bar()
 
     def _on_anchor_clicked(self, url: QUrl):
         url_str = url.toString()
@@ -612,5 +768,7 @@ class DocumentationPanel(QWidget):
 
     def cleanup(self):
         """Clean up resources on deactivation."""
+        if self.context is not None:
+            self.context.remove_appearance_listener(self._refresh_appearance)
         self.context = None
         self.browser.clear()

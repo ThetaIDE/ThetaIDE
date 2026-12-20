@@ -39,7 +39,28 @@ def test_remote_stop_never_cancels_a_local_job():
     Window.stop_run(host)
 
 
-def test_remote_queue_command_is_inactive():
+def test_a_remote_site_without_batch_submission_is_refused_not_queued_locally(monkeypatch):
+    from unittest.mock import Mock
+
     from frontend.app import Window
-    host = SimpleNamespace(composed_config={'site': {'scheduler': 'batch'}})
+    launch = Mock()
+    monkeypatch.setattr('frontend.site_launch.launch', launch)
+    status = SimpleNamespace(showMessage=Mock())
+    host = SimpleNamespace(composed_config={'site': {'scheduler': 'batch'}}, statusBar=lambda: status,
+                           check_missing_components=Mock(side_effect=AssertionError('took the local path')))
     Window.add_to_queue(host, start=True)
+    launch.assert_not_called()
+    status.showMessage.assert_called_once_with('This site requires an interactive launch from Run.', 5000)
+
+
+def test_a_batch_site_queues_through_the_site_launcher(monkeypatch):
+    from unittest.mock import Mock
+
+    from frontend.app import Window
+    launch = Mock(return_value='launched')
+    monkeypatch.setattr('frontend.site_launch.launch', launch)
+    site = {'scheduler': 'batch', 'auto_submit': True, 'submission_shell': ['sbatch']}
+    host = SimpleNamespace(composed_config={'site': site},
+                           check_missing_components=Mock(side_effect=AssertionError('took the local path')))
+    assert Window.add_to_queue(host) is None
+    launch.assert_called_once_with(host, queue_only=True, overrides=(), done=None)

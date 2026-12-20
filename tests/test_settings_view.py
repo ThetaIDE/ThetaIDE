@@ -13,7 +13,7 @@ try:
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
     app = QApplication.instance() or QApplication(sys.argv[:1])
     from frontend.app import Window
-    from frontend.settings_view import SettingsDetailWindow, SettingsView
+    from frontend.settings_view import SettingsView
     HAS_PYQT6 = True
 except ImportError:
     HAS_PYQT6 = False
@@ -38,19 +38,11 @@ class TestSettingsViewStructureAndNavigation(unittest.TestCase):
         """The plugin lists are built before plugins start; they must be rebuilt once they run."""
         from PyQt6.QtWidgets import QToolButton
 
-        def tips(layout):
-            found = []
-            for i in range(layout.count()):
-                item = layout.itemAt(i)
-                if item.layout():
-                    found += tips(item.layout())
-                elif isinstance(item.widget(), QToolButton):
-                    found.append(item.widget().toolTip())
-            return found
-
         running = [self.window.plugin_manager.manifests[pid].name for pid in self.window.plugin_manager.instances]
         self.assertTrue(running)
-        shown = tips(self.window.core_plugins_grid) + tips(self.window.plugins_grid)
+        cards = self.window.plugin_cards
+        shown = [button.toolTip() for index in range(cards.count())
+                 for button in cards.itemAt(index).widget().findChildren(QToolButton)]
         for name in running:
             self.assertIn(f"{name} Settings", shown)
 
@@ -60,7 +52,7 @@ class TestSettingsViewStructureAndNavigation(unittest.TestCase):
         self.assertIs(self.window.settings_panel, self.settings)
 
         # Tab buttons exist in sidebar
-        expected_tabs = ["appearance", "core_plugins", "community_plugins", "hotkeys", "backend", "storage"]
+        expected_tabs = ["appearance", "plugins", "hotkeys", "backend", "storage"]
         for tid in expected_tabs:
             self.assertIn(tid, self.settings.tab_buttons)
             self.assertIn(tid, self.settings.page_widgets)
@@ -92,19 +84,57 @@ class TestSettingsViewStructureAndNavigation(unittest.TestCase):
 
     def test_tab_switching_updates_settings_content(self):
         """Switching between tabs smoothly updates the title and page widget."""
-        self.settings.tab_buttons["core_plugins"].click()
-        self.assertEqual(self.settings.active_tab_id, "core_plugins")
-        self.assertIn("Core Plugins", self.settings.settings_window.title_label.text())
+        self.settings.tab_buttons["plugins"].click()
+        self.assertEqual(self.settings.active_tab_id, "plugins")
+        self.assertIn("Plugins", self.settings.settings_window.title_label.text())
 
         self.settings.tab_buttons["hotkeys"].click()
         self.assertEqual(self.settings.active_tab_id, "hotkeys")
         self.assertTrue(self.settings.tab_buttons["hotkeys"].isChecked())
-        self.assertFalse(self.settings.tab_buttons["core_plugins"].isChecked())
+        self.assertFalse(self.settings.tab_buttons["plugins"].isChecked())
         self.assertIn("Hotkeys", self.settings.settings_window.title_label.text())
 
-        self.settings.tab_buttons["community_plugins"].click()
-        self.assertEqual(self.settings.active_tab_id, "community_plugins")
-        self.assertIn("Community Plugins", self.settings.settings_window.title_label.text())
+    def test_plugins_have_individual_cards_before_the_hub_button(self):
+        from unittest.mock import patch
+        from PyQt6.QtWidgets import QToolButton
+        from frontend.plugins.base import PluginManifest
+
+        page = self.settings.page_widgets["plugins"]
+        manifest = PluginManifest(id="example", name="Example Plugin")
+        with patch.dict(self.window.plugin_manager.manifests, {manifest.id: manifest}):
+            self.window.refresh_plugins_ui()
+        cards = self.window.plugin_cards
+        self.assertIs(page.layout().itemAt(0).layout(), cards)
+        browse = page.layout().itemAt(1).widget()
+        self.assertEqual(browse.text(), "Browse plugins on the Hub…")
+        self.assertEqual(cards.count(), len(self.window.plugin_sliders))
+        for index in range(cards.count()):
+            card = cards.itemAt(index).widget()
+            self.assertTrue(card.property("configBox"))
+            self.assertIs(self.window.plugin_sliders[card.property("configSection")].parentWidget(), card)
+        community_card = cards.itemAt(cards.count() - 1).widget()
+        self.assertEqual(community_card.property("configSection"), manifest.id)
+        self.assertIn("Uninstall Example Plugin", [button.toolTip() for button in community_card.findChildren(QToolButton)])
+        with patch.object(self.window, "open_plugin_hub") as open_plugin_hub:
+            browse.click()
+            open_plugin_hub.assert_called_once_with()
+
+    def test_appearance_groups_and_switch_alignment(self):
+        app.processEvents()
+        page = self.settings.page_widgets["appearance"]
+        sections = [page.layout().itemAt(index).widget() for index in range(page.layout().count())]
+        self.assertEqual([section.title_label.text() for section in sections],
+                         ["Themes", "Typography", "Layout"])
+        self.assertTrue(sections[1].isAncestorOf(self.window.zoom_percent_label))
+        self.assertTrue(sections[2].isAncestorOf(self.settings.reload_button_toggle))
+
+        slider = next(iter(self.window.pane_sliders.values()))
+        row = slider.parentWidget()
+        caption = next(label for label in row.findChildren(type(sections[0].title_label))
+                       if label.buddy() is slider)
+        self.assertTrue(row.property("configBoxBody"))
+        self.assertEqual(caption.x(), 0)
+        self.assertEqual(slider.geometry().right(), row.rect().right())
 
     def test_clicking_the_active_tab_keeps_its_page(self):
         btn = self.settings.tab_buttons["hotkeys"]
@@ -114,13 +144,18 @@ class TestSettingsViewStructureAndNavigation(unittest.TestCase):
         self.assertTrue(btn.isChecked())
         self.assertTrue(self.settings.settings_window.isVisible())
 
-    def test_page_fills_the_area_up_to_a_readable_width(self):
+    def test_boxes_form_a_centered_column_like_the_config_editors(self):
+        from frontend.config_panel.controls import BOX_COLUMN_MARGINS, CONTENT_WIDTH
+
         self.window.resize(1800, 900)
         app.processEvents()
-        card = self.settings.settings_window.card
-        self.assertIsNone(card.graphicsEffect())
-        self.assertEqual(card.width(), SettingsDetailWindow.MAX_PAGE_WIDTH)
-        self.assertEqual(card.height(), self.settings.settings_window.height())
+        detail = self.settings.settings_window
+        self.assertIsNone(detail.card.graphicsEffect())
+        self.assertEqual(detail.card.height(), detail.height())
+        column, viewport = detail.pages_stack, detail.scroll_area.viewport()
+        self.assertEqual(column.width(), CONTENT_WIDTH)
+        self.assertLessEqual(abs(column.x() - (viewport.width() - column.geometry().right() - 1)), 1)
+        self.assertEqual(column.currentWidget().y(), BOX_COLUMN_MARGINS[1])
 
     def test_rebuilt_pane_switches_leave_no_stale_widgets_on_screen(self):
         """Plugins add tabs while the window is built, rebuilding the switches before the event loop runs;
@@ -182,7 +217,7 @@ class TestLogoAndF1OpenTheDocs(unittest.TestCase):
         if "documentation" in self.window.plugin_manager.instances:
             slider = self.window.plugin_sliders.get("documentation")
             if slider is not None:
-                slider.setChecked(False)  # as the user would, in Settings > Core plugins
+                slider.setChecked(False)  # as the user would, in Settings > Plugins
             else:
                 self.window.on_plugin_slider_toggled("documentation", False)
         self.assertNotIn("documentation", self.tabs.tabs)
@@ -237,14 +272,15 @@ class TestSettingsViewPages(unittest.TestCase):
         self.window.close()
         self.temp_dir.cleanup()
 
-    def test_no_horizontal_scrollbars_in_settings(self):
-        """Settings scroll area policy is ScrollBarAlwaysOff and no horizontal scroll range exists."""
+    def test_settings_page_does_not_scroll_horizontally(self):
+        """Theme strips fit the page and provide their own horizontal scrolling."""
         self.assertEqual(
             self.settings.settings_window.scroll_area.horizontalScrollBarPolicy(),
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff,
         )
         from PyQt6.QtCore import QPoint
         from PyQt6.QtWidgets import QAbstractButton, QComboBox, QLineEdit
+        from frontend.theme_gallery import ThemeCard, ThemeStrip
 
         area = self.settings.settings_window.scroll_area
         for width, zoom in ((840, 1.0), (840, 1.5), (1400, 1.0)):
@@ -255,8 +291,8 @@ class TestSettingsViewPages(unittest.TestCase):
                 QApplication.processEvents()
                 self.assertEqual(area.horizontalScrollBar().maximum(), 0)
                 page = self.settings.page_widgets[tab_id]
-                for control in page.findChildren((QAbstractButton, QComboBox, QLineEdit)):
-                    if control.isVisible():
+                for control in page.findChildren((QAbstractButton, QComboBox, QLineEdit, ThemeStrip)):
+                    if control.isVisible() and not isinstance(control, ThemeCard):
                         x = control.mapTo(area.viewport(), QPoint()).x()
                         with self.subTest(tab=tab_id, zoom=zoom, control=control.accessibleName()):
                             self.assertGreaterEqual(x, 0)
@@ -298,7 +334,7 @@ class TestHotkeysSettingsPage(unittest.TestCase):
         self.assertFalse(self.settings.conflict_banner.isVisible())
 
         # All canonical panes tracked in Hotkey Menu
-        expected_panes = ["components", "config", "monitor", "results", "tensorboard", "terminal", "console", "settings"]
+        expected_panes = ["components", "config", "monitor", "results", "terminal", "console", "settings"]
         for pid in expected_panes:
             self.assertIn(pid, self.settings.pane_hotkey_edits)
             self.assertIn(pid, self.settings.pane_conflict_labels)
@@ -327,6 +363,18 @@ class TestHotkeysSettingsPage(unittest.TestCase):
         edit_components.set_canonical_combo("")
         edit_components.comboChanged.emit("")
         self.assertNotIn("components", self.window.settings_manager.hotkey_bindings)
+
+    def test_record_action_double_tap_for_terminal(self):
+        from PyQt6.QtTest import QTest
+        from frontend.hotkeys import get_ctrl_modifier
+
+        self.window.settings_manager.set("hotkeys", "action_key", "ctrl+b")
+        edit = self.settings.pane_hotkey_edits["terminal"]
+        QTest.keyClick(edit, Qt.Key.Key_B, get_ctrl_modifier())
+
+        self.assertEqual(edit.text(), "Action + Action")
+        self.assertEqual(self.window.settings_manager.hotkey_bindings["terminal"], "Action + Action")
+        self.assertFalse(self.window.hotkey_manager._leader_active)
 
     def test_conflict_warning_detection_and_resolution(self):
         """Assigning duplicate combos triggers the conflict banner and row warnings."""
@@ -570,16 +618,25 @@ class TestHotkeysSettingsPage(unittest.TestCase):
         self.assertAlmostEqual(self.window.settings_manager.zoom, 1.0)
 
     def test_display_scaling_appearance_card(self):
-        """Appearance tab contains interactive zoom slider and controls."""
+        """Display scale shows its value below Customize theme and follows zoom changes."""
         self.settings.show_tab("appearance")
-        self.assertIsNotNone(self.window.zoom_slider)
-        self.assertIsNotNone(self.window.zoom_percent_label)
-        self.assertEqual(self.window.zoom_percent_label.text(), "100%")
+        value = self.window.zoom_percent_label
+        self.assertEqual(value.text(), "100%")
+        def holds(item, widget):
+            if item.widget():
+                return item.widget() is widget or item.widget().isAncestorOf(widget)
+            inner = item.layout()
+            return bool(inner) and any(holds(inner.itemAt(i), widget) for i in range(inner.count()))
 
-        # Changing zoom via slider
-        self.window.zoom_slider.setValue(120)
-        self.assertAlmostEqual(self.window.zoom_factor, 1.2)
-        self.assertEqual(self.window.zoom_percent_label.text(), "120%")
+        layout = self.settings.typography_gallery.parentWidget().parentWidget().layout
+        rows = [layout.itemAt(i) for i in range(layout.count())]
+        custom = next(i for i, item in enumerate(rows)
+                      if item.widget() and getattr(item.widget(), "title_label", None)
+                      and item.widget().title_label.text() == "Customize theme")
+        self.assertGreater(next(i for i, item in enumerate(rows) if holds(item, value)), custom)
+
+        self.window.set_zoom(1.2)
+        self.assertEqual(value.text(), "120%")
 
     def test_show_resolved_defaults_appearance_setting(self):
         """Appearance tab contains Show Resolved Defaults toggle and syncs with settings_manager."""

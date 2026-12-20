@@ -61,7 +61,7 @@ Schedulers can add `submission_files` to the receipt to include named files next
 
 ## Installing a scheduler
 
-Install **Slurm scheduler** version 3.0.1 from Components → Hub for scheduler API 3. For an older IDE with scheduler API 2, build Slurm 3.0.0 from theta-plugins revision `45c6a60` with `scripts/package_plugins.py --only slurm` against that IDE and install the resulting archive. To install a local API 3 archive, run:
+Install **Slurm scheduler** version 3.0.1 from the **Sites** tab in Theta Hub for scheduler API 3. For an older IDE with scheduler API 2, build Slurm 3.0.0 from theta-plugins revision `45c6a60` with `scripts/package_plugins.py --only slurm` against that IDE and install the resulting archive. To install a local API 3 archive, run:
 
 ```bash
 venv/bin/python run_pipeline.py component --root WORKSPACE install slurm-3.0.1.zip

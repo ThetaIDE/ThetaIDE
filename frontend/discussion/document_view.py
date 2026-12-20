@@ -1,8 +1,8 @@
-"""A LaTeX document in the Discussion tab: source on the left, the compiled PDF on the right.
+"""A LaTeX document in the Discussion tab with an editor and a compiled PDF preview.
 
 ``DocumentPage`` shows one ``.tex`` file. The **Source** box edits it (autosaved like discussion
-text); the **Preview** box shows the last compiled PDF with zoom tools and **Recompile**; the
-**Log** box lists the build's errors and warnings, and clicking one moves the cursor to its line.
+text); the **Preview** box shows the last compiled PDF with zoom tools and **Recompile**.
+Build diagnostics open from the preview toolbar.
 Nothing compiles until Recompile, ⌘S or ⌘↵ asks for it.
 
 ``LatexBuild`` runs a compile: it refreshes the build overlay, exports the figures the document
@@ -21,7 +21,7 @@ from PyQt6.QtCore import QBuffer, QByteArray, QIODevice, QObject, QProcess, QPro
 from PyQt6.QtGui import QColor, QKeySequence, QPainter, QShortcut, QSyntaxHighlighter, QTextCharFormat, \
     QTextCursor, QTextFormat
 from PyQt6.QtWidgets import (QDialog, QFileDialog, QLabel, QListWidget, QListWidgetItem, QMenu, QPlainTextEdit, QSplitter,
-                             QStackedLayout, QStackedWidget, QTextEdit, QVBoxLayout, QWidget)
+                             QStackedLayout, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
 
 from ..config_panel.controls import ConfigBox, _make_subtle_tool_button, _parameter_header
 from ..local_backend import LocalBackend
@@ -494,7 +494,7 @@ def _box_header(box, caption):
 
 
 class DocumentPage(QWidget):
-    """Source on the left; the preview and the build log on the right."""
+    """Resizable source and preview panes for writing or reading."""
 
     rename_requested = pyqtSignal(str)
     open_requested = pyqtSignal(object, int)  # another document's problem: (path, line)
@@ -529,6 +529,8 @@ class DocumentPage(QWidget):
         self.tools = {}
         for name, icon, tip, slot in (
                 ("compile", "play", f"Recompile ({SHORTCUT_HINT})", self.compile),
+                ("diagnostics", "warning", "Show build diagnostics", self._show_diagnostics),
+                ("split", "split_stacked", "Reading layout (stacked)", self.toggle_split),
                 ("zoom_out", "zoom_out", "Zoom out", lambda: self.preview.zoom(1 / ZOOM_STEP)),
                 ("zoom_in", "zoom_in", "Zoom in", lambda: self.preview.zoom(ZOOM_STEP)),
                 ("fit", "fit_width", "Fit the page width", self.preview.fit_width),
@@ -541,38 +543,13 @@ class DocumentPage(QWidget):
             self.tools[name] = button
         self.preview_box.add_widget(self.preview)
 
-        self.problems = QListWidget()
-        self.problems.setAccessibleName("Build problems")
-        self.problems.itemActivated.connect(self._problem_activated)
-        self.problems.itemClicked.connect(self._problem_activated)
-        self.raw_log = QPlainTextEdit()
-        self.raw_log.setReadOnly(True)
-        self.raw_log.setAccessibleName("Raw build log")
-        self.raw_log.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        self.log_stack = QStackedWidget()
-        self.log_stack.addWidget(self.problems)
-        self.log_stack.addWidget(self.raw_log)
-        self.log_box = ConfigBox(section="latexLog")
-        self.log_caption = label("Log", "muted")
-        log_header = _box_header(self.log_box, self.log_caption)
-        self.raw_button = _make_subtle_tool_button("console", "Show the raw log", size=26, icon_size=15)
-        self.raw_button.setObjectName("documentTool_raw_log")
-        self.raw_button.setCheckable(True)
-        self.raw_button.toggled.connect(self._toggle_raw)
-        log_header.addWidget(self.raw_button)
-        self.log_box.add_widget(self.log_stack)
-
-        self.right_splitter = QSplitter(Qt.Orientation.Vertical)
-        self.right_splitter.setHandleWidth(14)
-        self.right_splitter.addWidget(self.preview_box)
-        self.right_splitter.addWidget(self.log_box)
-        self.right_splitter.setSizes([640, 150])
-        self.right_splitter.setChildrenCollapsible(False)
-
-        self.splitter = QSplitter()
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.splitter.setChildrenCollapsible(False)
         self.splitter.addWidget(padded(self.source_box, stretch=False))
-        self.splitter.addWidget(padded(self.right_splitter, stretch=False))
+        self.preview_pane = padded(self.preview_box, stretch=False)
+        self.splitter.addWidget(self.preview_pane)
         self.splitter.setSizes([580, 580])
+        self._split_sizes = {Qt.Orientation.Vertical: [400, 200]}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.splitter)
@@ -599,7 +576,6 @@ class DocumentPage(QWidget):
         self.editor.blockSignals(False)
         self.editor.mark_problems([], path)
         self.source_box.set_name(path.stem)
-        self._show_problems([])
         pdf = latex.output_pdf(self.paths, path)
         if pdf.is_file():
             self.preview.show_pdf(pdf)
@@ -629,7 +605,6 @@ class DocumentPage(QWidget):
         self.editor.clear()
         self.editor.blockSignals(False)
         self.preview.clear()
-        self._show_problems([])
         self._set_status("")
         self._update_tools()
 
@@ -671,8 +646,6 @@ class DocumentPage(QWidget):
         elif not self.preview.has_pdf():
             first = next((e.message for e in result.entries if e.level == "error"), "The build made no PDF.")
             self.preview.show_message(first)
-        self.raw_log.setPlainText(result.log)
-        self._show_problems(result.entries)
         self.editor.mark_problems(result.entries, self.path)
         if result.pdf is not None and not result.errors:
             self._set_status(self._compiled_caption(result.pdf, result.engine))
@@ -696,6 +669,15 @@ class DocumentPage(QWidget):
     def _set_status(self, text):
         self.status_label.setText(text)
 
+    def toggle_split(self):
+        current = self.splitter.orientation()
+        self._split_sizes[current] = self.splitter.sizes()
+        target = Qt.Orientation.Vertical if current == Qt.Orientation.Horizontal else Qt.Orientation.Horizontal
+        self.splitter.setOrientation(target)
+        self.splitter.insertWidget(0 if target == Qt.Orientation.Vertical else 1, self.preview_pane)
+        self.splitter.setSizes(self._split_sizes[target])
+        self._update_tools()
+
     def toggle_fullscreen(self):
         if self._fullscreen_dialog is not None:
             self._fullscreen_dialog.reject()
@@ -703,18 +685,19 @@ class DocumentPage(QWidget):
         if not self.preview.has_pdf():
             return
 
-        sizes = self.right_splitter.sizes()
+        sizes = self.splitter.sizes()
+        preview_index = self.splitter.indexOf(self.preview_pane)
         dialog = QDialog(self)
         dialog.setWindowTitle(self.path.name)
         dialog.setWindowModality(Qt.WindowModality.WindowModal)
         layout = QVBoxLayout(dialog)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.preview_box)
+        layout.addWidget(self.preview_pane)
 
         def restore_preview():
-            self.right_splitter.insertWidget(0, self.preview_box)
-            self.preview_box.show()
-            self.right_splitter.setSizes(sizes)
+            self.splitter.insertWidget(preview_index, self.preview_pane)
+            self.preview_pane.show()
+            self.splitter.setSizes(sizes)
             self._fullscreen_dialog = None
             self._update_tools()
             dialog.deleteLater()
@@ -740,6 +723,14 @@ class DocumentPage(QWidget):
         fullscreen.setIcon(self._icon("close" if active else "zoom_fit"))
         fullscreen.setToolTip(tip)
         fullscreen.setAccessibleName(tip)
+        split = self.tools["split"]
+        stacked = self.splitter.orientation() == Qt.Orientation.Vertical
+        tip = "Writing layout (side by side)" if stacked else "Reading layout (stacked)"
+        split.setEnabled(self.path is not None and not active)
+        split.setIcon(self._icon("split_side_by_side" if stacked else "split_stacked"))
+        split.setToolTip(tip)
+        split.setAccessibleName(tip)
+        self.tools["diagnostics"].setEnabled(self.result is not None and not running and not active)
         self.source_box.insert_button.setEnabled(self.path is not None)
 
     @staticmethod
@@ -748,41 +739,59 @@ class DocumentPage(QWidget):
         from ..sidetabs import svg_icon
         return svg_icon(name, SUBTLE_ICON_COLORS)
 
-    # ── The log ──────────────────────────────────────────────────────────────
+    # ── Build diagnostics ────────────────────────────────────────────────────
 
-    def _show_problems(self, entries):
-        self.problems.clear()
-        for entry in entries:
+    def _show_diagnostics(self):
+        result = self.result
+        if result is None:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("LaTeX build diagnostics")
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.resize(660, 360)
+        tabs = QTabWidget()
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(tabs)
+
+        problems = QListWidget()
+        problems.setAccessibleName("Build problems")
+        for entry in result.entries:
             where = ""
             if entry.file is not None and entry.file != self.path:
                 where = f"{entry.file.name}:{entry.line}" if entry.line else entry.file.name
             elif entry.line:
                 where = f"line {entry.line}"
             text = f"{'Error' if entry.level == 'error' else 'Warning'}{' · ' + where if where else ''} — {entry.message}"
-            item = QListWidgetItem(text)
-            item.setData(Qt.ItemDataRole.UserRole, entry)
+            item = QListWidgetItem(text, problems)
             item.setToolTip(entry.message)
             item.setForeground(QColor(theme_color("focus" if entry.level == "error" else "accent")))
-            self.problems.addItem(item)
-        errors = sum(e.level == "error" for e in entries)
-        warnings = len(entries) - errors
-        if entries:
-            self.log_caption.setText(f"Log · {self._count(errors, 'error')}, {self._count(warnings, 'warning')}")
-        else:
-            self.log_caption.setText("Log · no problems" if self.result is not None else "Log")
+        if not result.entries:
+            problems.addItem("No build problems")
+        tabs.addTab(problems, "Problems")
 
-    def _problem_activated(self, item):
-        entry = item.data(Qt.ItemDataRole.UserRole)
-        if entry is None or not entry.line or entry.file is None:
-            return
-        if entry.file == self.path:
-            self.editor.go_to_line(entry.line)
-        elif entry.file.suffix == latex.SUFFIX:
-            self.open_requested.emit(entry.file, entry.line)
+        raw_log = QPlainTextEdit()
+        raw_log.setReadOnly(True)
+        raw_log.setAccessibleName("Raw build log")
+        raw_log.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        raw_log.setPlainText(result.log)
+        tabs.addTab(raw_log, "Raw log")
 
-    def _toggle_raw(self, checked):
-        self.log_stack.setCurrentWidget(self.raw_log if checked else self.problems)
-        self.raw_button.setToolTip("Show the problems" if checked else "Show the raw log")
+        def open_problem(item):
+            if not result.entries:
+                return
+            entry = result.entries[problems.row(item)]
+            if not entry.line or entry.file is None:
+                return
+            if entry.file == self.path:
+                dialog.accept()
+                self.editor.go_to_line(entry.line)
+            elif entry.file.suffix == latex.SUFFIX:
+                dialog.accept()
+                self.open_requested.emit(entry.file, entry.line)
+
+        problems.itemActivated.connect(open_problem)
+        problems.itemClicked.connect(open_problem)
+        dialog.open()
 
     # ── Figures and the PDF ──────────────────────────────────────────────────
 

@@ -374,6 +374,9 @@ def _close_and_reexec(
         release_workspace = getattr(window, "release_workspace", None)
         if callable(release_workspace):
             release_workspace()
+        if sys.platform == "darwin":
+            # Let the entry point reopen and, if needed, rebuild the native bundle.
+            os.environ.pop("THETAIDE_APP_BUNDLE", None)
         os.execv(sys.executable, cmd)
     except Exception as exc:
         try:

@@ -138,7 +138,7 @@ class ExportComponentDialog(QDialog):
         author_col = QVBoxLayout()
         author_col.setSpacing(4)
         author_col.addWidget(label("AUTHOR", "eyebrow"))
-        author_default = "Theta Researcher"
+        author_default = ""
         if isinstance(self.meta.get("author"), dict):
             author_default = self.meta["author"].get("name") or author_default
         elif isinstance(self.meta.get("author"), str):
@@ -247,8 +247,8 @@ class ExportComponentDialog(QDialog):
         opts = ComponentExportOptions(
             export_format=fmt,
             output_path=target_path,
-            author=self.edit_author.text().strip() or "Theta Researcher",
-            version=self.edit_version.text().strip() or "1.0.0",
+            author=self.edit_author.text().strip() or None,
+            version=self.edit_version.text().strip() or None,
             description=self.edit_desc.text().strip() or f"{self.comp_name} component",
             include_configs=True,
             include_rules=True,

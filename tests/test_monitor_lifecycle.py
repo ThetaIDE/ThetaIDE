@@ -44,8 +44,7 @@ def test_pending_and_empty_feeds_never_enter_monitor_legend_or_dropdown():
     monitor = MonitorPanel(host)
     monitor.refresh_live()
     assert [action.text() for action in monitor.method_button.menu().actions()] == ["active"]
-    assert "pending" not in monitor.method_legend.text()
-    assert "empty" not in monitor.method_legend.text()
+    assert monitor.method_legend.names() == ("active",)
     monitor.close()
     assert app is not None
 
@@ -68,7 +67,7 @@ def test_monitor_removes_finished_curves_and_clears_after_parent_finishes():
     run["status"] = "completed"
     monitor.refresh_live()
     assert monitor.charts_view.points == {}
-    assert monitor.method_legend.text() == ""
+    assert monitor.method_legend.names() == ()
     assert monitor._monitor_runs() == []
     assert lives["a"].rows  # Completion changes visibility, never persisted training data.
     monitor.close()

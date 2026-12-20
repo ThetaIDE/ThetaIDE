@@ -6,17 +6,17 @@ from pathlib import Path
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QIcon, QKeySequence, QShortcut
-from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout, QLineEdit, QMenu, QMessageBox,
-                             QTreeWidget, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QLineEdit, QMenu, QMessageBox,
+                             QTreeWidget, QVBoxLayout)
 
 from src.app.artifact_links import file_link
 from src.app.services.knowledge_archive import move_entry
 
+from ..document_tabs import DocumentTree
 from ..sidetabs import svg_icon
 from ..tree_tools import (TOOL_ICON_COLORS, DraggableToolButton, FileTreeItem, FileTreeWidget, GroupItemDelegate,
                           folder_icon, group_heading_font,
                           refresh_tool_icons, style_tool_button)
-from ..widgets import ToggleSlider, label
 from . import latex, model
 
 class DiscussionTree(FileTreeWidget):
@@ -40,6 +40,7 @@ class DiscussionTree(FileTreeWidget):
     rename_requested = pyqtSignal(object)
     about_to_modify = pyqtSignal(object)
     refresh_requested = pyqtSignal()
+    populated = pyqtSignal()
 
     mode = "discussion"
 
@@ -80,6 +81,21 @@ class DiscussionTree(FileTreeWidget):
         self.btn_new_document = self._tool_button("new_file", "New LaTeX report or presentation", "new_document")
         self.btn_new_document.clicked.connect(self._new_document_menu)
 
+        style_tool_button(self.btn_sort, "filter", "Sort and filter Discussion files")
+        self.sort_menu.setAccessibleName(self.btn_sort.accessibleName())
+        self.sort_menu.setStyleSheet("""
+            QMenu::item { padding: 4px 30px 4px 12px; }
+            QMenu::indicator { subcontrol-origin: padding; subcontrol-position: right center; right: 10px; }
+        """)
+        self.sort_menu.addSeparator()
+        self.file_type_actions = {}
+        for kind, title in (("document", "LaTeX"), ("figure", "Figure")):
+            action = self.sort_menu.addAction(title)
+            action.setCheckable(True)
+            action.setChecked(True)
+            action.toggled.connect(lambda: self.filter_tree(self.search.text()))
+            self.file_type_actions[kind] = action
+
         self._init_tree_toolbar(layout)
 
         self.search = QLineEdit()
@@ -87,26 +103,8 @@ class DiscussionTree(FileTreeWidget):
         self.search.textChanged.connect(self.filter_tree)
         self.watch_search()
         layout.addWidget(self.search)
-        self.type_filters = QWidget()
-        filters = QVBoxLayout(self.type_filters)
-        filters.setContentsMargins(0, 0, 0, 0)
-        filters.addWidget(label("File types", "muted"))
-        switches = QHBoxLayout()
-        self.file_type_toggles = {}
-        for kind, title in (("document", "LaTeX"), ("figure", "Figure")):
-            toggle = ToggleSlider()
-            toggle.setAccessibleName(title)
-            toggle.toggled.connect(lambda: self.filter_tree(self.search.text()))
-            caption = label(title)
-            caption.setBuddy(toggle)
-            switches.addWidget(caption)
-            switches.addWidget(toggle)
-            self.file_type_toggles[kind] = toggle
-        switches.addStretch()
-        filters.addLayout(switches)
-        layout.addWidget(self.type_filters)
 
-        self.tree = QTreeWidget()
+        self.tree = DocumentTree()
         self.tree.setHeaderHidden(True)
         self.tree.setExpandsOnDoubleClick(False)
         self.tree.itemClicked.connect(self._toggle_folder)
@@ -182,7 +180,7 @@ class DiscussionTree(FileTreeWidget):
             self._visit(lambda item: item.setExpanded(
                 item.data(0, Qt.ItemDataRole.UserRole)["rel"] in expanded
                 or (first and bool(item.data(0, Qt.ItemDataRole.UserRole).get("is_group")))))
-            if self.search.text() or any(not toggle.isChecked() for toggle in self.file_type_toggles.values()):
+            if self.search.text() or any(not action.isChecked() for action in self.file_type_actions.values()):
                 self.filter_tree(self.search.text())
         finally:
             self.tree.blockSignals(blocked)
@@ -194,6 +192,7 @@ class DiscussionTree(FileTreeWidget):
         elif current:
             self._current_changed(None, True)  # the selection is gone
         self._update_delete_action()
+        self.populated.emit()
 
     def set_runs(self, entries):
         """Use the same catalog entries and saved-run identities as Results."""
@@ -240,14 +239,14 @@ class DiscussionTree(FileTreeWidget):
 
     def filter_tree(self, text):
         query = text.strip().casefold()
-        enabled_types = {kind for kind, toggle in self.file_type_toggles.items() if toggle.isChecked()}
-        restrict_types = len(enabled_types) != len(self.file_type_toggles)
+        enabled_types = {kind for kind, action in self.file_type_actions.items() if action.isChecked()}
+        restrict_types = len(enabled_types) != len(self.file_type_actions)
 
         def match(item):
             data = item.data(0, Qt.ItemDataRole.UserRole) or {}
             kind = data.get("type")
             matches_text = query in item.text(0).casefold() or query in data.get("rel", "").casefold()
-            if kind in self.file_type_toggles:
+            if kind in self.file_type_actions:
                 visible = kind in enabled_types and matches_text
             else:
                 children = [match(item.child(i)) for i in range(item.childCount())]
@@ -298,10 +297,21 @@ class DiscussionTree(FileTreeWidget):
             self._reveal_item(item)
             self.tree.setCurrentItem(item)
 
+    @staticmethod
+    def breadcrumb_openable(item):
+        data = item.data(0, Qt.ItemDataRole.UserRole) or {}
+        return data.get("type") in ("experiment", "run", "figure", "document")
+
+    def open_breadcrumb_item(self, item):
+        self._reveal_item(item)
+        self.tree.setCurrentItem(item)
+        self.tree.scrollToItem(item)
+
     def _reveal_item(self, item):
         if item.isHidden():
             kind = item.data(0, Qt.ItemDataRole.UserRole)["type"]
-            self.file_type_toggles[kind].setChecked(True)
+            if kind in self.file_type_actions:
+                self.file_type_actions[kind].setChecked(True)
             if item.isHidden():
                 self.search.clear()
         parent = item.parent()
