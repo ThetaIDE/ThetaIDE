@@ -9,7 +9,7 @@ from pathlib import Path
 
 from src.app.components.archive import adapt, extract
 from src.app.components.transactions import FileTransaction, assert_idle, remove, workspace_lock
-from src.app.core.provider_catalog import ProviderCatalog, file_hash, content_hash, owner_selected
+from src.app.core.provider_catalog import ProviderCatalog, content_hash, file_hash, owner_selected
 from src.app.core.provider_loader import invalidate
 
 
@@ -141,7 +141,7 @@ def install(installer, component, version=None, progress_callback=None, install_
                     installer._failure_point("package", component.id)
                     # Verify staged content after copy, before committing ownership record.
                     for rel, digest in meta["source_hashes"].items():
-                        if file_hash(target / rel) != digest: raise IOError(f"Staged copy verification failed: {rel}")
+                        if file_hash(target / rel) != digest: raise OSError(f"Staged copy verification failed: {rel}")
                     installer._set_install_permissions(target, meta, writable=False)
                     installer._failure_point("record", component.id)
                 invalidate(paths, target)

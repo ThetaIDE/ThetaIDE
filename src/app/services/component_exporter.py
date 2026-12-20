@@ -113,6 +113,7 @@ class ComponentExporter:
         """
         import copy
         import tempfile
+
         from src.app.components.archive import validate_native_package
         from src.app.core.provider_catalog import ProviderCatalog, get_catalog
         opts = options or ComponentExportOptions()

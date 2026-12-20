@@ -77,7 +77,7 @@ class TrialResults:
         index = min(len(curve) for curve in curves) - 1
         return index, min(curve[index][0] for curve in curves)
 
-    def snapshot(self) -> "TrialResults":
+    def snapshot(self) -> TrialResults:
         """The panel as if every unfailed seed had finished now, for scoring at a horizon."""
         import dataclasses
         return TrialResults([run if run.status in STOPPED or run.status == "completed"
@@ -259,8 +259,8 @@ def validate_objective(cfg, *, workspace=None, paths=None):
                                                  or evaluation_off(cfg)):
         raise ValueError("Objective requires online evaluation with eval_episodes > 0 and an eval frequency above 0")
     if requirements.get("episode_outcomes"):
-        from src.app.pipeline.engine import resolve_engine, runner_supports_episode_outcomes
         from src.app.pipeline.config import parse_methods_dict
+        from src.app.pipeline.engine import resolve_engine, runner_supports_episode_outcomes
         for name, method in parse_methods_dict(cfg, paths=paths).items():
             resolve_engine(method, cfg, paths=paths)
             if not runner_supports_episode_outcomes({**dict(cfg.items()), **method}, paths=paths):

@@ -24,8 +24,8 @@ except ImportError:
     from PyQt6.QtWidgets import QFileSystemModel
 
 from src.app.api.desktop import (
-    BreadcrumbChoice,
     NO_ACTIVITY,
+    BreadcrumbChoice,
     DraggableToolButton,
     FileTreeWidget,
     current_theme,

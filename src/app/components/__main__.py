@@ -100,14 +100,14 @@ def main(argv=None):
             result = {"id": component.id, "version": component.version, "root": str(service.installer.resolve_target_dir(component)),
                       "origin": "local_archive", "retained_edits": component.extra.get("retained_edits", [])}
         elif args.command == "uninstall":
-            from src.app.core.provider_catalog import get_catalog
             from src.app.components.models import HubComponent
+            from src.app.core.provider_catalog import get_catalog
             package = get_catalog(service.paths).package(args.component)
             if package is None: raise ValueError(f"Unknown package {args.component!r}")
             result = {"id": package.id, "removed": service.installer.uninstall(HubComponent.from_dict(package.manifest))}
         elif args.command in ("archive-authored", "restore-authored"):
-            from src.app.services.local_components import LocalComponents
             from src.app.components.models import HubComponent
+            from src.app.services.local_components import LocalComponents
             local = LocalComponents(service.paths)
             if args.command == "archive-authored":
                 manifest, meta = service._resolve(args.component)
@@ -120,6 +120,7 @@ def main(argv=None):
             result = {"id": args.component, "action": args.command}
         elif args.command == "extension":
             from dataclasses import asdict
+
             from src.app.core.contributions import ContributionRegistry
             registry = ContributionRegistry(service.paths)
             if args.action != "status":

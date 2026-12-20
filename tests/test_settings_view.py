@@ -273,7 +273,7 @@ class TestSettingsViewPages(unittest.TestCase):
         self.temp_dir.cleanup()
 
     def test_settings_page_does_not_scroll_horizontally(self):
-        """Theme strips fit the page and provide their own horizontal scrolling."""
+        """Theme and typography strips fit the page and provide their own horizontal scrolling."""
         self.assertEqual(
             self.settings.settings_window.scroll_area.horizontalScrollBarPolicy(),
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff,
@@ -281,6 +281,7 @@ class TestSettingsViewPages(unittest.TestCase):
         from PyQt6.QtCore import QPoint
         from PyQt6.QtWidgets import QAbstractButton, QComboBox, QLineEdit
         from frontend.theme_gallery import ThemeCard, ThemeStrip
+        from frontend.typography_gallery import TypographyCard, TypographyGallery
 
         area = self.settings.settings_window.scroll_area
         for width, zoom in ((840, 1.0), (840, 1.5), (1400, 1.0)):
@@ -291,8 +292,9 @@ class TestSettingsViewPages(unittest.TestCase):
                 QApplication.processEvents()
                 self.assertEqual(area.horizontalScrollBar().maximum(), 0)
                 page = self.settings.page_widgets[tab_id]
-                for control in page.findChildren((QAbstractButton, QComboBox, QLineEdit, ThemeStrip)):
-                    if control.isVisible() and not isinstance(control, ThemeCard):
+                strips = (ThemeStrip, TypographyGallery)
+                for control in page.findChildren((QAbstractButton, QComboBox, QLineEdit, *strips)):
+                    if control.isVisible() and not isinstance(control, (ThemeCard, TypographyCard)):
                         x = control.mapTo(area.viewport(), QPoint()).x()
                         with self.subTest(tab=tab_id, zoom=zoom, control=control.accessibleName()):
                             self.assertGreaterEqual(x, 0)

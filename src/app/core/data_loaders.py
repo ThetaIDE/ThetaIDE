@@ -7,12 +7,13 @@ What other components need from it is declared in their compatibility rules
 from __future__ import annotations
 
 import copy
+
 import yaml
 
-from src.app.verifier.language import profile_identity, selection_name, settings_of
-from src.app.workspace import WorkspacePaths
 from src.app.core.provider_discovery import discovery_cached
 from src.app.core.provider_metadata import profile_values
+from src.app.verifier.language import profile_identity, selection_name, settings_of
+from src.app.workspace import WorkspacePaths
 
 SLOT = "data_module"
 
@@ -50,7 +51,7 @@ def merge_loader_selection(base, override):
     return plain(override)
 
 
-def loader_override_args(arguments):
+def loader_override_args(arguments) -> list[str]:
     """Make an explicit CLI provider selection replace Hydra's inherited map.
 
     Parameter-only CLI edits continue to merge. Set the provider before its

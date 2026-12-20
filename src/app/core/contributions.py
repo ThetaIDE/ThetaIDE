@@ -5,12 +5,13 @@ providers do not gain access to private desktop objects through this contract.
 """
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
-import json
 from typing import Callable
 
 from src.app.workspace import WorkspacePaths
+
 from .provider_discovery import discovery_cached
 
 API_VERSION = 1
@@ -140,8 +141,9 @@ class ContributionRegistry:
     def set_enabled(self, kind, selector, enabled):
         if type(enabled) is not bool:
             raise ValueError('Extension enabled state must be a boolean')
+        from src.app.components.transactions import assert_idle, workspace_lock, write_json
+
         from .provider_catalog import get_catalog
-        from src.app.components.transactions import workspace_lock, assert_idle, write_json
         with workspace_lock(self.paths):
             selected = get_catalog(self.paths).resolve(kind, selector)
             if selected is None:

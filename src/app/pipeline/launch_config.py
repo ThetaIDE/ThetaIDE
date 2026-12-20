@@ -8,8 +8,8 @@ Provider packages, their profiles, and declared workspace resources are copied t
 """
 from __future__ import annotations
 
-import os
 import json
+import os
 import shutil
 import time
 import uuid
@@ -39,7 +39,7 @@ def frozen_config(paths):
     from src.app.pipeline.launch_inputs import INPUTS_SNAPSHOT_ENV, capture_inputs
     previous = {key: os.environ.get(key) for key in (CONFIG_SNAPSHOT_ENV, INPUTS_SNAPSHOT_ENV)}
     try:
-        from src.app.components.transactions import workspace_lock, write_json, machine_id
+        from src.app.components.transactions import machine_id, workspace_lock, write_json
         with workspace_lock(paths, wait=True):
             write_json(launch / "owner.json", {"pid": os.getpid(), "machine": machine_id()})
             source = paths.root / workspace_layout("config")

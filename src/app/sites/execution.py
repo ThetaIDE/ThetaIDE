@@ -41,8 +41,8 @@ def close_unfinished_runs(runtime, record, status, *, paths=None):
                 run.update(status=status, error='Allocation ended before this seed completed')
         write_json(path, manifest)
     if record['config'].get('tuning') is not None:
-        from src.app.pipeline.tuners import get_tuner
         from src.app.pipeline.tuner_execution import record_config
+        from src.app.pipeline.tuners import get_tuner
         from src.app.workspace import WorkspacePaths
         hook = getattr(get_tuner(record_config(record), paths=paths or WorkspacePaths(runtime)), 'finalize_interrupted', None)
         if callable(hook):
@@ -173,11 +173,13 @@ def submit(root, experiment, overrides, cfg):
     import json
     import os
     import uuid
+
     from src.app.pipeline.config import method_result_dir, parse_methods_dict, select_site_method
     from src.app.pipeline.experiment_snapshot import save_launch_snapshot
     from src.app.pipeline.result_paths import saved_run_id
-    from .scheduler_api import get_scheduler
     from src.app.workspace import WorkspacePaths
+
+    from .scheduler_api import get_scheduler
 
     paths = WorkspacePaths(root)
     scheduler = get_scheduler(cfg=cfg, paths=paths)
@@ -206,21 +208,24 @@ def submit(root, experiment, overrides, cfg):
 
 
 def run(root, execution_id):
-    from .scheduler_api import get_scheduler
     from src.app.workspace import WorkspacePaths
+
+    from .scheduler_api import get_scheduler
     record = read_json(receipt_path(root, execution_id))
     return get_scheduler(record=record, paths=WorkspacePaths(root)).run(root, execution_id)
 
 
 def refresh_status(root, record):
-    from .scheduler_api import get_scheduler
     from src.app.workspace import WorkspacePaths
+
+    from .scheduler_api import get_scheduler
     return get_scheduler(record=record, paths=WorkspacePaths(root)).refresh_status(root, record)
 
 
 def refresh_many(root, records, *, minimum_seconds=10):
-    from .scheduler_api import get_scheduler, scheduler_selector
     from src.app.workspace import WorkspacePaths
+
+    from .scheduler_api import get_scheduler, scheduler_selector
     groups = {}
     for record in records:
         groups.setdefault(scheduler_selector(record=record), []).append(record)
@@ -230,7 +235,8 @@ def refresh_many(root, records, *, minimum_seconds=10):
 
 
 def cancel(root, record):
-    from .scheduler_api import get_scheduler
     from src.app.workspace import WorkspacePaths
+
+    from .scheduler_api import get_scheduler
     return get_scheduler(record=record, paths=WorkspacePaths(root)).cancel(root, record)
 

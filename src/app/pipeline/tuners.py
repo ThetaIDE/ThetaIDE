@@ -7,7 +7,7 @@ registered in the ``theta.tuners`` Python entry-point group.
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from src.app.pipeline.exceptions import ConfigurationError
 
@@ -43,12 +43,12 @@ class PortableTuner(Tuner, Protocol):
 
 
 def tuner_name(cfg: Any) -> str:
-    tuning = cfg.get("tuning") if hasattr(cfg, "get") else None
+    tuning: Any = cfg.get("tuning") if hasattr(cfg, "get") else None
     selected = tuning.get("component") if hasattr(tuning, "get") else None
     return _selector(selected)
 
 
-def _selector(value):
+def _selector(value: Any) -> str:
     if not isinstance(value, str) or not value.strip() or value != value.strip():
         raise ConfigurationError(
             "Select a tuning provider explicitly with tuning.component (a nonempty capability selector). "
@@ -59,15 +59,15 @@ def _selector(value):
 
 
 def available_tuners(*, paths=None) -> list[str]:
-    from src.app.core.provider_catalog import get_catalog
     from src.app.core.contributions import capability_status
+    from src.app.core.provider_catalog import get_catalog
     return sorted({c.id for p in get_catalog(paths).packages for c in p.capabilities
                    if c.kind == "tuner" and capability_status(p, c, paths=paths).enabled})
 
 
 def training_callbacks(cfg: Any) -> list[Any]:
     """Ask the active component for engine callbacks, if it provides any."""
-    runtime = cfg.get("theta_tuning") if hasattr(cfg, "get") else None
+    runtime: Any = cfg.get("theta_tuning") if hasattr(cfg, "get") else None
     name = runtime.get("component") if hasattr(runtime, "get") else None
     if not name:
         return []
@@ -78,7 +78,7 @@ def training_callbacks(cfg: Any) -> list[Any]:
 
 def trial_monitor(cfg: Any) -> Any:
     """Return the tuner's engine-independent intermediate-value monitor, if enabled."""
-    runtime = cfg.get("theta_tuning") if hasattr(cfg, "get") else None
+    runtime: Any = cfg.get("theta_tuning") if hasattr(cfg, "get") else None
     name = runtime.get("component") if hasattr(runtime, "get") else None
     if not name:
         return None
@@ -89,8 +89,8 @@ def trial_monitor(cfg: Any) -> Any:
 def get_tuner(cfg: Any = None, *, name: str | None = None, paths=None) -> Tuner:
     selected = _selector(name) if name is not None else tuner_name(cfg)
     if cfg is not None:
-        from src.app.core.provider_catalog import get_catalog
         from src.app.core.contributions import capability_status
+        from src.app.core.provider_catalog import get_catalog
         metadata = get_catalog(paths).resolve('tuner', selected)
         if metadata is not None:
             status = capability_status(*metadata, paths=paths, config=cfg)
@@ -108,4 +108,4 @@ def get_tuner(cfg: Any = None, *, name: str | None = None, paths=None) -> Tuner:
     for method in ("settings", "validate_config", "validate_dimension", "compile", "job_entrypoint", "study_name", "prepare", "finalize", "storage"):
         if not callable(getattr(component, method, None)):
             raise ConfigurationError(f"Tuning component {selected!r} is missing {method}().")
-    return component
+    return cast(Tuner, component)

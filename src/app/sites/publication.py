@@ -6,12 +6,12 @@ chunks are closed and copied. Scheduler termination is a separate contract.
 from __future__ import annotations
 
 import hashlib
-from contextlib import closing, contextmanager
 import os
 import shutil
 import sqlite3
 import time
 import uuid
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from .storage import read_json, results_relative, results_root, safe_path, write_json
@@ -368,8 +368,8 @@ class Publisher:
     def collect_obsolete(self):
         control = self.record.get('control_root')
         if not control or self.clock() - self.last_gc < 60: return
-        from .storage import transfer_lock
         from .maintenance import drop_unreferenced, leased_objects
+        from .storage import transfer_lock
         try:
             with transfer_lock(control):
                 # A transfer keeps exactly the objects its listing offered; the rest may go.
@@ -410,8 +410,9 @@ class Publisher:
 
 
 def dependency_versions(record=None, *, paths=None):
-    from importlib.metadata import version, PackageNotFoundError
     import platform
+    from importlib.metadata import PackageNotFoundError, version
+
     from src.app.pipeline.tuner_execution import record_plan
     plan = record_plan(record, paths=paths) if record else None
     versions = {'python': platform.python_version()}

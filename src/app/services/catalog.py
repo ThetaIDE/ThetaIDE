@@ -14,8 +14,8 @@ import json
 import os
 import shutil
 import tempfile
-import zipfile
 import threading
+import zipfile
 from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -23,16 +23,26 @@ from typing import Any
 
 import yaml
 
+from src.app.core.agent_registry import list_registered_agents
 from src.app.pipeline.result_paths import (
-    COMPACT_RUN_NAME, FIGURE_SPEC_SUFFIX, SAVED_RUN_NAME, SEED_NAME, TRIAL_NAME, check_result_path, is_run_dir,
-    is_seed_version, iter_result_versions, iter_run_dirs, nested_run_names, result_experiment_id, result_version,
+    COMPACT_RUN_NAME,
+    FIGURE_SPEC_SUFFIX,
+    SAVED_RUN_NAME,
+    SEED_NAME,
+    TRIAL_NAME,
+    check_result_path,
+    is_run_dir,
+    is_seed_version,
+    iter_result_versions,
+    iter_run_dirs,
+    nested_run_names,
+    result_experiment_id,
+    result_version,
     result_version_order,
 )
 
 from .file_activity import stat_activity
 from .metrics import latest_version_file, read_metrics_table
-
-from src.app.core.agent_registry import list_registered_agents
 
 
 def _workspace(workspace=None):
@@ -385,7 +395,6 @@ def _result_snapshot(run_dir: Path, replicates=None, *, workspace=None):
     """Published versions and checkpoint folders; active trials never enter Results."""
     logs_dir = _logs_dir(workspace)
     from src.app.pipeline.trial_artifacts import trial_checkpoint_dir, trial_logs
-
     from src.app.sites.result_state import results_available
     remote = _remote_result_record(run_dir, workspace=workspace)
     remote_available = remote is not None and results_available(remote)

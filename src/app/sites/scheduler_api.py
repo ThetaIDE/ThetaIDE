@@ -15,9 +15,9 @@ def scheduler_selector(*, cfg=None, record=None):
 
 
 def get_scheduler(*, cfg=None, record=None, paths=None):
+    from src.app.core.contributions import capability_status
     from src.app.core.provider_catalog import get_catalog
     from src.app.core.provider_loader import load_capability
-    from src.app.core.contributions import capability_status
     paths = paths or WorkspacePaths.for_process()
     selector = scheduler_selector(cfg=cfg, record=record)
     selected = get_catalog(paths).resolve('scheduler', selector)

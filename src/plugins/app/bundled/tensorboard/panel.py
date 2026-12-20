@@ -1,5 +1,6 @@
 """Native server management card for TensorBoard without Chromium webview overhead."""
 from __future__ import annotations
+
 from typing import Callable, Optional
 
 from PyQt6.QtCore import QUrl
@@ -14,11 +15,11 @@ from .server import TensorBoardServer
 class TensorBoardPanel(QWidget):
     """Native server management card for TensorBoard without Chromium webview overhead."""
 
-    def __init__(self, server: TensorBoardServer, log: Optional[Callable[[str], None]] = None, parent: Optional[QWidget] = None):
+    def __init__(self, server: TensorBoardServer, log: Callable[[str], None] | None = None, parent: QWidget | None = None):
         super().__init__(parent)
         self.server = server
         self.log = log or (lambda msg: None)
-        self.url: Optional[str] = None
+        self.url: str | None = None
         self.server.starting.connect(lambda: self.set_ui_state(starting=True))
         self.server.ready.connect(self._on_ready)
         self.server.stopped.connect(self._on_stopped)
@@ -102,7 +103,7 @@ class TensorBoardPanel(QWidget):
             self.log(f"TensorBoard stopped: {error}")
         self.set_ui_state(running=False, error=error or None)
 
-    def set_ui_state(self, running: bool = False, starting: bool = False, error: Optional[str] = None) -> None:
+    def set_ui_state(self, running: bool = False, starting: bool = False, error: str | None = None) -> None:
         if starting:
             self.status_badge.setText("● Starting…")
             self.status_badge.setStyleSheet(f"color: {theme_color('comment')}; font-weight: bold;")

@@ -1,6 +1,6 @@
 """Local execution browser data, kept separate from the run catalog."""
-from pathlib import Path
 import json
+from pathlib import Path
 
 from src.app.pipeline.execution_data import ExecutionData
 

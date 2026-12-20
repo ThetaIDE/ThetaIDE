@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 
 from .bundle import MANIFEST
-from .storage import read_json, results_relative, results_root, transfer_lock, workspace_id, safe_path
+from .storage import read_json, results_relative, results_root, safe_path, transfer_lock, workspace_id
 
 
 def inventory(root):

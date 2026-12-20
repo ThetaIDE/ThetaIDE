@@ -5,8 +5,8 @@ import sys
 import traceback
 from pathlib import Path
 
-from hydra.core.hydra_config import HydraConfig
 from hydra.conf import HydraConf
+from hydra.core.hydra_config import HydraConfig
 from hydra.core.utils import configure_log, setup_globals
 from omegaconf import OmegaConf, open_dict
 

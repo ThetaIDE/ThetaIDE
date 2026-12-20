@@ -9,12 +9,13 @@ import logging
 import sys
 import types
 from pathlib import Path
+from typing import Any
 
 from src.app.workspace import WorkspacePaths
 
-_LOADED = {}  # (workspace, package root, version, file) -> module
-_OWNED = {}   # module name -> (workspace, package root)
-_CONTEXT = {}  # module name -> WorkspacePaths it was loaded for
+_LOADED: dict[tuple, Any] = {}  # (workspace, package root, version, file) -> module
+_OWNED: dict[str, tuple] = {}   # module name -> (workspace, package root)
+_CONTEXT: dict[str, WorkspacePaths] = {}  # module name -> WorkspacePaths it was loaded for
 _ACTIVE_WORKSPACE = None
 
 
@@ -195,13 +196,13 @@ def discover_kind(kind, paths=None):
 APPLICATION_BOOTSTRAPS = frozenset({"src/app/train.py", "src/app/pipeline/repeated_task.py"})
 
 
-def resolve_resource(value, paths=None):
+def resolve_resource(value, paths=None) -> Path:
     """Resolve an application bootstrap, an explicit package URI or a workspace input path."""
     from src.app.core.provider_catalog import get_catalog
     paths = paths or WorkspacePaths.for_process()
     value = str(value).replace("\\", "/")
     if value in APPLICATION_BOOTSTRAPS:
-        return paths.application / value
+        return Path(paths.application / value)
     if value.startswith("package://"):
         package_id, _, relative = value[10:].partition("/")
         package = get_catalog(paths).package(package_id)
@@ -210,7 +211,7 @@ def resolve_resource(value, paths=None):
     else:
         candidate = Path(value)
         if not candidate.is_absolute(): candidate = paths.root / candidate
-    return candidate
+    return Path(candidate)
 
 
 def _declared_dependencies(manifest):

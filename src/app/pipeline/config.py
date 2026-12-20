@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import yaml
+
 from src.app.verifier.language import COMPONENT_KEYS, selection_name
 from src.app.workspace import WorkspacePaths
 
@@ -67,7 +68,7 @@ _KNOWN_ALGORITHMS: set[str] = set()
 _KNOWN_MODELS: set[str] = set()
 
 
-def _declared_selectors(kind, group, paths=None):
+def _declared_selectors(kind, group, paths=None) -> set[str]:
     from src.app.core.provider_catalog import get_catalog
     catalog = get_catalog(paths)
     values = {selector for p in catalog.packages for c in p.capabilities if c.kind==kind for selector in (c.id,*c.aliases)}
@@ -241,6 +242,7 @@ def method_is_enabled(method_cfg: Any) -> bool:
 def select_site_method(cfg, name: str) -> None:
     """Keep shared settings and limit a scheduler child configuration to one method."""
     from omegaconf import open_dict
+
     from src.app.pipeline.exceptions import ConfigurationError
 
     methods = cfg.get("methods")

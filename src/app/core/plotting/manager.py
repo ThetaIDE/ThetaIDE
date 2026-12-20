@@ -1,20 +1,18 @@
+import argparse
+import importlib
 import os
+import pkgutil
+import shutil
 import sys
 from pathlib import Path
 
-import argparse
-import importlib
-import pkgutil
-import shutil
-
-from src.app.core.plotting.base import BasePlotter, deep_update
 from src.app.core.plotter_registry import (
     PLOTTER_REGISTRY,
     auto_discover_plotters,
     get_plotter_class,
     list_registered_plotters,
 )
-
+from src.app.core.plotting.base import BasePlotter, deep_update
 from src.app.pipeline.plot_config import GENERAL_PLOT_OPTIONS, requested_plots
 
 

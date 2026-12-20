@@ -24,6 +24,7 @@ from src.app.pipeline.result_paths import result_identity
 from src.app.pipeline.tuning_config import tuning_disabled, tuning_enabled
 from src.app.workspace import WorkspacePaths
 
+
 def composition_workspace(
     config_dir: Path | None = None, workspace: WorkspacePaths | None = None,
 ) -> WorkspacePaths:
@@ -167,7 +168,7 @@ def method_plans(composed: ComposedExperiment) -> dict[str, dict[str, Any]]:
 def effective_config(cfg: DictConfig) -> dict[str, Any]:
     """The resolved experiment config as plain data, without Hydra's runtime bookkeeping."""
     config = OmegaConf.create(OmegaConf.to_container(cfg, resolve=False))
-    config.pop("hydra", None)
+    cast(DictConfig, config).pop("hydra", None)
     try:
         data = OmegaConf.to_container(config, resolve=True)
     except Exception:

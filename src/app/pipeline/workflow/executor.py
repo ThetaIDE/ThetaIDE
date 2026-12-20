@@ -12,8 +12,8 @@ runs connected to it into that run's Discussion folder.
 from __future__ import annotations
 
 import json
-import os
 import logging
+import os
 import random
 import sys
 from dataclasses import dataclass, field
@@ -37,7 +37,7 @@ def workflow_file(workflow_id: str, paths=None) -> Path:
     from src.app.pipeline.result_paths import check_result_path
     check_result_path(workflow_id)
     paths = paths or WorkspacePaths.for_process()
-    return paths.config / "workflow" / f"{workflow_id}.yaml"
+    return Path(paths.config) / "workflow" / f"{workflow_id}.yaml"
 
 
 def load_workflow(workflow_id: str, paths=None) -> WorkflowGraph:
@@ -327,12 +327,16 @@ def bind_inputs(graph: WorkflowGraph, node_id: str, node_runs, plan, rng, lineag
     connections make the node's training seeds the upstream runs' seeds, each replicate bound to its
     own run's artifact; several paired inputs must come from runs with the same seeds.
     """
-    args, paired, paired_seeds = [], {}, None
+    args: list[str] = []
+    paired: dict[Any, dict[str, str]] = {}
+    paired_seeds = None
     for index, connection in enumerate(graph.connections):
         if connection.target.node != node_id:
             continue
         source = connection.sources[0]
-        score = (lambda run, c=connection, s=source: final_metric(paths, group, f"{folder}/{s.node}", run, c.metric))
+
+        def score(run, c=connection, s=source):
+            return final_metric(paths, group, f"{folder}/{s.node}", run, c.metric)
         selected = select_runs(connection, node_runs[source.node], plan.formats[index], rng, score=score)
         key = connection.target.key
         if connection.runs != "paired":
@@ -349,8 +353,8 @@ def bind_inputs(graph: WorkflowGraph, node_id: str, node_runs, plan, rng, lineag
             paired.setdefault(run.seed, {})[key] = workspace_relative(artifact.path, paths)
             lineage.bind(connection, run, artifact, seed=run.seed)
     if paired:
-        seeds = sorted(paired)
-        args += [f"++variability.training_seeds={json.dumps(seeds)}", f"++variability.training_runs={len(seeds)}",
+        ordered = sorted(paired)
+        args += [f"++variability.training_seeds={json.dumps(ordered)}", f"++variability.training_runs={len(ordered)}",
                  seed_bindings_override(paired)]
     return args
 
@@ -419,7 +423,7 @@ def _now():
 def figure_sources(graph: WorkflowGraph, node: PlotNode, key: str, node_runs: dict[str, list[LaunchRun]],
                    results: dict[str, str]) -> list[dict]:
     """One data source per method of each connected node, from the runs this workflow run produced."""
-    sources = []
+    sources: list[dict] = []
     for connection in graph.inputs(node.id):
         if connection.target.key != key:
             continue
@@ -457,7 +461,7 @@ def write_figure(paths, graph: WorkflowGraph, node: PlotNode, capability, run_ta
     live = [key for key, prop in properties.items() if prop.get(LIVE) is True]
     spec = build_figure_spec(package, cap, run_target, merged, live, paths=paths)
     figure_result(spec, paths.results / "plots" / run_target / f"{figure_name(node)}{FIGURE_SPEC_SUFFIX}")
-    return path
+    return Path(path)
 
 
 def figure_result(spec: dict, out: Path) -> Path:
@@ -567,7 +571,7 @@ def run_workflow(workflow_id: str, context: dict, *, paths=None, stamp: str | No
         raise
     lineage.finish("completed")
     print(f"\nWorkflow '{workflow_id}' complete. Lineage: {lineage.path}")
-    return lineage.path
+    return Path(lineage.path)
 
 
 def _run_experiment_node(node_id: str, args: list[str], context: dict) -> None:

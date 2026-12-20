@@ -159,8 +159,19 @@ class LossesPlotter(BasePlotter):
 
     def figure_spec(self, exp_id: str, params: dict) -> dict:
         """Training losses per method, one panel per loss with its own y scale (figure/vega-lite-v1)."""
-        from src.app.api.plotting import (aggregate, auto_text, by_method, hover_param, legend_opacity, legend_param,
-                                          metric_runs, smooth, thin_xy, vega_lite_figure, zoom_param)
+        from src.app.api.plotting import (
+            aggregate,
+            auto_text,
+            by_method,
+            hover_param,
+            legend_opacity,
+            legend_param,
+            metric_runs,
+            smooth,
+            thin_xy,
+            vega_lite_figure,
+            zoom_param,
+        )
 
         from .common import colors, data_title, load_runs, method_styles, tooltip, x_axis
 

@@ -3,11 +3,10 @@ import hashlib
 import json
 import os
 import re
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
-
+from pathlib import Path
 
 
 def atomic(path, value):

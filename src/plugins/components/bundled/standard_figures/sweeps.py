@@ -3,8 +3,18 @@
 import json
 import math
 
-from src.app.api.plotting import (BasePlotter, NUMBER_FORMAT, auto_text, hover_opacity, hover_param, legend_opacity,
-                                  legend_param, study_summaries, vega_lite_figure, zoom_param)
+from src.app.api.plotting import (
+    NUMBER_FORMAT,
+    BasePlotter,
+    auto_text,
+    hover_opacity,
+    hover_param,
+    legend_opacity,
+    legend_param,
+    study_summaries,
+    vega_lite_figure,
+    zoom_param,
+)
 
 from .common import colors, finite, method_styles, tooltip, x_axis, y_encoding
 

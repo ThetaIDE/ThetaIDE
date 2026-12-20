@@ -29,10 +29,10 @@ def trial_checkpoint_dir(root, study_name: str, trial_number: int) -> Path:
     # urllib leaves dots unescaped even with safe=""; escape them as well so
     # study names such as ".." cannot address a parent directory.
     study_dir = quote(str(study_name), safe="").replace(".", "%2E")
-    root = Path(root)
-    archive = root / "sweeps" / study_dir
-    if SAVED_RUN_NAME.fullmatch(root.parent.name) and not archive.is_dir():
-        return root / trial_result_version(trial_number)
+    base = Path(root)
+    archive = base / "sweeps" / study_dir
+    if SAVED_RUN_NAME.fullmatch(base.parent.name) and not archive.is_dir():
+        return base / trial_result_version(trial_number)
     return archive / f"trial_{trial_number}"
 
 

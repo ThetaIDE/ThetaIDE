@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from torch import nn
 
-
 POINTWISE = (nn.ReLU, nn.Tanh, nn.Sigmoid, nn.GELU, nn.SiLU, nn.LeakyReLU,
              nn.ELU, nn.Identity, nn.Dropout)
 

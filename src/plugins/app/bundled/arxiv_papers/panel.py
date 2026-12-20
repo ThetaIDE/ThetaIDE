@@ -12,9 +12,25 @@ from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QObject, QRectF, QRunnable, QSize, Qt, QThreadPool, QUrl, pyqtSignal
 from PyQt6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QPainter
-from PyQt6.QtWidgets import (QApplication, QComboBox, QStyle, QStyledItemDelegate, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
-                             QListWidget, QListWidgetItem, QPushButton, QSplitter, QTextBrowser, QTreeWidget,
-                             QTreeWidgetItem, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QSplitter,
+    QStyle,
+    QStyledItemDelegate,
+    QTextBrowser,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
 
 from src.app.api.desktop import label, theme_color
 
@@ -102,7 +118,7 @@ class _SearchTask(QRunnable):
 
 
 class ArxivPanel(QWidget):
-    def __init__(self, context: "PluginContext | None" = None, searcher: ArxivSearcher | None = None,
+    def __init__(self, context: PluginContext | None = None, searcher: ArxivSearcher | None = None,
                  hub_client=None, config_root: Path | None = None, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("arxivPanel")

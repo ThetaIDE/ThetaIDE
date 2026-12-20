@@ -292,7 +292,7 @@ class WorkspacePaths:
         return {"THETA_WORKSPACE": str(self.root), "THETA_DATA_DIR": str(self.data_dir), STORE_ENV: str(self.store)}
 
     @classmethod
-    def from_config_root(cls, config_root):
+    def from_config_root(cls, config_root) -> WorkspacePaths:
         root = Path(config_root).resolve()
         frozen, selected = os.environ.get(CONFIG_SNAPSHOT_ENV), os.environ.get("THETA_WORKSPACE")
         if frozen and selected and root == Path(frozen).resolve():
@@ -310,7 +310,7 @@ class WorkspacePaths:
         raise ValueError(f"Not a workspace config root: {root}")
 
     @classmethod
-    def for_process(cls):
+    def for_process(cls) -> WorkspacePaths:
         if os.environ.get("THETA_WORKSPACE"):
             paths = cls(Path(os.environ["THETA_WORKSPACE"]), os.environ.get("THETA_DATA_DIR"))
             _ = paths.identity

@@ -69,7 +69,8 @@ def machine_id():
     the network changes, which would make every lease written before look like another machine's."""
     try:
         if sys.platform == "darwin":
-            import ctypes, ctypes.util
+            import ctypes
+            import ctypes.util
             libc = ctypes.CDLL(ctypes.util.find_library("c"))
             value = ctypes.create_string_buffer(16)
             wait = (ctypes.c_long * 2)(1, 0)  # struct timespec: give up after one second
