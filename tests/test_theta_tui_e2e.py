@@ -61,11 +61,16 @@ def daemon(tmp_path_factory):
     root = tmp_path_factory.mktemp("theta-tui-e2e")
     home = root / "home"
     home.mkdir()
-    shutil.copytree(PLUGIN, root / "src/plugins/app/installed/theta_mcp")
+    # A workspace has an identity, and installed plugins live in the app's store (workspace layout 3).
+    from src.app.workspace import WorkspacePaths, create_identity
+    create_identity(root)
+    store = root / "store"
+    shutil.copytree(PLUGIN, WorkspacePaths(root, store=store).installed_app / "theta_mcp")
     seed_run(root, "aaaa000001", "low", (40, 60))
     seed_run(root, "bbbb000002", "high", (300, 320))
     config = home / ".config"
-    env = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(config), "QT_QPA_PLATFORM": "offscreen"}
+    env = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(config), "QT_QPA_PLATFORM": "offscreen",
+           "THETA_STORE": str(store)}
     env.pop("THETA_MCP_URL", None)
     env.pop("THETA_MCP_TOKEN", None)
     log = open(root / "daemon.log", "wb")

@@ -68,15 +68,17 @@ class HeadlessSession(QObject):
         self.data_dir = ide_data
         self.store = Store(runs_dir)
 
-        if jobs is None:
-            from .job_manager import JobManager
+        settings = None
+        if jobs is None or hub_client is None:
             from .settings import SettingsManager
             settings = SettingsManager(ide_data)
+        if jobs is None:
+            from .job_manager import JobManager
             jobs = JobManager(
                 project_root=self.workspace_paths.root,
                 logs_dir=self.workspace_paths.results / "logs",
                 store_path=runs_dir / "jobs" / "jobs.db",
-                settings_path=settings.workspace_settings_path,
+                settings_path=settings.settings_path,  # the user's settings.toml, as the window passes
                 defer_telemetry=True,  # the daemon reads metrics from disk when asked; it never streams them
                 parent=self,
             )
@@ -88,7 +90,7 @@ class HeadlessSession(QObject):
         if hub_client is None:
             try:
                 from .hub import HubClient
-                hub_client = HubClient(workspace_dir=self.workspace_paths.root, data_dir=ide_data)
+                hub_client = HubClient(workspace_dir=self.workspace_paths.root, data_dir=ide_data, settings_manager=settings)
             except Exception as exc:  # the Hub tools report it; everything else works
                 self.log(f"Component Hub unavailable: {exc}")
         self.hub_client = hub_client
