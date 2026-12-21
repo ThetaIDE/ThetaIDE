@@ -14,6 +14,10 @@ These semantics apply to new launches. A job started by the older hash-only impl
 
 Implementation: `src/app/pipeline/launch_config.py`, `launch_inputs.py`, `WorkspacePaths`, and provider discovery/loading.
 
+## Jobs outlive the desktop
+
+Training jobs run in an independent local runner. Closing or quitting ThetaIDE leaves active jobs and a started queue running; reopening the same workspace reconnects the monitor and replays metrics and logs written while the desktop was closed. Use Stop or the queue controls to cancel jobs or pause new launches explicitly. This keeps jobs running across desktop exits, not machine shutdowns. Runner diagnostics are in the job data directory under `runner/runner.log`.
+
 ## Launch switches
 
 `dry_run`, `plot_only`, `remake`, `wipe`, `use_cache`, `dash` and `dash_only` change one launch, not the experiment, so they are given when launching: `python run_pipeline.py <experiment> dry_run=true`. The core config declares them, so they need no `+`. A setting the core does not declare, such as a scheduler's `consolidate`, needs `++`: `++consolidate=true`.

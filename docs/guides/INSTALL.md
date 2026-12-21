@@ -3,6 +3,28 @@
 This guide sets up the training pipeline and the desktop IDE in one virtual environment, then checks that
 both work. For a tour of the IDE once it is running, press **F1** inside it.
 
+## Quick start
+
+You need **Python 3.11–3.13** and **Git**.
+
+1. **Install.**
+
+   ```bash
+   git clone https://github.com/ThetaIDE/ThetaIDE.git Theta-IDE
+   cd Theta-IDE
+   python3.11 -m venv venv
+   source venv/bin/activate            # Windows: .\venv\Scripts\Activate.ps1
+   pip install -e ".[gui]"
+   ```
+
+2. **Launch** with `theta-ide`. Choose **File → Open Workspace…** and pick an empty folder for your
+   research; Theta turns it into a workspace for your experiments, results and notes.
+3. **Add components.** Click the globe in the sidebar to open the **Component Hub** and install
+   **ThetaIDE Basics**: Stable-Baselines3, d3rlpy, Gymnasium environments and standard networks.
+4. **Run your first experiment.** Press **F1** and follow *Run your first experiment*.
+
+The sections below cover each step in detail, other platforms, CPU-only PyTorch and troubleshooting.
+
 ---
 
 ## 1. Requirements
@@ -212,7 +234,7 @@ one column and a grid of up to three columns. To manage packages you already ins
 in the filter menu.
 
 Managed components install into the application's `src/plugins/components/installed` and app extensions into `src/plugins/app/installed`, shared by every workspace; their profiles stay in the package. The workspace holds authored implementations, your experiments (`experiments/`), profiles and profile overrides (`shared/profiles/`) and datasets (`datasets/`). See [provider storage](../reference/PLUGIN_STORAGE.md). The
-README's [Run your first experiment](../../README.md#run-your-first-experiment) section continues from here.
+[Run your first experiment](FIRST_EXPERIMENT.md) guide continues from here.
 
 Hub-installed files are read-only; make an independent model copy to change its implementation, or copy
 its YAML profile to configure shared code. Both GUI and terminal workflows are described in

@@ -1,144 +1,78 @@
 # ThetaIDE
 
 [![CI](https://github.com/ThetaIDE/ThetaIDE/actions/workflows/ci.yml/badge.svg)](https://github.com/ThetaIDE/ThetaIDE/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-pytest-blue)](https://github.com/ThetaIDE/ThetaIDE/actions/workflows/ci.yml)
-[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
-[![Formatter: ruff-format](https://img.shields.io/badge/formatter-ruff--format-261230)](https://github.com/ThetaIDE/ThetaIDE/blob/main/.github/workflows/ci.yml)
-[![Types: mypy](https://img.shields.io/badge/types-mypy-blue)](https://github.com/ThetaIDE/ThetaIDE/actions/workflows/ci.yml)
-[![pre-commit](https://img.shields.io/badge/pre--commit-enabled-FAB040?logo=pre-commit)](.pre-commit-config.yaml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE.md)
 [![Python 3.11](https://img.shields.io/badge/python-3.11-blue.svg)](https://www.python.org/downloads/)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23537094.svg)](https://doi.org/10.5281/zenodo.23537094)
 
+**A desktop research environment for machine learning. Configure experiments, watch them train, compare
+results and write them up, all in one place.**
 
-https://github.com/user-attachments/assets/3469954e-a74a-4427-808d-d8af654cc8cb
+### → [Install ThetaIDE](docs/guides/INSTALL.md): one `pip install`, then `theta-ide`.
 
-ThetaIDE is a desktop IDE and experiment pipeline for reinforcement learning and deep learning research. You
-compose experiments from Hydra configs, launch training on your machine, watch metrics stream in live, and
-compare runs side by side. The pipeline is built on PyTorch Lightning and Hydra.
+![An experiment comparing PPO, A2C and DQN, every parameter in a validated form](docs/assets/screenshots/experiment.png)
 
-Algorithms, models and environments are components. A fresh clone ships the framework without them; you
-install the ones you need from the **Theta Hub**, a registry that includes Stable-Baselines3 and d3rlpy suites,
-MLP, CNN, ResNet, LSTM and Transformer models, Gymnasium and Atari environments, and neuro-symbolic models
-such as BlendRL, NSFR and NEUMANN. You can also write your own: see the
-[Component Plugin Authoring Guide](docs/development/COMPONENT_PLUGIN_GUIDE.md).
+## Configure experiments, not scripts
 
-Training objectives can also be edited as Python components, with optional GUI parameters and
-scores across repeated training seeds. See [Editable objectives](docs/guides/CUSTOM_OBJECTIVES.md).
+Pick an algorithm, a model and an environment, and every parameter they declare appears as a form that is
+checked as you type. Groups share defaults, methods run side by side on matched seeds, and any setting can
+become a sweep range.
 
----
+![A hyperparameter sweep over DQN's learning rate, discount and exploration](docs/assets/screenshots/sweep.png)
 
-## Install
+## Watch every run live
 
-Follow the [installation guide](docs/guides/INSTALL.md) for macOS, Linux, and Windows.
+Queue experiments and watch each metric stream in as seeds train in parallel. Runs keep going when you close
+the app, on your machine or on a Slurm cluster.
 
-## Run your first experiment
+![Live training curves in the Monitor](docs/assets/screenshots/monitor.png)
 
-Follow [Run your first experiment](docs/guides/FIRST_EXPERIMENT.md) to train a CartPole example.
-The same guide is the first article in **Help → Documentation** (**F1**). Use **Ctrl+Space** to find a panel or command.
+## Compare results
 
-## Text editor
+Every run, method and seed of an experiment, with its curves, files and exact config.
 
-Enable **Text Editor** in **Settings → Core Plugins** to add the **Editor** panel and select it as
-Theta's default text editor. **Settings → Text Editor** lets you switch back to the system editor
-or change line wrapping. This preference controls files opened inside Theta, including `settings.toml`.
+![Results for three methods over three seeds](docs/assets/screenshots/results.png)
 
-The editor has document tabs, New/Open/Save/Save As, undo/redo, find/replace, folding, and syntax
-highlighting for Python, YAML, JSON, TOML, and Markdown. File-menu shortcuts act on the Editor panel
-while it is selected. Closing a modified tab, disabling the plugin, or quitting prompts to save;
-external changes are flagged before overwriting. CodeMirror 6 is bundled locally and works offline.
-The initial version accepts UTF-8 files (with or without a BOM) up to 10 MiB and preserves consistent
-LF, CRLF, or CR line endings. It reports binary files, other encodings, and mixed line endings instead
-of silently converting them.
+## Discuss what you found
 
-## Command line
+Turn results into publication-ready figures, write your interpretation beside each one, and build LaTeX
+reports and slides that include them, with a live PDF preview.
 
-The [command-line guide](docs/guides/COMMAND_LINE.md) covers workspaces, experiment runs, plotting, and sweeps.
-Use `theta --help` to list commands.
+![A learning-curve figure with its discussion](docs/assets/screenshots/discussion.png)
 
-## Component overrides in experiments
+## Keep the literature next to your results
 
-Open a group default or individual experiment in the **Experiment** panel and use the **Data Loaders**, **Evaluators**, and **Figures and Tables** boxes to choose components. Add **Figures and Tables** from **Add Overrides** to enable plotting; without a selection, the pipeline skips plotting. Use the plus beside the title to add an installed plotter, then edit its parameters in its card or use the card’s plus to add parameters. Selecting a component fills its first level of parameters from the installed profile; you can edit those defaults or add custom parameters. Inherited selectors show the resolved component name. Individual recipes inherit group values until they add an override. The same fields can be written directly in an experiment YAML:
+Search arXiv, browse your Zotero collections and keep project notes in one knowledge base. The arXiv and
+Zotero plugins install from the Hub.
 
-```yaml
-data_module:
-  name: tabular_data
-  params:
-    batch_size: 32
-evaluator:
-  name: my_evaluator
-  params:
-    threshold: 0.8
-plot_overrides:
-  losses:
-    smoothing_window: 7
-```
+![Searching arXiv from the knowledge base](docs/assets/screenshots/arxiv.png)
 
-`data_module` and `evaluator` also accept a registered name as a string. `plots` selects figures as a list or mapping; `plot_overrides` adjusts a figure's parameters without changing that selection. Existing `plots.<figure>` options still work. Evaluators can implement Lightning's `Callback`, the `evaluate(model, data_source, cfg)` protocol, or the evaluation hook methods `on_eval_start`, `evaluate_step`, and `on_eval_end`. Evaluator parameters can include `enabled: false`; `frequency: 2` runs evaluation hooks every second validation epoch.
+## Share your work
 
-Plots and reports are generated at the end of a run when plotting is enabled. To regenerate them for a
-stamped save, pass the run's full path relative to `results/logs/` and the recipe name. See the
-[saved result layout](docs/reference/RESULT_STORAGE.md).
+Install algorithms, models, environments and whole experiments from the **Theta Hub** in one click.
+Export your own as a package anyone can install, and send Theta links that open a figure, report or run file.
 
-```bash
-python -m src.app.core.plotting.manager '<group>/<experiment>/<run>' --experiment '<group>/<experiment>'
-```
+![The Theta Hub](docs/assets/screenshots/hub.png)
 
-## Project layout
+## Make it yours
 
-```
-├── run_pipeline.py            # Command-line entry point: compose, validate, train, plot
-├── frontend/                  # The desktop IDE (PyQt6); run it with python -m frontend
-│   └── hub/                   # Theta Hub GUI client
-├── src/
-│   ├── app/                   # Framework
-│   │   ├── components/        # Headless installer, component development and CLI
-│   │   ├── workspace.py       # Shared workspace paths
-│   │   ├── pipeline/          # Config composition, validation and orchestration
-│   │   ├── core/              # Interfaces, registries, factories, callbacks
-│   │   ├── services/          # Shared run catalog, exports, metrics and job store
-│   │   ├── data/              # Offline replay data modules
-│   │   └── train.py           # PyTorch Lightning training driver
-│   ├── plugins/               # components/ and app/, each with bundled/ and installed/;
-│   │                          #   built-in app plugins (documentation, text editor) are in app/bundled/
-│   └── usr/                   # User-authored implementations, environments and rules
-│       ├── config/            # Your Hydra configs and profile overrides: experiment/, agent/, model/, env/, site/, plot/
-│       ├── datasets/          # Local datasets (not tracked)
-│       └── results/           # Run output (not tracked): logs/, plots/, checkpoints/, tensorboard/
-├── .thetaide/                 # IDE state, ownership records, retained packages and cache
-├── tests/                     # pytest suite
-└── docs/                      # Documentation index, guides, reference, plans and media
-```
+Fourteen themes named for the Greek gods, light and dark, alongside classics like Nord and Dracula, or build
+your own. Every screenshot above uses a different Greek theme.
 
-## Documentation
+![The theme gallery](docs/assets/screenshots/themes.png)
 
-- [Documentation index](docs/README.md): all guides, contracts, development notes, plans and reports.
-- **In the IDE:** press **F1** or Help→Documentation.
-- [INSTALL.md](docs/guides/INSTALL.md): setup, extras and verifying the install.
-- [CONTRIBUTING.md](CONTRIBUTING.md): development workflow, tests and code style.
-- [Component Plugin Authoring Guide](docs/development/COMPONENT_PLUGIN_GUIDE.md): writing algorithms, models,
-  environments and IDE plugins.
-- [Native provider storage](docs/reference/PLUGIN_STORAGE.md) covers ownership, package format v3, workers and rollback.
-- [Component development](docs/guides/COMPONENT_DEVELOPMENT.md): GUI/terminal copying, editing, validation and storage.
-- [Pipeline interface](docs/reference/API.md): shared services and desktop execution.
+## Learn more
+
+- [Install](docs/guides/INSTALL.md) and [run your first experiment](docs/guides/FIRST_EXPERIMENT.md).
+  Inside the app, press **F1** for the documentation and **Ctrl+Space** to find any panel or command.
+- [Command line](docs/guides/COMMAND_LINE.md): everything the app does, from the terminal (`theta --help`).
+- [Write your own components](docs/guides/COMPONENT_DEVELOPMENT.md), [run on a cluster](docs/guides/CLUSTER_JOBS.md),
+  [write discussions](docs/guides/DISCUSSION.md).
+- [All documentation](docs/README.md) and the [contributor guide](CONTRIBUTING.md).
 
 ## License
 
-MIT. See [LICENSE.md](LICENSE.md).
-
-ThetaIDE depends on PyQt6, which is GPL-3.0-only, so a *distributed* build
-carries obligations the MIT licence alone does not cover. Every dependency and
-its licence is listed in [THIRD_PARTY_LIBRARIES.md](docs/reference/THIRD_PARTY_LIBRARIES.md).
-
-## Contributing
-
-Coding standards and how to extend the system are in
-[CONTRIBUTING.md](CONTRIBUTING.md). Participation is governed by our
+MIT. See [LICENSE.md](LICENSE.md). ThetaIDE depends on PyQt6, which is GPL-3.0-only, so a *distributed* build
+carries obligations the MIT licence alone does not cover. Every dependency and its licence is listed in
+[THIRD_PARTY_LIBRARIES.md](docs/reference/THIRD_PARTY_LIBRARIES.md). Participation is governed by our
 [Code of Conduct](CODE-OF-CONDUCT.md).
-
-Training jobs run in an independent local runner. Closing or quitting ThetaIDE leaves
-active jobs and a started queue running; reopening the same workspace reconnects the
-monitor and replays metrics and logs written while the desktop was closed. Use Stop
-or the queue controls to cancel jobs or pause new launches explicitly. This keeps
-jobs running across desktop exits, not machine shutdowns. Runner diagnostics are in
-the job data directory under `runner/runner.log`.

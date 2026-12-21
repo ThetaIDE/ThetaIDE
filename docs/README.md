@@ -17,6 +17,7 @@ Documentation is organized by purpose and shared by human contributors and codin
 - [Run and sync cluster jobs](guides/CLUSTER_JOBS.md)
 - [Create figures and write discussions](guides/DISCUSSION.md) — figures, discussion text, and LaTeX reports and presentations with a live PDF preview and Discussion figures included by name.
 - [Open artifacts with Theta links](guides/THETA_LINKS.md) — link to plots, documents, and run artifacts from chat.
+- [Use the built-in text editor](guides/TEXT_EDITOR.md)
 
 ## Reference
 
@@ -121,7 +122,7 @@ Everything in `docs/` ships publicly and describes Theta for any user, with neut
 
 ## Assets and placement
 
-The [demo video](assets/demo%20video.mp4) and documentation media live in `assets/`. Reports and attachments live in `reports/`, keeping the top level of `docs/` limited to this index.
+Documentation media, including the README's [screenshots](assets/screenshots/), live in `assets/`. Reports and attachments live in `reports/`, keeping the top level of `docs/` limited to this index.
 
 Add documentation to the matching folder and link it from this index. Put design proposals and roadmaps in `plans/development/`, move completed plans to `archive/plans/`, and move obsolete guidance to `archive/`, each with a historical-context note. Write shared documentation once; keep agent-specific instructions in the repository's `AGENTS.md` entry point. The project root retains the README, contributor guide, code of conduct, license, citation, and required tool/configuration entry points.
 
