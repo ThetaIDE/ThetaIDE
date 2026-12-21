@@ -6,11 +6,13 @@ belong to the application, not to a workspace: they resolve from its package sto
 `src/plugins/components/installed/<id>` or `src/plugins/app/installed/<id>` in the
 application unless `THETA_STORE` names another store (`<store>/components/installed`,
 `<store>/app/installed`). Every workspace sees the same installed packages. Authored
-packages live in the workspace's component folders (`models/`, `algorithms/`, …), or in
+packages live in the workspace's `components/` folder, one folder each whatever their kind, or in
 folders outside it that `theta component link` recorded in the workspace's
 `.thetaide/linked_packages.json`; a linked package is authored like any other. The
-workspace's `config/` holds the user's configurations and explicit overrides of package
-profiles, `datasets/` holds input data, and `results/` holds run output. A custom data directory holds state, never implementations.
+workspace's `experiments/` holds experiment recipes and group defaults (config group `experiment`),
+`shared/profiles/` holds every other workspace profile, including explicit overrides of package
+profiles, `shared/resources/` holds the resource folders packages declare, `datasets/` holds input
+data, and `results/` holds run output. A custom data directory holds state, never implementations.
 
 Use `THETA_WORKSPACE` and optionally `THETA_DATA_DIR` consistently in desktop,
 CLI and workers. `WorkspacePaths` supplies the shared policy. The installer
@@ -84,7 +86,7 @@ from the distribution inventory, never `core: true` in a third-party manifest.
 
 Store packaged profiles under `configs/<group>/<profile>.yaml` and declare each one in
 `payload.configs`, keyed by its `<group>/<profile>.yaml` selector. Profiles resolve
-from their package. Theta checks the workspace's `config/` first, then installed and bundled package profiles, then the
+from their package. Theta checks the workspace's own file first (`experiments/` for `experiment/...` selectors, `shared/profiles/` for the rest), then installed and bundled package profiles, then the
 framework defaults, which always supply the four base paradigms. Runtime
 listings and build validation read declarations without importing provider code.
 Dependencies load when a provider is selected. Preflight verifies selected
@@ -148,7 +150,7 @@ only declared exports of an installed package resolve.
 ## Ownership and lifecycle
 
 Install/update/uninstall stage complete native packages. They never write to
-the workspace's `config/`; overrides there survive every update and uninstall. Protected application, bundled and authored roots
+the workspace's `experiments/` or `shared/profiles/`; overrides there survive every update and uninstall. Protected application, bundled and authored roots
 are never installer destinations. Dependencies have independent ownership.
 Suites compose dependency packages instead of embedding duplicate providers.
 Uninstalling a suite leaves its dependency packages installed. Remove dependents

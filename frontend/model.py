@@ -44,7 +44,7 @@ class Config:
         folder's group defaults (_base.yaml) like every experiment there."""
         return (
             "# @package _global_\n"
-            f"# Exported from ThetaIDE. Save under {workspace_layout('config', 'experiment/thetaide')}/ and run:\n"
+            f"# Exported from ThetaIDE. Save under {workspace_layout('experiments', 'thetaide')}/ and run:\n"
             "#   python run_pipeline.py thetaide/<file name without .yaml>\n"
             f"experiment_id: {json.dumps(self.name)}\n"
             f"seed: {self.seed}\ntotal_timesteps: {self.total_timesteps}\n\n"

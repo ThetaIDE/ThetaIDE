@@ -43,7 +43,7 @@ def test_metadata_headless_relative_imports_and_workspace_identity(tmp_path, mon
         catalog = ProviderCatalog(paths)
         package, cap = catalog.resolve("model", "toy")
         assert package.origin == "local_archive" and not package.writable
-        assert not paths.config.exists() and not (workspace / "frontend").exists()
+        assert not paths.profiles.exists() and not (workspace / "frontend").exists()
         monkeypatch.setenv("THETA_WORKSPACE", str(workspace))
         cls = resolve_provider("model", "toy", paths)
         assert cls.value == value
@@ -59,7 +59,7 @@ def test_update_failure_restores_package_configs_and_modes(tmp_path, monkeypatch
     component = archive(tmp_path)
     installer.install(component, install_dependencies=False)
     original = content_hash(installer.resolve_target_dir(component))
-    config = installer.paths.config / "model/toy.yaml"
+    config = installer.paths.profiles / "model/toy.yaml"
     config.parent.mkdir(parents=True)
     config.write_text("architecture: toy\nvalue: 99\n")
     before = config.read_bytes()
@@ -81,7 +81,7 @@ def test_success_update_invalidation_and_uninstall_keeps_user_override(tmp_path)
     installer.install(archive(tmp_path, version="2.0.0", files={"helper.py": "VALUE=2\n"}), install_dependencies=False)
     second = resolve_provider("model", "toy", installer.paths)
     assert first is not second and second.value == 2
-    profile = installer.paths.config / "model/toy.yaml"
+    profile = installer.paths.profiles / "model/toy.yaml"
     profile.parent.mkdir(parents=True)
     profile.write_text("architecture: toy\nvalue: 99\n")
     installer.uninstall(component)
@@ -124,7 +124,7 @@ def test_dead_lease_is_stale_after_host_rename_but_foreign_machine_lease_is_live
 def test_archive_escape_and_protected_payload_rejected(tmp_path, payload):
     installer = HubInstaller(workspace(tmp_path / "ws"), tmp_path / "state")
     with pytest.raises(ValueError): installer.install(archive(tmp_path, files=payload), install_dependencies=False)
-    assert not installer.paths.config.exists()
+    assert not installer.paths.profiles.exists()
     assert not installer.paths.installed_components.exists()
 
 
@@ -145,7 +145,7 @@ def test_bundled_and_cross_kind_dependency_ownership(tmp_path):
 
 def test_duplicate_owners_and_explicit_user_override(tmp_path):
     paths = WorkspacePaths(tmp_path)
-    for relative in (workspace_layout("models", "a"), workspace_layout("models", "b")):
+    for relative in (workspace_layout("components", "a"), workspace_layout("components", "b")):
         root = tmp_path / relative; root.mkdir(parents=True)
         (root / ".theta_component.json").write_text(json.dumps({"id": root.name, "name":root.name, "kind":"model", "version": "1.0.0", "storage_version":3, "api_version":1, "payload":{"implementations":["model.py"],"resources":[],"configs":{}}, "capabilities": [{"id": "same", "kind": "model", "entry_point": "model.py:Model"}]}))
         (root / "model.py").write_text("class Model: pass")
@@ -158,13 +158,13 @@ def test_duplicate_owners_and_explicit_user_override(tmp_path):
 
 def legacy_workspace(tmp_path):
     paths = WorkspacePaths(workspace(tmp_path / "ws"), tmp_path / "custom-state")
-    source = paths.research / "models/toy"
+    source = paths.components / "toy"
     source.mkdir(parents=True)
     code = source / "model.py"
     code.write_text("from src.app.core.model_registry import register_model\n@register_model('toy')\nclass Toy: pass\n")
     (source / "__init__.py").write_text("from .model import Toy\n")
     meta = {"id": "toy", "name": "Toy", "kind": "model", "version": "1.2.3", "installed_from": "https://example.test/toy.zip",
-            "source_hashes": {"model.py": file_hash(code)}, "target_path": workspace_layout("models", "toy"), "config_paths": []}
+            "source_hashes": {"model.py": file_hash(code)}, "target_path": workspace_layout("components", "toy"), "config_paths": []}
     (source / ".theta_component.json").write_text(json.dumps(meta))
     return paths, source
 
@@ -180,7 +180,7 @@ def test_legacy_sources_are_diagnosed_without_discovery_or_mutation(tmp_path):
 
 def test_abandoned_transaction_restores_config(tmp_path):
     paths = WorkspacePaths(tmp_path)
-    target = paths.root / workspace_layout('config', 'edited.yaml')
+    target = paths.root / workspace_layout('profiles', 'edited.yaml')
     target.parent.mkdir(parents=True); target.write_text('value: before')
     transaction = FileTransaction(paths, 'install', 'toy')
     transaction.protect([target]); target.write_text('value: interrupted')
@@ -221,7 +221,7 @@ def test_managed_export_run_editable_fork_and_uninstall(tmp_path, monkeypatch):
     copy = ComponentDevelopment(installer.paths).copy('toy-suite', 'toy_fork')
     assert copy.is_file()
     fork = ProviderCatalog(installer.paths).package('toy_fork')
-    assert fork.writable and fork.root.is_relative_to(installer.paths.research)
+    assert fork.writable and fork.root.is_relative_to(installer.paths.components)
     assert resolve_provider('model', 'toy_fork', installer.paths).value == 1
     assert content_hash(installer.resolve_target_dir(component)) == before
     output = tmp_path / 'roundtrip.zip'
@@ -263,7 +263,7 @@ def test_core_import_boundaries_and_installer_policy(tmp_path):
             if isinstance(node,ast.ImportFrom) and node.module and node.module.startswith('src.plugins.'):
                 raise AssertionError(f'Framework imports provider directly: {relative}:{node.lineno}')
     paths=WorkspacePaths(tmp_path)
-    for path in (PROJECT_ROOT/'src/app/x',PROJECT_ROOT/'frontend/x',PROJECT_ROOT/'src/plugins/components/bundled/x',tmp_path/workspace_layout('models', 'x'),tmp_path/workspace_layout('datasets', 'x')):
+    for path in (PROJECT_ROOT/'src/app/x',PROJECT_ROOT/'frontend/x',PROJECT_ROOT/'src/plugins/components/bundled/x',tmp_path/workspace_layout('components', 'x'),tmp_path/workspace_layout('datasets', 'x')):
         with pytest.raises(ValueError): paths.require_managed(path)
 
 
@@ -301,7 +301,7 @@ for name in ('online_rl','offline_rl','supervised','unsupervised'):
 
 def test_loose_objective_files_do_not_implicitly_override_bundled_provider(tmp_path):
     paths = WorkspacePaths(tmp_path)
-    root = paths.user('objective'); root.mkdir(parents=True)
+    root = paths.components; root.mkdir(parents=True)
     (root/'learning_curve.json').write_text('{"id":"learning_curve"}')
     assert ProviderCatalog(paths).resolve('objective','learning_curve')[0].origin == 'bundled'
 
@@ -309,7 +309,7 @@ def test_loose_objective_files_do_not_implicitly_override_bundled_provider(tmp_p
 def test_editor_defers_authored_source_save_while_job_active(tmp_path, monkeypatch):
     from src.plugins.app.bundled.text_editor.documents import Document
     paths=WorkspacePaths(tmp_path)
-    source=paths.user('model')/'mine/model.py';source.parent.mkdir(parents=True);source.write_text('VALUE=1\n')
+    source=paths.components/'mine/model.py';source.parent.mkdir(parents=True);source.write_text('VALUE=1\n')
     monkeypatch.setenv('THETA_WORKSPACE',str(tmp_path))
     document=Document.open(source);document.text='VALUE=2\n'
     with provider_lease(paths):
@@ -363,7 +363,7 @@ def test_run_snapshot_verifies_active_config_rules_and_override_identity(tmp_pat
     rule=paths.resource('lemmas')/'env/test/clauses.txt';rule.parent.mkdir(parents=True);rule.write_text('rule(X).\n')
     with pytest.raises(RuntimeError,match='Workspace resources'):verify_snapshot(snapshot,paths)
     rule.unlink()
-    (paths.config/'model').mkdir(parents=True);(paths.config/'model/toy.yaml').write_text('architecture: toy\nvalue: 9\n')
+    (paths.profiles/'model').mkdir(parents=True);(paths.profiles/'model/toy.yaml').write_text('architecture: toy\nvalue: 9\n')
     with pytest.raises(RuntimeError,match='config'):verify_snapshot(snapshot,paths)
 
 
@@ -393,7 +393,7 @@ def test_cli_install_update_inspect_and_uninstall_roundtrip(tmp_path):
     assert run('inspect',component.id)['read_only']
     run('update',archive_path,'--no-dependencies')
     assert run('uninstall',component.id)['removed']
-    assert not any((workspace/workspace_layout(kind)).exists() for kind in ('model','algorithm','package'))
+    assert not (workspace/workspace_layout('components')).exists()
 
 
 def test_workspace_switch_keeps_base_paradigms_and_selected_overrides(tmp_path, monkeypatch):
@@ -402,7 +402,7 @@ def test_workspace_switch_keeps_base_paradigms_and_selected_overrides(tmp_path, 
     for label in ('first', 'second'):
         workspace = tmp_path / label
         create_identity(workspace)
-        directory = workspace / workspace_layout('config', 'paradigms')
+        directory = workspace / workspace_layout('profiles', 'paradigms')
         directory.mkdir(parents=True)
         base = (Path(__file__).resolve().parents[1] / 'src/app/config_defaults/paradigms/online_rl.yaml').read_text()
         (directory / 'online_rl.yaml').write_text(base + 'description: ' + label + '\n')

@@ -41,7 +41,7 @@ def test_recursive_cross_kind_dependencies_have_independent_ownership(tmp_path):
         assert installer.check_installed(component) == (True, component.version)
         assert installer.resolve_target_dir(component).is_dir()
     assert installer.resolve_target_dir(panel).parent == installer.paths.installed_app
-    assert not installer.paths.config.exists()
+    assert not installer.paths.profiles.exists()
     assert not (installer.paths.root / "in/envs").exists()
     assert installer.uninstall(suite)
     for component in (environment, panel, data):
@@ -51,8 +51,8 @@ def test_recursive_cross_kind_dependencies_have_independent_ownership(tmp_path):
     assert installer.uninstall(panel)
     assert installer.uninstall(environment)
     assert installer.uninstall(data)
-    assert not (installer.paths.config / "data/image_data.yaml").exists()
-    assert not (installer.paths.config / "env/example.yaml").exists()
+    assert not (installer.paths.profiles / "data/image_data.yaml").exists()
+    assert not (installer.paths.profiles / "env/example.yaml").exists()
 
 
 def test_missing_dependency_fails_before_installation(tmp_path):

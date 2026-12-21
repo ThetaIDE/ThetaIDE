@@ -14,7 +14,7 @@ from workspace_helpers import workspace_paths
 
 
 def provider(paths, package_id, value, *, origin="user", selector="fixture/net"):
-    root = (paths.user("package") if origin == "user" else paths.installed_components) / package_id
+    root = (paths.components if origin == "user" else paths.installed_components) / package_id
     (root / "configs/model/fixture").mkdir(parents=True)
     (root / "provider.py").write_text("raise RuntimeError('catalog must not import provider code')\n")
     (root / "configs/model/fixture/net.yaml").write_text(f"architecture: net\nwidth: {value}\n")
@@ -32,7 +32,7 @@ def provider(paths, package_id, value, *, origin="user", selector="fixture/net")
 
 
 def recipe(paths):
-    directory = paths.config / "experiment"
+    directory = paths.experiments
     directory.mkdir(parents=True)
     (directory / "probe.yaml").write_text(
         "# @package _global_\ndefaults: [override /model: fixture/net]\nno_plot: true\n")
@@ -51,7 +51,7 @@ def test_one_profile_owner_in_gui_cli_and_worker(tmp_path, monkeypatch, origin):
     resolved = paths.config_resolver().resolve("model/fixture/net.yaml", required=True)
     assert resolved.package.id == "independent"
     assert not resolved.overridden
-    assert ConfigTree(paths.config, workspace=paths).models["fixture/net"].parameters["width"] == 17
+    assert ConfigTree(paths.profiles, workspace=paths).models["fixture/net"].parameters["width"] == 17
     assert component("model", "fixture/net", paths).schema["properties"]["width"] == resolved.schema["properties"]["width"]
     assert compose_experiment("probe", workspace=paths).cfg.model.width == 17
     env = {**os.environ, **paths.process_environment(), "PYTHONPATH": str(paths.application)}
@@ -66,7 +66,7 @@ def test_one_profile_owner_in_gui_cli_and_worker(tmp_path, monkeypatch, origin):
 def test_override_changes_value_keeps_provider_schema(tmp_path):
     paths = WorkspacePaths(tmp_path)
     root = provider(paths, "independent", 21)
-    user = paths.config / "model/fixture/net.yaml"
+    user = paths.profiles / "model/fixture/net.yaml"
     user.parent.mkdir(parents=True)
     user.write_text("architecture: net\nwidth: 9\n")
     recipe(paths)
@@ -91,8 +91,8 @@ def test_ambiguity_and_explicit_selection_share_profile_and_schema(tmp_path):
     (paths.data_dir / "provider_overrides.json").write_text(json.dumps({"model:fixture/net": "second"}))
     resolved = paths.config_resolver().resolve("model/fixture/net.yaml")
     assert resolved.package.id == "second"
-    assert ConfigTree(paths.config).models["fixture/net"].parameters["width"] == 22
-    assert ConfigTree(paths.config).models["fixture/net"].parameter_schema == resolved.schema
+    assert ConfigTree(paths.profiles).models["fixture/net"].parameters["width"] == 22
+    assert ConfigTree(paths.profiles).models["fixture/net"].parameter_schema == resolved.schema
     assert component("model", "fixture/net", paths).schema["properties"]["width"] == resolved.schema["properties"]["width"]
     assert compose_experiment("probe", workspace=paths).cfg.model.width == 22
 
@@ -128,14 +128,14 @@ def test_explicit_editable_copy_is_under_usr_and_survives_uninstall(tmp_path):
     original = source.read_bytes()
     files = ConfigurationFiles(paths)
     override = files.create_override("model/fixture/net")
-    assert override == paths.config / "model/fixture/net.yaml"
+    assert override == paths.profiles / "model/fixture/net.yaml"
     assert override.read_bytes() == original == source.read_bytes()
     files.configure(override, ["width=12"])
     assert files.create_override("model/fixture/net") == override
     assert "width: 12" in override.read_text()
     assert source.read_bytes() == original
     assert compose_experiment("probe", workspace=paths).cfg.model.width == 12
-    assert ConfigTree(paths.config).models["fixture/net"].parameters["width"] == 12
+    assert ConfigTree(paths.profiles).models["fixture/net"].parameters["width"] == 12
     assert json.loads((paths.data_dir / "config_overrides.json").read_text())["model/fixture/net.yaml"]["package"] == "independent"
     from src.app.components.lifecycle import uninstall
     from src.app.core.provider_catalog import get_catalog
@@ -158,7 +158,7 @@ def test_override_transaction_rolls_back_on_record_failure(tmp_path, monkeypatch
     monkeypatch.setattr(transactions, "write_json", fail_record)
     with pytest.raises(OSError, match="disk failure"):
         ConfigurationFiles(paths).create_override("model/fixture/net")
-    assert not (paths.config / "model/fixture/net.yaml").exists()
+    assert not (paths.profiles / "model/fixture/net.yaml").exists()
     assert not (paths.data_dir / "config_overrides.json").exists()
 
 
@@ -170,7 +170,7 @@ def test_headless_cli_can_create_provider_override(tmp_path):
                              "config", "override", "model/fixture/net"], cwd=tmp_path,
                             env=env, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
-    assert Path(json.loads(result.stdout)["config"]) == paths.config / "model/fixture/net.yaml"
+    assert Path(json.loads(result.stdout)["config"]) == paths.profiles / "model/fixture/net.yaml"
 
 
 def test_report_cache_tracks_selected_workspace_and_usr_edits(tmp_path):
@@ -193,14 +193,14 @@ def test_usr_only_workspace_uses_framework_defaults_and_cannot_copy_the_core_con
     from src.app.components.configuration import ConfigurationFiles
     paths = WorkspacePaths(tmp_path)
     provider(paths, "independent", 17)
-    (paths.config / "experiment").mkdir(parents=True)
-    (paths.config / "experiment/probe.yaml").write_text(
+    (paths.experiments).mkdir(parents=True)
+    (paths.experiments / "probe.yaml").write_text(
         "# @package _global_\ndefaults: [override /model: fixture/net]\n")
     assert compose_experiment("probe", workspace=paths).cfg.model.width == 17
     files = ConfigurationFiles(paths)
     with pytest.raises(ValueError, match="experiment/_base.yaml"):
         files.create_override("config")
-    assert not (paths.config / "config.yaml").exists()
+    assert not (paths.profiles / "config.yaml").exists()
 
 
 def test_override_rejects_symlinked_user_destination(tmp_path):
@@ -209,7 +209,8 @@ def test_override_rejects_symlinked_user_destination(tmp_path):
     provider(paths, "independent", 17)
     outside = tmp_path / "outside"
     outside.mkdir()
-    paths.config.symlink_to(outside, target_is_directory=True)
+    paths.profiles.parent.mkdir(parents=True, exist_ok=True)
+    paths.profiles.symlink_to(outside, target_is_directory=True)
     with pytest.raises(ValueError, match="symbolic links"):
         ConfigurationFiles(paths).create_override("model/fixture/net")
     assert list(outside.iterdir()) == []

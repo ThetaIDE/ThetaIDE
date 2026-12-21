@@ -66,16 +66,16 @@ class ScaffoldPluginDialog(QDialog):
         # Kind Selector
         layout.addWidget(label("COMPONENT ARCHETYPE", "eyebrow"))
         self.combo_kind = QComboBox()
-        self.combo_kind.addItem(f"Execution Site ({workspace_layout('site')}/)", "site")
-        self.combo_kind.addItem(f"Model Architecture ({workspace_layout('model')}/)", "model")
-        self.combo_kind.addItem(f"RL Algorithm / Agent ({workspace_layout('algorithm')}/)", "algorithm")
-        self.combo_kind.addItem(f"Environment & Grounding ({workspace_layout('env')}/)", "env")
-        self.combo_kind.addItem(f"DataModule & Sampler ({workspace_layout('datamodule')}/)", "datamodule")
-        self.combo_kind.addItem(f"Evaluator & Verification Hook ({workspace_layout('evaluator')}/)", "evaluator")
-        self.combo_kind.addItem(f"Experiment Monitor ({workspace_layout('monitor')}/)", "monitor")
-        self.combo_kind.addItem("Plotter & Visualization (plot/)", "plotter")
-        self.combo_kind.addItem(f"Telemetry Sink ({workspace_layout('package')}/)", "telemetry_sink")
-        self.combo_kind.addItem(f"Desktop Panel ({workspace_layout('package')}/)", "plugin")
+        self.combo_kind.addItem("Execution Site", "site")
+        self.combo_kind.addItem("Model Architecture", "model")
+        self.combo_kind.addItem("RL Algorithm / Agent", "algorithm")
+        self.combo_kind.addItem("Environment & Grounding", "env")
+        self.combo_kind.addItem("DataModule & Sampler", "datamodule")
+        self.combo_kind.addItem("Evaluator & Verification Hook", "evaluator")
+        self.combo_kind.addItem("Experiment Monitor", "monitor")
+        self.combo_kind.addItem("Plotter & Visualization", "plotter")
+        self.combo_kind.addItem("Telemetry Sink", "telemetry_sink")
+        self.combo_kind.addItem("Desktop Panel", "plugin")
         self.combo_kind.currentIndexChanged.connect(self._on_kind_changed)
         layout.addWidget(self.combo_kind)
 
@@ -186,60 +186,61 @@ class ScaffoldPluginDialog(QDialog):
 
         if kind == "model":
             lines = [
-                f"• {workspace_layout('model', f'{name}/{name}_model.py')}",
-                f"• {workspace_layout('model', f'{name}/__init__.py')}",
-                f"• {workspace_layout('model', f'{name}/.theta_component.json')}",
-                f"• {workspace_layout('model', f'{name}/pyproject.toml')}",
-                f"• {workspace_layout('config', f'model/{name}.yaml')}",
+                f"• {workspace_layout('components', f'{name}/{name}_model.py')}",
+                f"• {workspace_layout('components', f'{name}/__init__.py')}",
+                f"• {workspace_layout('components', f'{name}/.theta_component.json')}",
+                f"• {workspace_layout('components', f'{name}/pyproject.toml')}",
+                f"• {workspace_layout('components', f'{name}/configs/model/{name}.yaml')}",
             ]
         elif kind in ("agent", "algorithm"):
             lines = [
-                f"• {workspace_layout('algorithm', f'{name}/{name}_agent.py')}",
-                f"• {workspace_layout('algorithm', f'{name}/__init__.py')}",
-                f"• {workspace_layout('algorithm', f'{name}/.theta_component.json')}",
-                f"• {workspace_layout('algorithm', f'{name}/pyproject.toml')}",
-                f"• {workspace_layout('config', f'agent/{name}.yaml')}",
+                f"• {workspace_layout('components', f'{name}/{name}_agent.py')}",
+                f"• {workspace_layout('components', f'{name}/__init__.py')}",
+                f"• {workspace_layout('components', f'{name}/.theta_component.json')}",
+                f"• {workspace_layout('components', f'{name}/pyproject.toml')}",
+                f"• {workspace_layout('components', f'{name}/configs/agent/{name}.yaml')}",
             ]
         elif kind == "env":
             lines = [
-                f"• {workspace_layout('env', f'{name}/env.py')}",
-                f"• {workspace_layout('env', f'{name}/__init__.py')}",
-                f"• {workspace_layout('env', f'{name}/.theta_component.json')}",
-                f"• {workspace_layout('config', f'env/{name}.yaml')}",
-                f"• {workspace_layout('rules', f'{name}/default.rules')}",
+                f"• {workspace_layout('components', f'{name}/env.py')}",
+                f"• {workspace_layout('components', f'{name}/__init__.py')}",
+                f"• {workspace_layout('components', f'{name}/.theta_component.json')}",
+                f"• {workspace_layout('components', f'{name}/configs/env/{name}.yaml')}",
             ]
         elif kind == "datamodule":
             lines = [
-                f"• {workspace_layout('datamodule', f'{name}/{name}_data_module.py')}",
-                f"• {workspace_layout('datamodule', f'{name}/__init__.py')}",
-                f"• {workspace_layout('datamodule', f'{name}/.theta_component.json')}",
+                f"• {workspace_layout('components', f'{name}/{name}_data_module.py')}",
+                f"• {workspace_layout('components', f'{name}/__init__.py')}",
+                f"• {workspace_layout('components', f'{name}/.theta_component.json')}",
+                f"• {workspace_layout('components', f'{name}/configs/data/{name}.yaml')}",
             ]
         elif kind == "evaluator":
             lines = [
-                f"• {workspace_layout('evaluator', f'{name}/{name}_evaluator.py')}",
-                f"• {workspace_layout('evaluator', f'{name}/__init__.py')}",
-                f"• {workspace_layout('evaluator', f'{name}/.theta_component.json')}",
+                f"• {workspace_layout('components', f'{name}/{name}_evaluator.py')}",
+                f"• {workspace_layout('components', f'{name}/__init__.py')}",
+                f"• {workspace_layout('components', f'{name}/.theta_component.json')}",
+                f"• {workspace_layout('components', f'{name}/configs/eval/{name}.yaml')}",
             ]
         elif kind == "monitor":
-            lines = [f"• {workspace_layout('monitor', f'{name}/monitor.py')}", f"• {workspace_layout('monitor', f'{name}/catalog.py')}",
-                     f"• {workspace_layout('monitor', f'{name}/.theta_component.json')}", f"• {workspace_layout('config', f'monitor/{name}.yaml')}"]
+            lines = [f"• {workspace_layout('components', f'{name}/monitor.py')}", f"• {workspace_layout('components', f'{name}/catalog.py')}",
+                     f"• {workspace_layout('components', f'{name}/.theta_component.json')}", f"• {workspace_layout('components', f'{name}/configs/monitor/{name}.yaml')}"]
         elif kind in PACKAGE_KINDS:
             source = "sink.py" if kind == "telemetry_sink" else "panel.py"
-            extra = [] if kind == "telemetry_sink" else [f"• {workspace_layout('package', f'{name}/plugin.json')}"]
+            extra = [] if kind == "telemetry_sink" else [f"• {workspace_layout('components', f'{name}/plugin.json')}"]
             lines = [
-                f"• {workspace_layout('package', f'{name}/{source}')}",
-                f"• {workspace_layout('package', f'{name}/__init__.py')}",
-                f"• {workspace_layout('package', f'{name}/.theta_component.json')}",
+                f"• {workspace_layout('components', f'{name}/{source}')}",
+                f"• {workspace_layout('components', f'{name}/__init__.py')}",
+                f"• {workspace_layout('components', f'{name}/.theta_component.json')}",
                 *extra,
                 "To author it in a repository of its own, run `theta component new` with --path there "
                 "and `theta component link` that folder.",
             ]
         elif kind in ("plotter", "plot"):
             lines = [
-                f"• {workspace_layout('plotter', f'{name}/{name}_plotter.py')}",
-                f"• {workspace_layout('plotter', f'{name}/__init__.py')}",
-                f"• {workspace_layout('plotter', f'{name}/.theta_component.json')}",
-                f"• {workspace_layout('config', f'plot/{name}.yaml')}",
+                f"• {workspace_layout('components', f'{name}/{name}_plotter.py')}",
+                f"• {workspace_layout('components', f'{name}/__init__.py')}",
+                f"• {workspace_layout('components', f'{name}/.theta_component.json')}",
+                f"• {workspace_layout('components', f'{name}/configs/plot/{name}.yaml')}",
             ]
         else:
             lines = []

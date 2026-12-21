@@ -17,7 +17,7 @@ def test_worker_composes_component_site_config(tmp_path, explicit_searchpath):
     workspace = tmp_path / "workspace"
     create_identity(workspace)
     cluster_site(workspace)
-    config = workspace / workspace_layout("config")
+    config = workspace / workspace_layout("profiles")
     config.mkdir(parents=True)
     command = [sys.executable, "-m", "src.app.pipeline.provider_worker",
                "src/app/pipeline/repeated_task.py", "site=cluster/cpu"]
@@ -44,7 +44,7 @@ def test_multirun_flag_before_overrides_launches_trials(tmp_path):
     workspace = tmp_path / "workspace"
     create_identity(workspace)
     cluster_site(workspace)
-    config = workspace / workspace_layout("config")
+    config = workspace / workspace_layout("profiles")
     config.mkdir(parents=True)
     # Exercise Hydra's real parser, sweeper and launcher without starting training.
     script = (

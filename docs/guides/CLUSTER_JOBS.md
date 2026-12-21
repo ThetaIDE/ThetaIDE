@@ -6,7 +6,7 @@ Slurm support is the `slurm` scheduler component. Install **Slurm scheduler** fr
 
 ## Set up a site
 
-Each cluster is a site package you author in the workspace, under `sites/SITE`; the Slurm component ships no site profiles. Create one with `run_pipeline.py site configure SITE --scheduler slurm --host ALIAS --remote-root PATH`, then edit its profiles (`site/SITE/_defaults.yaml` and variants such as `site/SITE/cpu.yaml`). The examples below use a site named `cluster` with a CPU variant `cluster/cpu`.
+Each cluster is a site package you author in the workspace, under `components/SITE`; the Slurm component ships no site profiles. Create one with `run_pipeline.py site configure SITE --scheduler slurm --host ALIAS --remote-root PATH`, then edit its profiles (`site/SITE/_defaults.yaml` and variants such as `site/SITE/cpu.yaml`). The examples below use a site named `cluster` with a CPU variant `cluster/cpu`.
 
 Set `resources.partition`, `resources.gpus`, and any other allocation defaults in each profile. For example, set `gpus: 0` in a CPU profile and `gpus: 1` in a GPU profile, using the partition names your administrator provides.
 

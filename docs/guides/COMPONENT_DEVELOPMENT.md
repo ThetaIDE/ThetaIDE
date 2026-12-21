@@ -1,6 +1,6 @@
 # Component development from the GUI or terminal
 
-Theta keeps authored research code in the workspace's component folders, managed packages in the application's `src/plugins/components/installed/<package-id>`, bundled providers in `src/plugins/components/bundled`, and your configurations and profile overrides in the workspace's `config/`. Package profiles are read from their package and are not copied into the workspace. See [the native storage contract](../reference/PLUGIN_STORAGE.md) for ownership, explicit manifests and package-relative exports.
+Theta keeps authored research code in the workspace's `components/` folder, one folder per package, managed packages in the application's `src/plugins/components/installed/<package-id>`, bundled providers in `src/plugins/components/bundled`, your experiments in the workspace's `experiments/`, and other profiles and profile overrides in its `shared/profiles/`. Package profiles are read from their package and are not copied into the workspace. See [the native storage contract](../reference/PLUGIN_STORAGE.md) for ownership, explicit manifests and package-relative exports.
 
 ## Where to make a change
 
@@ -9,7 +9,7 @@ Theta keeps authored research code in the workspace's component folders, managed
 | Try an idea or build research code for this workspace | A package in the workspace: a scaffold, or a copy made with `component copy` |
 | Build a package to share, in a repository of its own | A linked package folder: see [Build a package in your own repository](#build-a-package-in-your-own-repository) |
 | Change a package published on the Hub | Its source in the sibling `theta-plugins` repository, then [release it](../development/THETA_HUB_RELEASE_WORKFLOW.md) |
-| Change only settings | A profile override under the workspace's `config/` |
+| Change only settings | A profile override under the workspace's `shared/profiles/` |
 
 Never edit `src/plugins/components/installed`. Those are read-only runtime copies that updates replace.
 
@@ -31,7 +31,7 @@ Successful operations emit JSON on stdout. Handled operation failures end with a
 
 Independent copying assigns a new runtime identity, remaps supported imports/selectors/schema paths, preserves owned profiles/assets, and leaves shared dependencies as references. The copy is immediately editable in the existing active research directories. The GUI's Deep Copy calls the same operation. Copying currently supports directory-based models with safely transformable registrations/imports. Other kinds and unsupported layouts fail clearly; arbitrary Python refactoring is not attempted.
 
-Edit the active files under `models/my_blendrl/` with an editor or coding agent. Fresh experiment processes load saved changes. Packages retained under `.thetaide/components/packages/` are snapshots, not synchronized working copies. Generated context lives under `.thetaide/components/context/`, outside protected Hub payloads.
+Edit the active files under `components/my_blendrl/` with an editor or coding agent. Fresh experiment processes load saved changes. Packages retained under `.thetaide/components/packages/` are snapshots, not synchronized working copies. Generated context lives under `.thetaide/components/context/`, outside protected Hub payloads.
 
 ## Configure
 
@@ -46,7 +46,7 @@ python run_pipeline.py component config copy model/my_blendrl/default model/my_b
 
 `config set` applies dotted `KEY=YAML` assignments and serializes the mapping while retaining opening comments, including Hydra package directives. Use a text editor to retain internal formatting/comments. Hydra command-line operators such as `+` and `~` belong on experiment invocations, not on `config set` keys.
 
-A YAML copy still references shared code; a component copy creates an independent implementation. Copy operations refuse existing destinations. CLI config paths accept config-root-relative names, `config/...` paths, or absolute YAML paths within the workspace's `config/`; directory and symlink escapes are rejected.
+A YAML copy still references shared code; a component copy creates an independent implementation. Copy operations refuse existing destinations. CLI config paths accept selectors (`model/my_blendrl/default`, `experiment/group/run`), `experiments/...` and `shared/profiles/...` paths, or absolute YAML paths within those folders; directory and symlink escapes are rejected.
 
 Hub originals are read-only in shared editing operations and retain filesystem protection. Local component/profile copies are editable. GUI config saves and Copy YAML call the same file/protection services. The Components panel offers package removal for managed installations and keeps authored component source and profiles in the workspace.
 
@@ -154,15 +154,15 @@ Private component copies retain their saved source for offline reinstall. A reta
 
 ## Current storage map
 
-All paths below are relative to the existing checkout, using the default app data location:
+Workspace paths are relative to the workspace; application paths to the application:
 
 | What | Location |
 | --- | --- |
-| Authored models, algorithms, data modules and evaluators | `models/`, `algorithms/`, `data/`, `eval/` |
-| Authored environments and independent plotters | `environments/`, `plotters/`; owned auxiliary sources stay inside their package |
+| Authored packages of every kind (models, algorithms, environments, data modules, evaluators, plotters, objectives, monitors, tuners, sites, desktop panels) | `components/<package>/`, with the package's own profiles in its `configs/` and its auxiliary sources and assets beside them |
 | Managed research packages | `src/plugins/components/installed/<package-id>/` |
-| Symbolic rules and ruleset-owned predicate code | `rules/<environment>/<ruleset>/` |
-| Experiment recipes and profile overrides | the workspace's `config/` by category; package defaults stay in their package's `configs/` |
+| Symbolic rules and ruleset-owned predicate code | `shared/resources/rules/<environment>/<ruleset>/` |
+| Experiment recipes and group defaults | `experiments/<group>/...`; the selector is the path without `.yaml` |
+| Other workspace profiles and overrides of package profiles | `shared/profiles/<group>/...` (for example `site/`, `paradigms/`, `workflow/`); package defaults stay in their package's `configs/` |
 | Local datasets | `datasets/`, or explicitly configured data paths |
 | Research outputs | `results/` (logs, plots, checkpoints, exports and related outputs) |
 | Managed GUI plugins | `src/plugins/app/installed/<id>/`; custom data directories hold state, not new source installs |
@@ -180,7 +180,7 @@ Read-only file modes and IDE write guards protect Hub originals from ordinary ed
 ## Logic resources
 
 Rules are a [workspace resource](../reference/COMPATIBILITY_REQUIREMENTS.md#workspace-resources) that the NSFR
-package declares. Rule pickers list the rulesets in `rules` and in installed packages by their full ID, such
+package declares. Rule pickers list the rulesets in `shared/resources/rules` and in installed packages by their full ID, such
 as `cartpole/anticipatory_v1`. The open button opens the selected ruleset's folder.
 
 Each ruleset contains the usual `clauses.txt`, `preds.txt`, `neural_preds.txt`,
@@ -190,5 +190,5 @@ from a file inside the ruleset; otherwise the environment's valuation module is
 used. Copy a ruleset directory under a new name to create editable user rules
 without modifying a Hub-owned resource.
 
-Author rules under `rules/`. Installed rules remain assets of their package: updates replace them, and
+Author rules under `shared/resources/rules/`. Installed rules remain assets of their package: updates replace them, and
 uninstalling never removes your own.

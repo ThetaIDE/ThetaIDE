@@ -83,7 +83,7 @@ def test_a_linked_folder_is_an_authored_package_read_live(authored):
 
 def test_link_refuses_workspace_folders_and_taken_ids(authored, tmp_path):
     service, folder = authored
-    inside = service.paths.root / "packages" / "inner"
+    inside = service.paths.components / "inner"
     service.new("telemetry_sink", "inner", inside)
     with pytest.raises(ValueError, match="inside the workspace"):
         service.link(inside)
@@ -99,8 +99,8 @@ def test_discovery_reports_folders_it_cannot_use(authored, tmp_path):
     (folder / ".theta_component.json").unlink()
     other = tmp_path / "repo" / "other"
     service.new("telemetry_sink", "other", other)
-    (service.paths.root / "packages").mkdir(exist_ok=True)
-    (service.paths.root / "packages" / "other").symlink_to(other, target_is_directory=True)
+    (service.paths.components).mkdir(exist_ok=True)
+    (service.paths.components / "other").symlink_to(other, target_is_directory=True)
     diagnostics = get_catalog(service.paths).diagnostics
     assert any("linked package has no .theta_component.json" in d for d in diagnostics)
     assert any("symlinked package folders are not discovered" in d and "theta component link" in d for d in diagnostics)

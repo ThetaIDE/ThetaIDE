@@ -17,16 +17,18 @@ app = QApplication.instance() or QApplication(sys.argv[:1])
 from frontend.config_panes import OPEN_SPLIT, OPEN_TAB, TAB_MIME, ConfigWorkspace, _restorable
 from frontend.config_viewer import ConfigViewer
 from frontend.document_tabs import TAB_HEIGHT
-from src.app.workspace import WorkspacePaths
+from src.app.workspace import WorkspacePaths, create_identity
 
 
 class ConfigTabsCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        create_identity(Path(self.tmp.name))
         self.paths = WorkspacePaths(Path(self.tmp.name))
-        self.root = self.paths.config
-        self.exp_dir = self.root / "experiment" / "demo"
+        self.root = self.paths.profiles
+        self.locate = self.paths.config_location
+        self.exp_dir = self.paths.experiments / "demo"
         self.exp_dir.mkdir(parents=True)
         self.files = {}
         for number, seed in ((1, 42), (2, 7), (3, 99)):
@@ -374,7 +376,7 @@ class TestLayoutSession(ConfigTabsCase):
         events = []
         restored.current_tab_changed.connect(lambda rel, viewer: events.append(rel))
         with patch.object(ConfigViewer, "load_file", load):
-            self.assertTrue(restored.restore_layout(self.root, state))
+            self.assertTrue(restored.restore_layout(self.locate, state))
             self.assertEqual(sorted(loaded), [self.rel(2), self.rel(3)])
             self.assertEqual(events, [self.rel(2)])
             self.assertEqual(restored.layout_state()["root"]["children"], state["root"]["children"])
@@ -395,7 +397,7 @@ class TestLayoutSession(ConfigTabsCase):
         for _ in range(3):
             state = ws.layout_state()
             ws = self.workspace()
-            ws.restore_layout(self.root, state)
+            ws.restore_layout(self.locate, state)
             self.assertFalse(ws.is_pinned(ws.current_viewer()))
             self.open(2, ws=ws)
             self.open(3, ws=ws)
@@ -405,7 +407,7 @@ class TestLayoutSession(ConfigTabsCase):
         state = self.build_layout()
         self.f3.unlink()
         restored = self.workspace()
-        self.assertTrue(restored.restore_layout(self.root, state))
+        self.assertTrue(restored.restore_layout(self.locate, state))
         self.assertEqual([self.labels(p) for p in restored.panes()], [["exp1", "exp2"]])
         self.assertEqual(restored.current_viewer().current_rel_path, self.rel(2))
 
@@ -413,20 +415,20 @@ class TestLayoutSession(ConfigTabsCase):
         for state in ({}, None, {"root": {"tabs": [{"path": "experiment/demo/gone.yaml"}]}},
                       {"root": {"split": "horizontal", "children": "bad"}}):
             restored = self.workspace()
-            self.assertFalse(restored.restore_layout(self.root, state))
+            self.assertFalse(restored.restore_layout(self.locate, state))
             self.assertEqual((len(restored.panes()), restored.count()), (1, 0))
 
     def test_restore_requires_an_empty_workspace(self):
         state = self.build_layout()
         with self.assertRaises(ValueError):
-            self.ws.restore_layout(self.root, state)
+            self.ws.restore_layout(self.locate, state)
 
     def test_restorable_cleans_malformed_entries(self):
         node = {"split": "diagonal", "sizes": [0, "x"], "children": [
             {"tabs": [{"path": self.rel(1), "pinned": "yes"}, {"path": self.rel(1)}, 7], "current": 9},
             {"tabs": [{"path": self.rel(2)}], "current": 0},
         ]}
-        self.assertEqual(_restorable(node, self.root, [0]), {
+        self.assertEqual(_restorable(node, self.locate, [0]), {
             "split": "horizontal", "sizes": [1, 1], "children": [
                 {"tabs": [{"path": self.rel(1), "pinned": False}], "current": 0, "index": 0},
                 {"tabs": [{"path": self.rel(2), "pinned": False}], "current": 0, "index": 1},

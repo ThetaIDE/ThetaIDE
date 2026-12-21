@@ -47,7 +47,7 @@ def base_workspace():
     from src.app.workspace import create_identity
     root = Path(tempfile.mkdtemp(prefix="theta-test-workspace-"))
     atexit.register(shutil.rmtree, root, ignore_errors=True)
-    shutil.copytree(BASE_WORKSPACE_FILES, root / workspace_layout("research"), dirs_exist_ok=True,
+    shutil.copytree(BASE_WORKSPACE_FILES, root, dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     create_identity(root)
     return root
@@ -130,8 +130,8 @@ def build_fixture_workspace(root):
     from src.app.workspace import WorkspacePaths
     root = Path(root)
     shutil.copytree(base_workspace(), root, dirs_exist_ok=True)
-    shutil.copytree(TEST_WORKSPACE_EXTRAS, root / workspace_layout("research"), dirs_exist_ok=True)
-    shutil.copytree(TEST_WORKSPACE_CONFIG, WorkspacePaths(root).config, dirs_exist_ok=True)
+    shutil.copytree(TEST_WORKSPACE_EXTRAS, root, dirs_exist_ok=True)
+    shutil.copytree(TEST_WORKSPACE_CONFIG, root, dirs_exist_ok=True)
     return root
 
 
@@ -177,7 +177,7 @@ def tuner_workspace(_tuner_workspace_root, monkeypatch):
 def tuner_monitor_workspace(tmp_path):
     """A ready independent monitor contribution, with provider imports forbidden."""
     from src.app.workspace import WorkspacePaths
-    root = tmp_path / workspace_layout('packages', 'lattice')
+    root = tmp_path / workspace_layout('components', 'lattice')
     shutil.copytree(PROJECT_ROOT / 'tests/fixtures/contribution_tuner', root)
     (root / 'provider.py').write_text('raise AssertionError("monitor imported tuner")')
     return (WorkspacePaths(tmp_path, application=tmp_path / 'empty-app'),

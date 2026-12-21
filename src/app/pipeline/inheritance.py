@@ -172,7 +172,7 @@ def _compose(selector, defaults, workspace, files, overrides, *, choices_only):
             finally:
                 files.update(item.file for item in resolved if root not in item.file.parents)
                 # Group defaults added later to one of the file's folders change what it inherits.
-                files.update(workspace.config / candidate for candidate in group_defaults_candidates(f"experiment/{selector}"))
+                files.update(workspace.config_location(candidate) for candidate in group_defaults_candidates(f"experiment/{selector}"))
 
     choices = {group: name for group, name in order.overrides.known_choices.items()
                if isinstance(name, str) and not group.startswith("hydra") and group != "experiment"}

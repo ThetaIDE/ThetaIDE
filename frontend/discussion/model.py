@@ -44,7 +44,7 @@ class TreeNode:
 
 
 def experiment_root(paths) -> Path:
-    return paths.config / "experiment"
+    return paths.experiments
 
 
 def experiment_tree(paths, runs=()) -> list[TreeNode]:

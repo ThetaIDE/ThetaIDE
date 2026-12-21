@@ -74,7 +74,7 @@ def inputs_fingerprint(workspace=None, *, providers: int | None = None, memo: Fi
     paths = _workspace(workspace)
     if providers is None:
         providers = provider_fingerprint(paths)
-    files = (Path(directory, name) for root in paths.config_roots() for directory, _, names in os.walk(root)
+    files = (Path(directory, name) for root in paths.config_folders() for directory, _, names in os.walk(root)
              for name in names if name.endswith((".yaml", ".yml")))
     agents = tuple(sorted((name, id(cls)) for name, cls in registry.items()))
     return hash((agents, providers, file_revision(files, memo)))

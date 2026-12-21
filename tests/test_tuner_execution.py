@@ -20,7 +20,7 @@ FIXTURE = Path(__file__).parent / 'fixtures/portable_tuner'
 
 
 def install(root):
-    target = root / workspace_layout('tuners', 'fixture-grid')
+    target = root / workspace_layout('components', 'fixture-grid')
     shutil.copytree(FIXTURE, target)
     return WorkspacePaths(workspace(root))
 

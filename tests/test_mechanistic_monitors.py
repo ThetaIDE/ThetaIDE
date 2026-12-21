@@ -255,7 +255,7 @@ def test_probe_artifact_roundtrip_reopens_identity(tmp_path):
 def test_reference_experiment_discovers_both_monitor_components():
     import yaml
     from src.app.telemetry.monitors import available_monitors
-    cfg = yaml.safe_load((Path(__file__).parent / "fixtures/workspace_config/experiment/newMonitors/onlineRL.yaml").read_text())
+    cfg = yaml.safe_load((Path(__file__).parent / "fixtures/workspace_config/experiments/newMonitors/onlineRL.yaml").read_text())
     names = {spec.name for spec in available_monitors(cfg)}
     assert "interp/activations/cka_initial" in names
     assert "interp/circuit/heldout_mediation_effect" in names
@@ -343,7 +343,7 @@ def test_monitor_suggestions_follow_installed_capabilities(tmp_path):
 
     paths = WorkspacePaths(tmp_path)
     for package, ids in (("probe-a", ["probe-a/salience", "probe-a/drift"]), ("probe-b", ["probe-b/drift"])):
-        root = paths.user("monitor") / package
+        root = paths.components / package
         root.mkdir(parents=True)
         (root / "monitor.py").write_text("raise AssertionError('schema executed monitor code')\n")
         (root / ".theta_component.json").write_text(json.dumps({

@@ -640,13 +640,13 @@ class Window(QMainWindow):
 
     def init_default_experiment(self):
         default_exp = None
-        exp_dir = self.config_tree.root_dir / "experiment"
+        exp_dir = self.workspace_paths.experiments
         candidates = sorted(
             p for p in exp_dir.rglob("*.yaml")
             if not p.name.startswith("_") and p.is_file() and "/methods/" not in p.as_posix()
         ) if exp_dir.is_dir() else []
         if candidates:
-            default_exp = str(candidates[0].relative_to(self.config_tree.root_dir))
+            default_exp = self.workspace_paths.config_selector(candidates[0])
         if default_exp:
             self.config_tree.select_file(default_exp)
 
@@ -691,8 +691,7 @@ class Window(QMainWindow):
             )
 
     def _refresh_restored_archive_paths(self, paths):
-        config = self.workspace_paths.config
-        if any(path.is_relative_to(config) for path in paths):
+        if any(self.workspace_paths.config_selector(path) is not None for path in paths):
             self.config_tree.populate()
             self.components_panel.components_tree.populate()
             self._check_config_revision()
@@ -1406,7 +1405,7 @@ class Window(QMainWindow):
             if isinstance(saved_geometry, str) and saved_geometry:
                 self.restoreGeometry(QByteArray.fromBase64(saved_geometry.encode("ascii")))
             self.config_workspace.restore_layout(
-                self.config_tree.root_dir, sm.get("session", "config_layout", default={}))
+                self.config_tree.location, sm.get("session", "config_layout", default={}))
 
             config_sizes = sm.get("session", "config_splitter", default=[])
             if isinstance(config_sizes, list) and len(config_sizes) == 2:
@@ -3135,7 +3134,7 @@ class Window(QMainWindow):
         if not exp_target and hasattr(self, "config_viewer") and getattr(self.config_viewer, "current_path", None):
             cur = self.config_viewer.current_path
             try:
-                exp_target = str(cur.relative_to(self.workspace_paths.config / "experiment"))
+                exp_target = str(cur.relative_to(self.workspace_paths.experiments))
             except Exception:
                 exp_target = cur.stem
         if not exp_target:

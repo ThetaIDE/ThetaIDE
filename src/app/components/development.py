@@ -39,7 +39,7 @@ class ComponentDevelopment:
                 configs = [*data.get("config_paths", []), *data.get("user_config_paths", [])]
                 if data.get("config_path"):
                     configs.append(data["config_path"])
-                files = {(self.paths.config / p).resolve() for p in configs}
+                files = {self.paths.config_location(p).resolve() for p in configs}
                 files |= {(self.paths.root / p).resolve() for p in data.get("installed_files", [])}
                 if path == manifest.parent or manifest.parent in path.parents or path in files:
                     candidates.append((manifest, data))

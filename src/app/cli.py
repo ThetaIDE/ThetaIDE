@@ -23,7 +23,6 @@ def print_help():
 Workspace selection: THETA_WORKSPACE, or the nearest workspace above the current folder.
 
   workspace init PATH          Create a workspace
-  workspace import SOURCE PATH Preview an import from the former layout
   validate EXPERIMENT          Validate a recipe and its overrides
   launch EXPERIMENT            Run a recipe with Hydra overrides
   runs list                    List saved runs
@@ -46,7 +45,7 @@ def launch_args(argv):
                                             "no_plot=false, plot_only=true, remake=true, "
                                             "++tuning.component=<tuner>, dash=true, dash_only=true, "
                                             "one_job_per_method=true and, on a Slurm site, ++consolidate=true.")
-    parser.add_argument("experiment", help="Recipe selector relative to config/experiment, without .yaml")
+    parser.add_argument("experiment", help="Recipe selector relative to the experiments folder, without .yaml")
     parser.add_argument("overrides", nargs="*", metavar="KEY=VALUE",
                         help="Hydra overrides such as site=<profile>, experiment_id=demo or dry_run=true")
     args = parser.parse_args(argv)
@@ -55,7 +54,7 @@ def launch_args(argv):
 
 def validate(argv):
     parser = argparse.ArgumentParser(prog="theta validate", description="Compose and validate an experiment without training.")
-    parser.add_argument("experiment", help="Recipe selector relative to config/experiment, without .yaml")
+    parser.add_argument("experiment", help="Recipe selector relative to the experiments folder, without .yaml")
     parser.add_argument("overrides", nargs="*", metavar="KEY=VALUE", help="Hydra config overrides")
     args = parser.parse_args(argv)
     from hydra.errors import HydraException

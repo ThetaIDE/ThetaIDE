@@ -390,11 +390,11 @@ def test_host_settings_file_routing_menu_save_and_restart_preference(host):
 
 
 def test_component_folder_tree_edits_actual_owned_config(panel, tmp_path):
-    root = tmp_path / workspace_layout("models", "local_model")
+    root = tmp_path / workspace_layout("components", "local_model")
     root.mkdir(parents=True)
     implementation = root / "model.py"
     implementation.write_text("value = 1\n")
-    config = tmp_path / workspace_layout("config", "model/local_model.yaml")
+    config = tmp_path / workspace_layout("profiles", "model/local_model.yaml")
     config.parent.mkdir(parents=True)
     config.write_text("architecture: local_model\n")
     assert panel.open_folder(root, initial_file=implementation, owned_paths=[config])

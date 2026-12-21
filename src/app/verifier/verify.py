@@ -56,7 +56,7 @@ def with_sources(problems, composed, paths):
     from src.app.config_resolution import ConfigResolver
     from src.app.pipeline.inheritance import inherited_config
     selector = f"experiment/{composed.experiment}.yaml"
-    resolver = (paths.config_resolver() if composed.config_dir in (None, paths.config)
+    resolver = (paths.config_resolver() if composed.config_dir in (None, paths.profiles)
                 else ConfigResolver(paths, config_root=composed.config_dir))
     found = resolver.resolve(selector)
     if found is None:

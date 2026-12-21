@@ -12,10 +12,10 @@ def test_provider_fingerprint_follows_provider_sources_not_config_yaml(tmp_path,
     from src.app.services.config_service import inputs_fingerprint, provider_fingerprint
 
     paths = WorkspacePaths(tmp_path, application=tmp_path / "application")
-    source = paths.research / "models/example.py"
+    source = paths.components / "example.py"
     source.parent.mkdir(parents=True)
     source.write_text("value = 1\n")
-    profile = paths.config / "model/example.yaml"
+    profile = paths.profiles / "model/example.yaml"
     profile.parent.mkdir(parents=True)
     profile.write_text("hidden: 8\n")
     provider_memo, config_memo = {}, {}

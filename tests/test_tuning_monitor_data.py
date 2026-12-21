@@ -91,7 +91,7 @@ def test_remote_decoder_requires_readiness_before_import(tmp_path):
     from src.app.pipeline.exceptions import ConfigurationError
     from src.app.pipeline.tuner_execution import TunerExecutionPlan, read_remote_snapshots
     from src.app.workspace import WorkspacePaths
-    root = tmp_path / workspace_layout('packages', 'grid')
+    root = tmp_path / workspace_layout('components', 'grid')
     shutil.copytree(Path(__file__).parent / 'fixtures/portable_tuner', root)
     manifest = root / '.theta_component.json'
     data = json.loads(manifest.read_text())

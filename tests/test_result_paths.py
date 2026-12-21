@@ -26,8 +26,8 @@ def test_nested_recipe_identity_reaches_every_provider(fixture_workspace, monkey
     from hydra.core.override_parser.overrides_parser import OverridesParser
 
     monkeypatch.chdir(fixture_workspace)
-    root = fixture_workspace / workspace_layout("config")
-    recipe = root / "experiment/thetaide/path/dir/run.yaml"
+    root = fixture_workspace / workspace_layout("profiles")
+    recipe = fixture_workspace / workspace_layout("experiments", "thetaide/path/dir/run.yaml")
     recipe.parent.mkdir(parents=True)
     recipe.write_text("# @package _global_\ndefaults:\n  - _self_\n")
     overrides = [f"++experiment_id={override}"] if override else []

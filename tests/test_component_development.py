@@ -84,7 +84,7 @@ def test_terminal_copy_edit_configure_validate_and_fresh_execution(installed_mod
     assert info["origin"] == "hub" and info["read_only"]
     process, result = cli(root, "copy", "original", "my_model", "--name", "My model")
     assert process.returncode == 0, result
-    implementation = root / workspace_layout("models", "my_model/model.py")
+    implementation = root / workspace_layout("components", "my_model/model.py")
     implementation.write_text(implementation.read_text().replace("return 11", "return 29"))
     process, result = cli(root, "config", "set", "model/my_model/default", "width=32")
     assert process.returncode == 0, result
@@ -115,10 +115,10 @@ def test_shared_config_copy_protection_conflicts_and_schema(installed_model):
     assert yaml.safe_load(copy.read_text())["architecture"] == "original"
     with pytest.raises(FileExistsError):
         configs.copy(profile, copy)
-    with pytest.raises(ValueError, match="inside " + workspace_layout("config")):
+    with pytest.raises(ValueError, match="must be YAML files inside"):
         configs.copy(profile, "../../outside")
-    (root / workspace_layout("config", "escape")).symlink_to(root.parent, target_is_directory=True)
-    with pytest.raises(ValueError, match="inside " + workspace_layout("config")):
+    (root / workspace_layout("profiles", "escape")).symlink_to(root.parent, target_is_directory=True)
+    with pytest.raises(ValueError, match="must be YAML files inside"):
         configs.copy(profile, "escape/outside")
     configs.configure(copy, ["width=0"])
     process, error = cli(root, "config", "validate", "model/custom/default")
@@ -128,7 +128,7 @@ def test_shared_config_copy_protection_conflicts_and_schema(installed_model):
 
 def test_ambiguous_native_identity_fails_without_writes(installed_model):
     root,source,_=installed_model
-    other=root/workspace_layout('environments', 'other');other.mkdir(parents=True)
+    other=root/workspace_layout('components', 'other');other.mkdir(parents=True)
     (other/'env.py').write_text('class Env: pass\n')
     manifest=other/'.theta_component.json'
     meta={'id':'original','name':'Collision','kind':'env','version':'1.0.0','storage_version':3,'api_version':1,
@@ -136,10 +136,10 @@ def test_ambiguous_native_identity_fails_without_writes(installed_model):
           'payload':{'implementations':['env.py'],'resources':[],'configs':{}}}
     manifest.write_text(json.dumps(meta))
     with pytest.raises(ValueError,match='Ambiguous'):ComponentDevelopment(root).copy('original','fork')
-    assert not (root/workspace_layout('models', 'fork')).exists()
+    assert not (root/workspace_layout('components', 'fork')).exists()
     meta['id']='other';manifest.write_text(json.dumps(meta))
     result=ComponentDevelopment(root).copy('other','fork')
-    assert result==root/workspace_layout('environments', 'fork/.theta_component.json')
+    assert result==root/workspace_layout('components', 'fork/.theta_component.json')
     assert result.is_file()
 
 
@@ -156,7 +156,7 @@ def test_context_does_not_write_into_hub_payload(installed_model):
 def test_config_copy_failure_leaves_no_partial_file(installed_model, monkeypatch):
     root, _, profile = installed_model
     configs = ConfigurationFiles(WorkspacePaths(root))
-    target = root / workspace_layout("config", "model/broken/default.yaml")
+    target = root / workspace_layout("profiles", "model/broken/default.yaml")
     def failed_publish(*args):
         raise OSError("simulated disk failure")
     monkeypatch.setattr(os, "link", failed_publish)
@@ -168,9 +168,9 @@ def test_config_copy_failure_leaves_no_partial_file(installed_model, monkeypatch
 
 def test_nonmodel_profile_uses_its_declared_validation_schema(installed_model):
     root, _, _ = installed_model
-    source = root / workspace_layout("data", "example")
+    source = root / workspace_layout("components", "example")
     source.mkdir(parents=True)
-    profile = root / workspace_layout("config", "data/example/default.yaml")
+    profile = root / workspace_layout("profiles", "data/example/default.yaml")
     profile.parent.mkdir(parents=True)
     profile.write_text("batch_size: 0\n")
     (source / ".theta_component.json").write_text(json.dumps({
@@ -188,16 +188,17 @@ def test_nonmodel_profile_uses_its_declared_validation_schema(installed_model):
 
 def test_path_policy(tmp_path):
     paths = WorkspacePaths(tmp_path)
-    assert paths.config == tmp_path / workspace_layout("config")
-    assert paths.research == tmp_path / workspace_layout("research")
-    assert paths.config_file(workspace_layout("config", "model/a.yaml")) == paths.config_file("model/a")
+    assert paths.profiles == tmp_path / workspace_layout("profiles")
+    assert paths.experiments == tmp_path / workspace_layout("experiments")
+    assert paths.config_file("experiment/g/run") == tmp_path / workspace_layout("experiments", "g/run.yaml")
+    assert paths.config_file(workspace_layout("profiles", "model/a.yaml")) == paths.config_file("model/a")
 
 
 def test_experiment_preflight_reports_effective_method_source(installed_model, fixture_workspace):
     root, _, _ = installed_model
     # The fixture workspace's tracked sb3-dev and gym_classic_control_dev packages provide the
     # recipe's algorithm and environment.
-    shutil.copytree(fixture_workspace / workspace_layout("research"), root / workspace_layout("research"), dirs_exist_ok=True)
+    shutil.copytree(fixture_workspace, root, dirs_exist_ok=True)
     process, copied = cli(root, "copy", "original", "my_model")
     assert process.returncode == 0, copied
     arguments = ("validate-experiment", "thetaide/cartpole_ppo_reference", "++methods.ppo.model=my_model/default")

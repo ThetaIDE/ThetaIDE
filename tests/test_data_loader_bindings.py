@@ -14,13 +14,13 @@ from src.app.pipeline.config import deep_merge, parse_methods_dict
 from src.app.workspace import WorkspacePaths
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = Path(__file__).resolve().parent / 'fixtures/base_workspace/models/blendrl-dev'
+SOURCE = Path(__file__).resolve().parent / 'fixtures/base_workspace/components/blendrl-dev'
 
 
 @pytest.fixture
 def loader_workspace(tmp_path, monkeypatch):
     paths = WorkspacePaths(tmp_path)
-    package = paths.user('model') / 'state-model'
+    package = paths.components / 'state-model'
     shutil.copytree(SOURCE, package, ignore=shutil.ignore_patterns('__pycache__'))
     # Converters can be loaded without importing any reasoner or model module.
     meta = json.loads((package / '.theta_component.json').read_text())
@@ -107,8 +107,9 @@ def test_method_inputs_reach_run_and_hydra_replaces_old_parameters(fixture_works
     from src.app.pipeline.compose import compose_experiment
     paths = WorkspacePaths(fixture_workspace)
     monkeypatch.setenv('THETA_WORKSPACE', str(fixture_workspace))
-    (paths.config / 'agent/loader_probe.yaml').write_text('name: loader_probe\n')
-    recipe = paths.config / 'experiment/thetaide/_loader_test.yaml'
+    (paths.profiles / 'agent').mkdir(parents=True, exist_ok=True)
+    (paths.profiles / 'agent/loader_probe.yaml').write_text('name: loader_probe\n')
+    recipe = paths.experiments / 'thetaide/_loader_test.yaml'
     recipe.write_text('''# @package _global_
 defaults:
   - thetaide/_base
@@ -123,12 +124,12 @@ methods:
 ''')
     composed = compose_experiment('thetaide/_loader_test', workspace=paths)
     method = parse_methods_dict(composed.cfg, paths=paths)['demo']
-    args = build_method_overrides('demo', method, cfg=composed.cfg, workspace=paths, config_dir=paths.config)
+    args = build_method_overrides('demo', method, cfg=composed.cfg, workspace=paths, config_dir=paths.profiles)
     assert not any('agent.data_module' in a for a in args)
     trial = compose_experiment('thetaide/_loader_test', [a for a in args if not a.startswith('+experiment=')], workspace=paths)
     assert OmegaConf.to_container(trial.cfg.data_module) == {'name': 'second', 'params': {'batch_size': 16}}
     # Explicit launch overrides retain the final say.
-    args = build_method_overrides('demo', method, cfg=composed.cfg, workspace=paths, config_dir=paths.config,
+    args = build_method_overrides('demo', method, cfg=composed.cfg, workspace=paths, config_dir=paths.profiles,
                                  extra_args=['++data_module.params.batch_size=3'])
     trial = compose_experiment('thetaide/_loader_test', [a for a in args if not a.startswith('+experiment=')], workspace=paths)
     assert trial.cfg.data_module.params.batch_size == 3
@@ -214,7 +215,7 @@ def test_actual_blendrl_keeps_construction_training_and_checkpoint_behavior(blen
 
 def test_algorithms_can_require_different_training_contracts(loader_workspace):
     paths = loader_workspace
-    manifest = paths.user('model') / 'state-model/.theta_component.json'
+    manifest = paths.components / 'state-model/.theta_component.json'
     meta = json.loads(manifest.read_text())
     for provider, output in [('transition_loader', 'rl_transitions/v1'), ('sequence_loader', 'trajectories/v1')]:
         meta['capabilities'].append({'id': provider, 'kind': 'datamodule',

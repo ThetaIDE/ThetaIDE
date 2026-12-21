@@ -65,8 +65,10 @@ def test_find_component_assets_local_scaffolded_component(tmp_path, monkeypatch)
     ws = tmp_path / "workspace"
     result = PluginScaffolder(ws).scaffold(ScaffoldOptions(name="myfirstmlp", kind="model"))
     assert result.success, result.error
-    config = WorkspacePaths(ws).config / "model/myfirstmlp.yaml"
-    code = ws / workspace_layout("models", "myfirstmlp/myfirstmlp_model.py")
+    # A scaffolded component keeps its profile in its own package.
+    config = ws / workspace_layout("components", "myfirstmlp/configs/model/myfirstmlp.yaml")
+    code = ws / workspace_layout("components", "myfirstmlp/myfirstmlp_model.py")
+    assert config.is_file() and not WorkspacePaths(ws).profiles.exists()
     def no_selector_scan(*_args, **_kwargs):
         pytest.fail("Looking up one component file must not enumerate every config selector")
 
@@ -76,16 +78,16 @@ def test_find_component_assets_local_scaffolded_component(tmp_path, monkeypatch)
     assert assets["is_hub_installed"] is False
     assert assets["action_type"] is None
     assert assets["primary_code_file"] == code
-    assert set(assets["owned_paths"]) == {code.parent, config}
+    assert set(assets["owned_paths"]) == {code.parent}
 
 
 def test_find_component_assets_loose_config(tmp_path):
     """Test resolving a standalone config not tied to any component code."""
     ws = tmp_path / "workspace"
     ws.mkdir()
-    (ws / workspace_layout("config") / "agent").mkdir(parents=True)
+    (ws / workspace_layout("profiles") / "agent").mkdir(parents=True)
 
-    cfg = ws / workspace_layout("config") / "agent" / "my_custom_loose_agent.yaml"
+    cfg = ws / workspace_layout("profiles") / "agent" / "my_custom_loose_agent.yaml"
     cfg.write_text("agent: custom\n")
 
     assets = find_component_assets(cfg, "agent/my_custom_loose_agent.yaml", workspace_dir=ws)
@@ -170,16 +172,17 @@ def test_components_panel_integration(qapp, tmp_path, monkeypatch):
     monkeypatch.setenv("THETA_DATA_DIR", str(ws / ".thetaide"))
     result = PluginScaffolder(ws).scaffold(ScaffoldOptions(name="sample_mlp", kind="model"))
     assert result.success, result.error
-    cfg = WorkspacePaths(ws).config / "model/sample_mlp.yaml"
+    cfg = ws / workspace_layout("components", "sample_mlp/configs/model/sample_mlp.yaml")
     cfg.write_text("architecture: sample_mlp\nhidden_sizes: [64, 64]\n")
-    cfg2 = cfg.with_name("another_model.yaml")
+    cfg2 = WorkspacePaths(ws).profiles / "model/another_model.yaml"
+    cfg2.parent.mkdir(parents=True)
     cfg2.write_text("architecture: another_model\n")
-    code_dir = ws / workspace_layout("models", "sample_mlp")
+    code_dir = ws / workspace_layout("components", "sample_mlp")
     code_file = code_dir / "sample_mlp_model.py"
 
     panel = ComponentsPanel()
     # Point tree to test root
-    panel.components_tree.root_dir = WorkspacePaths(ws).config
+    panel.components_tree.root_dir = WorkspacePaths(ws).profiles
     panel.on_component_selected(cfg, "model/sample_mlp.yaml")
 
     # Assert viewer is in component mode and buttons are visible

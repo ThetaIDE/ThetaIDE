@@ -98,8 +98,9 @@ class TestTreeDeleteAndRename(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        root = workspace(self.tmp.name) / workspace_layout("config")
-        group = root / "experiment" / "demo"
+        root = workspace(self.tmp.name) / workspace_layout("profiles")
+        self.experiments = Path(self.tmp.name) / workspace_layout("experiments")
+        group = self.experiments / "demo"
         group.mkdir(parents=True)
         (group / "_base.yaml").write_text(BASE)
         (group / "first.yaml").write_text(EXPERIMENT)
@@ -118,7 +119,7 @@ class TestTreeDeleteAndRename(unittest.TestCase):
     def test_delete_removes_the_file(self):
         removed, error = self.widget.delete_config("experiment/demo/first.yaml")
         self.assertTrue(removed, error)
-        self.assertFalse((self.root / "experiment" / "demo" / "first.yaml").exists())
+        self.assertFalse((self.experiments / "demo" / "first.yaml").exists())
 
     def test_delete_clears_the_selection_when_it_was_the_open_file(self):
         self.widget.current_rel_path = "experiment/demo/first.yaml"
@@ -127,43 +128,43 @@ class TestTreeDeleteAndRename(unittest.TestCase):
 
     def test_rename_moves_the_file(self):
         self.widget.rename_config("experiment/demo/first.yaml", "renamed")
-        group = self.root / "experiment" / "demo"
+        group = self.experiments / "demo"
         self.assertFalse((group / "first.yaml").exists())
         self.assertTrue((group / "renamed.yaml").exists())
 
     def test_rename_updates_experiment_id_on_disk(self):
         self.widget.rename_config("experiment/demo/first.yaml", "renamed")
-        data = yaml.safe_load((self.root / "experiment" / "demo" / "renamed.yaml").read_text())
+        data = yaml.safe_load((self.experiments / "demo" / "renamed.yaml").read_text())
         self.assertEqual(data["experiment_id"], "renamed")
 
     def test_rename_accepts_a_name_that_already_ends_in_yaml(self):
         self.widget.rename_config("experiment/demo/first.yaml", "renamed.yaml")
-        self.assertTrue((self.root / "experiment" / "demo" / "renamed.yaml").exists())
+        self.assertTrue((self.experiments / "demo" / "renamed.yaml").exists())
 
     def test_rename_refuses_to_overwrite(self):
-        shutil.copy(self.root / "experiment" / "demo" / "first.yaml",
-                    self.root / "experiment" / "demo" / "taken.yaml")
+        shutil.copy(self.experiments / "demo" / "first.yaml",
+                    self.experiments / "demo" / "taken.yaml")
         result, error = self.widget.rename_config("experiment/demo/first.yaml", "taken")
         self.assertIsNone(result)
         self.assertIn("already exists", error)
-        self.assertTrue((self.root / "experiment" / "demo" / "first.yaml").exists())
+        self.assertTrue((self.experiments / "demo" / "first.yaml").exists())
 
     def test_rename_to_the_same_name_is_a_no_op(self):
         result, error = self.widget.rename_config("experiment/demo/first.yaml", "first")
         self.assertIsNone(error)
         self.assertEqual(result, "experiment/demo/first.yaml")
-        self.assertTrue((self.root / "experiment" / "demo" / "first.yaml").exists())
+        self.assertTrue((self.experiments / "demo" / "first.yaml").exists())
 
     def test_rename_ignores_an_empty_name(self):
         result, error = self.widget.rename_config("experiment/demo/first.yaml", "   ")
         self.assertIsNone(result)
         self.assertTrue(error)
-        self.assertTrue((self.root / "experiment" / "demo" / "first.yaml").exists())
+        self.assertTrue((self.experiments / "demo" / "first.yaml").exists())
 
     def test_group_defaults_can_be_deleted(self):
         removed, error = self.widget.delete_config("experiment/demo/_base.yaml")
         self.assertTrue(removed, error)
-        self.assertFalse((self.root / "experiment" / "demo" / "_base.yaml").exists())
+        self.assertFalse((self.experiments / "demo" / "_base.yaml").exists())
 
 
 if __name__ == "__main__":

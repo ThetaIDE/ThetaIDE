@@ -68,7 +68,7 @@ ARTICLES: List[DocArticle] = [
 
 <h3>Framework Architecture</h3>
 <ul>
-  <li><b>Hydra Configuration Layer (the workspace's <code>config/</code> and package profiles):</b> Declarative, three-tier hierarchical configuration defining environments, agents, models, cluster resources, and experiment recipes.</li>
+  <li><b>Hydra Configuration Layer (the workspace's <code>experiments/</code> and <code>shared/profiles/</code>, and package profiles):</b> Declarative, three-tier hierarchical configuration defining environments, agents, models, cluster resources, and experiment recipes.</li>
   <li><b>In-process pipeline services (<code>src/app/services/</code>) &amp; job manager (<code>frontend/job_manager.py</code>):</b> The app composes and validates configs in-process. A detached runner owns training child processes and queue scheduling; the desktop reconnects to durable status, logs and metrics. There is no HTTP server to start.</li>
   <li><b>Training runtimes:</b> The built-in PyTorch Lightning driver (<code>src/app/train.py</code>) provides automated checkpointing, device acceleration (CUDA/MPS/CPU), and structured logging. Method plugins can declare their own runner entrypoint in each agent profile.</li>
   <li><b>Components from the Theta Hub:</b> A fresh clone provides the framework and generic IDE features without research algorithms, experiment recipes, trained results, or domain environments. Install the components required by an experiment from the <a href="ide://component_hub">Component Hub</a>, or create your own with the <a href="authoring_plugins">Authoring Guide</a>. Each component supplies its own dependencies and integration points.</li>
@@ -120,7 +120,7 @@ ARTICLES: List[DocArticle] = [
   <tr><td><code>src/app/telemetry/</code></td><td>One logging API for every engine: <code>run.log()</code> writes <code>metrics.csv</code> and the <code>events.jsonl</code> live feed.</td></tr>
   <tr><td><code>src/app/core/</code></td><td>Model, plotter, data-module and evaluator registries, the paradigm loader, Lightning builder, callbacks and checkpoints. The canonical agent registry lives in <code>src/app/core/agent_registry.py</code>.</td></tr>
   <tr><td><code>src/app/train.py</code>, component runner entry points</td><td>The built-in Lightning driver and runner entry points provided by installed components.</td></tr>
-  <tr><td>The workspace: <code>models/</code>, <code>algorithms/</code>, …, <code>config/</code></td><td>Your workspace is a folder of its own, outside the application. It holds authored components, your configs and recipes, and overrides of package profiles. Managed packages are the application's, shared by every workspace: <code>src/plugins/components/installed</code>; bundled providers ship in <code>src/plugins/components/bundled</code>.</td></tr>
+  <tr><td>The workspace: <code>experiments/</code>, <code>components/</code>, <code>shared/</code></td><td>Your workspace is a folder of its own, outside the application. <code>experiments/</code> holds your recipes and group defaults; <code>components/</code> holds the packages you author, one folder each with their own profiles; <code>shared/profiles/</code> holds site variants, paradigms, workflows and overrides of package profiles; <code>shared/resources/</code> holds resources such as rules. Managed packages are the application's, shared by every workspace: <code>src/plugins/components/installed</code>; bundled providers ship in <code>src/plugins/components/bundled</code>.</td></tr>
   <tr><td><code>src/app/core/plotting/</code></td><td><code>manager.py</code> runs the selected research plotters, supplied by installed components such as a figures suite.</td></tr>
   <tr><td><code>results/</code>, <code>.thetaide/</code></td><td>Research outputs live under the workspace's <code>results/</code>. Editor session state, run records, the queue (by default <code>.thetaide/runs/jobs/jobs.db</code>), retained component snapshots and cache live under its <code>.thetaide/</code>; <code>.thetaide/workspace.json</code> marks the folder as a workspace. These do not contain all active research source/configuration files.</td></tr>
 </table>
@@ -180,7 +180,7 @@ ARTICLES: List[DocArticle] = [
         keywords=["new", "create", "rename", "delete", "duplicate", "experiment", "group", "save", "export", "config tree"],
         html_content=r"""
 <h2>Creating, Renaming & Deleting Experiments</h2>
-<p>Experiments live in <code>config/experiment/&lt;group&gt;/&lt;name&gt;.yaml</code>. Any folder can have a <code>_base.yaml</code>, its <b>group defaults</b>: settings every experiment in that folder and its subfolders inherits, such as the environment and paradigm. When folders at several levels have one, the nearest folder wins. Group defaults apply on their own; don't name them in an experiment's <code>defaults</code>. Right-click a folder and choose <b>Add Group Defaults</b> to start one. Manage them from the config tree in the <a href="ide://config">Experiment Config</a> pane.</p>
+<p>Experiments live in the workspace's <code>experiments/&lt;group&gt;/&lt;name&gt;.yaml</code>. Any folder can have a <code>_base.yaml</code>, its <b>group defaults</b>: settings every experiment in that folder and its subfolders inherits, such as the environment and paradigm. When folders at several levels have one, the nearest folder wins. Group defaults apply on their own; don't name them in an experiment's <code>defaults</code>. Right-click a folder and choose <b>Add Group Defaults</b> to start one. Manage them from the config tree in the <a href="ide://config">Experiment Config</a> pane.</p>
 
 <h3>Creating an Experiment</h3>
 <ol>
@@ -223,7 +223,7 @@ ARTICLES: List[DocArticle] = [
   <li><b>Save configuration</b> (<code>Ctrl+S</code>): write your edits back to the experiment's YAML file.</li>
   <li><b>Export draft YAML&hellip;</b> (<code>Ctrl+Shift+S</code>, or <b>Export</b> in the tree's toolbar) opens the export dialog, with three formats:
     <ul>
-      <li><b>Standalone Recipe YAML (.yaml)</b>: one recipe file. Save it under <code>config/experiment/&lt;group&gt;/</code> and run it with <code>python run_pipeline.py &lt;group&gt;/&lt;name&gt;</code>.</li>
+      <li><b>Standalone Recipe YAML (.yaml)</b>: one recipe file. Save it under the workspace's <code>experiments/&lt;group&gt;/</code> and run it with <code>python run_pipeline.py &lt;group&gt;/&lt;name&gt;</code>.</li>
       <li><b>Theta Hub Component Archive (.zip)</b>: the recipe with everything it depends on, ready to publish on the Theta Hub (see <a href="authoring_plugins">Authoring Guide</a>).</li>
       <li><b>Standalone Git Repository / Directory</b>: the same files as a folder.</li>
     </ul>
@@ -299,9 +299,9 @@ ARTICLES: List[DocArticle] = [
 <p>Manage the building blocks experiments are made of:</p>
 <ul>
   <li><b>Components Tree &amp; Viewer:</b> Browse component configurations, including agent profiles, environment definitions, model architectures, data loaders, plotters, paradigms and site profiles. Hub-installed components are read-only in the IDE; make a component copy to edit its code and configurations. Components are grouped by package.</li>
-  <li><b>System</b> contains the paradigms folder. Defaults for every experiment in the workspace, such as a default site, go in the group defaults of the top <code>experiment</code> folder (<code>config/experiment/_base.yaml</code>). <b>Targets</b> groups site profiles by where jobs run, and <b>Tuners</b> contains hyperparameter sweeper configs. Open saved workflows in the <b>Workflows</b> panel.</li>
+  <li><b>Paradigms</b> lists learning paradigm profiles. Defaults for every experiment in the workspace, such as a default site, go in the group defaults of the top <code>experiments</code> folder (<code>experiments/_base.yaml</code>). <b>Targets</b> groups site profiles by where jobs run, and <b>Tuners</b> contains hyperparameter sweeper configs. Open saved workflows in the <b>Workflows</b> panel.</li>
   <li><b>Terminal development:</b> <code>python run_pipeline.py component --help</code> exposes shared headless inspection, model copying, configuration editing/validation, and export. Deep Copy and Copy YAML use the same services as terminal commands. Copying a model creates an independent implementation; copying YAML keeps its implementation shared. Active files remain in the existing research/configuration directories.</li>
-  <li>A component's profiles stay inside its package. Uninstalling it removes them from the tree; your own copies and overrides under the workspace's <code>config/</code> are kept.</li>
+  <li>A component's profiles stay inside its package. Uninstalling it removes them from the tree; your own copies and overrides under the workspace's <code>shared/profiles/</code> are kept.</li>
 </ul>
 
 <h3>Component Hub (<code>component_hub</code>)</h3>
@@ -370,7 +370,7 @@ ARTICLES: List[DocArticle] = [
     <td>Algorithms forbidden; unlabeled static data; budget in epochs</td>
   </tr>
 </table>
-<p>The rules live in the <code>paradigms/&lt;name&gt;.yaml</code> profiles (override one by saving a copy in <code>config/paradigms/</code>): what each method needs, the training budget, the default data module and callbacks, and the constraints the pre-flight check enforces before a run starts.</p>
+<p>The rules live in the <code>paradigms/&lt;name&gt;.yaml</code> profiles (override one by saving a copy in the workspace's <code>shared/profiles/paradigms/</code>): what each method needs, the training budget, the default data module and callbacks, and the constraints the pre-flight check enforces before a run starts.</p>
 
 <h3>Transition Datasets</h3>
 <p>Online and offline RL exchange experience as <code>theta.transitions/v1</code> datasets. An online run writes its training experience when the experiment sets <code>save_dataset: true</code> and its algorithm declares the format; the dataset lives in the run's own <code>dataset/</code> folder beside its checkpoints, so the run implies its address. An offline method reads one through <code>dataset_path</code>.</p>
@@ -635,7 +635,7 @@ the current pane's shortcut again. The repeat setting is off by default.</p>
 <p>Configurations in Theta-IDE use a strict 3-tier hierarchy that eliminates parameter duplication while allowing granular per-method overrides.</p>
 
 <h3>Tier 1: Defaults & Base Profiles</h3>
-<p>Provided by each installed package as the profiles <code>agent/&lt;package&gt;/&lt;algo&gt;.yaml</code> and <code>model/&lt;package&gt;/&lt;arch&gt;.yaml</code> (for example <code>agent/sb3/ppo.yaml</code> and <code>model/basics/dnn.yaml</code>). They are read from the package; to change one, create an override in the workspace's <code>config/</code> at the same path. These define the baseline algorithm and model parameters (e.g. default batch size, discount factor \(\gamma\), network layer dimensions). Experiments refer to them by that path: <code>agent: sb3/ppo</code>, <code>model: basics/dnn</code>.</p>
+<p>Provided by each installed package as the profiles <code>agent/&lt;package&gt;/&lt;algo&gt;.yaml</code> and <code>model/&lt;package&gt;/&lt;arch&gt;.yaml</code> (for example <code>agent/sb3/ppo.yaml</code> and <code>model/basics/dnn.yaml</code>). They are read from the package; to change one, create an override in the workspace's <code>shared/profiles/</code> at the same path. These define the baseline algorithm and model parameters (e.g. default batch size, discount factor \(\gamma\), network layer dimensions). Experiments refer to them by that path: <code>agent: sb3/ppo</code>, <code>model: basics/dnn</code>.</p>
 <p>Group defaults sit between Tier 1 and the experiment: the <code>_base.yaml</code> of each folder from <code>experiment/</code> down to the experiment's own, nearest last. They set the paradigm, environment and anything the experiments share. Next come the experiments a file names in its <code>defaults</code> (their own settings only), then the file itself.</p>
 
 <h3>Tier 2: Universal Experiment Parameters (<code>methods.params</code>)</h3>
@@ -835,7 +835,7 @@ python run_pipeline.py component copy blendrl my_blendrl
 python run_pipeline.py component inspect my_blendrl
 python run_pipeline.py component config --help</code></pre>
 <p>Use profile paths returned by inspection with <code>component config show</code>, <code>set</code>, <code>copy</code> and <code>validate</code>. To check a configured experiment, use <code>component validate-experiment &lt;group&gt;/&lt;experiment&gt;</code>; it performs preflight and reports effective method model sources without starting training. Static validation is not a forward-pass or shape guarantee.</p>
-<p>GUI and terminal share headless component services in <code>src/app/components/</code>. Authored code lives in the workspace; managed code lives in <code>src/plugins/components/installed</code>; your configs and overrides live in the workspace's <code>config/</code>, while package profiles are read from their package. Retained packages under <code>.thetaide/components/packages/</code> are snapshots; generated context is refreshed under <code>.thetaide/components/context/&lt;id&gt;.md</code>. Managed uninstall leaves the workspace's <code>config/</code> untouched and never removes authored source.</p>
+<p>GUI and terminal share headless component services in <code>src/app/components/</code>. Authored code lives in the workspace; managed code lives in <code>src/plugins/components/installed</code>; your experiments live in the workspace's <code>experiments/</code> and your profiles and overrides in its <code>shared/profiles/</code>, while package profiles are read from their package. Retained packages under <code>.thetaide/components/packages/</code> are snapshots; generated context is refreshed under <code>.thetaide/components/context/&lt;id&gt;.md</code>. Managed uninstall leaves the workspace's <code>experiments/</code> and <code>shared/</code> untouched and never removes authored source.</p>
 
 <h3>A package in a repository of its own</h3>
 <p>A package can live in any folder, such as its own Git repository. Scaffold it there, link it into a workspace to run it, check it as the installer would, and export an archive to release it:</p>
@@ -1093,13 +1093,13 @@ env:
 
 <h3>5. Authoring Experiment Recipe Plugins (<code>kind: "experiment"</code>)</h3>
 <p>Experiment recipes tie environments, agents, paradigms, and cluster resources into reproducible benchmarks.</p>
-<pre><code># config/experiment/benchmark/_base.yaml
+<pre><code># experiments/benchmark/_base.yaml
 # @package _global_
 defaults:
   - override /env: gym_classic_control/cartpole
 paradigm: online_rl
 
-# config/experiment/benchmark/my_experiment.yaml
+# experiments/benchmark/my_experiment.yaml
 # @package _global_
 methods:
   ppo_dnn:
@@ -1289,7 +1289,8 @@ my_component = "my_pkg.components:MyRunnerOrCallback"</code></pre>
 </table>
 
 <p>Uninstalling a component hides its configurations. Reinstall it to restore your edits and copied profiles.</p>
-<p>Use <b>Open folder</b> in the Text Editor toolbar to browse a folder. Its name appears above the file tree. When a component owns files outside that folder, the editor lists them under <b>Related Files</b>.</p>
+<p>The editor opens at the workspace root. <code>experiments/</code> holds your recipes and group defaults, <code>components/</code> the packages you author, and <code>shared/</code> the profiles and resources kept apart from any package. Theta creates a folder the first time something is saved there.</p>
+<p>Use <b>Open folder</b> in the Text Editor toolbar to browse a specific folder. Its name appears above the file tree. When a component owns files outside that folder, the editor lists them under <b>Related Files</b>.</p>
 
 <h3>Settings Files</h3>
 <p><code>~/.config/thetaide/settings.toml</code> holds your shared IDE preferences. Custom themes live in the same directory. Each workspace saves its own session under <code>.thetaide/</code>.</p>
@@ -1391,7 +1392,7 @@ my_component = "my_pkg.components:MyRunnerOrCallback"</code></pre>
 <p>Turn on <i>View &rarr; Auto-hide sidebar</i> (or the switch in <i>Settings &rarr; Appearance</i>) to give the panels the full window width. Hover over the left edge of the window to bring the sidebar back.</p>
 
 <h3>Panel on Reopen and Restart</h3>
-<p>Theta opens on the panel you last used. To land on one panel instead, pick it under <i>Settings &rarr; Appearance &rarr; Panel on reopen</i> (when you open Theta) or <i>Panel on restart</i> (after <i>Restart ThetaIDE</i> or <i>Reload</i>). In <code>settings.toml</code> these are <code>reopen_panel</code> and <code>restart_panel</code> under <code>[sidebar]</code>; <code>"last"</code> restores the last panel.</p>
+<p>Theta opens on the panel you last used. To land on one panel instead, pick it under <i>Settings &rarr; Appearance &rarr; Panel on reopen</i>. This applies when you launch Theta, reopen it from the macOS Dock or with a shortcut that opens the app, or choose <i>Show ThetaIDE</i> from the system tray. <i>Panel on restart</i> applies after <i>Restart ThetaIDE</i> or <i>Reload</i>. In <code>settings.toml</code> these are <code>reopen_panel</code> and <code>restart_panel</code> under <code>[sidebar]</code>; <code>"last"</code> keeps the last panel.</p>
 
 <h3>Restoring Defaults</h3>
 <table width="100%" border="1" cellpadding="9" cellspacing="0">

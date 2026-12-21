@@ -14,14 +14,13 @@ theta workspace init PATH
 theta docs path
 ```
 
-The workspace's `THETA.md` describes its layout and commands. To move research from
-an older checkout's `src/usr`, preview the move with `theta workspace import SOURCE PATH`.
+The workspace's `THETA.md` describes its layout and commands.
 The [installation guide](INSTALL.md) covers launch and workspace setup.
 
 ## Running Experiments
 
 Pass a recipe selector such as `<group>/<experiment>` to `theta launch`. It matches
-the YAML path under `config/experiment/` with the file extension removed. Include
+the YAML path under the workspace's `experiments/` with the file extension removed. Include
 any intervening subfolders. The [first experiment guide](FIRST_EXPERIMENT.md) shows
 how to install the packages for this example.
 

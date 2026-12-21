@@ -38,7 +38,7 @@ def declare_provider(workspace, kind, capability, source, entry_point):
     """Author a native package for one capability and select its workspace for the process."""
     import json
     from src.app.workspace import WorkspacePaths
-    root = WorkspacePaths(workspace).user(kind) / capability
+    root = WorkspacePaths(workspace).components / capability
     root.mkdir(parents=True)
     (root / "provider.py").write_text(source, encoding="utf-8")
     (root / ".theta_component.json").write_text(json.dumps({

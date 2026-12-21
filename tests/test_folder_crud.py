@@ -28,10 +28,10 @@ class TestFolderCRUD(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = workspace(self.tmp.name) / workspace_layout("config")
+        self.root = workspace(self.tmp.name) / workspace_layout("profiles")
 
         # Setup standard directory structure
-        self.exp_root = self.root / "experiment"
+        self.exp_root = Path(self.tmp.name) / workspace_layout("experiments")
         self.group = self.exp_root / "cartpole"
         self.group.mkdir(parents=True)
 
@@ -55,7 +55,7 @@ class TestFolderCRUD(unittest.TestCase):
         nested.mkdir(parents=True)
         (nested / "_base.yaml").write_text("seed: 99\n", encoding="utf-8")
 
-        for root in (self.root, self.exp_root):
+        for root in (self.root,):
             with self.subTest(root=root):
                 widget = ConfigTreeWidget(root_dir=root, mode="experiments")
                 group = widget.tree.topLevelItem(0)
@@ -118,7 +118,7 @@ class TestFolderCRUD(unittest.TestCase):
         folder.aboutToShow.emit()
         next(action for action in folder.actions() if action.text() == "target").trigger()
 
-        self.assertEqual(viewer.current_path, target)
+        self.assertEqual(viewer.current_path.resolve(), target.resolve())
         self.assertEqual(viewer.breadcrumb.text(), "another / nested / target")
         file_menu = viewer.file_title.menu()
         file_menu.aboutToShow.emit()
@@ -250,7 +250,7 @@ class TestFolderCRUD(unittest.TestCase):
         # Escape cancels inline group
         editor.escape_pressed.emit()
         self.assertIsNone(self.widget._active_inline_item)
-        self.assertFalse((self.root / "experiment" / "new_group").exists())
+        self.assertFalse((self.exp_root / "new_group").exists())
 
     def test_inline_group_creation_success_creates_empty_defaults(self):
         """Committing valid group name creates empty plain _base.yaml and selects it."""
@@ -263,7 +263,7 @@ class TestFolderCRUD(unittest.TestCase):
         editor.setText("robotics")
         editor.returnPressed.emit()
 
-        base_file = self.root / "experiment" / "robotics" / "_base.yaml"
+        base_file = self.exp_root / "robotics" / "_base.yaml"
         self.assertTrue(base_file.is_file())
         content = base_file.read_text(encoding="utf-8")
         self.assertIn("paradigm: null", content)
@@ -309,18 +309,18 @@ class TestFolderCRUD(unittest.TestCase):
         # 1. Cartpole defines paradigm: online_rl and env: cartpole
         exp_rel = self.widget._write_experiment_from_defaults("cartpole", "test_cartpole.yaml", "test_cartpole")
         self.assertEqual(exp_rel, "experiment/cartpole/test_cartpole.yaml")
-        exp_text = (self.root / "experiment" / "cartpole" / "test_cartpole.yaml").read_text(encoding="utf-8")
+        exp_text = (self.exp_root / "cartpole" / "test_cartpole.yaml").read_text(encoding="utf-8")
         self.assertNotIn("defaults:", exp_text)  # the folder's group defaults apply on their own
         self.assertNotIn("paradigm:", exp_text)  # inherited
         self.assertNotIn("env:", exp_text)       # inherited
 
         # 2. Group with null defaults prompts paradigm and env with null
-        empty_group_dir = self.root / "experiment" / "empty_group"
+        empty_group_dir = self.exp_root / "empty_group"
         empty_group_dir.mkdir(parents=True, exist_ok=True)
         (empty_group_dir / "_base.yaml").write_text("# @package _global_\nparadigm: null\ndefaults:\n  - override /env: null\n", encoding="utf-8")
 
         exp_rel2 = self.widget._write_experiment_from_defaults("empty_group", "test_empty.yaml", "test_empty")
-        exp_text2 = (self.root / "experiment" / "empty_group" / "test_empty.yaml").read_text(encoding="utf-8")
+        exp_text2 = (self.exp_root / "empty_group" / "test_empty.yaml").read_text(encoding="utf-8")
         self.assertNotIn("defaults:", exp_text2)
         self.assertIn("paradigm: null", exp_text2)  # prompted
         self.assertIn("env: null", exp_text2)       # prompted
@@ -329,14 +329,14 @@ class TestFolderCRUD(unittest.TestCase):
         """ConfigViewer displays Group Paradigm & Environment card on _base.yaml and preserves paradigm."""
         from frontend.config_panel.controls import ConfigBox
         from frontend.config_viewer import ConfigViewer
-        base_file = self.root / "experiment" / "cartpole" / "_base.yaml"
+        base_file = self.exp_root / "cartpole" / "_base.yaml"
         base_file.write_text(
             "# @package _global_\ndefaults:\n  - override /env: cartpole\nparadigm: online_rl\nseed: 1\n",
             encoding="utf-8"
         )
         viewer = ConfigViewer()
         env_dir = self.root / "env"
-        env_dir.mkdir()
+        env_dir.mkdir(parents=True)
         (env_dir / "cartpole.yaml").write_text(
             "env_id: CartPole-v1\n", encoding="utf-8"
         )
@@ -359,7 +359,7 @@ class TestFolderCRUD(unittest.TestCase):
         # Saving does not strip paradigm or defaults
         with patch("frontend.config_viewer.config_tree", return_value=tree):
             viewer.save_to_disk()
-        saved = (self.root / "experiment" / "cartpole" / "_base.yaml").read_text(encoding="utf-8")
+        saved = (self.exp_root / "cartpole" / "_base.yaml").read_text(encoding="utf-8")
         self.assertIn("paradigm: online_rl", saved)
         self.assertIn("override /env: cartpole", saved)
 
@@ -367,7 +367,7 @@ class TestFolderCRUD(unittest.TestCase):
         """Experiments with null paradigm and env show prompt controls in budget card."""
         from frontend.config_panel.controls import ConfigBox
         from frontend.config_viewer import ConfigViewer
-        exp_file = self.root / "experiment" / "cartpole" / "prompt_exp.yaml"
+        exp_file = self.exp_root / "cartpole" / "prompt_exp.yaml"
         exp_file.write_text(
             "experiment_id: prompt_exp\nparadigm: null\nenv: null\ntotal_timesteps: 5000\n",
             encoding="utf-8"

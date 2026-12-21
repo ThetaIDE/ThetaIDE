@@ -9,7 +9,7 @@ These are host-internal service interfaces for the desktop and CLI. Components a
 ## 1. Checking an existing experiment
 
 Set up the checkout with the [install guide](../guides/INSTALL.md).
-Install the experiment's components from the Hub and choose an actual recipe under `config/experiment/`.
+Install the experiment's components from the Hub and choose an actual recipe under the workspace's `experiments/`.
 The following names are placeholders for a recipe already installed in your checkout:
 
 ```bash

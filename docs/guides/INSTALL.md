@@ -122,6 +122,19 @@ at its top level, plus its `.thetaide/` state; `.thetaide/workspace.json` marks 
 "theta-ide[gui]"` from a built wheel) is a workspace. The command uses `THETA_WORKSPACE` if set and otherwise
 finds a workspace by walking up from the working directory.
 
+A workspace separates the two kinds of authoring work:
+
+| Folder | Holds |
+| --- | --- |
+| `experiments/` | Experiment recipes and their folders' `_base.yaml` group defaults |
+| `components/` | Authored packages, one folder each whatever their kind, with their `configs/` profiles and assets |
+| `shared/profiles/` | Profiles kept apart from any package: site variants, paradigms, workflows, overrides of package profiles |
+| `shared/resources/` | Entries of resources packages declare, such as `rules/` |
+| `datasets/`, `results/`, `discussion/`, `docs/`, `scripts/` | Inputs, run output, notes and research scripts |
+
+`theta workspace init` creates `experiments/` and `components/`. Theta creates the other folders when
+you first save something there.
+
 ```bash
 theta workspace init ~/research
 cd ~/research
@@ -145,8 +158,8 @@ and text editor web views initialize when opened.
 
 ThetaIDE stores local IDE state under `.thetaide/` by default: the editor session in `.thetaide/settings.toml`,
 run records and the job queue under `.thetaide/runs/`, Hub cache in `.thetaide/cache/hub/`, and retained
-component packages/context under `.thetaide/components/`. Active component source, YAMLs, datasets, and
-experiment results live in the workspace. A full backup includes those folders and `.thetaide/`.
+component packages/context under `.thetaide/components/`. Active component source, experiments, profiles, datasets and
+results live in the workspace. A full backup includes those folders and `.thetaide/`.
 See [Component development](COMPONENT_DEVELOPMENT.md) for the storage map.
 
 The existing `--data-dir` option selects application data paths; it does not migrate existing research files
@@ -198,7 +211,7 @@ Click the magnifying glass to search or use the kind tabs to narrow the results.
 one column and a grid of up to three columns. To manage packages you already installed, turn on **Show installed components**
 in the filter menu.
 
-Managed components install into the application's `src/plugins/components/installed` and app extensions into `src/plugins/app/installed`, shared by every workspace; their profiles stay in the package. The workspace holds authored implementations, your configurations and profile overrides (the workspace's `config/`) and datasets (`datasets`). See [provider storage](../reference/PLUGIN_STORAGE.md). The
+Managed components install into the application's `src/plugins/components/installed` and app extensions into `src/plugins/app/installed`, shared by every workspace; their profiles stay in the package. The workspace holds authored implementations, your experiments (`experiments/`), profiles and profile overrides (`shared/profiles/`) and datasets (`datasets/`). See [provider storage](../reference/PLUGIN_STORAGE.md). The
 README's [Run your first experiment](../../README.md#run-your-first-experiment) section continues from here.
 
 Hub-installed files are read-only; make an independent model copy to change its implementation, or copy

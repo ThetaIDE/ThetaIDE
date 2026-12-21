@@ -90,7 +90,7 @@ experiment as [compatibility requirements](../reference/COMPATIBILITY_REQUIREMEN
 (`requires`, `provides`, `preflight`). Pickers omit candidates with block findings
 and mark candidates with warn findings; a capability without requirements is
 compatible with everything. Profiles are read from the package; a workspace file
-in the workspace's `config/` takes precedence. An existing explicit selector stays visible
+in the workspace's `shared/profiles/` takes precedence. An existing explicit selector stays visible
 if its provider is missing or incompatible. Runtime still resolves and validates
 the selected code.
 
@@ -376,4 +376,4 @@ The experiment YAML contains the configured values; component manifests describe
 
 Validation applies JSON Schema draft 2020-12 to the selected method's composed agent or model configuration. An opted-in field's sweep choices and numeric bounds are checked against the same field schema. The pipeline also composes a representative tuning trial before launching; this detects missing Hydra paths, but does not exhaustively test combinations of sweep dimensions or guarantee that training will succeed. Components without a validation schema continue to work with the shared pipeline checks.
 
-A component's profiles resolve from its package, so an update changes them in place. An override you created under the workspace's `config/` is a complete copy: updates and uninstall never touch it, and new defaults added by an update do not flow into it. Check the config and validation output after upgrading a component you override.
+A component's profiles resolve from its package, so an update changes them in place. An override you created under the workspace's `shared/profiles/` is a complete copy: updates and uninstall never touch it, and new defaults added by an update do not flow into it. Check the config and validation output after upgrading a component you override.

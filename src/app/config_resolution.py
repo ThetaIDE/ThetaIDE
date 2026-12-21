@@ -16,7 +16,7 @@ from pathlib import Path
 from src.app.core.provider_catalog import DuplicateProvider, get_catalog, owner_selected
 from src.app.core.provider_discovery import current_snapshot
 from src.app.pipeline.exceptions import ConfigurationError
-from src.app.workspace import WorkspacePaths
+from src.app.workspace import EXPERIMENT_GROUP, WorkspacePaths
 
 # Group defaults: one file per experiment folder, at any depth. An experiment gets the group defaults
 # of its own folder and of every folder above it, nearest last (so nearest wins), before its own
@@ -127,10 +127,14 @@ def _resolver(paths, config_root):
 @contextmanager
 def configuration_context(paths, config_root=None):
     """Compose with the workspace's configs. Every composition (launch, worker, preview) enters it."""
-    if (paths.config / CORE_CONFIG).is_file():
+    if paths.launch_config_snapshot() is None:
         # Browsing still works; only composing an experiment stops.
-        raise ConfigurationError(f"{paths.config / CORE_CONFIG} is Theta's own config; "
-                                 f"move your defaults to config/experiment/{GROUP_DEFAULTS} and delete it.")
+        if (paths.profiles / CORE_CONFIG).is_file():
+            raise ConfigurationError(f"{paths.profiles / CORE_CONFIG} is Theta's own config; "
+                                     f"move your defaults to {paths.relative(paths.experiments)}/{GROUP_DEFAULTS} and delete it.")
+        if (paths.profiles / EXPERIMENT_GROUP).exists():
+            raise ConfigurationError(f"{paths.profiles / EXPERIMENT_GROUP} is not read: experiments live in "
+                                     f"{paths.relative(paths.experiments)}/. Move its contents there.")
     resolver = _resolver(paths, config_root)
     resolver.validate()
     token = _COMPOSITION_SOURCE.set(resolver.search_uri())
@@ -195,8 +199,11 @@ class ResolvedConfig:
 class ConfigResolver:
     def __init__(self, paths: WorkspacePaths, *, config_root=None):
         self.paths = paths
-        self.config_root = Path(config_root) if config_root else paths.config
-        self.user_roots = tuple(dict.fromkeys((self.config_root, paths.config)))
+        # A config root other than the workspace's own (a preview overlay, a detached copy) is laid out
+        # by selector and is read first.
+        self.config_root = Path(config_root) if config_root else paths.profiles
+        overlay = (("", self.config_root),) if self.config_root != paths.profiles else ()
+        self.user_trees = (*overlay, *paths.config_trees)
         self.catalog = get_catalog(paths)
         self.profiles = {}
         self._selectors = None
@@ -245,8 +252,7 @@ class ConfigResolver:
         if relative == CORE_CONFIG:
             return ResolvedConfig(relative, self.paths.framework_config / relative, "framework")
         package, source = self.owner(relative)
-        for root in self.user_roots:
-            user = root / relative
+        for user in self._user_files(relative):
             if user.is_file():
                 return ResolvedConfig(relative, user, "workspace", package, source is not None)
         if source is not None and source.is_file():
@@ -258,6 +264,26 @@ class ConfigResolver:
             raise FileNotFoundError(f"Configuration profile {relative!r} is unavailable; install/select its provider or create a user override")
         return None
 
+    def _user_files(self, relative):
+        """Where the workspace's own copy of selector ``relative`` can be, first found wins."""
+        for prefix, root in self.user_trees:
+            if relative.startswith(prefix):
+                yield root / relative[len(prefix):]
+
+    def _user_selectors(self):
+        """Selectors of the workspace's own config files."""
+        for prefix, root in self.user_trees:
+            if not root.is_dir():
+                continue
+            for file in root.rglob("*"):
+                if file.is_file() and file.suffix in (".yaml", ".yml"):
+                    relative = file.relative_to(root).as_posix()
+                    # The experiments of the live workspace come from their own tree only.
+                    if not prefix and root == self.paths.profiles and relative.startswith(EXPERIMENT_GROUP + "/") \
+                            and self.paths.launch_config_snapshot() is None:
+                        continue
+                    yield prefix + relative
+
     def resolve_file(self, file):
         """Find the effective selector for a file using config roots and declared sources."""
         file = Path(file).resolve()
@@ -266,10 +292,10 @@ class ConfigResolver:
             if any(source == file for _, source in sources)
         }
         if file.suffix in (".yaml", ".yml"):
-            for root in (*self.user_roots, self.paths.framework_config):
+            for prefix, root in (*self.user_trees, ("", self.paths.framework_config)):
                 root = root.resolve()
                 if file.is_relative_to(root):
-                    candidates.add(file.relative_to(root).as_posix())
+                    candidates.add(prefix + file.relative_to(root).as_posix())
 
         for selector in sorted(candidates):
             resolved = self.resolve(selector)
@@ -285,10 +311,11 @@ class ConfigResolver:
         prefix = group.rstrip("/") + "/" if group else ""
         if self._selectors is None:
             values = set(self.profiles)
-            for root in (*self.user_roots, self.paths.framework_config):
-                if root.is_dir():
-                    values.update(file.relative_to(root).as_posix() for file in root.rglob("*")
-                                  if file.is_file() and file.suffix in (".yaml", ".yml"))
+            values.update(self._user_selectors())
+            root = self.paths.framework_config
+            if root.is_dir():
+                values.update(file.relative_to(root).as_posix() for file in root.rglob("*")
+                              if file.is_file() and file.suffix in (".yaml", ".yml"))
             self._selectors = sorted(values)
         return [name for name in self._selectors if name.startswith(prefix)]
 
@@ -298,7 +325,7 @@ class ConfigResolver:
 
     def search_uri(self):
         context = {"root": str(self.paths.root), "application": str(self.paths.application), "data_dir": str(self.paths.data_dir)}
-        if self.config_root != self.paths.config:
+        if self.config_root != self.paths.profiles:
             context["config_root"] = str(self.config_root)
         return "theta://" + base64.urlsafe_b64encode(json.dumps(context).encode()).decode().rstrip("=")
 

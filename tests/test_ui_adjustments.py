@@ -42,7 +42,7 @@ class TestUIAdjustments(unittest.TestCase):
         self.tmp_root = workspace(self.temp_dir.name)
 
         # A real workspace layout: the config tree resolves profiles through the workspace.
-        config_dir = self.tmp_root / workspace_layout("config")
+        config_dir = self.tmp_root / workspace_layout("profiles")
         agent_dir = config_dir / "agent"
         agent_dir.mkdir(parents=True, exist_ok=True)
         (agent_dir / "ppo.yaml").write_text("algorithm: ppo\nlr: 0.0003\nclip_range: 0.2\n", encoding="utf-8")
@@ -134,10 +134,10 @@ class TestUIAdjustments(unittest.TestCase):
 
     def test_item5_minimal_experiment_creation(self):
         """Creating an experiment should not write redundant seed/total_timesteps/eval_episodes."""
-        tree_widget = ConfigTreeWidget(self.tmp_root, mode="experiments")
+        tree_widget = ConfigTreeWidget(self.tmp_root / workspace_layout("profiles"), mode="experiments")
         exp_path = tree_widget._write_experiment_from_defaults("cartpole", "minimal_exp.yaml", "minimal_exp")
         self.assertIsNotNone(exp_path)
-        created_file = self.tmp_root / "experiment" / "cartpole" / "minimal_exp.yaml"
+        created_file = self.tmp_root / workspace_layout("experiments", "cartpole/minimal_exp.yaml")
         self.assertTrue(created_file.exists())
         data = yaml.safe_load(created_file.read_text(encoding="utf-8"))
         self.assertEqual(data["experiment_id"], "minimal_exp")
@@ -149,7 +149,7 @@ class TestUIAdjustments(unittest.TestCase):
 
     def test_item6_play_button_always_shows_tooltip_explaining_cannot_run(self):
         """The play button has WA_AlwaysShowToolTips and explains why it cannot run when disabled."""
-        tree_widget = ConfigTreeWidget(self.tmp_root, mode="experiments")
+        tree_widget = ConfigTreeWidget(self.tmp_root / workspace_layout("profiles"), mode="experiments")
         btn = tree_widget.btn_launch
         self.assertIsNotNone(btn)
         self.assertTrue(btn.testAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips))
@@ -246,7 +246,7 @@ class TestUIAdjustments(unittest.TestCase):
     def test_group_defaults_one_default_method_and_inheritance(self):
         """Group defaults allow at most 1 method, and experiments inherit from it."""
         # Create a group base with a default method
-        group_dir = self.mock_tree.config_root / "experiment" / "cartpole"
+        group_dir = self.mock_tree.workspace.experiments / "cartpole"
         group_dir.mkdir(parents=True, exist_ok=True)
         base_file = group_dir / "_base.yaml"
         base_file.write_text(
@@ -324,7 +324,7 @@ class TestUIAdjustments(unittest.TestCase):
         from frontend.config_panel.controls import IndentedHierarchyBlock
         from frontend.config_panel.catalogs import set_config_tree
 
-        config_dir = self.tmp_root / workspace_layout("config")
+        config_dir = self.tmp_root / workspace_layout("profiles")
         model_dir = config_dir / "model"
         model_dir.mkdir(parents=True, exist_ok=True)
         (model_dir / "blendrl.yaml").write_text(

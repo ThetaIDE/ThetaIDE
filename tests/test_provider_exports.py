@@ -10,7 +10,7 @@ from src.app.workspace import WorkspacePaths
 
 
 def package(paths, package_id, files, *, version='1.0.0', exports=None, components=None):
-    root = paths.user('package') / package_id
+    root = paths.components / package_id
     root.mkdir(parents=True)
     for name, source in files.items():
         (root / name).write_text(source)

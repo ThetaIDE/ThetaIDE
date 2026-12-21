@@ -18,7 +18,7 @@ def _entrypoint_metadata():
 from pathlib import Path
 from typing import Any
 
-from src.app.workspace import COMPONENT_DIRECTORIES, WORKSPACE_LAYOUT, WorkspacePaths
+from src.app.workspace import WORKSPACE_LAYOUT, WorkspacePaths
 
 KINDS = {"method": "algorithm", "agent": "algorithm", "data": "datamodule", "eval": "evaluator",
          "plot": "plotter", "environment": "env"}
@@ -212,7 +212,7 @@ def _unreachable_packages(paths):
     for root in paths.linked_packages:
         if not (root / ".theta_component.json").is_file():
             yield f"{root}: linked package has no .theta_component.json; restore it or run `theta component unlink {root}`"
-    for base in dict.fromkeys(paths.user(kind) for kind in COMPONENT_DIRECTORIES):
+    for base in paths.authored_component_roots:
         for directory, names, _ in os.walk(base):
             names[:] = [n for n in names if n not in ("__pycache__", ".git", "node_modules")]
             for name in names:

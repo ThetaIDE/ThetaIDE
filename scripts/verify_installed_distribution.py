@@ -37,7 +37,7 @@ paths = WorkspacePaths(init(pathlib.Path.cwd() / 'workspace'))
 assert pathlib.Path(paths.application).is_relative_to(pathlib.Path(sys.prefix).resolve()), paths.application
 before = inventory(paths)
 assert config_schema(workspace=paths)['base_experiment'] is None
-assert ConfigTree(paths.config, workspace=paths) is not None
+assert ConfigTree(paths.profiles, workspace=paths) is not None
 assert inventory(paths) == before
 assert not any(name.startswith(('PyQt6', 'optuna', 'sqlalchemy')) for name in sys.modules)
 # Exercise installed GUI metadata, coordinator and real worker discovery in two independent workspaces.
@@ -46,7 +46,7 @@ from src.app.pipeline.compose import compose_experiment
 agreement = []
 for width, name in enumerate(('one', 'two'), 31):
     selected = WorkspacePaths(init(pathlib.Path.cwd() / name))
-    provider = selected.user('package') / 'distribution-probe'
+    provider = selected.components / 'distribution-probe'
     (provider / 'configs/model').mkdir(parents=True)
     (provider / 'provider.py').write_text("raise AssertionError('metadata imported provider code')\n")
     (provider / 'configs/model/probe.yaml').write_text(f'architecture: probe\nwidth: {width}\n')
@@ -56,9 +56,10 @@ for width, name in enumerate(('one', 'two'), 31):
         'capabilities': [{'id': 'probe', 'kind': 'model', 'entry_point': 'provider.py:Model'}],
         'payload': {'implementations': ['provider.py'], 'resources': [],
                     'configs': {'model/probe.yaml': 'configs/model/probe.yaml'}}}))
-    (selected.config / 'experiment/probe.yaml').write_text('# @package _global_\ndefaults: [override /model: probe]\n')
+    selected.experiments.mkdir(parents=True, exist_ok=True)
+    (selected.experiments / 'probe.yaml').write_text('# @package _global_\ndefaults: [override /model: probe]\n')
     before_selected = inventory(selected)
-    assert ConfigTree(selected.config, workspace=selected).models['probe'].parameters['width'] == width
+    assert ConfigTree(selected.profiles, workspace=selected).models['probe'].parameters['width'] == width
     assert compose_experiment('probe', workspace=selected).cfg.model.width == width
     worker = subprocess.run([sys.executable, '-I', '-m', 'src.app.train', '--cfg', 'job', '+experiment=probe'],
                             env={**os.environ, **selected.process_environment()}, capture_output=True, text=True)
@@ -172,9 +173,9 @@ def installed_launch(python, hub, directory, environment):
         run(bin_dir / 'theta', 'component', 'install', hub_archive(hub, component))
     layout = run(python.absolute(), '-I', '-c',
                  'import json; from src.app.workspace import WorkspacePaths; '
-                 'paths = WorkspacePaths.for_process(); print(json.dumps([str(paths.config), str(paths.results)]))')
-    config, results = map(Path, json.loads(layout.stdout))
-    recipe = config / 'experiment/installed/smoke.yaml'
+                 'paths = WorkspacePaths.for_process(); print(json.dumps([str(paths.experiments), str(paths.results)]))')
+    experiments, results = map(Path, json.loads(layout.stdout))
+    recipe = experiments / 'installed/smoke.yaml'
     recipe.parent.mkdir(parents=True)
     recipe.write_text(RECIPE)
     nested = workspace / 'docs'

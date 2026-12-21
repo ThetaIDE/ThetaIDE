@@ -179,7 +179,7 @@ class TestHubClientAndInstaller(unittest.TestCase):
         self.assertTrue((dest / "main.py").is_file())
         self.assertEqual(deployed_cfg, dest / "configs/agent/sample-rl-agent.yaml")
         self.assertEqual(deployed_cfg.read_text(), "learning_rate: 0.001\n")
-        self.assertFalse((installer.paths.config / "agent/sample-rl-agent.yaml").exists())
+        self.assertFalse((installer.paths.profiles / "agent/sample-rl-agent.yaml").exists())
         self.assertEqual((dest / "main.py").stat().st_mode & 0o222, 0)
         self.assertEqual((dest / ".theta_component.json").stat().st_mode & 0o222, 0)
         self.assertTrue(installer.is_installed_file(deployed_cfg))

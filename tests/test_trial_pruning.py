@@ -77,7 +77,7 @@ def package(root, package_id, kind, files, capability):
 
 def workspace(tmp_path, *, body=PROGRESS_BODY, intermediate=True):
     """A pruning tuner with objective and repeated-run support, and a progress-scoring objective."""
-    tuner = tmp_path / workspace_layout("packages", "grid")
+    tuner = tmp_path / workspace_layout("components", "grid")
     shutil.copytree(Path(__file__).parent / "fixtures/portable_tuner", tuner)
     (tuner / "component.py").write_text((tuner / "component.py").read_text() + MONITOR)
     manifest = json.loads((tuner / ".theta_component.json").read_text())
@@ -88,7 +88,7 @@ def workspace(tmp_path, *, body=PROGRESS_BODY, intermediate=True):
     descriptor = {"api_version": 1, "source": "progress.py"}
     if intermediate:
         descriptor["intermediate_function"] = "intermediate"
-    package(tmp_path / workspace_layout("packages", "progress"), "progress", "objective",
+    package(tmp_path / workspace_layout("components", "progress"), "progress", "objective",
             {"progress.py": PROGRESS_OBJECTIVE.format(body=body), "progress.json": json.dumps(descriptor)},
             {"id": "progress", "kind": "objective", "entry_point": "progress.json"})
 

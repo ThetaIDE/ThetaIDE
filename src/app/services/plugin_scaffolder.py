@@ -164,12 +164,9 @@ class PluginScaffolder:
             )
 
     def _native_metadata(self, meta, target_dir, code_file, class_name, cfg_file):
-        import shutil
         from src.app.core.provider_catalog import kind_name
-        relative = 'configs/' + cfg_file.relative_to(self.paths.config).as_posix()
-        packaged = target_dir / relative
-        packaged.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(cfg_file, packaged)
+        # The component's profile is written into its own `configs/`, so it travels with the package.
+        relative = cfg_file.relative_to(target_dir).as_posix()
         kind = kind_name(meta['kind'])
         meta.pop('target_path', None)
         meta.update(storage_version=3, api_version=1,
@@ -196,7 +193,7 @@ class PluginScaffolder:
         return pyproject
 
     def _scaffold_model(self, name: str, opts: ScaffoldOptions) -> ScaffoldResult:
-        target_dir = opts.output_dir or (self.paths.user("model") / name)
+        target_dir = opts.output_dir or (self.paths.components / name)
         target_dir.mkdir(parents=True, exist_ok=True)
         created: list[Path] = []
 
@@ -255,9 +252,9 @@ from . import {name}_model  # noqa: F401
         init_file.write_text(init_content, encoding="utf-8")
         created.append(init_file)
 
-        # 3. Editable base config in the workspace config tree, model/<name>.yaml
+        # 3. Base config in the package, configs/model/<name>.yaml
         paradigms = opts.paradigms or ["online_rl", "offline_rl", "supervised"]
-        cfg_file = self.paths.config / "model" / f"{name}.yaml"
+        cfg_file = target_dir / "configs" / "model" / f"{name}.yaml"
         cfg_file.parent.mkdir(parents=True, exist_ok=True)
         cfg_yaml = f"""# Default configuration for {name}
 type: {name}
@@ -275,7 +272,7 @@ hidden_sizes: [64, 64]
             "description": desc,
             **({"author": {"name": opts.author}} if opts.author else {}),
             "created_at": datetime.now(timezone.utc).isoformat(),
-            "target_path": workspace_layout("model", name),
+            "target_path": workspace_layout("components", name),
             "config_path": f"model/{name}.yaml",
             "compatibility": {"theta": ">=2.0.0"},
             "paradigms": paradigms,
@@ -292,7 +289,7 @@ hidden_sizes: [64, 64]
         return ScaffoldResult(success=True, component_id=name, target_dir=target_dir, created_files=created)
 
     def _scaffold_agent(self, name: str, opts: ScaffoldOptions) -> ScaffoldResult:
-        target_dir = opts.output_dir or (self.paths.user("algorithm") / name)
+        target_dir = opts.output_dir or (self.paths.components / name)
         target_dir.mkdir(parents=True, exist_ok=True)
         created: list[Path] = []
 
@@ -361,8 +358,8 @@ class {class_name}(L.LightningModule):
         init_file.write_text(f"from . import {name}_agent  # noqa: F401\n", encoding="utf-8")
         created.append(init_file)
 
-        # 3. Editable base config in the workspace config tree, agent/<name>.yaml
-        cfg_file = self.paths.config / "agent" / f"{name}.yaml"
+        # 3. Base config in the package, configs/agent/<name>.yaml
+        cfg_file = target_dir / "configs" / "agent" / f"{name}.yaml"
         cfg_file.parent.mkdir(parents=True, exist_ok=True)
         cfg_yaml = f"""# Default algorithm hyperparameters for {name}
 algorithm: {name}
@@ -384,7 +381,7 @@ epochs: 10
             "description": desc,
             **({"author": {"name": opts.author}} if opts.author else {}),
             "created_at": datetime.now(timezone.utc).isoformat(),
-            "target_path": workspace_layout("algorithm", name),
+            "target_path": workspace_layout("components", name),
             "config_path": f"agent/{name}.yaml",
             "compatibility": {"theta": ">=2.0.0"},
             "paradigms": paradigms,
@@ -395,7 +392,7 @@ epochs: 10
         return ScaffoldResult(success=True, component_id=name, target_dir=target_dir, created_files=created)
 
     def _scaffold_env(self, name: str, opts: ScaffoldOptions) -> ScaffoldResult:
-        target_dir = opts.output_dir or (self.paths.user("env") / name)
+        target_dir = opts.output_dir or (self.paths.components / name)
         target_dir.mkdir(parents=True, exist_ok=True)
         created: list[Path] = []
 
@@ -483,8 +480,8 @@ class VectorizedEnv(VectorizedBaseEnv):
         )
         created.append(init_file)
 
-        # 3. Editable base config in the workspace config tree, env/<name>.yaml
-        cfg_file = self.paths.config / "env" / f"{name}.yaml"
+        # 3. Base config in the package, configs/env/<name>.yaml
+        cfg_file = target_dir / "configs" / "env" / f"{name}.yaml"
         cfg_file.parent.mkdir(parents=True, exist_ok=True)
         cfg_yaml = f"""# @package _global_
 env:
@@ -508,7 +505,7 @@ env:
             "description": desc,
             **({"author": {"name": opts.author}} if opts.author else {}),
             "created_at": datetime.now(timezone.utc).isoformat(),
-            "target_path": workspace_layout("env", name),
+            "target_path": workspace_layout("components", name),
             "config_path": f"env/{name}.yaml",
             "compatibility": {"theta": ">=2.0.0"},
             "paradigms": paradigms,
@@ -519,7 +516,7 @@ env:
         return ScaffoldResult(success=True, component_id=name, target_dir=target_dir, created_files=created)
 
     def _scaffold_datamodule(self, name: str, opts: ScaffoldOptions) -> ScaffoldResult:
-        target_dir = opts.output_dir or (self.paths.user("datamodule") / name)
+        target_dir = opts.output_dir or (self.paths.components / name)
         target_dir.mkdir(parents=True, exist_ok=True)
         created: list[Path] = []
 
@@ -579,8 +576,8 @@ class {class_name}(L.LightningDataModule):
         init_file.write_text(f"from . import {name}_data_module  # noqa: F401\n", encoding="utf-8")
         created.append(init_file)
 
-        # 3. Editable base config in the workspace config tree, data/<name>.yaml
-        cfg_file = self.paths.config / "data" / f"{name}.yaml"
+        # 3. Base config in the package, configs/data/<name>.yaml
+        cfg_file = target_dir / "configs" / "data" / f"{name}.yaml"
         cfg_file.parent.mkdir(parents=True, exist_ok=True)
         cfg_yaml = f"""# Default configuration for {name}
 data_module: {name}
@@ -598,7 +595,7 @@ num_workers: 0
             "description": desc,
             **({"author": {"name": opts.author}} if opts.author else {}),
             "created_at": datetime.now(timezone.utc).isoformat(),
-            "target_path": workspace_layout("datamodule", name),
+            "target_path": workspace_layout("components", name),
             "config_path": f"data/{name}.yaml",
             "compatibility": {"theta": ">=2.0.0"},
             "paradigms": paradigms,
@@ -609,7 +606,7 @@ num_workers: 0
         return ScaffoldResult(success=True, component_id=name, target_dir=target_dir, created_files=created)
 
     def _scaffold_evaluator(self, name: str, opts: ScaffoldOptions) -> ScaffoldResult:
-        target_dir = opts.output_dir or (self.paths.user("evaluator") / name)
+        target_dir = opts.output_dir or (self.paths.components / name)
         target_dir.mkdir(parents=True, exist_ok=True)
         created: list[Path] = []
 
@@ -650,8 +647,8 @@ class {class_name}:
         init_file.write_text(f"from . import {name}_evaluator  # noqa: F401\n", encoding="utf-8")
         created.append(init_file)
 
-        # 3. Editable base config in the workspace config tree, eval/<name>.yaml
-        cfg_file = self.paths.config / "eval" / f"{name}.yaml"
+        # 3. Base config in the package, configs/eval/<name>.yaml
+        cfg_file = target_dir / "configs" / "eval" / f"{name}.yaml"
         cfg_file.parent.mkdir(parents=True, exist_ok=True)
         cfg_yaml = f"""# Default configuration for {name}
 evaluator: {name}
@@ -669,7 +666,7 @@ frequency: 1
             "description": desc,
             **({"author": {"name": opts.author}} if opts.author else {}),
             "created_at": datetime.now(timezone.utc).isoformat(),
-            "target_path": workspace_layout("evaluator", name),
+            "target_path": workspace_layout("components", name),
             "config_path": f"eval/{name}.yaml",
             "compatibility": {"theta": ">=2.0.0"},
             "paradigms": paradigms,
@@ -680,7 +677,7 @@ frequency: 1
         return ScaffoldResult(success=True, component_id=name, target_dir=target_dir, created_files=created)
 
     def _scaffold_plotter(self, name: str, opts: ScaffoldOptions) -> ScaffoldResult:
-        target_dir = opts.output_dir or (self.paths.user("plotter") / name)
+        target_dir = opts.output_dir or (self.paths.components / name)
         target_dir.mkdir(parents=True, exist_ok=True)
         created: list[Path] = []
 
@@ -719,8 +716,8 @@ class {class_name}(BasePlotter):
         init_file.write_text(f"from . import {name}_plotter  # noqa: F401\n", encoding="utf-8")
         created.append(init_file)
 
-        # Editable default configuration in the workspace config tree, plot/<name>.yaml
-        config_dir = self.paths.config / "plot"
+        # Default configuration profile in the package, configs/plot/<name>.yaml
+        config_dir = target_dir / "configs" / "plot"
         config_dir.mkdir(parents=True, exist_ok=True)
         config_file = config_dir / f"{name}.yaml"
         config_content = f"""# Default configuration profile for {name} plotter component
@@ -744,7 +741,7 @@ output_dir: null
             "description": desc,
             **({"author": {"name": opts.author}} if opts.author else {}),
             "created_at": datetime.now(timezone.utc).isoformat(),
-            "target_path": workspace_layout("plotter", name),
+            "target_path": workspace_layout("components", name),
             "config_path": f"plot/{name}.yaml",
             "compatibility": {"theta": ">=2.0.0"},
             "paradigms": paradigms,
@@ -756,12 +753,12 @@ output_dir: null
 
 
     def _scaffold_monitor(self, name, opts):
-        target = opts.output_dir or self.paths.user("monitor") / name
+        target = opts.output_dir or self.paths.components / name
         target.mkdir(parents=True, exist_ok=True)
         source = target / "monitor.py"
         source.write_text('from src.app.api.monitoring import Result\n\nclass Monitor:\n    def collect(self, context):\n        return Result({"samples": float(len(context.probes.observations))})\n')
         (target / "__init__.py").write_text("")
-        profile = self.paths.config / "monitor" / (name + ".yaml")
+        profile = target / "configs" / "monitor" / (name + ".yaml")
         profile.parent.mkdir(parents=True, exist_ok=True)
         profile.write_text("component: " + name + "\nparams: {}\n")
         meta = {"id": name, "name": opts.name, "kind": "monitor", "version": opts.version,
@@ -781,7 +778,7 @@ output_dir: null
 
     def _scaffold_into_package(self, name, opts):
         """Create ``<packages>/<name>`` (or ``opts.output_dir``), or add the capability to the package there."""
-        target = Path(opts.output_dir).expanduser().resolve() if opts.output_dir else self.paths.user("package") / name
+        target = Path(opts.output_dir).expanduser().resolve() if opts.output_dir else self.paths.components / name
         manifest_path = target / ".theta_component.json"
         title = opts.name.strip() if opts.name.strip() and opts.name.strip() != name else name.replace("_", " ").title()
         if manifest_path.is_file():
@@ -833,8 +830,8 @@ output_dir: null
 
     def _scaffold_site(self, name, opts):
         from src.app.sites.catalog import create
-        target = opts.output_dir or self.paths.user('site') / name
+        target = opts.output_dir or self.paths.components / name
         if target.exists(): raise ValueError(f'Site component already exists: {target}')
-        if opts.output_dir: raise ValueError(f'Site components must live in {workspace_layout("site")}')
+        if opts.output_dir: raise ValueError(f'Site components must live in {workspace_layout("components")}')
         component = create(self.workspace_root, name)
         return ScaffoldResult(True, name, component, [p for p in component.rglob('*') if p.is_file()])

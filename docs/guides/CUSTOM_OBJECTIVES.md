@@ -52,7 +52,7 @@ runs one seed at a time unless the site's scheduler allows more. Recovery (`reco
 
 ## Component files
 
-An objective is a package under `objectives/<name>/` holding the scoring code (`<name>.py`), a descriptor
+An objective is a package under `components/<name>/` holding the scoring code (`<name>.py`), a descriptor
 (`<name>.json`) and a manifest. The bundled `final_metric` and `learning_curve` in `src/plugins/components/bundled`
 are working examples. The GUI reads descriptors without importing the Python source.
 

@@ -11,20 +11,29 @@ STORAGE_VERSION = 3
 # The workspace layout: the only place workspace-relative paths are spelled out.
 # Every other module asks WorkspacePaths (or ``workspace_layout``) for a path.
 # A workspace is any folder whose ``.thetaide/workspace.json`` names this layout version.
-LAYOUT_VERSION = 2
+LAYOUT_VERSION = 3
 WORKSPACE_LAYOUT = {
-    "research": "",
-    "config": "config",
+    # Experiment recipes and group defaults: the files of config group ``experiment``.
+    "experiments": "experiments",
+    # Authored packages, one folder each, whatever their kind.
+    "components": "components",
+    # Every other config group (site, paradigms, plot, workflow, ...), maintained apart from any package.
+    "profiles": "shared/profiles",
+    # Folders of the resources packages declare in ``workspace_resources`` (rules, world models).
+    "resources": "shared/resources",
     "datasets": "datasets",
     "results": "results",
     "discussion": "discussion",
     "docs": "docs",
+    "scripts": "scripts",
     "state": ".thetaide",
     "identity": ".thetaide/workspace.json",
     # Package folders outside the workspace that `theta component link` registered. Their paths are
     # this machine's, so the file stays local state.
     "links": ".thetaide/linked_packages.json",
 }
+# The config group whose workspace files live in ``experiments/`` rather than ``shared/profiles/``.
+EXPERIMENT_GROUP = "experiment"
 # Installed packages belong to the application, not to a workspace: they live in its store,
 # ``src/plugins`` of the application unless THETA_STORE names another (a release build's
 # per-user store, a test's temporary one). Paths below are relative to the store.
@@ -34,32 +43,13 @@ STORE_LAYOUT = {
     "installed_app": "app/installed",
 }
 APPLICATION_STORE = "src/plugins"
-# Authoring destinations only, inside the research folder. Never use these as installer destinations.
-COMPONENT_DIRECTORIES = {
-    "model": "models", "algorithm": "algorithms",
-    "method": "algorithms", "agent": "algorithms",
-    "datamodule": "data", "data": "data",
-    "evaluator": "eval", "eval": "eval",
-    "env": "environments", "environment": "environments",
-    "plotter": "plotters", "plot": "plotters",
-    "objective": "objectives",
-    "site": "sites",
-    "monitor": "monitors", "tuner": "tuners", "plugin": "app_plugins",
-    "experiment": "experiments", "suite": "packages", "package": "packages",
-}
 CONFIG_SNAPSHOT_ENV = "THETA_CONFIG_SNAPSHOT"
 """Set for a launch's processes: they compose from the config tree as it was at launch."""
-# Research directories with a fixed purpose; a package's workspace resource cannot claim one.
-RESERVED_RESEARCH_DIRECTORIES = frozenset({"config", "datasets", "results", "discussion", "docs", *COMPONENT_DIRECTORIES.values()})
 
 
 def workspace_layout(name, *tail):
-    """A workspace-relative POSIX path: a ``WORKSPACE_LAYOUT`` entry, a component kind's
-    authoring folder, or a resource name inside the research folder, followed by ``tail``."""
-    if name in WORKSPACE_LAYOUT: base = WORKSPACE_LAYOUT[name]
-    else:
-        directory = COMPONENT_DIRECTORIES.get(name, name)
-        base = f"{WORKSPACE_LAYOUT['research']}/{directory}" if WORKSPACE_LAYOUT["research"] else directory
+    """A workspace-relative POSIX path: a ``WORKSPACE_LAYOUT`` entry followed by ``tail``."""
+    base = WORKSPACE_LAYOUT[name]
     return "/".join(part for part in (base, *(str(part).strip("/") for part in tail)) if part)
 
 
@@ -85,10 +75,42 @@ class WorkspacePaths:
         object.__setattr__(self, "store", Path(store).expanduser().resolve())
 
     @property
-    def config(self):
-        """The workspace config tree; inside a launch, the snapshot taken when it started."""
+    def profiles(self):
+        """The root of the workspace's config groups other than ``experiment``. Inside a launch it is the
+        snapshot taken when the launch started, which holds the experiments too (under ``experiment/``)."""
         frozen = self.launch_config_snapshot()
-        return frozen if frozen is not None else self.root / WORKSPACE_LAYOUT["config"]
+        return frozen if frozen is not None else self.root / WORKSPACE_LAYOUT["profiles"]
+
+    @property
+    def experiments(self):
+        """The workspace's experiment recipes and group defaults: config group ``experiment``."""
+        frozen = self.launch_config_snapshot()
+        return frozen / EXPERIMENT_GROUP if frozen is not None else self.root / WORKSPACE_LAYOUT["experiments"]
+
+    @property
+    def config_trees(self):
+        """Where the workspace's own config files live, as (selector prefix, folder) pairs: a selector
+        ``experiment/a/b`` is ``experiments/a/b.yaml``, any other selector a file under ``shared/profiles``."""
+        return ((EXPERIMENT_GROUP + "/", self.experiments), ("", self.profiles))
+
+    def config_location(self, selector):
+        """The workspace file for config ``selector`` (``group/name[.yaml]``), whether or not it exists."""
+        selector = Path(str(selector)).as_posix()
+        if selector.startswith(EXPERIMENT_GROUP + "/"):
+            return self.experiments / selector[len(EXPERIMENT_GROUP) + 1:]
+        if selector == EXPERIMENT_GROUP:
+            return self.experiments
+        return self.profiles / selector
+
+    def config_selector(self, file):
+        """The selector of a workspace config file or folder (``experiment/...`` or ``group/...``), or None."""
+        file = Path(file).resolve()
+        experiments, profiles = self.experiments.resolve(), self.profiles.resolve()
+        if file == experiments or file.is_relative_to(experiments):
+            return "/".join((EXPERIMENT_GROUP, *file.relative_to(experiments).parts))
+        if file.is_relative_to(profiles) and file != profiles:
+            return file.relative_to(profiles).as_posix()
+        return None
 
     def launch_config_snapshot(self):
         """The config snapshot of the launch this process belongs to, if any (src/app/pipeline/launch_config.py)."""
@@ -139,36 +161,42 @@ class WorkspacePaths:
         return Path(inputs["framework_config"]) if inputs is not None and "framework_config" in inputs else self.application / "src/app/config_defaults"
 
     def config_roots(self):
+        """Folders laid out by selector (``group/name.yaml``): the workspace's profiles, each package's
+        ``configs`` and the core's defaults. The workspace's experiments are in ``experiments``."""
         from src.app.core.provider_catalog import get_catalog
-        roots = [self.config]
+        roots = [self.profiles]
         for package in get_catalog(self).packages:
             root = package.root / "configs"
             if root.is_dir(): roots.append(root)
         roots.append(self.framework_config)
         return tuple(dict.fromkeys(roots))
 
+    def config_folders(self):
+        """Every folder that holds config files: ``experiments`` and the selector-layout roots."""
+        return tuple(dict.fromkeys((self.experiments, *self.config_roots())))
+
     def resolve_config(self, relative):
         relative = Path(relative)
         if relative.is_absolute() or ".." in relative.parts: raise ValueError("Config selector must be relative")
         resolved = self.config_resolver().resolve(relative)
         if resolved is not None: return resolved.file
-        return self.config / relative
+        return self.config_location(relative)
 
     @property
     def datasets(self): return self.root / WORKSPACE_LAYOUT["datasets"]
     @property
-    def research(self): return self.root / WORKSPACE_LAYOUT["research"]
+    def resources(self): return self.root / WORKSPACE_LAYOUT["resources"]
     def resource(self, name):
         """The workspace directory of a resource packages declare in ``workspace_resources``."""
         import re
-        if not re.fullmatch(r"[a-z][a-z0-9_]*", str(name)) or name in RESERVED_RESEARCH_DIRECTORIES:
+        if not re.fullmatch(r"[a-z][a-z0-9_]*", str(name)):
             raise ValueError(f"Invalid workspace resource name: {name!r}")
         inputs = self.launch_inputs_snapshot()
         if inputs is not None:
             # An undeclared/new resource is absent from this launch, even if it
             # has since appeared in the editable workspace.
-            return Path(inputs["resources"].get(name, str(self.config.parent / "resources" / name)))
-        return self.research / name
+            return Path(inputs["resources"].get(name, str(self.profiles.parent / "resources" / name)))
+        return self.resources / name
     @property
     def results(self): return self.root / WORKSPACE_LAYOUT["results"]
     @property
@@ -194,17 +222,23 @@ class WorkspacePaths:
     @property
     def installed_app(self): return self.store / STORE_LAYOUT["installed_app"]
     @property
-    def user_app(self): return self.user("plugin")
+    def components(self):
+        """Authored packages, one folder each. Never an installer destination."""
+        return self.root / WORKSPACE_LAYOUT["components"]
     @property
     def managed_roots(self): return (self.installed_components, self.installed_app)
     @property
     def bundled_roots(self): return (self.bundled_components, self.bundled_app)
     @property
     def component_roots(self):
-        return tuple(dict.fromkeys((*self.bundled_roots, *self.managed_roots, *(self.user(kind) for kind in COMPONENT_DIRECTORIES))))
+        return tuple(dict.fromkeys((*self.bundled_roots, *self.managed_roots, *self.authored_component_roots)))
+    @property
+    def authored_component_roots(self):
+        return (self.components,)
     @property
     def app_roots(self):
-        return (self.bundled_app, self.installed_app, self.user_app)
+        """Roots that hold only desktop extensions. Authored ones live in ``components`` with every other package."""
+        return (self.bundled_app, self.installed_app)
 
     @property
     def linked_packages(self):
@@ -212,8 +246,6 @@ class WorkspacePaths:
         import json
         path = self.root / WORKSPACE_LAYOUT["links"]
         return tuple(Path(p) for p in json.loads(path.read_text())["packages"]) if path.is_file() else ()
-
-    def user(self, kind): return self.root / workspace_layout(kind)
 
     @property
     def unauthored(self):
@@ -241,7 +273,7 @@ class WorkspacePaths:
         if not any(path.is_relative_to(root.resolve()) and path != root.resolve() for root in self.managed_roots):
             raise ValueError(f"Lifecycle destination is outside managed installed roots: {path}. Use a new package ID or an editable user copy.")
         # A symlinked managed root must never turn into a source-tree write.
-        protected = (self.config, *(self.user(kind) for kind in COMPONENT_DIRECTORIES), self.application / "src/app", self.application / "frontend", *self.bundled_roots)
+        protected = (self.experiments, self.profiles, self.components, self.resources, self.application / "src/app", self.application / "frontend", *self.bundled_roots)
         if any(path.is_relative_to(p.resolve()) for p in protected):
             raise ValueError(f"Protected source destination: {path}")
         return path
@@ -274,14 +306,23 @@ class WorkspacePaths:
         return result
 
     def config_file(self, value: str | Path) -> Path:
+        """A workspace config file from a selector (``experiment/a/b``, ``site/arc/turin``) or a path
+        to a YAML file in ``experiments/`` or ``shared/profiles/``."""
         path = Path(value).expanduser()
         if not path.is_absolute():
-            prefix = Path(WORKSPACE_LAYOUT["config"]).parts
-            path = self.config / (Path(*path.parts[len(prefix):]) if path.parts[:len(prefix)] == prefix else path)
+            relative = path.as_posix()
+            for name in ("experiments", "profiles"):
+                prefix = WORKSPACE_LAYOUT[name] + "/"
+                if relative.startswith(prefix):
+                    path = self.root / relative
+                    break
+            else:
+                path = self.config_location(relative)
         if not path.suffix: path = path.with_suffix(".yaml")
         path = path.resolve()
-        if not path.is_relative_to(self.config.resolve()) or path.suffix not in (".yaml", ".yml"):
-            raise ValueError(f"Configuration paths must be YAML files inside {WORKSPACE_LAYOUT['config']}/.")
+        if self.config_selector(path) is None or path.suffix not in (".yaml", ".yml"):
+            raise ValueError(f"Configuration paths must be YAML files inside {WORKSPACE_LAYOUT['experiments']}/ "
+                             f"or {WORKSPACE_LAYOUT['profiles']}/.")
         return path
 
     def process_environment(self):
@@ -298,7 +339,7 @@ class WorkspacePaths:
             inputs = paths.launch_inputs_snapshot()
             if inputs is not None and "framework_config" in inputs and root == Path(inputs["framework_config"]).resolve():
                 return paths
-        prefix = Path(WORKSPACE_LAYOUT["config"]).parts
+        prefix = Path(WORKSPACE_LAYOUT["profiles"]).parts
         if root.parts[-len(prefix):] == prefix and cls.is_workspace(root.parents[len(prefix) - 1]):
             return cls(root.parents[len(prefix) - 1])
         if root.parts[-3:] == ("src", "app", "config_defaults"):

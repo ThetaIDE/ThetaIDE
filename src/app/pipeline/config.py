@@ -196,7 +196,7 @@ def load_model_base_config(model_name: str, config_dir=None, *, paths=None) -> d
             raise ValueError(f"Ambiguous model profile {model_name}: {matches}")
         if matches:
             resolved = resolver.resolve(matches[0])
-    target = resolved.file if resolved else paths.config / "model" / f"{model_name}.yaml"
+    target = resolved.file if resolved else paths.config_location(f"model/{model_name}.yaml")
 
     if target.exists():
         try:

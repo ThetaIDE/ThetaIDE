@@ -22,8 +22,8 @@ ONLINE = {"level": "block", "config": "paradigm", "in": ["online_rl"]}
 @pytest.fixture
 def selector_workspace(tmp_path, monkeypatch):
     paths = WorkspacePaths(tmp_path)
-    paths.config.mkdir(parents=True)
-    root = paths.user("package") / "selectors"
+    paths.profiles.mkdir(parents=True)
+    root = paths.components / "selectors"
     root.mkdir(parents=True)
     (root / "provider.py").write_text("raise AssertionError('selector executed provider code')\n")
     profile = root / "configs/data/selector_train.yaml"
@@ -63,7 +63,7 @@ def selector_viewer(selector_workspace, monkeypatch):
 
     app = QApplication.instance() or QApplication([])
     paths, _ = selector_workspace
-    tree = ConfigTree(paths.config)
+    tree = ConfigTree(paths.profiles)
     monkeypatch.setattr("frontend.config_viewer.config_tree", lambda *args, **kwargs: tree)
     widget = ConfigViewer()
     widget.raw_data = {"paradigm": "supervised"}
@@ -150,7 +150,7 @@ def test_loader_profiles_are_read_once_and_copies_are_isolated(selector_workspac
 
 def test_duplicate_selectors_respect_explicit_overrides(selector_workspace):
     paths, root = selector_workspace
-    other = paths.user("package") / "duplicate"
+    other = paths.components / "duplicate"
     other.mkdir()
     (other / "provider.py").write_text("raise AssertionError('executed')")
     meta = json.loads((root / ".theta_component.json").read_text())
@@ -183,7 +183,7 @@ from frontend.config_viewer import ConfigViewer
 app = QApplication([])
 widget = ConfigViewer()
 from src.app.workspace import workspace_layout
-widget.load_file(Path(sys.argv[1]) / workspace_layout('config', 'experiment/theta_validation/online_smoke.yaml'), 'experiment/theta_validation/online_smoke.yaml')
+widget.load_file(Path(sys.argv[1]) / workspace_layout('experiments', 'theta_validation/online_smoke.yaml'), 'experiment/theta_validation/online_smoke.yaml')
 assert widget.raw_data.get('methods'), widget.raw_data
 assert widget._inherited_paradigm() == 'online_rl'
 assert widget.field_widgets, 'form failed to render'

@@ -82,7 +82,7 @@ def build_method_overrides(
     from src.app.pipeline.config import load_model_base_config
     from src.app.workspace import WorkspacePaths
     paths = workspace or (WorkspacePaths.from_config_root(config_dir) if config_dir is not None else WorkspacePaths.for_process())
-    model_config_dir = (Path(config_dir) if config_dir is not None else paths.config) / "model"
+    model_config_dir = (Path(config_dir) if config_dir is not None else paths.profiles) / "model"
     profile_defaults = load_model_base_config(str(model_arch), model_config_dir, paths=paths)
     runtime_arch = profile_identity("model", profile_defaults) or model_arch
 

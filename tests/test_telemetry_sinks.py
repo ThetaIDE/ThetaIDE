@@ -33,7 +33,7 @@ class Recorder:
 
 
 def sink_package(paths, name="recorder", source=RECORDER, results=None):
-    root = paths.user("package") / name
+    root = paths.components / name
     root.mkdir(parents=True)
     (root / "sink.py").write_text(source)
     capability = {"id": name, "kind": "telemetry_sink", "entry_point": "sink.py:create_sink", "label": "Record"}

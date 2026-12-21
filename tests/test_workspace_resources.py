@@ -4,11 +4,11 @@ import json
 import pytest
 
 from src.app.core.workspace_resources import entries, entry, roots, workspace_directories
-from src.app.workspace import WorkspacePaths
+from src.app.workspace import WorkspacePaths, workspace_layout
 
 
 def logic_package(paths, package_id="prover", name="lemmas", depth=2, packaged=("arith/basic",)):
-    root = paths.user("package") / package_id
+    root = paths.components / package_id
     root.mkdir(parents=True)
     (root / "prover.py").write_text("def load(**params):\n    return params\n")
     for item in packaged:
@@ -64,18 +64,18 @@ def test_entry_ids_cannot_escape(tmp_path, entry_id):
         entry("lemmas", entry_id, paths)
 
 
-def test_packages_must_agree_on_depth_and_cannot_claim_reserved_directories(tmp_path):
-    from src.app.components.archive import validate_native_package
+def test_packages_must_agree_on_depth(tmp_path):
     paths = WorkspacePaths(tmp_path)
     logic_package(paths)
     logic_package(paths, "other", depth=1, packaged=("flat",))
     with pytest.raises(ValueError, match="different depths"):
         entries("lemmas", paths)
-    root = paths.user("package") / "other"
-    manifest = json.loads((root / ".theta_component.json").read_text())
-    manifest["workspace_resources"] = {"config": {"depth": 1}}
-    with pytest.raises(ValueError, match="config"):
-        validate_native_package(manifest, root)
+
+
+def test_resources_live_together_under_shared(tmp_path):
+    paths = WorkspacePaths(tmp_path)
+    assert paths.resource("rules") == tmp_path / workspace_layout("resources", "rules")
+    assert paths.resource("config") == tmp_path / workspace_layout("resources", "config")
 
 
 def test_editor_action_opens_the_selected_entry_or_the_users_directory(tmp_path):
@@ -99,8 +99,8 @@ def test_form_picker_lists_entries_and_keeps_an_unavailable_value(tmp_path, monk
     paths = WorkspacePaths(tmp_path)
     logic_package(paths)
     authored(paths, "lemmas", "arith/mine")
-    paths.config.mkdir(parents=True)
-    tree = ConfigTree(paths.config)
+    paths.profiles.mkdir(parents=True)
+    tree = ConfigTree(paths.profiles)
     assert tree.resource_entries("lemmas") == ["arith/basic", "arith/mine"]
     monkeypatch.setattr(viewer_module, "config_tree", lambda *a, **k: tree)
     widget = ConfigViewer()

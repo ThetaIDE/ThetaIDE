@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from src.app.workspace import WorkspacePaths, workspace_layout
+from src.app.workspace import EXPERIMENT_GROUP, WorkspacePaths, workspace_layout
 
 from .installer import HubInstaller
 
@@ -30,8 +30,11 @@ class ConfigurationFiles:
                     raise ValueError(f"Not an effective workspace profile: {candidate}")
                 path = candidate
         else:
-            value = candidate.as_posix().removeprefix(workspace_layout("config") + "/")
-            path = self.paths.resolve_config(value)
+            value = candidate.as_posix()
+            # A workspace-relative path to a workspace config file, or a selector.
+            selector = self.paths.config_selector(self.paths.root / value) if value.startswith(
+                (workspace_layout("experiments") + "/", workspace_layout("profiles") + "/")) else value
+            path = self.paths.resolve_config(selector or value)
         text = path.read_text(encoding="utf-8")
         data = yaml.safe_load(text)
         if not isinstance(data, dict):
@@ -96,7 +99,7 @@ class ConfigurationFiles:
         return self.write(destination, text, create=True)
 
     def create_override(self, selector):
-        """Explicitly copy an effective profile to usr without changing its owner.
+        """Explicitly copy an effective profile into the workspace without changing its owner.
 
         The complete profile (including Hydra headers) is retained. Repeated
         requests return the existing editable copy and never replace user edits.
@@ -111,12 +114,13 @@ class ConfigurationFiles:
         relative = selector_path(selector)
         if relative.as_posix() == CORE_CONFIG:
             raise ValueError(f"Theta's own {CORE_CONFIG} cannot be copied; set workspace defaults in experiment/{GROUP_DEFAULTS}")
-        target = self.paths.config / relative
+        target = self.paths.config_location(relative)
         record_file = self.paths.data_dir / "config_overrides.json"
         with workspace_lock(self.paths):
             resolved = self.paths.config_resolver().resolve(relative, required=True)
             # Reject symlinked destinations that would make this a package edit.
-            if self.paths.config.resolve() != self.paths.config.absolute() or target.resolve() != target.absolute():
+            root = self.paths.experiments if relative.parts[0] == EXPERIMENT_GROUP else self.paths.profiles
+            if root.resolve() != root.absolute() or target.resolve() != target.absolute():
                 raise ValueError("User override destinations cannot use symbolic links")
             if target.is_file():
                 return target

@@ -234,7 +234,7 @@ def config_tree(force_reload: bool = False, *, workspace=None):
     global _CONFIG_TREE, _CONFIG_TREE_LOADED
     if workspace is not None:
         if force_reload or workspace not in _WORKSPACE_TREES:
-            _WORKSPACE_TREES[workspace] = ConfigTree(workspace.config, workspace=workspace)
+            _WORKSPACE_TREES[workspace] = ConfigTree(workspace.profiles, workspace=workspace)
         return _WORKSPACE_TREES[workspace]
     if force_reload or not _CONFIG_TREE_LOADED:
         _CONFIG_TREE_LOADED = True

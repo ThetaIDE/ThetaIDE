@@ -58,7 +58,6 @@ from .tree_tools import (
     style_tool_button,
 )
 from .widgets import label
-from src.app.workspace import workspace_layout
 
 TREE_GEAR_COLORS = {
     (QIcon.Mode.Normal, QIcon.State.Off): "secondary",
@@ -259,9 +258,10 @@ class NewExperimentDialog(QDialog):
 
 
 def find_config_root():
-    """Return the selected workspace's active configuration directory."""
+    """Return the selected workspace's profiles folder, the root of its config tree. The tree's
+    ``experiment/`` entries are the files of the workspace's ``experiments/`` folder."""
     from src.app.workspace import WorkspacePaths
-    return WorkspacePaths.for_process().config
+    return WorkspacePaths.for_process().profiles
 
 
 class ConfigTreeWidget(FileTreeWidget):
@@ -521,8 +521,7 @@ class ConfigTreeWidget(FileTreeWidget):
             entry = entries[0]
             if self.mode == "components" and (entry.get("is_group") or Path(entry["rel_path"]).is_relative_to("site")):
                 return []
-            if entry["rel_path"] != "system" or self.mode in ("experiments", "experiment"):
-                return [("dir", entry["rel_path"])]
+            return [("dir", entry["rel_path"])]
         return []
 
     def _prompt_delete_targets(self, targets):
@@ -541,7 +540,7 @@ class ConfigTreeWidget(FileTreeWidget):
             relative = data.get("rel_path")
             if not relative:
                 continue
-            path = self._config_file(relative) if data["type"] == "file" else self.root_dir / relative
+            path = self._config_file(relative) if data["type"] == "file" else self.location(relative)
             if path.exists():
                 paths.append(path)
         selected = set(paths)
@@ -549,7 +548,7 @@ class ConfigTreeWidget(FileTreeWidget):
         for path in dict.fromkeys(paths):
             if not selected.isdisjoint(path.parents):
                 continue
-            workspace_file = path.resolve().is_relative_to(self.root_dir.resolve())
+            workspace_file = self._workspace_paths().config_selector(path) is not None
             if workspace_file and self.mode == "components":
                 installer = self._get_installer()
                 workspace_file = not path.is_dir() and installer is not None and not installer.is_installed_file(path)
@@ -574,9 +573,8 @@ class ConfigTreeWidget(FileTreeWidget):
         from .config_panel.catalogs import invalidate_config_tree
 
         invalidate_config_tree()
-        root = self.root_dir.resolve()
         for path in sources:
-            relative = self._config_relative_path(self.root_dir / path.relative_to(root))
+            relative = self._config_relative_path(path)
             if self.current_rel_path and Path(self.current_rel_path).is_relative_to(relative):
                 self.current_rel_path = None
             signal = self.file_deleted if path.suffix.lower() in (".yaml", ".yml") else self.dir_deleted
@@ -631,20 +629,14 @@ class ConfigTreeWidget(FileTreeWidget):
         if self._active_inline_item is not None:
             self._cancel_inline_group(self._active_inline_item)
         self.tree.clear()
-        if not self.root_dir.exists():
-            item = QTreeWidgetItem(self.tree, [f"{workspace_layout('config')} (not found)"])
-            item.setToolTip(0, f"Directory not found: {self.root_dir}")
-            return
-
-        existing_dirs = {p.name: p for p in self.root_dir.iterdir() if p.is_dir() and not p.name.startswith(".")}
-        top_files = sorted([p for p in self.root_dir.iterdir() if p.is_file() and p.suffix in (".yaml", ".yml")])
+        # The profiles and experiments folders are created when a file is first written there.
+        listed = sorted(self.root_dir.iterdir()) if self.root_dir.is_dir() else []
+        existing_dirs = {p.name: p for p in listed if p.is_dir() and not p.name.startswith(".")}
+        top_files = [p for p in listed if p.is_file() and p.suffix in (".yaml", ".yml")]
 
         if self.mode in ("experiments", "experiment"):
-            # The tree directory is the experiment group - show groups and files directly
-            if self.root_dir.name in ("experiment", "experiments"):
-                exp_dir = self.root_dir
-            else:
-                exp_dir = existing_dirs.get("experiment") or existing_dirs.get("experiments") or (self.root_dir / "experiment")
+            # The experiments folder holds the groups: show them and its files at the top level.
+            exp_dir = self.location("experiment")
             if exp_dir.exists() or self._has_package_profiles(exp_dir):
                 subdirs, files = self._dir_entries(exp_dir)
                 base_files = [p for p in files if p.stem == "_base"]
@@ -664,33 +656,19 @@ class ConfigTreeWidget(FileTreeWidget):
                 ("eval", "Evaluators"),
                 ("plot", "Figures"),
                 ("hydra/sweeper", "Tuners"),
+                ("paradigms", "Paradigms"),
             ]
 
+            # Every category has a header to create in; its folder is made when a profile is first written.
             for cat, header_title in component_headers:
-                cat_dir = self.root_dir / cat
-                if cat == "plot" and not cat_dir.is_dir() and (self.root_dir / "plots").is_dir():
-                    cat_dir = self.root_dir / "plots"
-
-                if not cat_dir.is_dir():
-                    try:
-                        cat_dir.mkdir(parents=True, exist_ok=True)
-                    except OSError:
-                        pass
-                if cat_dir.is_dir() or self._has_package_profiles(cat_dir):
-                    self._add_dir_node(
-                        self.tree,
-                        cat_dir,
-                        expand=True,
-                        expanded_set=expanded_paths,
-                        has_previous_state=has_previous_state,
-                        is_group=True,
-                        custom_display_name=header_title,
-                    )
+                self._add_dir_node(self.tree, self.root_dir / cat, expand=True, expanded_set=expanded_paths,
+                                   has_previous_state=has_previous_state, is_group=True,
+                                   custom_display_name=header_title)
 
             self._add_site_components(self.tree, expanded_paths)
 
             known_dirs = {Path(cat).parts[0] for cat, _ in component_headers}
-            known_dirs.update({"plots", "experiment", "experiments", "paradigms", "site", "workflow"})
+            known_dirs.update({"site", "workflow"})
             for name, dir_path in sorted(existing_dirs.items()):
                 if name not in known_dirs:
                     self._add_dir_node(self.tree, dir_path, expanded_set=expanded_paths,
@@ -698,34 +676,11 @@ class ConfigTreeWidget(FileTreeWidget):
             for file in top_files:
                 self._add_file_node(self.tree, file)
 
-            system_node = FileTreeItem(self.tree, ["System"], folder=True)
-            system_node.setData(0, Qt.ItemDataRole.UserRole, {
-                "type": "dir",
-                "path": str(self.root_dir / "system"),
-                "rel_path": "system",
-                "is_group": True,
-            })
-            system_node.setToolTip(0, "Paradigms")
-
-            paradigms = self.root_dir / "paradigms"
-            try:
-                paradigms.mkdir(exist_ok=True)
-            except OSError:
-                pass
-            self._add_dir_node(system_node, paradigms, expanded_set=expanded_paths,
-                               has_previous_state=has_previous_state)
-            system_node.setExpanded("system" in expanded_paths or not has_previous_state)
         else:
             # "all": Top-level directory ordering with experiment first
             preferred_order = ["experiment", "agent", "env", "model", "data", "eval", "plot", "paradigms", "site", "hydra"]
-            standard_create = {"experiment", "agent", "env", "model", "data", "eval", "plot", "paradigms", "site", "hydra"}
             for cat in preferred_order:
-                cat_dir = self.root_dir / cat
-                if not cat_dir.is_dir() and cat in standard_create:
-                    try:
-                        cat_dir.mkdir(parents=True, exist_ok=True)
-                    except OSError:
-                        pass
+                cat_dir = self.location(cat)
                 if cat_dir.is_dir():
                     self._add_dir_node(self.tree, cat_dir, expand=(cat == "experiment"), expanded_set=expanded_paths, has_previous_state=has_previous_state)
             for name, dir_path in sorted(existing_dirs.items()):
@@ -831,10 +786,10 @@ class ConfigTreeWidget(FileTreeWidget):
         is_group: bool | None = None,
         custom_display_name: str | None = None,
     ):
-        if not dir_path.exists() and not self._has_package_profiles(dir_path):
-            return
+        if not dir_path.exists() and not self._has_package_profiles(dir_path) and custom_display_name is None:
+            return  # A named category header stays, to create in, before its folder exists.
         name = dir_path.name
-        rel_path = str(dir_path.relative_to(self.root_dir)).replace("\\", "/").strip("/")
+        rel_path = self._relative(dir_path)
 
         display_name = custom_display_name or name
         node = FileTreeItem(parent_widget, [display_name], folder=True, path=dir_path)
@@ -843,7 +798,7 @@ class ConfigTreeWidget(FileTreeWidget):
             config_parts = Path(self._config_relative_path(dir_path)).parts
             is_group = bool(self.mode in ("experiments", "experiment")
                             and len(config_parts) == 2
-                            and config_parts[0] in ("experiment", "experiments"))
+                            and config_parts[0] == "experiment")
 
         # Semantic icon based on directory category / purpose
         icon_name = CATEGORY_ICONS.get(name) or CATEGORY_ICONS.get(rel_path)
@@ -895,7 +850,7 @@ class ConfigTreeWidget(FileTreeWidget):
 
     def _load_directory(self, node, expanded_set, has_previous_state, *, entries=None):
         data = node.data(0, Qt.ItemDataRole.UserRole) or {}
-        if data.get("dir_loaded") or data.get("rel_path") == "system" and data.get("is_group"):
+        if data.get("dir_loaded"):
             return
         data["dir_loaded"] = True
         node.setData(0, Qt.ItemDataRole.UserRole, data)
@@ -927,7 +882,7 @@ class ConfigTreeWidget(FileTreeWidget):
             child = existing.get((kind, str(path)))
             if child is None:
                 if kind == "dir":
-                    child = self._add_dir_node(node, path, expand=dir_path.name == "experiment",
+                    child = self._add_dir_node(node, path, expand=dir_path == self.location("experiment"),
                                                expanded_set=expanded_set, has_previous_state=has_previous_state)
                 else:
                     child = self._add_file_node(node, path)
@@ -950,7 +905,7 @@ class ConfigTreeWidget(FileTreeWidget):
             self._profile_selectors = {path: selector for selector, path in self._package_profiles.items()}
         for directory in dict.fromkeys(directories):
             try:
-                rel_path = directory.relative_to(self.root_dir).as_posix()
+                rel_path = self._relative(directory)
             except ValueError:
                 self.populate(ensure_expanded=ensure_expanded)
                 return
@@ -999,7 +954,7 @@ class ConfigTreeWidget(FileTreeWidget):
         if self.sort_mode == "default" and self.mode in ("experiments", "experiment") and not self.search.text().strip():
             for path in paths:
                 try:
-                    relative = path.parent.relative_to(self.root_dir).as_posix()
+                    relative = self._relative(path.parent)
                 except ValueError:
                     break
                 parent = self._directory_item(relative)
@@ -1030,7 +985,7 @@ class ConfigTreeWidget(FileTreeWidget):
         from src.app.sites.catalog import all_profiles, normalize
 
         def add_folder(parent_item, name, relative, *, is_group=False):
-            path = self.root_dir / relative
+            path = self.location(relative)
             item = FileTreeItem(parent_item, [name], folder=True, path=path)
             if not is_group:
                 item.setIcon(0, folder_icon())
@@ -1060,12 +1015,28 @@ class ConfigTreeWidget(FileTreeWidget):
 
     def _workspace_paths(self):
         from src.app.workspace import WorkspacePaths
-        config_root = self.root_dir.parent if self.root_dir.name in ("experiment", "experiments") else self.root_dir
-        return WorkspacePaths.from_config_root(config_root)
+        if getattr(self, "_paths_root", None) != self.root_dir:
+            self._paths, self._paths_root = WorkspacePaths.from_config_root(self.root_dir), self.root_dir
+        return self._paths
+
+    def location(self, rel_path) -> Path:
+        """The workspace path of a tree path (a selector or folder such as ``experiment/cartpole``):
+        under ``experiments/`` for the experiment group, else under the profiles folder."""
+        rel_path = Path(str(rel_path)).as_posix().strip("/")
+        return self._workspace_paths().config_location(rel_path) if rel_path not in ("", ".") else self.root_dir
+
+    def _relative(self, path) -> str:
+        """The tree path of a workspace config file or folder; ValueError outside the workspace config."""
+        if Path(path).resolve() == self.root_dir.resolve():
+            return ""
+        selector = self._workspace_paths().config_selector(path)
+        if selector is None:
+            raise ValueError(f"{path} is not in the workspace's experiments or profiles")
+        return selector
 
     def _config_file(self, rel_path) -> Path:
         """The file a tree path stands for: a user file, else the package profile it lists."""
-        path = self.root_dir / rel_path
+        path = self.location(rel_path)
         if path.exists() or Path(rel_path).suffix not in (".yaml", ".yml"):
             return path
         from src.app.core.provider_catalog import DuplicateProvider
@@ -1100,10 +1071,7 @@ class ConfigTreeWidget(FileTreeWidget):
             return {}
 
     def _config_dir_selector(self, dir_path: Path) -> str:
-        rel = dir_path.relative_to(self.root_dir).as_posix().strip("/")
-        if self.root_dir.name in ("experiment", "experiments"):
-            rel = f"{self.root_dir.name}/{rel}".rstrip("/").removesuffix("/.")
-        return "" if rel == "." else rel
+        return self._relative(dir_path)
 
     def _all_package_profiles_under(self, dir_path: Path):
         prefix = self._config_dir_selector(dir_path)
@@ -1135,7 +1103,7 @@ class ConfigTreeWidget(FileTreeWidget):
 
     def _config_relative_path(self, path: Path) -> str:
         try:
-            rel_path = path.relative_to(self.root_dir).as_posix()
+            return self._relative(path)
         except ValueError:
             selector = getattr(self, "_profile_selectors", {}).get(path)
             if selector is not None:
@@ -1145,9 +1113,6 @@ class ConfigTreeWidget(FileTreeWidget):
             for selector, candidate in all_profiles(self._workspace_paths()).items():
                 if candidate == path: return 'site/' + selector + '.yaml'
             raise
-        if self.root_dir.name in ("experiment", "experiments"):
-            return f"{self.root_dir.name}/{rel_path}"
-        return rel_path
 
     def _add_file_node(self, parent_node, file_path: Path, custom_display_name: str | None = None):
         name = file_path.name
@@ -1277,7 +1242,6 @@ class ConfigTreeWidget(FileTreeWidget):
         """Find a directory, optionally stopping at an unloaded ancestor."""
         parent = self.tree.invisibleRootItem()
         while True:
-            system = None
             for i in range(parent.childCount()):
                 child = parent.child(i)
                 data = child.data(0, Qt.ItemDataRole.UserRole) or {}
@@ -1286,9 +1250,6 @@ class ConfigTreeWidget(FileTreeWidget):
                 path = data.get("rel_path")
                 if path == rel_path:
                     return child
-                if path == "system" and data.get("is_group"):
-                    system = child
-                    continue
                 if path and rel_path.startswith(path + "/"):
                     if load:
                         self._load_directory(child, self._expanded_dirs, True)
@@ -1297,9 +1258,7 @@ class ConfigTreeWidget(FileTreeWidget):
                     parent = child
                     break
             else:
-                if system is None:
-                    return None
-                parent = system
+                return None
 
     def _indexed_directories(self):
         """Index names and paths without creating Qt items for unopened folders."""
@@ -1312,9 +1271,6 @@ class ConfigTreeWidget(FileTreeWidget):
             data = node.data(0, Qt.ItemDataRole.UserRole) or {}
             if data.get("type") != "dir":
                 continue
-            if data["rel_path"] == "system" and data.get("is_group"):
-                stack.extend(node.child(i) for i in range(node.childCount()))
-                continue
             if self.mode == "components" and data["rel_path"] == "site":
                 continue  # Site profiles are supplied by the site catalog and already materialized.
             self._index_directory(Path(data["path"]), index, set())
@@ -1326,13 +1282,13 @@ class ConfigTreeWidget(FileTreeWidget):
         if identity in ancestors:
             return
         folders, files = self._dir_entries(directory)
-        entries = [path.relative_to(self.root_dir).as_posix().lower() for path in folders]
+        entries = [self._relative(path).lower() for path in folders]
         file_paths = [self._config_relative_path(path) for path in files]
         for relative in file_paths:
             entries.append(relative.lower())
             if is_group_defaults_path(relative):
                 entries.append("group defaults")
-        index[directory.relative_to(self.root_dir).as_posix()] = (entries, file_paths)
+        index[self._relative(directory)] = (entries, file_paths)
         for folder in folders:
             self._index_directory(folder, index, ancestors | {identity})
 
@@ -1346,14 +1302,12 @@ class ConfigTreeWidget(FileTreeWidget):
     def _find_file_item(self, target_rel_path):
         target_norm = str(Path(target_rel_path)).replace("\\", "/")
         relative = target_norm
-        if self.root_dir.name in ("experiment", "experiments"):
-            relative = relative.removeprefix(self.root_dir.name + "/")
         parent_rel = Path(relative).parent.as_posix()
         folder = self._directory_item(parent_rel)
         if folder is not None:
             self._load_directory(folder, self._expanded_dirs, True)
             if Path(relative).suffix in (".yaml", ".yml"):
-                canonical = self._config_relative_path(self.root_dir / relative)
+                canonical = self._config_relative_path(self.location(relative))
                 if self.sort_mode == "default":
                     indices = (self._file_slot(folder, Path(relative).name, is_group_defaults_path(canonical)),)
                 else:
@@ -1458,7 +1412,7 @@ class ConfigTreeWidget(FileTreeWidget):
     def _model(self):
         """The parsed config tree, or None when it cannot be read."""
         try:
-            return ConfigTree(self.root_dir)
+            return ConfigTree(self.root_dir, workspace=self._workspace_paths())
         except (OSError, ValueError):
             return None
 
@@ -1468,7 +1422,7 @@ class ConfigTreeWidget(FileTreeWidget):
         group = tree.group(group_name)
         if group.has_base:
             return group.paradigm
-        base_dir = self.root_dir / "experiment" / group_name
+        base_dir = self.location("experiment") / group_name
         base_dir.mkdir(parents=True, exist_ok=True)
         base_yaml = group_base_yaml(env, paradigm, tree.paradigms.get(paradigm))
         (base_dir / "_base.yaml").write_text(base_yaml, encoding="utf-8")
@@ -1504,9 +1458,9 @@ class ConfigTreeWidget(FileTreeWidget):
                 )
 
         if subpath:
-            target_dir = (self.root_dir / "experiment" / group_name / subpath) if self.root_dir.name not in ("experiment", "experiments") else (self.root_dir / group_name / subpath)
+            target_dir = (self.location("experiment") / group_name / subpath)
         else:
-            target_dir = (self.root_dir / "experiment" / group_name) if self.root_dir.name not in ("experiment", "experiments") else (self.root_dir / group_name)
+            target_dir = (self.location("experiment") / group_name)
         target_dir.mkdir(parents=True, exist_ok=True)
         target_file = target_dir / filename
         if target_file.exists():
@@ -1525,7 +1479,7 @@ class ConfigTreeWidget(FileTreeWidget):
 
     def get_available_groups(self):
         """Return sorted list of experiment groups."""
-        exp_dir = self.root_dir if self.root_dir.name in ("experiment", "experiments") else (self.root_dir / "experiment")
+        exp_dir = self.location("experiment")
         if not exp_dir.exists():
             return []
         groups = [p.name for p in exp_dir.iterdir() if p.is_dir() and not p.name.startswith(".")]
@@ -1533,7 +1487,7 @@ class ConfigTreeWidget(FileTreeWidget):
 
     def get_active_group(self) -> str | None:
         """Return the last focused or currently selected experiment group name."""
-        exp_dir = self.root_dir if self.root_dir.name in ("experiment", "experiments") else (self.root_dir / "experiment")
+        exp_dir = self.location("experiment")
         if self.last_focused_group and (exp_dir / self.last_focused_group).is_dir():
             return self.last_focused_group
 
@@ -1596,7 +1550,7 @@ class ConfigTreeWidget(FileTreeWidget):
                 editor.setFocus()
                 return
 
-            exp_dir = self.root_dir if self.root_dir.name in ("experiment", "experiments") else (self.root_dir / "experiment")
+            exp_dir = self.location("experiment")
             target_group_dir = exp_dir / raw_name
             if target_group_dir.exists():
                 QMessageBox.warning(self, "Group Already Exists", f"A group named '{raw_name}' already exists.")
@@ -1627,7 +1581,7 @@ class ConfigTreeWidget(FileTreeWidget):
             self._committing_group = False
             self.last_focused_group = raw_name
             self.populate(ensure_expanded=f"experiment/{raw_name}")
-            rel_path = f"experiment/{raw_name}/_base.yaml" if self.root_dir.name not in ("experiment", "experiments") else f"{raw_name}/_base.yaml"
+            rel_path = f"experiment/{raw_name}/_base.yaml"
             self.select_file(rel_path, emit_signal=True)
 
         editor.returnPressed.connect(_do_commit)
@@ -1744,7 +1698,7 @@ class ConfigTreeWidget(FileTreeWidget):
             QMessageBox.information(self, "No Group Available", "Please create an experiment group first.")
             return
 
-        target_rel = f"experiment/{group_name}" if self.root_dir.name not in ("experiment", "experiments") else group_name
+        target_rel = f"experiment/{group_name}"
         curr = self.tree.currentItem()
         if curr:
             data = curr.data(0, Qt.ItemDataRole.UserRole)
@@ -1773,7 +1727,7 @@ class ConfigTreeWidget(FileTreeWidget):
                     if grp == group_name and data.get("type") == "dir" and not data.get("is_group"):
                         subpath = sub
 
-        parent_rel = (f"experiment/{group_name}" if self.root_dir.name not in ("experiment", "experiments") else group_name)
+        parent_rel = f"experiment/{group_name}"
         if subpath:
             parent_rel += f"/{subpath}"
 
@@ -1782,7 +1736,7 @@ class ConfigTreeWidget(FileTreeWidget):
             rel_path = self._write_experiment_from_defaults(group_name, filename, filename[:-5], subpath=subpath)
             if not rel_path:
                 return False
-            self._refresh_changed_files(added=[self.root_dir / parent_rel / filename])
+            self._refresh_changed_files(added=[self.location(parent_rel) / filename])
             self.select_file(rel_path)
             return True
 
@@ -1798,9 +1752,9 @@ class ConfigTreeWidget(FileTreeWidget):
         group_env = group_obj.env if group_obj else None
 
         if subpath:
-            target_dir = (self.root_dir / "experiment" / group_name / subpath) if self.root_dir.name not in ("experiment", "experiments") else (self.root_dir / group_name / subpath)
+            target_dir = (self.location("experiment") / group_name / subpath)
         else:
-            target_dir = (self.root_dir / "experiment" / group_name) if self.root_dir.name not in ("experiment", "experiments") else (self.root_dir / group_name)
+            target_dir = (self.location("experiment") / group_name)
         target_dir.mkdir(parents=True, exist_ok=True)
         target_file = target_dir / filename
         if target_file.exists():
@@ -1841,8 +1795,8 @@ class ConfigTreeWidget(FileTreeWidget):
             return None
 
         if subpath:
-            return f"experiment/{group_name}/{subpath}/{filename}" if self.root_dir.name not in ("experiment", "experiments") else f"{group_name}/{subpath}/{filename}"
-        return f"experiment/{group_name}/{filename}" if self.root_dir.name not in ("experiment", "experiments") else f"{group_name}/{filename}"
+            return f"experiment/{group_name}/{subpath}/{filename}"
+        return f"experiment/{group_name}/{filename}"
 
     def prompt_new_in_folder(self, folder_rel_path: str):
         """Create a new experiment inside a specific subfolder."""
@@ -1899,7 +1853,7 @@ class ConfigTreeWidget(FileTreeWidget):
 
             target_file.write_text(new_text, encoding="utf-8")
             self._refresh_changed_files(added=[target_file])
-            new_rel = target_file.relative_to(self.root_dir).as_posix()
+            new_rel = self._relative(target_file)
             self.select_file(new_rel)
         except OSError as exc:
             QMessageBox.critical(self, "Duplicate Error", f"Could not duplicate file:\n{exc}")
@@ -2033,7 +1987,7 @@ class ConfigTreeWidget(FileTreeWidget):
             return None, "Folder name cannot be empty."
         if "/" in dir_name or "\\" in dir_name:
             return None, "Folder name cannot contain slashes."
-        parent_dir = self.root_dir / parent_rel
+        parent_dir = self.location(parent_rel)
         target_dir = parent_dir / dir_name
         if target_dir.exists():
             return None, f"A folder named '{dir_name}' already exists."
@@ -2041,7 +1995,7 @@ class ConfigTreeWidget(FileTreeWidget):
             target_dir.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             return None, str(exc)
-        new_rel = str(target_dir.relative_to(self.root_dir)).replace("\\", "/")
+        new_rel = self._relative(target_dir)
         self._refresh_changed_dirs(target_dir.parent, ensure_expanded=new_rel)
         return new_rel, None
 
@@ -2052,7 +2006,7 @@ class ConfigTreeWidget(FileTreeWidget):
             return None, "Folder name cannot be empty."
         if "/" in new_name or "\\" in new_name:
             return None, "Folder name cannot contain slashes."
-        old_dir = self.root_dir / rel_path
+        old_dir = self.location(rel_path)
         if not old_dir.exists() or not old_dir.is_dir():
             return None, f"Folder '{rel_path}' does not exist."
         if self._get_installer().is_installed_file(old_dir):
@@ -2066,7 +2020,7 @@ class ConfigTreeWidget(FileTreeWidget):
             old_dir.rename(new_dir)
         except OSError as exc:
             return None, str(exc)
-        new_rel = str(new_dir.relative_to(self.root_dir)).replace("\\", "/")
+        new_rel = self._relative(new_dir)
         self.dir_renamed.emit(rel_path, new_rel)
         self._refresh_changed_dirs(new_dir.parent, ensure_expanded=new_rel)
         return new_rel, None
@@ -2075,19 +2029,18 @@ class ConfigTreeWidget(FileTreeWidget):
         """Preflight a batch before moving experiments within their group."""
         if self.mode not in ("experiment", "experiments"):
             return None, "Experiment moves are only available in the Experiments tree."
-        root = self.root_dir.resolve()
-        destination = root / target_dir_rel
+        destination = self.location(target_dir_rel)
         moves = []
         try:
-            destination.resolve().relative_to(root)
+            dest_rel = Path(self._relative(destination))
+            if dest_rel.parts[:1] != ("experiment",):
+                raise ValueError("Move experiments into a folder of the Experiments tree.")
             if not destination.is_dir():
                 raise ValueError("The destination folder does not exist.")
             for rel in dict.fromkeys(rel_paths):
-                source = root / rel
-                source_rel = source.resolve().relative_to(root)
-                dest_rel = destination.resolve().relative_to(root)
-                group_index = 1 if source_rel.parts[0] in ("experiment", "experiments") else 0
-                if source_rel.parts[:group_index + 1] != dest_rel.parts[:group_index + 1]:
+                source = self.location(rel)
+                source_rel = Path(self._relative(source))
+                if source_rel.parts[:2] != dest_rel.parts[:2]:
                     raise ValueError("Move experiments into a folder in the same group.")
                 if source.is_symlink() or not source.is_file() or source.suffix not in (".yaml", ".yml"):
                     raise ValueError("Select experiment YAML files to move.")
@@ -2114,7 +2067,7 @@ class ConfigTreeWidget(FileTreeWidget):
         invalidate_config_tree()
         self._refresh_changed_files(removed=[source for source, _ in moves],
                                     added=[target for _, target in moves])
-        paths = [target.relative_to(root).as_posix() for _, target in moves]
+        paths = [self._relative(target) for _, target in moves]
         if paths:
             self.select_file(paths[0])
         return paths, None
@@ -2128,7 +2081,7 @@ class ConfigTreeWidget(FileTreeWidget):
     def move_component_yaml(self, rel_path: str, target_dir_rel: str) -> tuple[str | None, str | None]:
         """Move a YAML within its component category and update install tracking."""
         source = self._config_file(rel_path)
-        target_dir = self.root_dir / target_dir_rel
+        target_dir = self.location(target_dir_rel)
         if self._get_installer().is_installed_file(source):
             return None, "Hub component files are read-only. Make a component copy to edit them."
         if self.mode != "components":
@@ -2137,7 +2090,7 @@ class ConfigTreeWidget(FileTreeWidget):
             return None, "Select a component YAML file to move."
         category = Path(rel_path).parts[0] if Path(rel_path).parts else ""
         try:
-            target_dir.resolve().relative_to((self.root_dir / category).resolve())
+            target_dir.resolve().relative_to(self.location(category).resolve())
         except (ValueError, OSError):
             return None, "Move the YAML into a folder under the same component category."
         if not target_dir.is_dir():
@@ -2152,7 +2105,7 @@ class ConfigTreeWidget(FileTreeWidget):
         except OSError as exc:
             return None, str(exc)
 
-        new_rel = target.relative_to(self.root_dir).as_posix()
+        new_rel = self._relative(target)
         from .config_panel.catalogs import invalidate_config_tree
         invalidate_config_tree()
         self._refresh_changed_dirs(source.parent, target.parent, ensure_expanded=target_dir_rel)
@@ -2168,7 +2121,7 @@ class ConfigTreeWidget(FileTreeWidget):
 
     def delete_dir(self, rel_path: str) -> tuple[bool, str | None]:
         """Delete a directory and all contents. Returns (removed, error)."""
-        target = self.root_dir / rel_path
+        target = self.location(rel_path)
         if not target.exists() or not target.is_dir():
             return False, f"Folder '{rel_path}' does not exist."
         installer = self._get_installer()
@@ -2200,7 +2153,7 @@ class ConfigTreeWidget(FileTreeWidget):
 
     def prompt_rename_dir(self, rel_path: str):
         """Prompt to rename a directory."""
-        old_dir = self.root_dir / rel_path
+        old_dir = self.location(rel_path)
         current_name = old_dir.name
         new_name, ok = QInputDialog.getText(
             self, "Rename Folder", f"New name for folder '{current_name}':",
@@ -2261,7 +2214,7 @@ class ConfigTreeWidget(FileTreeWidget):
             return None
 
     def prompt_delete_dir(self, rel_path):
-        full_path = self.root_dir / rel_path
+        full_path = self.location(rel_path)
         if not full_path.exists():
             QMessageBox.warning(self, "Cannot delete", f"Folder '{rel_path}' does not exist.")
             return
@@ -2366,7 +2319,7 @@ class ConfigTreeWidget(FileTreeWidget):
             rel = data["rel_path"]
             dir_path = Path(data["path"])
             is_exp = self.mode in ("experiments", "experiment") or rel.startswith("experiment")
-            is_top_group = is_exp and (dir_path.parent == self.root_dir or dir_path.parent.name in ("experiment", "experiments"))
+            is_top_group = is_exp and dir_path.parent == self.location("experiment")
             if is_top_group:
                 group_name = dir_path.name
                 action_new = menu.addAction("New Experiment in this group…")
@@ -2382,7 +2335,7 @@ class ConfigTreeWidget(FileTreeWidget):
                 action_new_folder.triggered.connect(lambda: self.prompt_new_folder(rel))
                 action_rename_dir = menu.addAction("Rename Folder…")
                 action_rename_dir.triggered.connect(lambda: self.prompt_rename_dir(rel))
-            elif rel != "system":
+            else:
                 action_new = menu.addAction("New Component in this category…")
                 action_new.triggered.connect(lambda: self._create_in_specific_component_category(rel))
                 action_new_folder = menu.addAction("New Subfolder…")
@@ -2422,9 +2375,8 @@ class ConfigTreeWidget(FileTreeWidget):
     def prompt_new_component(self):
         """Prompt to create a new component configuration (agent, env, model, etc.)."""
         categories = ["agent", "env", "model", "data", "eval", "plot", "paradigms", "site", "hydra/sweeper"]
-        existing = [p.name for p in self.root_dir.iterdir()
-                    if p.is_dir() and not p.name.startswith(".")
-                    and p.name not in ("experiment", "experiments", "hydra", "workflow")]
+        existing = [p.name for p in (self.root_dir.iterdir() if self.root_dir.is_dir() else ())
+                    if p.is_dir() and not p.name.startswith(".") and p.name not in ("hydra", "workflow")]
         for e in sorted(existing):
             if e not in categories:
                 categories.append(e)
@@ -2436,6 +2388,9 @@ class ConfigTreeWidget(FileTreeWidget):
         if not ok or not cat.strip():
             return
         cat = cat.strip()
+        if Path(cat).parts[:1] == ("experiment",):
+            QMessageBox.information(self, "New Experiment", "Create experiments in the Experiments tree.")
+            return
         if (self.root_dir / cat).resolve().is_relative_to(self.root_dir.resolve() / "workflow"):
             QMessageBox.information(self, "New Workflow", "Create workflows in the Workflows panel.")
             return

@@ -20,7 +20,7 @@ def application():
 
 
 def fixture(tmp_path):
-    root = tmp_path / workspace_layout('packages', 'lattice')
+    root = tmp_path / workspace_layout('components', 'lattice')
     shutil.copytree(Path(__file__).parent / 'fixtures/contribution_tuner', root)
     (root / 'provider.py').write_text('raise AssertionError("monitor discovery imported tuner")')
     paths = WorkspacePaths(tmp_path, application=tmp_path / 'empty-app')

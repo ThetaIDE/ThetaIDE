@@ -77,7 +77,7 @@ def hydra_session(workspace: WorkspacePaths, config_dir: Path | None, overrides:
     from src.app.config_resolution import configuration_context
     with _HYDRA_LOCK, configuration_context(workspace, config_dir):
         GlobalHydra.instance().clear()
-        primary = Path(config_dir or workspace.config)
+        primary = Path(config_dir or workspace.profiles)
         search = workspace.config_searchpath()
         if not primary.is_dir():
             primary = workspace.framework_config
@@ -94,7 +94,7 @@ def compose_experiment(raw_experiment: str, extra_args: list[str] | tuple[str, .
     Raises ValueError for an unknown experiment and Hydra exceptions for invalid overrides.
     """
     if config_dir is None and workspace is not None:
-        config_dir = workspace.config
+        config_dir = workspace.profiles
     workspace = composition_workspace(config_dir, workspace)
     experiment = resolve_experiment_config_name(raw_experiment, paths=workspace, config_dir=config_dir)
     extra_args = list(extra_args)
@@ -157,7 +157,7 @@ def method_plans(composed: ComposedExperiment) -> dict[str, dict[str, Any]]:
             "settings": settings,
             "train_overrides": build_method_overrides(
                 method_name=name, method_cfg=settings, extra_args=composed.launch_args, cfg=composed.cfg,
-                config_dir=composed.config_dir or composition_workspace(workspace=composed.workspace).config,
+                config_dir=composed.config_dir or composition_workspace(workspace=composed.workspace).profiles,
                 workspace=composed.workspace,
             ),
         }

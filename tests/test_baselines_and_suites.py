@@ -18,8 +18,8 @@ from workspace_helpers import workspace
 def test_benchmark_engine_resolution():
     """Runner selection is data driven by each method profile's entrypoint."""
     for path in (
-        workspace_layout("algorithms", "sb3-suite/sb3_runner.py"),
-        workspace_layout("algorithms", "d3rlpy-suite/d3rlpy_runner.py"),
+        workspace_layout("components", "sb3-suite/sb3_runner.py"),
+        workspace_layout("components", "d3rlpy-suite/d3rlpy_runner.py"),
     ):
         from src.app.pipeline.exceptions import ConfigurationError
         with pytest.raises(ConfigurationError, match="Removed execution fields"):
@@ -72,7 +72,7 @@ def test_suite_installation_and_modular_uninstallation(tmp_path):
                             ("agent/sb3/ppo.yaml", "sb3-suite"), ("agent/d3rlpy/cql.yaml", "d3rlpy-suite"),
                             ("env/gym_classic_control/cartpole.yaml", "gym_classic_control")):
         assert resolver.resolve(selector).package.id == owner, selector
-    assert not paths.config.exists() or not any(paths.config.rglob("*.yaml"))
+    assert not paths.profiles.exists() or not any(paths.profiles.rglob("*.yaml"))
 
     # A package another installed package requires cannot be removed first.
     with pytest.raises(ValueError, match="dnn is required by basic_suite"):
@@ -94,7 +94,7 @@ def test_missing_component_run_guard(tmp_path, draft):
     from src.app.workspace import WorkspacePaths
 
     paths = WorkspacePaths(tmp_path)
-    folder = paths.config / "experiment" / "group"
+    folder = paths.experiments / "group"
     folder.mkdir(parents=True)
     (folder / "_base.yaml").write_text("# @package _global_\nparadigm: online_rl\nenv: absent/fixture\n")
     recipe = "# @package _global_\nmethods: {test: {agent: absent/agent, model: {name: absent/model}}}\n"
@@ -122,7 +122,7 @@ def test_missing_profile_uses_hydra_diagnostic(tmp_path):
     from src.app.workspace import WorkspacePaths
 
     paths = WorkspacePaths(tmp_path)
-    file = paths.config / "experiment" / "recipe.yaml"
+    file = paths.experiments / "recipe.yaml"
     file.parent.mkdir(parents=True)
     file.write_text("# @package _global_\ndefaults:\n  - /env: absent/profile\n")
     result = compose_report("recipe", workspace=paths)

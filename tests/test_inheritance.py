@@ -44,7 +44,7 @@ def paths(tmp_path, monkeypatch):
              "paradigms/online_rl.yaml": "training: {budget: timesteps}\n",
              "experiment/group/_base.yaml": BASE, "experiment/group/nested/_base.yaml": NESTED, REL: TRIAL}
     for name, text in files.items():
-        path = paths.config / name
+        path = paths.config_location(name)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
     return paths
@@ -102,7 +102,7 @@ def test_a_group_defaults_file_inherits_from_the_folders_above_it(paths):
 def test_adding_group_defaults_to_a_folder_reaches_its_experiments(paths):
     first = inherited_config(REL, ["_self_"], workspace=paths)
     assert "description" not in first.values
-    (paths.config / "experiment/_base.yaml").write_text("# @package _global_\ndescription: everything\n")
+    (paths.experiments / "_base.yaml").write_text("# @package _global_\ndescription: everything\n")
     assert inherited_config(REL, ["_self_"], workspace=paths).values["description"] == "everything"
 
 
@@ -110,7 +110,7 @@ def test_results_follow_edits_to_a_parent(paths):
     defaults = ["_self_"]
     first = inherited_config(REL, defaults, workspace=paths)
     assert inherited_config(REL, defaults, workspace=paths) is first
-    (paths.config / "experiment/group/_base.yaml").write_text(BASE.replace("online_rl", "offline_rl"))
+    (paths.experiments / "group/_base.yaml").write_text(BASE.replace("online_rl", "offline_rl"))
     assert inherited_config(REL, defaults, workspace=paths).values["paradigm"] == "offline_rl"
 
 
@@ -127,7 +127,7 @@ def viewer(paths):
     app = QApplication.instance() or QApplication([])
     invalidate_config_tree()
     widget = ConfigViewer(workspace=paths)
-    widget.load_file(paths.config / REL, REL)
+    widget.load_file(paths.config_location(REL), REL)
     yield widget
     widget.close()
     app.processEvents()
@@ -170,7 +170,7 @@ def test_overriding_an_inherited_setting_writes_only_that_setting(viewer, paths)
     next(b for b in viewer.findChildren(QToolButton) if b.toolTip() == "Set env.horizon in this file").click()
     assert "env.horizon" not in listed(viewer)
     assert viewer.save_to_disk()
-    assert (paths.config / REL).read_text() == TRIAL.replace("{num_envs: 4}", "{num_envs: 4, horizon: 200}")
+    assert (paths.config_location(REL)).read_text() == TRIAL.replace("{num_envs: 4}", "{num_envs: 4, horizon: 200}")
 
 
 def test_panel_reports_a_parent_it_cannot_compose(viewer):
@@ -201,7 +201,7 @@ def test_the_panel_lists_the_verifiers_problems_and_marks_their_fields(paths):
     from frontend.config_viewer import ConfigViewer
     viewer = ConfigViewer(workspace=paths)
     viewer.auto_save = False
-    viewer.load_file(paths.config / REL, REL)
+    viewer.load_file(paths.config_location(REL), REL)
     problem = {"stage": "validation", "message": "total_timesteps: must be at least 1.", "problem": "must be at least 1.",
                "path": ["total_timesteps"], "source": ""}
     in_parent = {"stage": "validation", "message": "x", "problem": "unknown setting.", "source": "experiment/group/_base.yaml",

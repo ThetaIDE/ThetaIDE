@@ -20,7 +20,7 @@ from workspace_helpers import workspace
 
 
 def project(root):
-    (root / workspace_layout('config')).mkdir(parents=True)
+    (root / workspace_layout('profiles')).mkdir(parents=True)
     workspace(root)
     from component_fixtures import install_fixture
     install_fixture(root, 'batch-scheduler', root.parent / (root.name + '-archives'))

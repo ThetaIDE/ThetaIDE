@@ -113,9 +113,9 @@ class BasePlotter:
         from src.app.core.provider_catalog import get_catalog
         self.workspace = paths
         selected = get_catalog(paths).resolve("plotter", name)
-        self.plot_dir = selected[0].root if selected else paths.user("plotter")
+        self.plot_dir = selected[0].root if selected else paths.components
         project_root = paths.root
-        plot_cfg_dir = paths.config / "plot"
+        plot_cfg_dir = paths.config_location("plot")
         stem = Path(name).stem
         matching_plot_configs = []
         if plot_cfg_dir.exists():

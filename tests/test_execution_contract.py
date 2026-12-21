@@ -39,7 +39,7 @@ def test_a_selected_package_profile_with_a_script_entrypoint_fails(tmp_path):
     """A package profile written for the removed script contract is rejected, naming its owner."""
     from src.app.workspace import WorkspacePaths
     paths = WorkspacePaths(tmp_path, application=tmp_path / "empty-app")
-    package = paths.user("package") / "legacy-runner"
+    package = paths.components / "legacy-runner"
     (package / "configs/agent/legacy").mkdir(parents=True)
     (package / "runner.py").write_text("def execute(cfg, context):\n    raise AssertionError\n")
     (package / "configs/agent/legacy/ppo.yaml").write_text("algorithm: legacy/ppo\nentrypoint: package://legacy-runner/runner.py\n")
@@ -54,7 +54,7 @@ def test_a_selected_package_profile_with_a_script_entrypoint_fails(tmp_path):
 
 def sentinel_workspace(tmp_path, runner="Sentinel"):
     root = Path(__file__).resolve().parents[1]
-    config = tmp_path / workspace_layout("config")
+    config = tmp_path / workspace_layout("profiles")
     shutil.copytree(root / "src/app/config_defaults", config, ignore=shutil.ignore_patterns("config.yaml"))
     (config / "paradigms").mkdir(exist_ok=True)
     (config / "paradigms/probe.yaml").write_text(
@@ -64,11 +64,11 @@ def sentinel_workspace(tmp_path, runner="Sentinel"):
     (config / "env/probe.yaml").write_text("name: probe\n")
     (config / "model").mkdir(exist_ok=True)
     (config / "model/probe.yaml").write_text("architecture: probe\nlr: 0.001\n")
-    (config / "experiment").mkdir(exist_ok=True)
-    (config / "experiment/probe.yaml").write_text(
+    (tmp_path / workspace_layout("experiments")).mkdir(exist_ok=True)
+    (tmp_path / workspace_layout("experiments", "probe.yaml")).write_text(
         "# @package _global_\ndefaults: [override /env: probe]\nparadigm: probe\ngroup: gate\nexperiment_id: sentinel\n"
         "no_plot: true\nmethods:\n  one:\n    model: probe\n    python: " + sys.executable + "\n")
-    package = tmp_path / workspace_layout("packages", "probe")
+    package = tmp_path / workspace_layout("components", "probe")
     package.mkdir(parents=True)
     (package / ".theta_component.json").write_text(json.dumps({
         "id": "probe", "name": "Probe", "description": "Execution test", "author": "Theta", "version": "1.0.0", "storage_version": 3, "api_version": 1, "kind": "suite",
@@ -151,7 +151,7 @@ def test_pipeline_sweep_invokes_worker_once_per_trial(tmp_path):
     # Tuning is a component; install the test tuner into this workspace like any package.
     from component_fixtures import install_fixture
     install_fixture(tmp_path, 'search-tuner', tmp_path / 'fixture-archives')
-    experiment = tmp_path / workspace_layout('config', 'experiment/probe.yaml')
+    experiment = tmp_path / workspace_layout('experiments', 'probe.yaml')
     with experiment.open('a') as handle:
         handle.write('    tune:\n      model.lr: {type: choice, values: [0.001, 0.002]}\n')
     environment = {**os.environ, 'THETA_WORKSPACE': str(tmp_path), 'PYTHONPATH': str(root)}

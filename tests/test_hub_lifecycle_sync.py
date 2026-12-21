@@ -33,7 +33,7 @@ def test_install_resolves_profiles_from_the_package(environment):
     e = environment
     assert e.first == e.source / "configs/env/mock_game/level1.yaml"
     assert e.first.read_text() == "name: mock_game/level1\n"
-    assert not (e.installer.paths.config / "env/mock_game").exists()
+    assert not (e.installer.paths.profiles / "env/mock_game").exists()
 
 
 def test_find_component_for_source_path(environment):
@@ -46,7 +46,7 @@ def test_find_component_for_source_path(environment):
 
 def test_find_component_returns_none_for_user_paths(environment):
     e = environment
-    other = e.installer.paths.config / "experiment/my_exp"
+    other = e.installer.paths.experiments / "my_exp"
     other.mkdir(parents=True)
     assert e.installer.find_component_for_path(other) is None
     assert e.installer.find_component_for_path(e.installer.paths.root) is None
@@ -56,7 +56,7 @@ def test_installed_files_are_distinct_from_user_copies(environment):
     e = environment
     configs = ConfigurationFiles(e.installer.paths)
     user_copy = configs.copy(e.first, "env/mock_game/custom")
-    assert user_copy == e.installer.paths.config / "env/mock_game/custom.yaml"
+    assert user_copy == e.installer.paths.profiles / "env/mock_game/custom.yaml"
     assert e.installer.is_installed_file(e.source / "provider.py")
     assert e.installer.is_installed_file(e.first)
     assert not e.installer.is_installed_file(user_copy)

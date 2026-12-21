@@ -15,6 +15,7 @@ from src.app.pipeline.exceptions import ConfigurationError
 from src.app.pipeline.validation import find_missing_components, find_unavailable_components
 from src.app.workspace import WorkspacePaths
 from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 
 @pytest.mark.parametrize("hide_before_activation", [False, True])
@@ -25,7 +26,7 @@ def test_components_first_open_waits_for_page_visibility(tmp_path, monkeypatch, 
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
-    config = tmp_path / workspace_layout("config", "model/demo.yaml")
+    config = tmp_path / workspace_layout("profiles", "model/demo.yaml")
     config.parent.mkdir(parents=True)
     config.write_text("hidden_sizes: [64, 32]\nactivation: relu\n")
     host = QWidget()
@@ -84,7 +85,7 @@ def test_components_first_open_waits_for_page_visibility(tmp_path, monkeypatch, 
 @pytest.fixture
 def declared_workspace(tmp_path, monkeypatch):
     paths = WorkspacePaths(tmp_path)
-    root = paths.user("model") / "declared"
+    root = paths.components / "declared"
     root.mkdir(parents=True)
     (root / "provider.py").write_text("import missing_startup_dependency_123\nclass Provider: pass\n")
     manifest = {
@@ -139,8 +140,8 @@ def _saved_layout(rels, current):
 
 def test_restore_loads_only_active_and_reads_latest_inactive_file(tmp_path):
     app = QApplication.instance() or QApplication([])
-    config = tmp_path / workspace_layout("config")
-    folder = config / "experiment/g"
+    paths = WorkspacePaths(workspace(tmp_path))
+    folder = paths.experiments / "g"
     folder.mkdir(parents=True)
     for name in ("one", "two", "three"):
         (folder / f"{name}.yaml").write_text(f"experiment_id: {name}\nseed: 1\n")
@@ -154,7 +155,7 @@ def test_restore_loads_only_active_and_reads_latest_inactive_file(tmp_path):
         loaded.append(rel)
         return original(self, path, rel)
     with patch.object(ConfigViewer, "load_file", load):
-        assert manager.restore_layout(config, _saved_layout(rels + [rels[0]], 1))
+        assert manager.restore_layout(paths.config_location, _saved_layout(rels + [rels[0]], 1))
         assert loaded == [rels[1]]
         assert events == [rels[1]]
         assert [viewer.current_rel_path for viewer in manager.viewers()] == rels
@@ -187,12 +188,13 @@ def test_restore_loads_only_active_and_reads_latest_inactive_file(tmp_path):
 
 def test_missing_saved_active_falls_back_to_first_tab(tmp_path):
     app = QApplication.instance() or QApplication([])
-    root = tmp_path / workspace_layout("config")
+    paths = WorkspacePaths(workspace(tmp_path))
+    root = paths.profiles
     root.mkdir(parents=True)
     (root / "one.yaml").write_text("seed: 7\n")
     manager = ConfigWorkspace()
     state = {"root": {"tabs": [{"path": "one.yaml"}, {"path": "gone.yaml"}], "current": 1}, "active": 3}
-    assert manager.restore_layout(root, state)
+    assert manager.restore_layout(paths.config_location, state)
     assert manager.current_viewer().raw_data["seed"] == 7
     manager.close()
 
@@ -240,11 +242,11 @@ module.JobManager = Jobs
 module.LocalBackend = Backend
 root = Path(sys.argv[1])
 from src.app.workspace import workspace_layout
-folder = root / workspace_layout('config', 'experiment/g')
+folder = root / workspace_layout('experiments', 'g')
 folder.mkdir(parents=True)
 for name in ('one', 'two'):
     (folder / (name + '.yaml')).write_text('experiment_id: ' + name + '\nmethods: {m: {agent: startup/agent, model: startup/model}}\n')
-provider = root / workspace_layout('model', 'startup')
+provider = root / workspace_layout('components', 'startup')
 provider.mkdir(parents=True)
 (provider / 'provider.py').write_text('import torch\nraise AssertionError("provider executed")\n')
 (provider / '.theta_component.json').write_text(json.dumps({

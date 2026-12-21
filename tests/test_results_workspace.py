@@ -12,7 +12,7 @@ def test_results_do_not_change_source_inventory_or_compose_key(tmp_path, monkeyp
     from src.app.workspace_inventory import inventory
 
     paths = WorkspacePaths(tmp_path, application=tmp_path / "application")
-    source = paths.user("model") / "example.py"
+    source = paths.components / "example.py"
     source.parent.mkdir(parents=True)
     source.write_text("value = 1\n")
     fingerprint = inputs_fingerprint(paths)
@@ -51,7 +51,7 @@ def test_result_edits_do_not_acquire_the_implementation_lock(tmp_path, monkeypat
     with transactions.implementation_edit(paths, paths.results / "logs/g/run/notes.md"):
         pass
     with pytest.raises(RuntimeError, match="workspace busy"):
-        with transactions.implementation_edit(paths, paths.research / "example.py"):
+        with transactions.implementation_edit(paths, paths.components / "example/example.py"):
             pass
 
 

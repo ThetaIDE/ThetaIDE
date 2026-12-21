@@ -12,7 +12,7 @@ import uuid
 from src.app.workspace import WorkspacePaths
 from . import bundle, transfer
 from .storage import digest, read_json, record_lock, safe_path, transfer_lock, workspace_id, write_json
-from src.app.workspace import workspace_layout
+from src.app.workspace import EXPERIMENT_GROUP, workspace_layout
 
 REMOTE = '.thetaide/site-launch'
 
@@ -49,7 +49,8 @@ def freeze(root, directory, site, experiment, overrides=()):
     workspace_id(root)
     shadow = directory / 'workspace'
     packages = get_catalog(paths).packages
-    trees = [(paths.config, workspace_layout('config')), (paths.framework_config, 'src/app/config_defaults')]
+    trees = [(paths.experiments, workspace_layout('experiments')), (paths.profiles, workspace_layout('profiles')),
+             (paths.framework_config, 'src/app/config_defaults')]
     sources = {}
     for package in packages:
         if package.origin == 'python_distribution':
@@ -74,7 +75,9 @@ def freeze(root, directory, site, experiment, overrides=()):
         sources[relative] = str(paths.application / relative)
     for source, relative in trees:
         if source.is_dir():
-            shutil.copytree(source, shadow / relative, symlinks=True, dirs_exist_ok=True)
+            # A launch's config snapshot keeps its experiments inside the profiles; they are copied apart.
+            skip = (lambda folder, names: [EXPERIMENT_GROUP] if Path(folder) == paths.profiles else [])
+            shutil.copytree(source, shadow / relative, symlinks=True, dirs_exist_ok=True, ignore=skip)
         elif source.is_file():
             target = shadow / relative
             target.parent.mkdir(parents=True, exist_ok=True)

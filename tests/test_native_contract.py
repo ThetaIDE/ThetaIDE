@@ -33,13 +33,13 @@ def test_legacy_or_missing_contract_is_rejected_without_installation(tmp_path,fi
     comp=HubComponent.from_dict(meta);comp.releases={comp.version:ReleaseInfo(comp.version,archive.as_uri(),'')}
     with pytest.raises(ValueError):installer.install(comp,install_dependencies=False)
     assert not installer.paths.installed_components.exists()
-    assert not installer.paths.config.exists()
+    assert not installer.paths.profiles.exists()
 
 
 def test_configs_registries_and_old_directories_do_not_establish_availability(tmp_path,monkeypatch):
     paths=WorkspacePaths(tmp_path)
-    config=paths.config/'model/ghost.yaml';config.parent.mkdir(parents=True);config.write_text('architecture: ghost\n')
-    source=paths.user('model')/'ghost';source.mkdir(parents=True)
+    config=paths.profiles/'model/ghost.yaml';config.parent.mkdir(parents=True);config.write_text('architecture: ghost\n')
+    source=paths.components/'ghost';source.mkdir(parents=True)
     (source/'model.py').write_text("raise AssertionError('legacy discovery imported source')\n")
     old=tmp_path/'in/envs/ghost';old.mkdir(parents=True)
     (old/'env_vectorized.py').write_text("raise AssertionError('legacy discovery imported environment')")
@@ -52,7 +52,7 @@ def test_configs_registries_and_old_directories_do_not_establish_availability(tm
 
 
 def test_preflight_proves_selected_provider_loads(tmp_path,monkeypatch):
-    root=WorkspacePaths(tmp_path).user('model')/'broken';package(root,'broken')
+    root=WorkspacePaths(tmp_path).components/'broken';package(root,'broken')
     (root/'model.py').write_text("import absent_native_dependency_123\nclass Model: pass\n")
     monkeypatch.setenv('THETA_WORKSPACE',str(tmp_path))
     from src.app.pipeline.validation import _model_exists
@@ -63,7 +63,7 @@ def test_preflight_proves_selected_provider_loads(tmp_path,monkeypatch):
 def test_alias_collisions_are_diagnosed_and_unknown_qualified_selectors_are_not_guessed(tmp_path,monkeypatch):
     paths=WorkspacePaths(tmp_path)
     for name in ('one','two'):
-        package(paths.user('model')/name,name,capabilities=[{'id':name,'kind':'model','entry_point':'model.py:Model','aliases':['shared']}])
+        package(paths.components/name,name,capabilities=[{'id':name,'kind':'model','entry_point':'model.py:Model','aliases':['shared']}])
     catalog=ProviderCatalog(paths)
     assert any('Duplicate capability model:shared' in d for d in catalog.diagnostics)
     with pytest.raises(DuplicateProvider):catalog.resolve('model','shared')
@@ -73,8 +73,8 @@ def test_alias_collisions_are_diagnosed_and_unknown_qualified_selectors_are_not_
 
 def test_export_refuses_to_infer_implementation_from_a_loose_config(tmp_path):
     paths=WorkspacePaths(tmp_path)
-    config=paths.config/'model/loose.yaml';config.parent.mkdir(parents=True);config.write_text('architecture: loose\n')
-    root=paths.user('model')/'loose';root.mkdir(parents=True)
+    config=paths.profiles/'model/loose.yaml';config.parent.mkdir(parents=True);config.write_text('architecture: loose\n')
+    root=paths.components/'loose';root.mkdir(parents=True)
     (root/'model.py').write_text("from src.app.core.model_registry import register_model\n@register_model('loose')\nclass Model: pass\n")
     from src.app.services.component_exporter import ComponentExporter,ComponentExportOptions
     output=tmp_path/'loose.zip'
@@ -112,7 +112,7 @@ def test_explicit_native_config_mapping_supplies_packaged_default(tmp_path):
     installer=HubInstaller(workspace(tmp_path/'workspace'),tmp_path/'state')
     installer.install(comp,install_dependencies=False)
     # Package defaults stay inside the package; install writes nothing to the config root.
-    assert not (installer.paths.config/'model/native.yaml').exists()
+    assert not (installer.paths.profiles/'model/native.yaml').exists()
     assert installer.paths.resolve_config('model/native.yaml')==installer.paths.installed_components/'native/configs/model/native.yaml'
     assert installer.paths.resolve_config('model/native.yaml').read_text()=='architecture: native\nwidth: 8\n'
 
@@ -124,7 +124,7 @@ def test_episode_outcomes_require_a_declared_runner_contract(tmp_path,monkeypatc
     from src.app.core.provider_loader import resolve_resource
     assert resolve_resource('src/app/train.py',paths)==paths.application/'src/app/train.py'
     assert resolve_resource('old/src/app/train.py',paths)==paths.root/'old/src/app/train.py'
-    root=paths.user('algorithm')/'native'
+    root=paths.components/'native'
     meta=package(root,kind='method',capabilities=[{'id':'native','kind':'algorithm',
         'entry_point':'model.py:Model'}])
     monkeypatch.setenv('THETA_WORKSPACE',str(tmp_path))

@@ -39,7 +39,7 @@ def test_auto_discover_plotters(tmp_path, monkeypatch):
         assert "reports" in plotters
 
     # Verify discovery can find plotters in installed modular subfolders
-    subpkg = tmp_path / workspace_layout("plotters", "mock_test_suite")
+    subpkg = tmp_path / workspace_layout("components", "mock_test_suite")
     subpkg.mkdir(parents=True, exist_ok=True)
     try:
         (subpkg / "__init__.py").write_text("", encoding="utf-8")
@@ -71,7 +71,7 @@ def test_auto_discover_plotters(tmp_path, monkeypatch):
 
 def test_base_plotter_config_resolution(tmp_path):
     """Verify that BasePlotter searches the workspace config/plot/ for Tier 1 default configs."""
-    cfg_dir = tmp_path / workspace_layout("config") / "plot"
+    cfg_dir = tmp_path / workspace_layout("profiles") / "plot"
     cfg_dir.mkdir(parents=True)
     cfg_file = cfg_dir / "test_diag.yaml"
     cfg_file.write_text("smoothing_window: 25\ndpi: 600\n", encoding="utf-8")

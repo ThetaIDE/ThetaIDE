@@ -21,7 +21,7 @@ def test_config_tree_fallback_uses_selected_workspace(tmp_path, monkeypatch):
     from workspace_helpers import workspace
     selected = workspace(tmp_path / 'selected')
     monkeypatch.setenv('THETA_WORKSPACE', str(selected))
-    assert find_config_root() == selected / workspace_layout('config')
+    assert find_config_root() == selected / workspace_layout('profiles')
 
 
 def test_managed_app_plugin_uses_catalog_identity_and_releases_contributions(tmp_path):

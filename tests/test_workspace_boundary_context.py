@@ -45,7 +45,7 @@ def test_inventory_preserves_ignored_bytes_modes_and_external_references(tmp_pat
     dataset.parent.mkdir(parents=True)
     dataset.write_bytes(b"ignored local input")
     dataset.chmod(0o640)
-    recipe = paths.config / "experiment/ignored.yaml"
+    recipe = paths.experiments / "ignored.yaml"
     recipe.parent.mkdir(parents=True)
     recipe.write_text("dataset_path: /external/data.npz\n")
     first = inventory(paths)
@@ -53,8 +53,8 @@ def test_inventory_preserves_ignored_bytes_modes_and_external_references(tmp_pat
     record = next(item for item in first["files"] if item["path"] == workspace_layout("datasets", "ignored.npz"))
     assert record["mode"] == 0o640
     assert record["tracked"] is False
-    assert next(item for item in first["files"] if item["path"] == workspace_layout("config", "experiment/ignored.yaml"))["selector"] == "experiment/ignored.yaml"
-    assert first["dataset_references"] == [{"file": workspace_layout("config", "experiment/ignored.yaml"), "field": "dataset_path",
+    assert next(item for item in first["files"] if item["path"] == workspace_layout("experiments", "ignored.yaml"))["selector"] == "experiment/ignored.yaml"
+    assert first["dataset_references"] == [{"file": workspace_layout("experiments", "ignored.yaml"), "field": "dataset_path",
                                                "value": "/external/data.npz", "external": True}]
     assert dataset.read_bytes() == b"ignored local input"
 
@@ -84,8 +84,8 @@ def test_plot_and_component_export_consume_effective_profiles_from_two_workspace
     for width, name in enumerate(('one', 'two'), 17):
         paths = WorkspacePaths(tmp_path / name)
         provider(paths, 'independent', width)
-        (paths.config / 'experiment/probe').mkdir(parents=True)
-        (paths.config / 'experiment/probe/run.yaml').write_text(f'group: probe\nseed: {width}\n')
+        (paths.experiments / 'probe').mkdir(parents=True)
+        (paths.experiments / 'probe/run.yaml').write_text(f'group: probe\nseed: {width}\n')
         override = ConfigurationFiles(paths).create_override('model/fixture/net')
         override.write_text(f'architecture: net\nwidth: {width + 10}\n')
         result = ComponentExporter(paths).export(override, ComponentExportOptions(output_path=paths.root / 'model.zip'))
@@ -111,9 +111,9 @@ def test_site_template_configuration_creates_user_override(tmp_path):
     original = resolved.file.read_bytes()
     configure(paths, 'lattice/default', {'host': 'test-alias', 'remote_root': '/scratch/test'})
     assert resolved.file.read_bytes() == original
-    assert defaults_path(paths, 'lattice/default') == paths.config / 'site/lattice/_defaults.yaml'
+    assert defaults_path(paths, 'lattice/default') == paths.profiles / 'site/lattice/_defaults.yaml'
     assert load(paths, 'lattice/default')['connection']['host'] == 'test-alias'
-    assert not paths.user('site').exists()
+    assert not paths.components.exists()
 
 
 def test_plotters_receive_the_workspace_explicitly(tmp_path):
@@ -141,9 +141,9 @@ def test_plot_worker_environment_uses_explicit_workspace(tmp_path, monkeypatch):
 def test_editor_group_metadata_uses_usr_profile(tmp_path):
     from frontend.config_model import ConfigTree
     paths = WorkspacePaths(tmp_path)
-    base = paths.config / 'experiment/example/_base.yaml'
+    base = paths.experiments / 'example/_base.yaml'
     base.parent.mkdir(parents=True)
     base.write_text('# @package _global_\nparadigm: supervised\nenv: example\nmethods: {first: {model: example}}\n')
-    group = ConfigTree(paths.config, workspace=paths).group('example')
+    group = ConfigTree(paths.profiles, workspace=paths).group('example')
     assert group.has_base and group.paradigm == 'supervised'
     assert group.env == 'example' and group.base_methods['first']['model'] == 'example'

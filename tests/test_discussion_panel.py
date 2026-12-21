@@ -984,7 +984,7 @@ def test_folder_delete_removes_every_figure_and_its_discussion(app, paths, monke
         assert not figure.exists() and not model.discussion_path(figure).exists()
     assert find(tree, "figs") is None
     assert other.exists()
-    assert (paths.config / "experiment/figs/online.yaml").exists()
+    assert (paths.experiments / "figs/online.yaml").exists()
     assert (paths.results / "logs" / target / "config.yaml").exists()
 
 

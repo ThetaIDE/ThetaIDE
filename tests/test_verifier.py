@@ -14,7 +14,7 @@ from src.app.workspace import WorkspacePaths
 
 def package(paths, kind, name, profile, *, schema=None, capability=None, requires=None):
     """A user component with one profile, and a parameter schema when it declares one."""
-    root = paths.user("package") / name
+    root = paths.components / name
     group = {"algorithm": "agent"}.get(kind, kind)
     (root / f"configs/{group}/{name}").mkdir(parents=True)
     (root / "provider.py").write_text("raise RuntimeError('the verifier must not import components')\n")
@@ -51,7 +51,7 @@ def problems(paths, text, *, name="probe", overrides=()):
 
 
 def write(paths, name, text):
-    file = paths.config / f"experiment/{name}.yaml"
+    file = paths.experiments / f"{name}.yaml"
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text("# @package _global_\n" + text)
 
@@ -165,7 +165,7 @@ def test_the_site_scheduler_declares_the_allocation_an_experiment_asks_for(paths
 
 
 def test_an_env_set_directly_is_checked_against_its_component(paths):
-    root = paths.user("package") / "world"
+    root = paths.components / "world"
     (root / "configs/env/world").mkdir(parents=True)
     (root / "provider.py").write_text("raise RuntimeError('not imported')\n")
     (root / "configs/env/world/small.yaml").write_text("name: world\nsize: 3\n")
@@ -235,7 +235,7 @@ def test_one_setting_is_checked_as_the_whole_config_would_be(paths, path, value,
 
 
 def sink(paths, name):
-    root = paths.user("package") / name
+    root = paths.components / name
     root.mkdir(parents=True)
     (root / "sink.py").write_text("raise RuntimeError('the verifier must not import components')\n")
     (root / ".theta_component.json").write_text(json.dumps({

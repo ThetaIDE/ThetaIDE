@@ -29,9 +29,11 @@ class TestFileTreeToolbar(unittest.TestCase):
     def setUp(self):
         QSettings("ThetaIDE", "ThetaIDE").clear()
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.root = workspace(self.temp_dir.name) / workspace_layout("config")
-        (self.root / "experiment" / "cartpole").mkdir(parents=True)
-        (self.root / "experiment" / "cartpole" / "exp1.yaml").write_text("experiment_id: exp1\n", encoding="utf-8")
+        base = Path(self.temp_dir.name).resolve()
+        self.root = workspace(base) / workspace_layout("profiles")
+        self.experiments = base / workspace_layout("experiments")
+        (self.experiments / "cartpole").mkdir(parents=True)
+        (self.experiments / "cartpole" / "exp1.yaml").write_text("experiment_id: exp1\n", encoding="utf-8")
         self.tree_exp = ConfigTreeWidget(root_dir=self.root, mode="experiments")
 
     def tearDown(self):
@@ -111,7 +113,7 @@ class TestFileTreeToolbar(unittest.TestCase):
             tree_comp.close()
 
     def test_config_toolbar_and_context_menu_use_the_same_delete_target(self):
-        (self.root / "agent").mkdir()
+        (self.root / "agent").mkdir(parents=True)
         (self.root / "agent" / "ppo.yaml").touch()
         components = ConfigTreeWidget(root_dir=self.root, mode="components")
         self.addCleanup(components.close)
@@ -138,15 +140,15 @@ class TestFileTreeToolbar(unittest.TestCase):
         widget.btn_add_to_archive.click()
         self.assertEqual(removed, [relative])
         self.assertFalse(widget.select_file(relative, emit_signal=False))
-        self.assertFalse((self.root / relative).exists())
-        self.assertEqual(restore_entry(widget.archive_directory / "exp1.yaml"), ((self.root / relative).resolve(),))
+        self.assertFalse(widget.location(relative).exists())
+        self.assertEqual(restore_entry(widget.archive_directory / "exp1.yaml"), (widget.location(relative).resolve(),))
         widget.populate()
         widget.select_file(relative, emit_signal=False)
         self.assertEqual(widget.tree.currentItem().text(0), "exp1")
 
     def test_expanding_a_group_follows_lazy_single_subfolders(self):
         widget = self.tree_exp
-        folder = self.root / "experiment" / "nested"
+        folder = self.experiments / "nested"
         leaf = folder / "only" / "deeper"
         leaf.mkdir(parents=True)
         (folder / "alongside.yaml").touch()
@@ -166,7 +168,7 @@ class TestFileTreeToolbar(unittest.TestCase):
         self.assertEqual(deeper.child(0).text(0), "experiment")
 
     def test_updated_sort_reorders_collapsed_ancestors_and_restores_default(self):
-        root = self.root / "experiment"
+        root = self.experiments
         older = root / "alpha" / "zulu"
         newer = root / "alpha" / "other"
         sibling = root / "zeta"

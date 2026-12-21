@@ -25,7 +25,7 @@ def test_snapshot_batch_receipts_and_incremental_upload(tmp_path, monkeypatch):
     with defaults_path(root, 'cluster').open('a') as profile:
         profile.write('auto_submit: true\nsubmission_shell: [sbatch, --wait]\n')
     paths = WorkspacePaths(root)
-    recipe = paths.config / 'experiment/thetaide/detached.yaml'
+    recipe = paths.experiments / 'thetaide/detached.yaml'
     base = '# @package _global_\ndefaults:\n- /experiment/thetaide/cartpole_ppo_reference\n- override /site: cluster/default\n- _self_\n'
     directories = []
     for value in ('first', 'second'):

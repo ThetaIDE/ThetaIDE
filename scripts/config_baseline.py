@@ -27,7 +27,7 @@ MISSING = "<absent>"
 
 def experiments(paths: WorkspacePaths) -> list[str]:
     """Runnable experiment selectors; files starting with ``_`` are shared parents."""
-    root = paths.config / "experiment"
+    root = paths.experiments
     return sorted(path.relative_to(root).with_suffix("").as_posix() for path in root.rglob("*.yaml")
                   if not path.name.startswith("_") and "methods" not in path.relative_to(root).parts)
 

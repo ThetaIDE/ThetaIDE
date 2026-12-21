@@ -17,7 +17,7 @@ def tuner_workspace(tmp_path_factory):
     root = tmp_path_factory.mktemp("sweep-preflight")
     paths = workspace_paths(root / "workspace")
     install_fixture(paths, "search-tuner", root / "archives")
-    agent = paths.root / workspace_layout("config", "agent/sb3/ppo.yaml")
+    agent = paths.root / workspace_layout("profiles", "agent/sb3/ppo.yaml")
     agent.parent.mkdir(parents=True)
     agent.write_text("learning_rate: 0.0003\n")
     _WORKSPACE = paths
@@ -65,7 +65,7 @@ def test_invalid_choice_values_fail_preflight(value):
 
 def test_sb3_pruning_is_accepted_before_launch():
     cfg = config()
-    cfg["methods"]["one"]["entrypoint"] = workspace_layout("algorithms", "sb3-suite/sb3_runner.py")
+    cfg["methods"]["one"]["entrypoint"] = workspace_layout("components", "sb3-suite/sb3_runner.py")
     cfg["tuning"]["options"] = {"search": {"pruner": "median"}}
     _validate_tuning(cfg)
 

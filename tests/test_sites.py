@@ -37,7 +37,7 @@ def test_one_batch_job_per_enabled_method(tmp_path, monkeypatch):
         "methods": {"params": {"gamma": .98}, "first method": {"model": "dnn"},
                     "disabled": {"enabled": False, "model": "dnn"}, "second": {"model": "dnn"}},
     })
-    recipe = tmp_path / workspace_layout("config", "experiment/demo/exp.yaml")
+    recipe = tmp_path / workspace_layout("experiments", "demo/exp.yaml")
     recipe.parent.mkdir(parents=True)
     recipe.write_text("methods: {}\n")
     submitted, launches = [], []
@@ -169,7 +169,7 @@ def test_launch_jobs_own_only_their_method(tmp_path):
 def project(root):
     (root / 'src/app').mkdir(parents=True)
     (root / 'src/app/worker.py').write_text('print("original")\n')
-    (root / workspace_layout('config')).mkdir(parents=True)
+    (root / workspace_layout('profiles')).mkdir(parents=True)
     (root / 'run_pipeline.py').write_text('# runner\n')
     workspace(root)
     from component_fixtures import install_fixture
@@ -399,14 +399,15 @@ def test_status_and_cancellation_dispatch_to_the_receipts_scheduler(tmp_path):
 def test_hydra_inherits_and_overrides_site_group(tmp_path, monkeypatch):
     monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
     from src.app.pipeline.compose import compose_experiment
-    config = tmp_path / workspace_layout('config')
-    (config / 'experiment/g').mkdir(parents=True)
-    (config / 'site').mkdir()
-    (config / 'experiment/_base.yaml').write_text('# @package _global_\ndefaults:\n  - override /site: local\n')
+    config = tmp_path / workspace_layout('profiles')
+    experiments = tmp_path / workspace_layout('experiments')
+    (experiments / 'g').mkdir(parents=True)
+    (config / 'site').mkdir(parents=True)
+    (experiments / '_base.yaml').write_text('# @package _global_\ndefaults:\n  - override /site: local\n')
     (config / 'site/local.yaml').write_text('scheduler: local\n')
     (config / 'site/cluster.yaml').write_text('scheduler: batch\n')
-    (config / 'experiment/g/_base.yaml').write_text('# @package _global_\ndefaults:\n  - override /site: cluster\n  - _self_\n')
-    (config / 'experiment/g/test.yaml').write_text('# @package _global_\ndefaults:\n  - _self_\n')
+    (experiments / 'g/_base.yaml').write_text('# @package _global_\ndefaults:\n  - override /site: cluster\n  - _self_\n')
+    (experiments / 'g/test.yaml').write_text('# @package _global_\ndefaults:\n  - _self_\n')
     composed = compose_experiment('g/test', workspace=WorkspacePaths(tmp_path))
     assert composed.cfg.site.scheduler == 'batch'
     assert compose_experiment('g/test', ['site=local'], workspace=WorkspacePaths(tmp_path)).cfg.site.scheduler == 'local'

@@ -36,10 +36,10 @@ def parse(text):
 def group_with_base(root, text):
     from src.app.workspace import WorkspacePaths
     paths = WorkspacePaths(Path(root))
-    base = paths.config / "experiment/demo/_base.yaml"
+    base = paths.experiments / "demo/_base.yaml"
     base.parent.mkdir(parents=True)
     base.write_text(text, encoding="utf-8")
-    return ConfigTree(paths.config, workspace=paths).group("demo")
+    return ConfigTree(paths.profiles, workspace=paths).group("demo")
 
 
 class TestGroupDiscovery(unittest.TestCase):
@@ -73,9 +73,9 @@ class TestGroupDiscovery(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             from src.app.workspace import WorkspacePaths
             from workspace_helpers import workspace_paths
-            root = workspace_paths(Path(tmp)).config
-            (root / "experiment" / "empty_group").mkdir(parents=True)
-            self.assertIn("empty_group", ConfigTree(root).groups)
+            paths = workspace_paths(Path(tmp))
+            (paths.experiments / "empty_group").mkdir(parents=True)
+            self.assertIn("empty_group", ConfigTree(paths.profiles, workspace=paths).groups)
 
 
 class TestGroupBaseYaml(unittest.TestCase):

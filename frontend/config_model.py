@@ -70,10 +70,10 @@ def config_fingerprint(config_root: Path, *, workspace=None, memo=None, include_
     paths = workspace or WorkspacePaths.from_config_root(root)
     with provider_discovery_snapshot():
         candidates = set(paths.manifests())
-        roots = dict.fromkeys((root, *paths.config_roots()))
+        roots = dict.fromkeys((root, *paths.config_folders()))
     candidates.add(paths.data_dir / "provider_overrides.json")
     candidates.add(paths.data_dir / "extensions.json")
-    experiments = root / "experiment"
+    experiments = paths.experiments
     group_defaults_stem = Path(GROUP_DEFAULTS).stem
     extensions = (".yaml", ".yml")
     group_defaults = tuple(group_defaults_stem + extension for extension in extensions)
@@ -98,7 +98,6 @@ def _yaml_files(directory: Path) -> list[Path]:
 from src.app.config_resolution import GROUP_DEFAULTS, is_group_defaults
 from src.app.core.requirements import SELECTION_KINDS as _SELECTION_KINDS
 from src.app.pipeline.inheritance import inherited_config
-from src.app.workspace import workspace_layout
 
 
 @dataclass(frozen=True)
@@ -347,7 +346,6 @@ class ConfigTree:
                 if name in collection:
                     collection[name] = replace(collection[name], parameter_schema=resolved.schema)
 
-        experiment_root = self.config_root / "experiment"
         self.experiments: dict[str, Experiment] = {}
         for name, path in profile_files("experiment"):
                 if path.name.startswith("_") or path.parent.name == "methods" or "/methods/" in path.as_posix():
@@ -453,7 +451,7 @@ class ConfigTree:
 
     def create_folder(self, group: str, subpath: str) -> Path:
         """Create a new organizational folder under an experiment group."""
-        folder = self.config_root / "experiment" / group / subpath
+        folder = self.workspace.experiments / group / subpath
         folder.mkdir(parents=True, exist_ok=True)
         self.refresh_groups()
         return folder
@@ -483,7 +481,7 @@ class ConfigTree:
         """The config tree of the process workspace (``WorkspacePaths.for_process()``)."""
         from src.app.workspace import WorkspacePaths
         paths = WorkspacePaths.for_process()
-        return cls(paths.config, workspace=paths)
+        return cls(paths.profiles, workspace=paths)
 
     def visible_environments(self):
         return {env.name: env for env in self.environments.values()}.values()
@@ -563,7 +561,7 @@ class ConfigTree:
         if self._experiment_groups is None:
             names = {Path(key).parts[1] for key in self.resolver.selectors("experiment") if len(Path(key).parts) > 2}
             # A workspace group folder is a group before it holds any profile.
-            own = self.workspace.config / "experiment"
+            own = self.workspace.experiments
             names |= {d.name for d in own.iterdir() if d.is_dir() and not d.name.startswith((".", "_"))} if own.is_dir() else set()
             self._experiment_groups = sorted(names)
         return self._experiment_groups
@@ -619,7 +617,9 @@ class ConfigTree:
 
     def parameter_schema_for_config(self, config_path: str | Path) -> dict[str, Any]:
         """Find a component-manifest schema for a config profile path."""
-        schema = self.component_parameter_schemas.get(Path(config_path).as_posix().removeprefix(workspace_layout("config") + "/"))
+        path = Path(config_path)
+        # A selector, or a path to a workspace config file.
+        schema = self.component_parameter_schemas.get(self.workspace.config_selector(self.workspace.root / path) or path.as_posix())
         return dict(schema) if schema else {}
 
     def agent_parameter_schema(self, agent_name: str | None, path: tuple[str, ...] = ()) -> dict[str, Any]:

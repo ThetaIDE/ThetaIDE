@@ -21,7 +21,7 @@ def remote_project(tmp_path, monkeypatch):
     (local / 'src/app').mkdir(parents=True)
     component = local / 'src/app/component.py'
     component.write_text('version = 1\n')
-    yaml = local / workspace_layout('config', 'group/run.yaml')
+    yaml = local / workspace_layout('profiles', 'group/run.yaml')
     yaml.parent.mkdir(parents=True)
     yaml.write_text('seed: 1\n')
     (local / 'run_pipeline.py').write_text('# launcher\n')
@@ -69,7 +69,7 @@ def remote_project(tmp_path, monkeypatch):
 
 def test_push_transfers_only_changed_files_and_retains_pinned_archives(tmp_path, monkeypatch):
     local, remote, batches = remote_project(tmp_path, monkeypatch)
-    component, yaml = local / 'src/app/component.py', local / workspace_layout('config', 'group/run.yaml')
+    component, yaml = local / 'src/app/component.py', local / workspace_layout('profiles', 'group/run.yaml')
     from omegaconf import OmegaConf
     fake_bundles(monkeypatch, OmegaConf.create({'site': {'name': 'cluster', 'scheduler': 'batch'}}))
     push = lambda: transfer.push(local, 'cluster', 'group/run')
@@ -81,9 +81,9 @@ def test_push_transfers_only_changed_files_and_retains_pinned_archives(tmp_path,
     os.utime(yaml, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
     second = push()
     payloads = lambda batch: [name for name in batch if not name.startswith('.theta')]
-    assert payloads(batches[1]) == [workspace_layout('config', 'group/run.yaml')]
+    assert payloads(batches[1]) == [workspace_layout('profiles', 'group/run.yaml')]
     assert (remote / 'src/app/component.py').stat().st_ino == original_inode
-    assert (remote / workspace_layout('config', 'group/run.yaml')).read_text() == 'seed: 2\n'
+    assert (remote / workspace_layout('profiles', 'group/run.yaml')).read_text() == 'seed: 2\n'
     push()
     assert payloads(batches[2]) == []
     component.write_text('version = 2\n')
@@ -96,15 +96,15 @@ def test_push_transfers_only_changed_files_and_retains_pinned_archives(tmp_path,
     for result, seed in [(first, 'seed: 1\n'), (second, 'seed: 2\n')]:
         destination = tmp_path / result['bundle_sha256']
         extract(remote / '.thetaide/bundles' / (result['bundle_sha256'] + '.zip'), destination)
-        assert (destination / workspace_layout('config', 'group/run.yaml')).read_text() == seed
+        assert (destination / workspace_layout('profiles', 'group/run.yaml')).read_text() == seed
         assert (destination / 'src/app/component.py').read_text() == 'version = 1\n'
 
     yaml.write_text('seed: 3\n')
     staged = transfer.push(local, 'cluster', 'group/run', defer_activation=True)
-    assert (remote / workspace_layout('config', 'group/run.yaml')).read_text() == 'seed: 2\n'
-    assert payloads(batches[-1]) == [workspace_layout('config', 'group/run.yaml')]
+    assert (remote / workspace_layout('profiles', 'group/run.yaml')).read_text() == 'seed: 2\n'
+    assert payloads(batches[-1]) == [workspace_layout('profiles', 'group/run.yaml')]
     staged = transfer.push(local, 'cluster', 'group/run', defer_activation=True)
-    assert (remote / workspace_layout('config', 'group/run.yaml')).read_text() == 'seed: 2\n'
+    assert (remote / workspace_layout('profiles', 'group/run.yaml')).read_text() == 'seed: 2\n'
     assert payloads(batches[-1]) == []
     activation, experiment = staged['compute_command'].split(' && exec ')
     executable, launcher, namespace, action, _, root, _, source, _, digest = shlex.split(activation)
@@ -114,9 +114,9 @@ def test_push_transfers_only_changed_files_and_retains_pinned_archives(tmp_path,
     assert digest == staged['bundle_sha256']
     with pytest.raises(ValueError, match='Staged bundle changed'):
         transfer.activate(root, source, bundle_sha256=first['bundle_sha256'])
-    assert (remote / workspace_layout('config', 'group/run.yaml')).read_text() == 'seed: 2\n'
+    assert (remote / workspace_layout('profiles', 'group/run.yaml')).read_text() == 'seed: 2\n'
     transfer.activate(root, source, bundle_sha256=digest)
-    assert (remote / workspace_layout('config', 'group/run.yaml')).read_text() == 'seed: 3\n'
+    assert (remote / workspace_layout('profiles', 'group/run.yaml')).read_text() == 'seed: 3\n'
 
 
 def test_push_uploads_the_inputs_the_site_declares_and_no_other_dataset(tmp_path, monkeypatch):

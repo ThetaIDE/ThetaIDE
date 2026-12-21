@@ -9,7 +9,7 @@ from src.app.workspace import workspace_layout
 
 
 def authored_model(workspace, name):
-    root = workspace / workspace_layout("models") / name
+    root = workspace / workspace_layout("components") / name
     root.mkdir(parents=True)
     (root / "model.py").write_text("class Model: pass\n")
     (root / ".theta_component.json").write_text(json.dumps({

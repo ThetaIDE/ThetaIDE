@@ -137,10 +137,7 @@ def validate_native_package(meta, source):
         relative = path.relative_to(source).as_posix()
         if relative.startswith(protected):
             raise ValueError(f"Protected workspace payload: {relative}; use package-owned resources")
-    from src.app.workspace import RESERVED_RESEARCH_DIRECTORIES
     for name, declaration in (meta.get('workspace_resources') or {}).items():
-        if name in RESERVED_RESEARCH_DIRECTORIES:
-            raise ValueError(f'Workspace resource {name!r} is a reserved workspace directory')
         if 'path' in declaration and not resource(declaration['path']).is_dir():
             raise ValueError(f'workspace_resources.{name}.path must name a package directory')
     for cap in meta['capabilities']:

@@ -7,7 +7,8 @@ import pytest
 import yaml
 
 pytest.importorskip("PyQt6")
-from PyQt6.QtCore import QPoint, QRect
+from PyQt6.QtCore import QEvent, QObject, QPoint, QRect
+from PyQt6.QtGui import QWindow
 from PyQt6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
@@ -36,9 +37,6 @@ app = QApplication.instance() or QApplication([])
 
 
 def test_replaced_cards_never_become_windows_while_show_events_are_pending(viewer):
-    from PyQt6.QtCore import QEvent, QObject
-    from PyQt6.QtGui import QWindow
-
     widget, _, root = viewer
     path = root / "component.yaml"
     path.write_text(yaml.safe_dump({"seed": 1, "resources": {"cores": 2}, "logging": {"level": "info"}}))
@@ -72,6 +70,63 @@ def test_replaced_cards_never_become_windows_while_show_events_are_pending(viewe
         assert len(boxes(widget)) == 3
     finally:
         app.removeEventFilter(observer)
+
+
+@pytest.mark.parametrize("experiment,auto_save", [
+    pytest.param(False, True, id="component-autosave"),
+    pytest.param(False, False, id="component-manual-save"),
+    pytest.param(True, True, id="experiment-autosave"),
+])
+def test_adding_to_a_visible_form_keeps_it_in_place(viewer, monkeypatch, experiment, auto_save):
+    widget = viewer[0]
+    widget.is_component_mode = not experiment
+    widget.auto_save = auto_save
+    if experiment:
+        monkeypatch.setattr(widget, "_get_resolved_defaults", lambda: {
+            "methods": {"Inherited": {"agent": "demo"}},
+        })
+        load(viewer, {}, "experiment/demo/test.yaml")
+        action = next(a for a in widget.btn_add_block.menu().actions() if a.text() == "Checkpoint Settings")
+        key = "checkpoint"
+    else:
+        schema = {"properties": {"scale": {"type": "integer", "default": 1}}}
+        monkeypatch.setattr(widget, "_component_parameter_schema", lambda path: schema if not path else {})
+        load(viewer, {"resources": {"cores": 2}}, "model/test.yaml")
+        add = next(b for b in boxes(widget)[0].findChildren(QToolButton) if b.property("parameterAdd"))
+        action = next(a for a in add.menu().actions() if a.text() == "scale")
+        key = "scale"
+
+    windows = []
+    widths = [widget.container.width()]
+
+    class FormObserver(QObject):
+        def eventFilter(self, watched, event):
+            if watched is widget.container and event.type() == QEvent.Type.Resize:
+                widths.append(event.size().width())
+            if event.type() == QEvent.Type.Show and (
+                isinstance(watched, QWidget) and watched.isWindow()
+                or isinstance(watched, QWindow) and watched.parent() is None
+            ):
+                windows.append(watched.objectName())
+            return False
+
+    observer = FormObserver()
+    app.installEventFilter(observer)
+    try:
+        action.trigger()
+        app.processEvents()
+    finally:
+        app.removeEventFilter(observer)
+
+    assert not windows
+    assert min(widths) == min(widths[0], widget.container.width())
+    assert key in widget.raw_data
+    if experiment:
+        assert widget.findChild(QLabel, "inheritedMethods").isVisible()
+    if auto_save:
+        assert yaml.safe_load(widget.current_path.read_text())[key] == widget.raw_data[key]
+    else:
+        assert widget.dirty_status.isVisibleTo(widget)
 
 
 def test_long_parameter_label_shows_its_whole_text_beside_the_editor(viewer):
@@ -443,7 +498,7 @@ def test_required_model_selector_is_visible_without_an_explicit_override(viewer,
 
 @pytest.fixture
 def viewer(tmp_path):
-    root = tmp_path / workspace_layout("config")
+    root = tmp_path / workspace_layout("profiles")
     from component_fixtures import install_fixture
     install_fixture(tmp_path, "search-tuner", tmp_path / "archives")
     install_fixture(tmp_path, "batch-scheduler", tmp_path / "archives")
@@ -467,7 +522,7 @@ def viewer(tmp_path):
 
 def write_base(viewer, data, folder="demo"):
     """Write experiment/<folder>/_base.yaml in the viewer's workspace."""
-    path = viewer[1].config_root / "experiment" / folder / "_base.yaml"
+    path = viewer[1].workspace.experiments / folder / "_base.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("# @package _global_\n" + yaml.safe_dump(data, sort_keys=False))
     return path
@@ -1926,7 +1981,7 @@ def test_real_component_monitors_show_individual_toggles_before_a_run(tmp_path):
     from src.app.telemetry.monitors import available_monitors
 
     from conftest import base_workspace
-    tree = ConfigTree(base_workspace() / workspace_layout("config"))
+    tree = ConfigTree(base_workspace() / workspace_layout("profiles"))
     set_config_tree(tree)
     data = {"telemetry": {"monitors": {"enabled": True, "disabled": []}},
             "methods": {"demo": {"agent": "sb3-dev/ppo", "model": {
@@ -2247,7 +2302,7 @@ def test_removing_invalid_monitor_instance_clears_warning_and_preserves_componen
     from src.app.telemetry.monitors import available_monitors
 
     from conftest import base_workspace
-    set_config_tree(ConfigTree(base_workspace() / workspace_layout("config")))
+    set_config_tree(ConfigTree(base_workspace() / workspace_layout("profiles")))
     data = {"telemetry": {"monitors": {"enabled": True, "disabled": []}},
             "methods": {"demo": {"agent": "sb3-dev/ppo", "model": {
                 "name": "blendrl-dev", "neural": {"name": "dnn"}, "symbolic": {"name": "nsfr"}}}}}
@@ -2697,7 +2752,7 @@ def test_unselected_saved_tuner_requires_explicit_choice_and_preserves_ranges(vi
     from src.app.workspace import WorkspacePaths
     widget, _, root = viewer
     paths = WorkspacePaths(root, application=root / 'empty-application')
-    shutil.copytree(Path(__file__).parent / 'fixtures/contribution_tuner', root / workspace_layout('tuners', 'lattice'))
+    shutil.copytree(Path(__file__).parent / 'fixtures/contribution_tuner', root / workspace_layout('components', 'lattice'))
     widget._loader_paths = lambda: paths
     tuning = {'direction': 'maximize', 'options': {'lattice': {'token': 'configured'}}}
     if selector is not None:
@@ -2743,7 +2798,7 @@ def test_independent_tuner_setup_readiness_defaults_and_required_children(viewer
     from src.app.core.provider_catalog import get_catalog
     installed = get_catalog(paths).package('search-tuner')
     assert HubInstaller(paths.root, paths.data_dir).uninstall(HubComponent.from_dict(installed.manifest))
-    shutil.copytree(Path(__file__).parent / 'fixtures/contribution_tuner', root / workspace_layout('tuners', 'lattice'))
+    shutil.copytree(Path(__file__).parent / 'fixtures/contribution_tuner', root / workspace_layout('components', 'lattice'))
     widget._loader_paths = lambda: paths
     dimension = {'type': 'int', 'low': 16, 'high': 64}
     widget = load(viewer, {'methods': {'params': {'batch_size': 32,

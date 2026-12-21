@@ -20,7 +20,7 @@ def paths(tmp_path, monkeypatch):
 
 
 def write(paths, name, text):
-    path = paths.config / name
+    path = paths.config_location(name)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
 
@@ -64,7 +64,7 @@ def test_a_nested_folder_shows_its_group_defaults_and_new_experiments_inherit_th
     from frontend.config_model import ConfigTree, experiment_yaml, is_group_defaults_path
     assert is_group_defaults_path("experiment/A/B/_base.yaml") and is_group_defaults_path("experiment/_base.yaml")
     assert not is_group_defaults_path("experiment/A/_protocol.yaml")
-    group = ConfigTree(paths.config, workspace=paths).group("A/B")
+    group = ConfigTree(paths.profiles, workspace=paths).group("A/B")
     assert group.has_base
     write(paths, "experiment/A/B/new.yaml", experiment_yaml("new", None))
     assert composed(paths, "A/B/new").b == 2

@@ -13,7 +13,7 @@ def all_profiles(paths):
     resolver = paths.config_resolver()
     def resolve(selector):
         resolved = resolver.resolve(selector)
-        return resolved.file if resolved is not None else paths.config / selector
+        return resolved.file if resolved is not None else paths.config_location(selector)
     return {Path(selector).relative_to("site").with_suffix("").as_posix(): resolve(selector)
             for selector in resolver.selectors("site")}
 
@@ -68,14 +68,14 @@ def _default_resources(root, scheduler):
 def create(root, name, data=None, variants=None, *, scheduler=None):
     """Author a site component. `scheduler` names an installed scheduler capability;
     omitted, the profile records none and launch reports the missing selection."""
-    component = safe_path(root, workspace_layout('site', name))
+    component = safe_path(root, workspace_layout('components', name))
     directory = component / 'configs/site' / name
     directory.mkdir(parents=True, exist_ok=True)
     data = dict(data or {'scheduler': scheduler, 'venv_dir': 'venv', **_default_resources(root, scheduler)})
     data.setdefault('connection', {'host': None, 'remote_root': None, 'python': 'venv/bin/python3',
-        'ssh_config': workspace_layout('site', name, 'ssh_config'), 'ssh_connect_timeout_seconds': 60,
+        'ssh_config': workspace_layout('components', name, 'ssh_config'), 'ssh_connect_timeout_seconds': 60,
         'rsync_executable': 'rsync', 'remote_rsync': 'rsync'})
-    data.setdefault('shortcuts', {'directory': workspace_layout('site', name, 'bin')})
+    data.setdefault('shortcuts', {'directory': workspace_layout('components', name, 'bin')})
     note = '' if data.get('scheduler') else '# Set scheduler to the capability ID of an installed scheduler component.\n'
     (directory / '_defaults.yaml').write_text('# @package site\n' + note + yaml.safe_dump(data, sort_keys=False))
     for profile, overrides in {'default': {}, **(variants or {})}.items():

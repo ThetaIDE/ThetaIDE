@@ -67,7 +67,7 @@ def test_uninstalling_a_site_package_preserves_the_users_override(tmp_path):
 
 def test_independent_scheduler_uses_the_same_dispatch(tmp_path):
     paths = WorkspacePaths(tmp_path)
-    root = paths.user('package') / 'independent-scheduler'
+    root = paths.components / 'independent-scheduler'
     root.mkdir(parents=True)
     (root / 'scheduler.py').write_text('class Scheduler:\n api_version = 3\n def validate_allocation(self, cfg, *, paths=None): return {"workspace": str(paths.root)}\n')
     (root / '.theta_component.json').write_text(json.dumps({'id': 'independent-scheduler', 'name': 'Independent', 'version': '1.0.0',
@@ -103,7 +103,7 @@ def test_new_site_records_only_an_explicit_scheduler(tmp_path):
     from src.app.sites.catalog import create, load
     root = tmp_path / 'workspace'
     create(root, 'unset')
-    defaults = (root / workspace_layout('sites', 'unset/configs/site/unset/_defaults.yaml')).read_text()
+    defaults = (root / workspace_layout('components', 'unset/configs/site/unset/_defaults.yaml')).read_text()
     assert 'installed scheduler component' in defaults and yaml.safe_load(defaults)['scheduler'] is None
     with pytest.raises(ValueError, match='must name a scheduler capability'):
         scheduler({'site': load(root, 'unset/default')})
@@ -115,7 +115,7 @@ def test_site_check_uses_the_selected_schedulers_remote_requirements(tmp_path, m
     from src.app.sites import transfer
     from src.app.sites.catalog import create, configure
     paths = WorkspacePaths(tmp_path)
-    root = paths.user('package') / 'independent-scheduler'
+    root = paths.components / 'independent-scheduler'
     root.mkdir(parents=True)
     (root / 'scheduler.py').write_text(
         'class Scheduler:\n api_version = 3\n'

@@ -8,7 +8,6 @@ provides ``figure/vega-lite-v1``; ``fixture_table`` does not), run metrics for
 
 import shutil
 from pathlib import Path
-from src.app.workspace import workspace_layout
 
 DISCUSSION_FIXTURE = Path(__file__).parent / "fixtures" / "discussion"
 
@@ -17,7 +16,7 @@ def build_discussion_workspace(root):
     from conftest import base_workspace
     root = Path(root)
     shutil.copytree(base_workspace(), root, dirs_exist_ok=True)
-    shutil.copytree(DISCUSSION_FIXTURE, root / workspace_layout("research"), dirs_exist_ok=True,
+    shutil.copytree(DISCUSSION_FIXTURE, root, dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     return root
 

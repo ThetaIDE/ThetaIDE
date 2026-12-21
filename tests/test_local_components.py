@@ -21,7 +21,7 @@ from workspace_helpers import workspace
 @pytest.fixture
 def model_workspace(tmp_path):
     root = tmp_path
-    source = root / workspace_layout('models', 'parent')
+    source = root / workspace_layout('components', 'parent')
     source.mkdir(parents=True)
     (root / 'pyproject.toml').write_text('version = "0.1.0"\n')
     (source / '__init__.py').write_text('from .model import Example\n')
@@ -33,7 +33,7 @@ def model_workspace(tmp_path):
         path = source / 'configs' / profile
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('architecture: parent\nchild:\n  name: external_child\n')
-    meta = dict(id='parent', name='Parent', kind='model', version='1.0.0', target_path=workspace_layout('models', 'parent'), config_path=profiles[0], config_paths=profiles, aliases=['legacy_parent'], parameter_schema={'type': 'object', 'properties': {}, 'x-theta-config-schemas': {p: {'properties': {'width': {'type': 'integer'}}} for p in profiles}})
+    meta = dict(id='parent', name='Parent', kind='model', version='1.0.0', target_path=workspace_layout('components', 'parent'), config_path=profiles[0], config_paths=profiles, aliases=['legacy_parent'], parameter_schema={'type': 'object', 'properties': {}, 'x-theta-config-schemas': {p: {'properties': {'width': {'type': 'integer'}}} for p in profiles}})
     meta.pop('target_path')
     meta.update(storage_version=3,api_version=1,capabilities=[{'id':'parent','kind':'model','entry_point':'model.py:Example','aliases':['legacy_parent']}],
         payload={'implementations':['__init__.py','model.py'],'resources':['rules.txt'],'configs':{v:'configs/'+v for v in profiles}})
@@ -42,7 +42,7 @@ def model_workspace(tmp_path):
 
 
 def cfg(workspace):
-    return WorkspacePaths(workspace).config
+    return WorkspacePaths(workspace).profiles
 
 
 def runtime(workspace, component):
@@ -59,23 +59,23 @@ def test_independent_identity_direct_save_profiles_context_and_hide(model_worksp
     ws, config = model_workspace
     service = LocalComponents(ws)
     copied = service.deep_copy(config, 'fork', 'My fork')
-    assert copied == ws / workspace_layout('models', 'fork/configs/model/fork/default.yaml')
-    meta = json.loads((ws / workspace_layout('models', 'fork/.theta_component.json')).read_text())
+    assert copied == ws / workspace_layout('components', 'fork/configs/model/fork/default.yaml')
+    meta = json.loads((ws / workspace_layout('components', 'fork/.theta_component.json')).read_text())
     assert set(meta['config_paths']) == {'model/fork/default.yaml', 'model/fork/wide.yaml'}
     assert set(meta['parameter_schema']['x-theta-config-schemas']) == set(meta['config_paths'])
     assert 'aliases' not in meta
     assert meta['parent']['id'] == 'parent'
     assert WorkspacePaths(ws).resolve_config('model/fork/default.yaml') == copied
-    assert not (ws/workspace_layout('models', 'fork/configs/model/parent/default.yaml')).exists()
+    assert not (ws/workspace_layout('components', 'fork/configs/model/parent/default.yaml')).exists()
     assert not (cfg(ws) / 'model/fork').exists()
-    assert (ws / workspace_layout('models', 'fork/rules.txt')).read_text() == 'owned asset'
+    assert (ws / workspace_layout('components', 'fork/rules.txt')).read_text() == 'owned asset'
     assert yaml.safe_load(copied.read_text())['child']['name'] == 'external_child'
     assert runtime(ws, 'parent') == runtime(ws, 'fork') == '1'
-    implementation = ws / workspace_layout('models', 'fork/model.py')
+    implementation = ws / workspace_layout('components', 'fork/model.py')
     implementation.write_text(implementation.read_text().replace('return 1', 'return 77'))
     assert runtime(ws, 'fork') == '77'
     assert runtime(ws, 'parent') == '1'
-    parent = ws / workspace_layout('models', 'parent/model.py')
+    parent = ws / workspace_layout('components', 'parent/model.py')
     parent.write_text(parent.read_text().replace('return 1', 'return 23'))
     assert runtime(ws, 'parent') == '23'
     assets, context = service.context(copied)
@@ -91,7 +91,7 @@ def test_uninstall_reinstall_retains_saved_source_and_offline_catalog(model_work
     ws, config = model_workspace
     service = LocalComponents(ws)
     service.deep_copy(config, 'fork')
-    implementation = ws / workspace_layout('models', 'fork/model.py')
+    implementation = ws / workspace_layout('components', 'fork/model.py')
     implementation.write_text(implementation.read_text().replace('return 1', 'return 42'))
     component = service.entries()[0]
     installer = HubInstaller(workspace(ws), ws / '.thetaide')
@@ -101,7 +101,7 @@ def test_uninstall_reinstall_retains_saved_source_and_offline_catalog(model_work
     assert not implementation.exists()
     assert WorkspacePaths(ws).config_resolver().resolve('model/fork/default.yaml') is None
     assert Path(service.state()['records']['fork']['package']).is_dir()
-    assert (ws / workspace_layout('models', 'parent/model.py')).exists()
+    assert (ws / workspace_layout('components', 'parent/model.py')).exists()
     service.restore_authored(component)
     assert runtime(ws, 'fork') == '42'
     index = ws / 'index.json'
@@ -122,14 +122,14 @@ def test_conflict_and_failed_install_roll_back(model_workspace, monkeypatch):
         service.deep_copy(config, 'legacy_parent')
     original = config.read_bytes()
     def failed(self, boundary, identity):
-        target = ws / workspace_layout('models', 'broken')
+        target = ws / workspace_layout('components', 'broken')
         target.mkdir(parents=True, exist_ok=True)
         (target / 'partial.py').write_text('partial')
         raise OSError('interrupted')
     monkeypatch.setattr(LocalComponents, '_authoring_failure_point', failed)
     with pytest.raises(OSError, match='interrupted'):
         service.deep_copy(config, 'broken')
-    assert not (ws / workspace_layout('models', 'broken')).exists()
+    assert not (ws / workspace_layout('components', 'broken')).exists()
     assert 'broken' not in service.state()['records']
     assert not (service.root / 'packages/broken').exists()
     assert original == config.read_bytes()
@@ -138,7 +138,7 @@ def test_conflict_and_failed_install_roll_back(model_workspace, monkeypatch):
 def test_abandoned_copy_recovery(model_workspace, monkeypatch):
     ws, config = model_workspace
     service = LocalComponents(ws)
-    source = ws / workspace_layout('models', 'interrupted')
+    source = ws / workspace_layout('components', 'interrupted')
     package = service.root / 'packages/interrupted'
     source.mkdir()
     package.mkdir(parents=True)
@@ -195,7 +195,7 @@ def test_hub_installed_filter_and_editor_routing(model_workspace, monkeypatch):
                     lambda root, **kwargs: routed.append((root, kwargs)) or True,
                     lambda: False)
     assert not editor.prepare_component_copy()
-    assert editor.open_folder(ws / workspace_layout('models', 'fork'), initial_file=ws / workspace_layout('models', 'fork/model.py'), owned_paths=[copied])
+    assert editor.open_folder(ws / workspace_layout('components', 'fork'), initial_file=ws / workspace_layout('components', 'fork/model.py'), owned_paths=[copied])
     assert routed[0][1]['owned_paths'] == [copied]
     viewer.deleteLater()
     view.deleteLater()
@@ -205,21 +205,21 @@ def test_hub_installed_filter_and_editor_routing(model_workspace, monkeypatch):
 def test_profile_copy_rejects_old_imports_and_preserves_relative_imports(model_workspace):
     ws, config = model_workspace
     config.write_text('width: 16\n')
-    source = ws / workspace_layout('models', 'parent')
+    source = ws / workspace_layout('components', 'parent')
     (source / 'helper.py').write_text('VALUE = 10\n')
     (source / '__init__.py').write_text('from src.usr.models.parent.model import Example\n')
     service=LocalComponents(ws)
     with pytest.raises(ValueError,match='package-relative imports'):service.deep_copy(config,'fork')
-    assert not (ws/workspace_layout('models', 'fork')).exists()
+    assert not (ws/workspace_layout('components', 'fork')).exists()
     (source/'__init__.py').write_text('from src.app.core.model_registry import register_model\n')
     with pytest.raises(ValueError,match='through src.app.api only'):service.deep_copy(config,'fork')
-    assert not (ws/workspace_layout('models', 'fork')).exists()
+    assert not (ws/workspace_layout('components', 'fork')).exists()
     (source/'__init__.py').write_text('from src.app.api.models import register_model\nfrom . import helper as own_package\nfrom .model import Example\n')
     manifest=source/'.theta_component.json';meta=json.loads(manifest.read_text())
     meta['payload']['implementations'].append('helper.py');manifest.write_text(json.dumps(meta))
     copied=service.deep_copy(config,'fork')
     assert yaml.safe_load(copied.read_text())['architecture']=='fork'
-    assert 'from . import helper as own_package' in (ws/workspace_layout('models', 'fork/__init__.py')).read_text()
+    assert 'from . import helper as own_package' in (ws/workspace_layout('components', 'fork/__init__.py')).read_text()
     assert runtime(ws,'fork')=='1'
 
 
@@ -227,7 +227,7 @@ def test_schema_edits_are_protected_from_updates(model_workspace):
     ws, config = model_workspace
     service = LocalComponents(ws)
     service.deep_copy(config, 'fork')
-    manifest = ws / workspace_layout('models', 'fork/.theta_component.json')
+    manifest = ws / workspace_layout('components', 'fork/.theta_component.json')
     meta = json.loads(manifest.read_text())
     meta['parameter_schema']['properties']['new_parameter'] = {'type': 'number'}
     manifest.write_text(json.dumps(meta))
@@ -238,7 +238,7 @@ def test_schema_edits_are_protected_from_updates(model_workspace):
 
 def test_package_owned_assets_are_copied_independently(model_workspace):
     ws,config=model_workspace
-    source=ws/workspace_layout('models', 'parent')
+    source=ws/workspace_layout('components', 'parent')
     asset=source/'resources/rules/logic.txt';asset.parent.mkdir(parents=True);asset.write_text('parent rules')
     manifest=source/'.theta_component.json';meta=json.loads(manifest.read_text())
     meta['payload']['resources'].append('resources/rules')
@@ -246,10 +246,10 @@ def test_package_owned_assets_are_copied_independently(model_workspace):
     config.write_text(config.read_text()+'rules: package://parent/resources/rules/logic.txt\n')
     implementation=source/'model.py';implementation.write_text(implementation.read_text()+"\nRULES = 'package://parent/resources/rules/logic.txt'\n")
     local=LocalComponents(ws);copied=local.deep_copy(config,'fork')
-    fork_asset=ws/workspace_layout('models', 'fork/resources/rules/logic.txt')
+    fork_asset=ws/workspace_layout('components', 'fork/resources/rules/logic.txt')
     assert fork_asset.read_text()=='parent rules'
     assert yaml.safe_load(copied.read_text())['rules']=='package://fork/resources/rules/logic.txt'
-    assert "RULES = 'package://fork/resources/rules/logic.txt'" in (ws/workspace_layout('models', 'fork/model.py')).read_text()
+    assert "RULES = 'package://fork/resources/rules/logic.txt'" in (ws/workspace_layout('components', 'fork/model.py')).read_text()
     fork_asset.write_text('fork rules');assert asset.read_text()=='parent rules'
     component=local.entries()[0];installer=HubInstaller(workspace(ws),ws/'.thetaide')
     local.archive_authored(component,installer);assert not fork_asset.exists()
@@ -261,13 +261,13 @@ def test_saved_experiment_profile_runs_its_declared_identity_after_restart(model
     ws, config = model_workspace
     local = LocalComponents(ws)
     local.deep_copy(config, 'fork')
-    model_file = ws / workspace_layout('models', 'fork/model.py')
+    model_file = ws / workspace_layout('components', 'fork/model.py')
     model_file.write_text(model_file.read_text().replace('return 1', 'return 81'))
     config_root = cfg(ws)
-    for kind in ('agent', 'experiment'):
-        (config_root / kind).mkdir(exist_ok=True)
+    (config_root / 'agent').mkdir(parents=True, exist_ok=True)
     (config_root / 'agent/probe.yaml').write_text('algorithm: probe\n')
-    experiment = config_root / 'experiment/check.yaml'
+    experiment = ws / workspace_layout('experiments', 'check.yaml')
+    experiment.parent.mkdir(parents=True, exist_ok=True)
     experiment.write_text('methods:\n  parent_run:\n    agent: probe\n    model: parent/default\n  fork_run:\n    agent: probe\n    model: fork/default\n')
     code = f"""import json
 from src.app.core import model_registry
@@ -307,7 +307,7 @@ def test_hub_inline_deep_copy_and_edit(model_workspace):
     ws, config = model_workspace
     client = HubClient(ws, ws / '.thetaide')
     # Hub cards come from the registry, not a retained source snapshot.
-    parent = HubComponent.from_dict(json.loads((ws / workspace_layout('models', 'parent/.theta_component.json')).read_text()))
+    parent = HubComponent.from_dict(json.loads((ws / workspace_layout('components', 'parent/.theta_component.json')).read_text()))
     client.components = [parent]
     client.refresh_installed_status()
     host = QWidget()
@@ -332,8 +332,8 @@ def test_hub_inline_deep_copy_and_edit(model_workspace):
     assert client.get_component('private_fork').name == 'Private Fork'
     assert client.get_component('private_fork').is_installed
     view.cards['private_fork'].act_edit.trigger()
-    assert opened[0][0] == ws / workspace_layout('models', 'private_fork')
-    assert ws / workspace_layout('models', 'private_fork/configs/model/private_fork/default.yaml') in opened[0][1]['owned_paths']
+    assert opened[0][0] == ws / workspace_layout('components', 'private_fork')
+    assert ws / workspace_layout('components', 'private_fork/configs/model/private_fork/default.yaml') in opened[0][1]['owned_paths']
     client.local_components.archive_authored(client.get_component('private_fork'), client.installer)
     assert not view.cards['private_fork'].act_edit.isEnabled()
     host.deleteLater()
@@ -352,7 +352,7 @@ def test_failed_reinstall_rolls_back_and_retains_package(model_workspace, monkey
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text('preexisting: keep me\n')
     def fail(boundary, identity):
-        target = ws / workspace_layout('models', 'fork')
+        target = ws / workspace_layout('components', 'fork')
         target.mkdir(parents=True, exist_ok=True)
         (target / 'model.py').write_text('partial')
         raise OSError('interrupted reinstall')
@@ -360,7 +360,7 @@ def test_failed_reinstall_rolls_back_and_retains_package(model_workspace, monkey
     with pytest.raises(OSError, match='interrupted reinstall'):
         local.restore_authored(component)
     assert config.read_text() == 'preexisting: keep me\n'
-    assert not (ws / workspace_layout('models', 'fork')).exists()
+    assert not (ws / workspace_layout('components', 'fork')).exists()
     assert package.is_dir()
     assert LocalComponents(ws).entries()[0].id == 'fork'
 
@@ -369,7 +369,7 @@ def test_external_schema_changes_refresh_config_fingerprint(model_workspace):
     from frontend.config_model import ConfigTree, config_fingerprint
     ws, config = model_workspace
     before = config_fingerprint(cfg(ws))
-    manifest = ws / workspace_layout('models', 'parent/.theta_component.json')
+    manifest = ws / workspace_layout('components', 'parent/.theta_component.json')
     meta = json.loads(manifest.read_text())
     meta['parameter_schema']['x-theta-config-schemas']['model/parent/default.yaml']['properties']['width']['maximum'] = 31
     manifest.write_text(json.dumps(meta))
@@ -383,7 +383,7 @@ def test_retained_edits_remain_protected_after_reinstall(model_workspace):
     local = LocalComponents(ws)
     local.deep_copy(config, 'fork')
     component = local.entries()[0]
-    implementation = ws / workspace_layout('models', 'fork/model.py')
+    implementation = ws / workspace_layout('components', 'fork/model.py')
     implementation.write_text(implementation.read_text().replace('return 1', 'return 82'))
     installer = HubInstaller(workspace(ws), ws / '.thetaide')
     local.archive_authored(component, installer)
@@ -432,18 +432,18 @@ def test_install_release_then_copy_saved_implementation(model_workspace, tmp_pat
 
 def test_declared_asset_directory_keeps_its_new_ownership(model_workspace):
     ws,config=model_workspace
-    source=ws/workspace_layout('models', 'parent');rules=source/'resources/rules';rules.mkdir(parents=True)
+    source=ws/workspace_layout('components', 'parent');rules=source/'resources/rules';rules.mkdir(parents=True)
     (rules/'one.txt').write_text('one');(rules/'two.txt').write_text('two')
     manifest=source/'.theta_component.json';meta=json.loads(manifest.read_text())
     meta['payload']['resources'].append('resources/rules');manifest.write_text(json.dumps(meta))
     local=LocalComponents(ws);local.deep_copy(config,'fork')
-    copied=json.loads((ws/workspace_layout('models', 'fork/.theta_component.json')).read_text())
+    copied=json.loads((ws/workspace_layout('components', 'fork/.theta_component.json')).read_text())
     assert 'resources/rules' in copied['payload']['resources']
-    assert (ws/workspace_layout('models', 'fork/resources/rules/one.txt')).read_text()=='one'
-    local.snapshot(ws/workspace_layout('models', 'fork/configs/model/fork/default.yaml'),source='local')
+    assert (ws/workspace_layout('components', 'fork/resources/rules/one.txt')).read_text()=='one'
+    local.snapshot(ws/workspace_layout('components', 'fork/configs/model/fork/default.yaml'),source='local')
     package=Path(local.state()['records']['fork']['package'])
     assert (package/'resources/rules/two.txt').read_text()=='two'
-    assert not any((package/workspace_layout(kind)).exists() for kind in ('model','algorithm','package'))
+    assert not (package/workspace_layout('components')).exists()
 
 
 def test_copy_preserves_hydra_directive_and_model_child_identity(model_workspace, monkeypatch):
@@ -458,13 +458,13 @@ def test_copy_preserves_hydra_directive_and_model_child_identity(model_workspace
     # than replacing the selected parent with its child during factory lookup.
     from src.app.core.model_registry import build_model
     monkeypatch.setenv('THETA_WORKSPACE',str(ws))
-    (ws/workspace_layout('models', 'fork/model.py')).write_text('class Example:\n    def __init__(self,model): self.child=model\n')
+    (ws/workspace_layout('components', 'fork/model.py')).write_text('class Example:\n    def __init__(self,model): self.child=model\n')
     assert build_model(data).child=={'name':'external_child'}
 
 
 def test_code_only_model_can_edit_copy_uninstall_and_reinstall(model_workspace):
     ws, config = model_workspace
-    source = ws / workspace_layout('models', 'parent')
+    source = ws / workspace_layout('components', 'parent')
     manifest = source / '.theta_component.json'
     meta = json.loads(manifest.read_text())
     for relative in meta['config_paths']:
@@ -493,25 +493,25 @@ def test_code_only_model_can_edit_copy_uninstall_and_reinstall(model_workspace):
 def test_copy_remaps_owned_hydra_defaults_but_keeps_external_defaults(model_workspace):
     ws, config = model_workspace
     config.write_text('architecture: parent\ndefaults:\n  - /model/parent/wide\n  - /model: parent/wide\n  - /model/parent: wide\n  - /model: external/shared\n')
-    source = ws / workspace_layout('models', 'parent/model.py')
+    source = ws / workspace_layout('components', 'parent/model.py')
     source.write_text(source.read_text() + "\nPROFILE = 'model/parent/wide.yaml'\n")
     copied = LocalComponents(ws).deep_copy(config, 'fork')
     data = yaml.safe_load(copied.read_text())
     assert data['defaults'] == ['/model/fork/wide', {'/model': 'fork/wide'}, {'/model/fork': 'wide'}, {'/model': 'external/shared'}]
-    assert "PROFILE = 'model/fork/wide.yaml'" in (ws / workspace_layout('models', 'fork/model.py')).read_text()
+    assert "PROFILE = 'model/fork/wide.yaml'" in (ws / workspace_layout('components', 'fork/model.py')).read_text()
     assert '/model/parent/wide' in config.read_text()
 
 
 def test_copy_updates_selector_schema_without_changing_child_schema(model_workspace):
     ws, config = model_workspace
-    manifest = ws / workspace_layout('models', 'parent/.theta_component.json')
+    manifest = ws / workspace_layout('components', 'parent/.theta_component.json')
     meta = json.loads(manifest.read_text())
     schema = meta['parameter_schema']['x-theta-config-schemas']['model/parent/default.yaml']
     schema['properties']['architecture'] = {'type': 'string', 'const': 'parent', 'default': 'parent', 'enum': ['parent', 'external']}
     schema['properties']['child'] = {'properties': {'name': {'const': 'parent'}}}
     manifest.write_text(json.dumps(meta))
     LocalComponents(ws).deep_copy(config, 'fork')
-    copied = json.loads((ws / workspace_layout('models', 'fork/.theta_component.json')).read_text())
+    copied = json.loads((ws / workspace_layout('components', 'fork/.theta_component.json')).read_text())
     schema = copied['parameter_schema']['x-theta-config-schemas']['model/fork/default.yaml']
     assert schema['properties']['architecture'] == {'type': 'string', 'const': 'fork', 'default': 'fork', 'enum': ['fork', 'external']}
     assert schema['properties']['child']['properties']['name']['const'] == 'parent'
@@ -519,7 +519,7 @@ def test_copy_updates_selector_schema_without_changing_child_schema(model_worksp
 
 def test_copy_model_with_owned_plot_package_and_plot_profile(model_workspace):
     ws,config=model_workspace
-    source=ws/workspace_layout('models', 'parent')
+    source=ws/workspace_layout('components', 'parent')
     auxiliary=source/'plotters';auxiliary.mkdir()
     (auxiliary/'__init__.py').write_text('from .routing import render\n')
     (auxiliary/'routing.py').write_text('def render(): return "routing"\n')
@@ -535,12 +535,12 @@ def test_copy_model_with_owned_plot_package_and_plot_profile(model_workspace):
     schema={'type':'object','properties':{'figsize':{'type':'array'}}}
     meta['parameter_schema']['x-theta-config-schemas']={paths[1]:schema};manifest.write_text(json.dumps(meta))
     copied=LocalComponents(ws).deep_copy(flat,'fork')
-    assert copied==ws/workspace_layout('models', 'fork/configs/model/fork.yaml')
+    assert copied==ws/workspace_layout('components', 'fork/configs/model/fork.yaml')
     data=yaml.safe_load(copied.read_text());assert data['architecture']=='fork' and data['neural']['name']=='dnn' and data['symbolic']['name']=='nsfr'
-    new_plot=ws/workspace_layout('models', 'fork/configs/plot/fork/routing.yaml');assert yaml.safe_load(new_plot.read_text())==yaml.safe_load(plot.read_text())
-    assert 'from .routing import render' in (ws/workspace_layout('models', 'fork/plotters/__init__.py')).read_text()
-    assert 'from .plotters import routing' in (ws/workspace_layout('models', 'fork/model.py')).read_text()
-    fork=json.loads((ws/workspace_layout('models', 'fork/.theta_component.json')).read_text())
+    new_plot=ws/workspace_layout('components', 'fork/configs/plot/fork/routing.yaml');assert yaml.safe_load(new_plot.read_text())==yaml.safe_load(plot.read_text())
+    assert 'from .routing import render' in (ws/workspace_layout('components', 'fork/plotters/__init__.py')).read_text()
+    assert 'from .plotters import routing' in (ws/workspace_layout('components', 'fork/model.py')).read_text()
+    fork=json.loads((ws/workspace_layout('components', 'fork/.theta_component.json')).read_text())
     assert fork['parameter_schema']['x-theta-config-schemas']['plot/fork/routing.yaml']==schema
     assert (auxiliary/'routing.py').read_text()=='def render(): return "routing"\n'
 
@@ -568,10 +568,10 @@ def test_component_tree_copy_names_inline_and_opens_new_parameters(model_workspa
     editor = panel.components_tree.findChild(QLineEdit, 'componentCopyName')
     assert editor.text() == ''
     assert editor.hasFocus()
-    assert not (ws / workspace_layout('models', 'fork')).exists()
+    assert not (ws / workspace_layout('components', 'fork')).exists()
     QTest.keyClicks(editor, 'fork')
     QTest.keyClick(editor, Qt.Key.Key_Return)
-    assert panel.active_path == ws / workspace_layout('models', 'fork/configs/model/fork/default.yaml')
+    assert panel.active_path == ws / workspace_layout('components', 'fork/configs/model/fork/default.yaml')
     assert panel.viewer.raw_data['architecture'] == 'fork'
     assert panel.components_tree.current_rel_path == 'model/fork/default.yaml'
     tabs = panel.document_tabs
@@ -615,7 +615,7 @@ def test_inline_copy_conflict_and_escape_do_not_create_files(model_workspace):
 
 def test_legacy_downloaded_copy_requires_native_source_declarations(tmp_path):
     """Native BlendRL positive coverage lives with its maintained package sources."""
-    source=tmp_path/workspace_layout('models', 'blendrl');source.mkdir(parents=True)
+    source=tmp_path/workspace_layout('components', 'blendrl');source.mkdir(parents=True)
     manifest=source/'.theta_component.json';manifest.write_text(json.dumps({'id':'blendrl','name':'BlendRL','kind':'model','version':'1.0.0'}))
     config=cfg(tmp_path)/'model/blendrl.yaml';config.parent.mkdir(parents=True);config.write_text('architecture: blendrl\n')
     before=manifest.read_bytes()

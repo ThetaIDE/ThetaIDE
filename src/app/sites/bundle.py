@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from src.app.workspace import workspace_layout
+from src.app.workspace import EXPERIMENT_GROUP, workspace_layout
 
 from .storage import digest, read_json, safe_path, workspace_id, write_json
 
@@ -202,9 +202,10 @@ def build(selection, destination):
         requirements.update((package.manifest.get('dependencies') or {}).get('pip') or [])
         providers.append({**entry, 'digest': provider_hash(package), 'path': root})
     configs = []
-    experiments = paths.config / 'experiment'
-    if paths.config.is_dir():
-        for current, children, names in os.walk(paths.config):
+    # Every profile goes; of the experiments, only the files the selected one reads (below).
+    experiments = paths.profiles / EXPERIMENT_GROUP
+    if paths.profiles.is_dir():
+        for current, children, names in os.walk(paths.profiles):
             children[:] = [c for c in children if c not in EXCLUDED and Path(current, c) != experiments]
             for name in names:
                 path = Path(current) / name

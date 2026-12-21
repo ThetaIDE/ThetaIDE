@@ -234,6 +234,7 @@ class ConfigViewer(QWidget):
         self.paradigm_badge.hide()
 
         self.dirty_status = label("", "muted")
+        hb_layout.addWidget(self.dirty_status)
         self.dirty_status.hide()
 
         hb_layout.addStretch()
@@ -417,27 +418,20 @@ class ConfigViewer(QWidget):
                 self._cancel_group_edit()
                 return
 
-            if self.current_path and self.current_rel_path:
-                rel_parts_count = len(Path(self.current_rel_path).parts)
-                cur = self.current_path
-                for _ in range(rel_parts_count):
-                    cur = cur.parent
-                config_root = cur
+            rel_parts = Path(str(self.current_rel_path or "")).parts
+            if self.current_path and len(rel_parts) >= 3 and rel_parts[0] == "experiment":
+                # The open file sits below its group folder: experiment/<group>/.../<file>.
+                old_group_dir = self.current_path.parents[len(rel_parts) - 3]
             else:
                 tree = self.tree
-                if not tree or not hasattr(tree, "config_root"):
-                    from .config_tree import find_config_root
-                    config_root = find_config_root()
-                else:
-                    config_root = tree.config_root
-
-            old_group_dir = config_root / "experiment" / old_grp
+                workspace = tree.workspace if tree else WorkspacePaths.for_process()
+                old_group_dir = workspace.experiments / old_grp
             if not old_group_dir.exists() or not old_group_dir.is_dir():
                 QMessageBox.warning(self, "Rename Failed", f"Group folder '{old_grp}' does not exist on disk.")
                 self._cancel_group_edit()
                 return
 
-            new_group_dir = config_root / "experiment" / new_grp
+            new_group_dir = old_group_dir.with_name(new_grp)
             if new_group_dir.exists() and old_group_dir.resolve() != new_group_dir.resolve():
                 QMessageBox.warning(
                     self,
@@ -461,7 +455,8 @@ class ConfigViewer(QWidget):
             old_rel = self.current_rel_path
 
             self.current_rel_path = new_rel
-            self.current_path = config_root / new_rel
+            if self.current_path is not None and len(rel_parts) >= 3:
+                self.current_path = new_group_dir.joinpath(*rel_parts[2:])
 
             self._is_editing_group = False
             self.group_editor.hide()
@@ -712,7 +707,9 @@ class ConfigViewer(QWidget):
                 if child is not None:
                     child.show()
             self.container.layout().activate()
-            self.container.adjustSize()
+            # The resizable scroll area owns the content width. adjustSize()
+            # briefly collapses the form to its preferred width between layouts.
+            self.container.updateGeometry()
             self.scroll.verticalScrollBar().setValue(scroll_position)
         finally:
             self._block_updates = False
@@ -1044,7 +1041,7 @@ class ConfigViewer(QWidget):
         tree = self.tree
         paradigm = self.raw_data.get("paradigm") or self._inherited_paradigm()
         paths = self._loader_paths()
-        return self._component_choices_for(kind, paradigm, paths, tree.config_root if tree else paths.config)
+        return self._component_choices_for(kind, paradigm, paths, tree.config_root if tree else paths.profiles)
 
     @discovery_cached
     def _component_choices_for(self, kind, paradigm, paths, config_root):
@@ -2221,7 +2218,7 @@ class ConfigViewer(QWidget):
             self._retire_widget(old)
             self._setup_parameter_reordering(new)
             self.container.layout().activate()
-            self.container.adjustSize()
+            self.container.updateGeometry()
             self.scroll.verticalScrollBar().setValue(position)
         finally:
             self._block_updates = False

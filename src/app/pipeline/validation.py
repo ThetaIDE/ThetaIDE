@@ -92,7 +92,7 @@ def load_paradigm(paradigm_name: str, *, paths=None) -> dict:
         raise ConfigurationError(
             f"Unknown paradigm '{paradigm_name}'. "
             f"Available paradigms: {sorted(paradigms.keys())}. "
-            f"To add a new paradigm create {workspace_layout('config', 'paradigms/<name>.yaml')}."
+            f"To add a new paradigm create {workspace_layout('profiles', 'paradigms/<name>.yaml')}."
         )
     if errors := paradigm_errors(paradigms[paradigm_name]):
         raise ConfigurationError(f"Invalid paradigm '{paradigm_name}': " + "; ".join(errors))

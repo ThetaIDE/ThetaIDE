@@ -6,7 +6,7 @@ import yaml
 from discussion_fixtures import build_discussion_workspace, write_seeded_runs
 from frontend.discussion import model
 from frontend.discussion.model import FigureDoc, FigureError
-from src.app.workspace import RESERVED_RESEARCH_DIRECTORIES, WorkspacePaths
+from src.app.workspace import WorkspacePaths
 from src.app.workspace import workspace_layout
 
 
@@ -22,11 +22,9 @@ def flatten(nodes):
         item for node in nodes for item in flatten(node.children)]
 
 
-def test_discussion_is_a_reserved_workspace_directory(paths):
+def test_discussion_is_a_workspace_directory_apart_from_resources(paths):
     assert paths.discussion == paths.root / workspace_layout("discussion")
-    assert "discussion" in RESERVED_RESEARCH_DIRECTORIES
-    with pytest.raises(ValueError):
-        paths.resource("discussion")
+    assert paths.resource("discussion") == paths.root / workspace_layout("resources", "discussion")
 
 
 def test_tree_mirrors_experiment_groups_and_skips_group_defaults(paths):
@@ -45,13 +43,13 @@ def test_tree_includes_catalog_runs_and_experiments_without_current_recipes(path
     tree = model.experiment_tree(paths, entries)
     assert ("run", "figs/online/20261116-120000") in flatten(tree)
     assert ("run", "figs/online/20261116-130000") in flatten(tree)
-    (paths.config / "experiment/figs/online.yaml").unlink()
+    (paths.experiments / "figs/online.yaml").unlink()
     assert ("experiment", "figs/online") in flatten(model.experiment_tree(paths, entries))
 
 
 def test_run_candidates_use_saved_configuration_and_need_no_current_recipe(paths):
     target = "figs/online/20261116-120000"
-    (paths.config / "experiment/figs/online.yaml").write_text("paradigm: offline_rl\n")
+    (paths.experiments / "figs/online.yaml").write_text("paradigm: offline_rl\n")
     candidates = {c.selector: c for c in model.figure_candidates(paths, target)}
     assert not candidates["fixture_curve"].blocked
     (paths.results / "logs" / target / "config.yaml").unlink()

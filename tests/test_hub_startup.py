@@ -52,7 +52,7 @@ def test_components_globe_opens_hub_panel(own_workspace, monkeypatch):
         assert hub_tab["button"].isChecked()
         assert hub.hub_view.isVisible()
         assert hub.hub_view.client is window.hub_client
-        assert "dpi: 240" in (paths.config / rel_path).read_text()
+        assert "dpi: 240" in (paths.config_location(rel_path)).read_text()
 
         components.reload_components(target_rel_path=rel_path)
         assert window.tabs.currentWidget() is hub
@@ -74,7 +74,7 @@ def test_components_globe_opens_hub_panel(own_workspace, monkeypatch):
 
         copy_sources = []
         monkeypatch.setattr(components.components_tree, "begin_deep_copy_component", copy_sources.append)
-        config = paths.config / rel_path
+        config = paths.config_location(rel_path)
         ComponentDevelopmentActions(paths.root, hub.hub_view, window.hub_client).deep_copy(config)
         assert window.tabs.currentWidget() is components
         assert copy_sources == [config]

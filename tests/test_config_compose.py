@@ -37,7 +37,7 @@ def export_recipe(fixture_workspace):
     written = []
 
     def write(config):
-        path = fixture_workspace / workspace_layout("config", "experiment") / "thetaide" / f"pytest_export_{len(written)}.yaml"
+        path = fixture_workspace / workspace_layout("experiments") / "thetaide" / f"pytest_export_{len(written)}.yaml"
         path.write_text(config.recipe_yaml(), encoding="utf-8")
         written.append(path)
         return f"thetaide/{path.stem}"
@@ -67,7 +67,7 @@ def test_absent_tuning_does_not_compile_as_a_sweep():
 
 
 def test_composed_tuning_inherits_group_defaults_and_null_masks_them(fixture_workspace):
-    group = fixture_workspace / workspace_layout("config", "experiment/implicit_tuning")
+    group = fixture_workspace / workspace_layout("experiments", "implicit_tuning")
     group.mkdir()
     (group / "_base.yaml").write_text("# @package _global_\ntuning: {component: search}\n")
     (group / "inherited.yaml").write_text(
@@ -141,7 +141,7 @@ def test_sweep_preflight_checks_actual_trial_hydra_paths(fixture_workspace, tmp_
 
 def test_draft_preview_composes_the_yaml_without_writing_it(fixture_workspace, monkeypatch):
     from src.app.services import config_service
-    path = fixture_workspace / workspace_layout("config", "experiment/thetaide/cartpole_ppo_reference.yaml")
+    path = fixture_workspace / workspace_layout("experiments", "thetaide/cartpole_ppo_reference.yaml")
     before = path.read_text()
     draft = before + "\nseed: 123\nmethods:\n  ppo:\n    agent: ppo\n    model: dnn\n    hidden_sizes: [17, 29]\n"
     original = config_service._compose_report
@@ -161,7 +161,7 @@ def test_draft_preview_composes_the_yaml_without_writing_it(fixture_workspace, m
 def test_component_schema_applies_to_the_actual_method_config(fixture_workspace):
     import json
     from src.app.pipeline.exceptions import ConfigurationError
-    manifest = fixture_workspace / workspace_layout("models", "test-models/.theta_component.json")
+    manifest = fixture_workspace / workspace_layout("components", "test-models/.theta_component.json")
     data = json.loads(manifest.read_text())
     data["parameter_schema"] = {"type": "object", "properties": {
         "hidden_sizes": {"type": "array", "items": {"type": "integer", "minimum": 1}}

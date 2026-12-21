@@ -80,7 +80,7 @@ def find_component_assets(config_path, rel_path=None, workspace_dir=None):
     owned = [owner.root] if owner else [cfg]
     if owner is not None and owner.writable:
         # Include the editable profiles that an authored package created.
-        owned += [paths.config / s for s in owner.manifest.get('payload', {}).get('configs', {}) if (paths.config / s).is_file()]
+        owned += [paths.config_location(s) for s in owner.manifest.get('payload', {}).get('configs', {}) if paths.config_location(s).is_file()]
     return {'comp_id':owner.id if owner else cfg.stem, 'comp_name':meta.get('name',cfg.stem), 'kind':meta.get('kind','component'),
             'config_path':cfg, 'code_dir':owner.root if owner else None, 'primary_code_file':primary,
             'owned_paths':owned,

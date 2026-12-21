@@ -182,7 +182,7 @@ def test_top_box_defaults_hidden_until_added(qapp, tmp_path):
 
 def tracker_sink(workspace):
     """A user sink that declares its settings."""
-    root = workspace / "packages" / "tracker"
+    root = workspace / "components" / "tracker"
     root.mkdir(parents=True)
     (root / "sink.py").write_text("def create_sink(settings, context):\n    raise RuntimeError\n")
     schema = {"type": "object", "properties": {
@@ -503,7 +503,7 @@ def test_experiment_methods_start_from_the_group_default_method(qapp, tmp_path):
     and keeps them on save. Without a default, a new method starts empty."""
     from frontend.config_panel.controls import InlineTitleEditor
 
-    group = config_tree().config_root / "experiment" / "probe_group"
+    group = config_tree().workspace.experiments / "probe_group"
     group.mkdir(parents=True)
     base = group / "_base.yaml"
     default = {"agent": "ppo", "model": "dnn", "lr": 0.0003, "clip_coef": 0.1}

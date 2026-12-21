@@ -37,15 +37,15 @@ def workflow_file(workflow_id: str, paths=None) -> Path:
     from src.app.pipeline.result_paths import check_result_path
     check_result_path(workflow_id)
     paths = paths or WorkspacePaths.for_process()
-    return paths.config / "workflow" / f"{workflow_id}.yaml"
+    return paths.config_location(f"workflow/{workflow_id}.yaml")
 
 
 def load_workflow(workflow_id: str, paths=None) -> WorkflowGraph:
-    """The workflow saved as ``config/workflow/<workflow_id>.yaml`` (for example ``Group/Name``)."""
+    """The workflow saved as the workspace profile ``workflow/<workflow_id>.yaml`` (for example ``Group/Name``)."""
     paths = paths or WorkspacePaths.for_process()
     path = workflow_file(workflow_id, paths)
     if not path.is_file():
-        root = paths.config / "workflow"
+        root = paths.config_location("workflow")
         available = sorted(p.relative_to(root).with_suffix("").as_posix() for p in root.rglob("*.yaml"))
         raise FileNotFoundError(f"Workflow '{workflow_id}' not found at {path}. Available: {available}")
     return WorkflowGraph.load_yaml(path)

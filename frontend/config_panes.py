@@ -202,7 +202,6 @@ class ConfigWorkspace(QWidget):
 
         self._pinned: set[ConfigViewer] = set()
         self._deferred_viewers: set[ConfigViewer] = set()
-        self._restored_config_root: Optional[Path] = None
         self._restoring = False
         self._moving = False
         self._dragged: Optional[ConfigViewer] = None
@@ -828,15 +827,14 @@ class ConfigWorkspace(QWidget):
 
         return {"root": node(self._root), "active": self.panes().index(self._active)}
 
-    def restore_layout(self, config_root, state) -> bool:
-        """Rebuild a saved layout, loading only each pane's visible tab. False if nothing was restorable."""
+    def restore_layout(self, locate, state) -> bool:
+        """Rebuild a saved layout, loading only each pane's visible tab. False if nothing was restorable.
+        ``locate`` maps a saved tab's config path (``experiment/...``) to its file."""
         if self.count():
             raise ValueError("Restore requires an empty config workspace")
-        root_dir = Path(config_root)
-        tree = _restorable(state.get("root") if isinstance(state, dict) else None, root_dir, [0])
+        tree = _restorable(state.get("root") if isinstance(state, dict) else None, locate, [0])
         if tree is None:
             return False
-        self._restored_config_root = root_dir
         leaves = []
         self._restoring = True
         try:
@@ -846,10 +844,10 @@ class ConfigWorkspace(QWidget):
             if "children" in tree:
                 self._root.setOrientation(_ORIENTATIONS[tree["split"]])
                 for child in tree["children"]:
-                    self._build(child, self._root, root_dir, leaves)
+                    self._build(child, self._root, locate, leaves)
                 self._root.setSizes(tree["sizes"])
             else:
-                self._build(tree, self._root, root_dir, leaves)
+                self._build(tree, self._root, locate, leaves)
             wanted = state.get("active")
             self._active = next((pane for pane, index in leaves if index == wanted), leaves[0][0])
         finally:
@@ -861,19 +859,19 @@ class ConfigWorkspace(QWidget):
         self._emit_current()
         return True
 
-    def _build(self, node, splitter: QSplitter, root_dir: Path, leaves: list):
+    def _build(self, node, splitter: QSplitter, locate, leaves: list):
         if "children" in node:
             nested = self._new_splitter(_ORIENTATIONS[node["split"]])
             splitter.addWidget(nested)
             for child in node["children"]:
-                self._build(child, nested, root_dir, leaves)
+                self._build(child, nested, locate, leaves)
             nested.setSizes(node["sizes"])
             return
         pane = self._new_pane()
         splitter.addWidget(pane)
         leaves.append((pane, node["index"]))
         for tab in node["tabs"]:
-            self._insert_deferred_viewer(pane, pane.count(), root_dir / tab["path"], tab["path"], pinned=tab["pinned"])
+            self._insert_deferred_viewer(pane, pane.count(), locate(tab["path"]), tab["path"], pinned=tab["pinned"])
         pane.setCurrentIndex(node["current"])
 
     def _insert_deferred_viewer(self, pane, index, path, rel_path, *, pinned=False, scroll=0):
@@ -889,7 +887,7 @@ class ConfigWorkspace(QWidget):
         self._update_tab(viewer)
 
 
-def _restorable(node, root_dir: Path, counter: list) -> Optional[dict]:
+def _restorable(node, locate, counter: list) -> Optional[dict]:
     """A saved layout node with missing files, empty panes and one-child splits removed, or None.
 
     Each pane keeps its position in the saved layout as "index", so the active pane can be found again.
@@ -905,7 +903,7 @@ def _restorable(node, root_dir: Path, counter: list) -> Optional[dict]:
                 and all(isinstance(s, int) and s > 0 for s in sizes)):
             sizes = [1] * len(children)
         kept = [(child, size) for child, size in
-                ((_restorable(c, root_dir, counter), s) for c, s in zip(children, sizes)) if child is not None]
+                ((_restorable(c, locate, counter), s) for c, s in zip(children, sizes)) if child is not None]
         if not kept:
             return None
         if len(kept) == 1:
@@ -922,7 +920,7 @@ def _restorable(node, root_dir: Path, counter: list) -> Optional[dict]:
     tabs, seen = [], set()
     for tab in saved:
         path = tab.get("path") if isinstance(tab, dict) else None
-        if isinstance(path, str) and path not in seen and (root_dir / path).is_file():
+        if isinstance(path, str) and path not in seen and locate(path).is_file():
             seen.add(path)
             tabs.append({"path": path, "pinned": tab.get("pinned") is True})
     if not tabs:

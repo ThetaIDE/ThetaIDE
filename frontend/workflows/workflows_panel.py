@@ -112,7 +112,7 @@ class WorkflowsPanel(QWidget):
 
     @property
     def workflow_dir(self) -> Path:
-        return self.paths.config / "workflow"
+        return self.paths.config_location("workflow")
 
     def _init_ui(self, settings_manager):
         root_layout = QVBoxLayout(self)

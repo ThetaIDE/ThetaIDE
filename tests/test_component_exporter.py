@@ -21,12 +21,12 @@ from src.app.workspace import WorkspacePaths
 @pytest.fixture
 def sample_component_workspace(tmp_path):
     ws = workspace(tmp_path / "workspace")
-    cfg_dir = ws / workspace_layout("config") / "model"
+    cfg_dir = ws / workspace_layout("profiles") / "model"
     cfg_dir.mkdir(parents=True)
     cfg_file = cfg_dir / "dueling_resnet.yaml"
     cfg_file.write_text("name: dueling_resnet\ntype: dueling_resnet\n", encoding="utf-8")
 
-    code_dir = ws / workspace_layout("models") / "dueling_resnet"
+    code_dir = ws / workspace_layout("components") / "dueling_resnet"
     code_dir.mkdir(parents=True)
     (code_dir / "model.py").write_text("class Model: pass\n", encoding="utf-8")
     (code_dir / ".theta_component.json").write_text(
@@ -116,7 +116,7 @@ def test_export_component_folder(tmp_path, sample_component_workspace):
 def test_export_nonexistent_component(tmp_path, sample_component_workspace):
     ws, _ = sample_component_workspace
     exporter = ComponentExporter(workspace_root=ws)
-    res = exporter.export(workspace_layout("config", "model/nonexistent_xyz.yaml"), options=ComponentExportOptions(output_path=tmp_path / "dummy.zip"))
+    res = exporter.export(workspace_layout("profiles", "model/nonexistent_xyz.yaml"), options=ComponentExportOptions(output_path=tmp_path / "dummy.zip"))
     assert res.success is False
     assert "not found" in res.error.lower()
 
@@ -163,9 +163,9 @@ def test_hub_installer_can_install_exported_component(tmp_path, sample_component
 
 def test_export_plotter_component_zip(tmp_path):
     ws = workspace(tmp_path / "workspace")
-    plot_dir = ws / workspace_layout("plotters", "pareto")
+    plot_dir = ws / workspace_layout("components", "pareto")
     plot_dir.mkdir(parents=True)
-    cfg_dir = ws / workspace_layout("config") / "plot"
+    cfg_dir = ws / workspace_layout("profiles") / "plot"
     cfg_dir.mkdir(parents=True)
     cfg_file = cfg_dir / "pareto.yaml"
     cfg_file.write_text("metrics: ['eval/reward']\n", encoding="utf-8")
@@ -212,12 +212,12 @@ def test_export_plotter_component_zip(tmp_path):
 
 def test_export_namespaced_component(tmp_path):
     ws = workspace(tmp_path / "workspace")
-    cfg_dir = ws / workspace_layout("config") / "model" / "basics"
+    cfg_dir = ws / workspace_layout("profiles") / "model" / "basics"
     cfg_dir.mkdir(parents=True)
     cfg_file = cfg_dir / "mlp.yaml"
     cfg_file.write_text("name: mlp\ntype: mlp\n", encoding="utf-8")
 
-    code_dir = ws / workspace_layout("models") / "basics" / "mlp"
+    code_dir = ws / workspace_layout("components") / "basics" / "mlp"
     code_dir.mkdir(parents=True)
     (code_dir / "mlp_model.py").write_text("class MLP: pass\n", encoding="utf-8")
     (code_dir/'profiles').mkdir()
