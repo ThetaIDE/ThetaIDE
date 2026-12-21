@@ -35,15 +35,11 @@ results and write them up, all in one place.**
       <p><b>Discuss what you found</b><br>Publication-ready figures with your notes beside them, and LaTeX reports with a live PDF preview.</p>
     </td>
     <td width="33%" valign="top">
-      <a href="docs/assets/screenshots/arxiv.png"><img src="docs/assets/screenshots/arxiv.png" alt="Keep the literature close"></a>
-      <p><b>Keep the literature close</b><br>Search arXiv, browse Zotero and keep project notes in one knowledge base.</p>
-    </td>
-  </tr>
-  <tr>
-    <td width="33%" valign="top">
       <a href="docs/assets/screenshots/hub.png"><img src="docs/assets/screenshots/hub.png" alt="Share your work"></a>
       <p><b>Share your work</b><br>Install components and whole experiments from the Theta Hub, export your own and send Theta links.</p>
     </td>
+  </tr>
+  <tr>
     <td width="33%" valign="top">
       <a href="docs/assets/screenshots/themes.png"><img src="docs/assets/screenshots/themes.png" alt="Make it yours"></a>
       <p><b>Make it yours</b><br>Fourteen Greek-god themes, light and dark, plus classics. Each screenshot uses a different one.</p>
