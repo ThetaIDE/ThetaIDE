@@ -36,11 +36,24 @@ class TestSettingsViewStructureAndNavigation(unittest.TestCase):
 
     def test_running_plugins_get_a_settings_button_at_startup(self):
         """The plugin lists are built before plugins start; they must be rebuilt once they run."""
+        import json
+
         from PyQt6.QtWidgets import QToolButton
 
-        running = [self.window.plugin_manager.manifests[pid].name for pid in self.window.plugin_manager.instances]
+        from src.app.workspace import create_identity, workspace_layout
+
+        # The IDE bundles no plugin that runs at startup, so link the fixture plugin.
+        workspace = self.data_dir / "workspace"
+        create_identity(workspace)
+        fixture = Path(__file__).resolve().parent / "fixtures" / "app_plugins" / "side_panel"
+        (workspace / workspace_layout("links")).write_text(json.dumps({"packages": [str(fixture)]}))
+        window = Window(self.data_dir / "linked", workspace=workspace)
+        self.addCleanup(window.close)
+        window.settings_view.build_pages()
+
+        running = [window.plugin_manager.manifests[pid].name for pid in window.plugin_manager.instances]
         self.assertTrue(running)
-        cards = self.window.plugin_cards
+        cards = window.plugin_cards
         shown = [button.toolTip() for index in range(cards.count())
                  for button in cards.itemAt(index).widget().findChildren(QToolButton)]
         for name in running:
