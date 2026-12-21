@@ -10,42 +10,49 @@ results and write them up, all in one place.**
 
 ### → [Install ThetaIDE](docs/guides/INSTALL.md): one `pip install`, then `theta-ide`.
 
-<table>
-  <tr>
-    <td width="33%" valign="top">
-      <a href="docs/assets/screenshots/experiment.png"><img src="docs/assets/screenshots/experiment.png" alt="Configure experiments, not scripts"></a>
-      <p><b>Configure experiments, not scripts</b><br>Every parameter an algorithm, model or environment declares becomes a form, checked as you type.</p>
-    </td>
-    <td width="33%" valign="top">
-      <a href="docs/assets/screenshots/sweep.png"><img src="docs/assets/screenshots/sweep.png" alt="Sweep any setting"></a>
-      <p><b>Sweep any setting</b><br>Turn a parameter into a search range and Theta runs the study for you.</p>
-    </td>
-    <td width="33%" valign="top">
-      <a href="docs/assets/screenshots/monitor.png"><img src="docs/assets/screenshots/monitor.png" alt="Watch runs live"></a>
-      <p><b>Watch runs live</b><br>Seeds train in parallel and metrics stream in. Runs keep going when you close the app, locally or on Slurm.</p>
-    </td>
-  </tr>
-  <tr>
-    <td width="33%" valign="top">
-      <a href="docs/assets/screenshots/results.png"><img src="docs/assets/screenshots/results.png" alt="Compare results"></a>
-      <p><b>Compare results</b><br>Every run, method and seed with its curves, files and exact config.</p>
-    </td>
-    <td width="33%" valign="top">
-      <a href="docs/assets/screenshots/discussion.png"><img src="docs/assets/screenshots/discussion.png" alt="Discuss what you found"></a>
-      <p><b>Discuss what you found</b><br>Publication-ready figures with your notes beside them, and LaTeX reports with a live PDF preview.</p>
-    </td>
-    <td width="33%" valign="top">
-      <a href="docs/assets/screenshots/hub.png"><img src="docs/assets/screenshots/hub.png" alt="Share your work"></a>
-      <p><b>Share your work</b><br>Install components and whole experiments from the Theta Hub, export your own and send Theta links.</p>
-    </td>
-  </tr>
-  <tr>
-    <td width="33%" valign="top">
-      <a href="docs/assets/screenshots/themes.png"><img src="docs/assets/screenshots/themes.png" alt="Make it yours"></a>
-      <p><b>Make it yours</b><br>Fourteen Greek-god themes, light and dark, plus classics. Each screenshot uses a different one.</p>
-    </td>
-  </tr>
-</table>
+![An experiment comparing PPO, A2C and DQN, every parameter in a validated form](docs/assets/screenshots/experiment.png)
+
+## Configure experiments, not scripts
+
+Pick an algorithm, a model and an environment, and every parameter they declare appears as a form that is
+checked as you type. Groups share defaults, methods run side by side on matched seeds, and any setting can
+become a sweep range.
+
+![A hyperparameter sweep over DQN's learning rate, discount and exploration](docs/assets/screenshots/sweep.png)
+
+## Watch every run live
+
+Queue experiments and watch each metric stream in as seeds train in parallel. Runs keep going when you close
+the app, on your machine or on a Slurm cluster.
+
+![Live training curves in the Monitor](docs/assets/screenshots/monitor.png)
+
+## Compare results
+
+Every run, method and seed of an experiment, with its curves, files and exact config.
+
+![Results for three methods over three seeds](docs/assets/screenshots/results.png)
+
+## Discuss what you found
+
+Turn results into publication-ready figures, write your interpretation beside each one, and build LaTeX
+reports and slides that include them, with a live PDF preview.
+
+![A learning-curve figure with its discussion](docs/assets/screenshots/discussion.png)
+
+## Share your work
+
+Install algorithms, models, environments and whole experiments from the **Theta Hub** in one click.
+Export your own as a package anyone can install, and send Theta links that open a figure, report or run file.
+
+![The Theta Hub](docs/assets/screenshots/hub.png)
+
+## Make it yours
+
+Fourteen themes named for the Greek gods, light and dark, alongside classics like Nord and Dracula, or build
+your own. Every screenshot above uses a different Greek theme.
+
+![The theme gallery](docs/assets/screenshots/themes.png)
 
 ## Learn more
 
