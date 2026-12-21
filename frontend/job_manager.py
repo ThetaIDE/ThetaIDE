@@ -528,7 +528,7 @@ class JobManager(RunnerManager):
         self._refresh()
         if plan is None:
             plan = prepare_launch(experiment, overrides, overwrite=overwrite, active_jobs=self.launch_claims())
-        result = self._rpc('launch', experiment, overrides, queue=queue, overwrite=overwrite, _plan=plan)
+        result = self._rpc('launch', experiment, overrides, queue=queue, overwrite=overwrite, plan=plan)
         # A short job can finish before the next snapshot. Its final output
         # still belongs to this client even if it was never observed running.
         self._following_jobs.add(result['job_id'])

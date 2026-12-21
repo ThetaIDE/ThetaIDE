@@ -385,7 +385,7 @@ class JobManager(QObject):
     # ── Launching ────────────────────────────────────────────────────────────
 
     def launch(self, experiment: str, overrides: list[str] | None = None, queue: bool = False,
-               overwrite: bool = False, _plan: dict | None = None, _request_id: str | None = None) -> dict[str, Any]:
+               overwrite: bool = False, plan: dict | None = None, _request_id: str | None = None) -> dict[str, Any]:
         """Validate exactly as the pipeline will, then start the run (or queue it). Raises LaunchError."""
         if _request_id is not None and _request_id in self.jobs:
             job = self.public(self.jobs[_request_id])
@@ -393,8 +393,9 @@ class JobManager(QObject):
             return dict(job, position=position, queue_running=self.queue_running)
         self._load_resource_settings()
         taken = [self.public(j) for j in self.jobs.values() if j.get("status") in ("queued", *ACTIVE_STATUSES)]
-        plan = _plan or prepare_launch(experiment, overrides, overwrite=overwrite, active_jobs=taken)
-        if _plan and any((j.get("group"), j.get("experiment_id")) == (plan["group"], plan["experiment_id"]) for j in taken):
+        prepared = plan is not None
+        plan = plan or prepare_launch(experiment, overrides, overwrite=overwrite, active_jobs=taken)
+        if prepared and any((j.get("group"), j.get("experiment_id")) == (plan["group"], plan["experiment_id"]) for j in taken):
             raise LaunchError("An active or queued job already uses these results.", conflict=True)
         job_id = _request_id or str(uuid.uuid4())
         job = {
