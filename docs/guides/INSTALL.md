@@ -64,7 +64,7 @@ uv pip install -e ".[dev,gui]"
 
 | Extra | Adds |
 |---|---|
-| `gui` | The desktop IDE: PyQt6, PyQt6-WebEngine, psutil and pywinpty (Windows) |
+| `gui` | The desktop IDE: PyQt6, PyQt6-WebEngine, PyQt6-Pdf, psutil and pywinpty (Windows) |
 | `dev` | pytest (with coverage and timeouts), ruff, mypy, pre-commit, and the Optuna test dependencies |
 | `optuna` | Optuna hyperparameter tuning and the Hydra Optuna adapter |
 | `video` | pygame, vidmaker and OpenCV for rendering and recording |

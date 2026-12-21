@@ -131,7 +131,7 @@ def paradigm_uses_static_dataset(paradigm_name: str | None, *, paths=None) -> bo
         defn = load_paradigm(paradigm_name or "", paths=paths)
     except ConfigurationError:
         return False
-    return defn["environment_source"] == "static_dataset"
+    return bool(defn["environment_source"] == "static_dataset")
 
 
 def paradigm_uses_live_environment(paradigm_name: str | None, *, paths=None) -> bool:
@@ -140,12 +140,12 @@ def paradigm_uses_live_environment(paradigm_name: str | None, *, paths=None) -> 
         defn = load_paradigm(paradigm_name or "", paths=paths)
     except ConfigurationError:
         return True
-    return defn["environment_source"] == "live_environment"
+    return bool(defn["environment_source"] == "live_environment")
 
 
 def _algorithm_requirement(paradigm_def: dict[str, Any]) -> str:
     """Return the paradigm's declared method.algorithm contract."""
-    return paradigm_def["method"]["algorithm"]
+    return str(paradigm_def["method"]["algorithm"])
 
 
 # ---------------------------------------------------------------------------
@@ -340,7 +340,7 @@ def _method_composition_errors(composed, paths) -> list[Problem]:
 
 def trial_seed_count(cfg: Any) -> int:
     """Training seeds that score each tuning trial: the explicit list, else ``training_runs``."""
-    variability = cfg.get("variability") if hasattr(cfg, "get") else None
+    variability: Any = cfg.get("variability") if hasattr(cfg, "get") else None
     if not hasattr(variability, "get"):
         return 1
     seeds = variability.get("training_seeds")
@@ -439,7 +439,7 @@ def compatibility_notices(cfg: Any, *, paths=None) -> list[str]:
     return warnings
 
 
-def _provider_exists(kind, selector, *, paths=None):
+def _provider_exists(kind, selector, *, paths=None) -> bool:
     if not selector: return False
     from src.app.core.provider_loader import resolve_provider
     try:

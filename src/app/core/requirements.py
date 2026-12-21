@@ -123,9 +123,9 @@ def _profile(kind, name, paths):
 
 def resolve(kind, name, profile, paths):
     """The (package, capability) a selector names: its capability ID, else its profile's owner."""
+    from src.app.config_resolution import GROUP_KINDS
     from src.app.core.provider_catalog import DuplicateProvider, get_catalog
     from src.app.core.provider_loader import find_provider
-    from src.app.config_resolution import GROUP_KINDS
     if not name:
         return None
     declared = profile.get(IDENTITY[kind]) if kind in IDENTITY else None
@@ -187,8 +187,8 @@ def reference_parameters(package, capability, name=None, paths=None) -> dict[str
 
 def method_selections(cfg, method=None, *, paths=None) -> dict[str, Selection]:
     """The method's top-level selections by config key (agent, model, env, data_module, evaluator)."""
-    from src.app.pipeline.config import deep_merge
     from src.app.core.data_loaders import loader_selection
+    from src.app.pipeline.config import deep_merge
     paths = paths or WorkspacePaths.for_process()
     method = method or {}
     result = {}
@@ -329,6 +329,7 @@ def contract_findings(selection, method_name):
 def preflight_findings(selection, cfg, method_name, *, paths):
     """Run a selected capability's declared preflight hook."""
     from dataclasses import replace
+
     from src.app.core.provider_loader import load_capability
     reference = selection.capability.metadata.get("preflight")
     if reference is None:
@@ -380,8 +381,8 @@ def _unique(findings):
 
 def compatibility(cfg, *, paths=None, preflight=True) -> list[Finding]:
     """Every finding of every enabled method's selected capabilities."""
-    from src.app.pipeline.config import parse_methods_dict
     from src.app.core.provider_discovery import provider_discovery_snapshot
+    from src.app.pipeline.config import parse_methods_dict
     paths = paths or WorkspacePaths.for_process()
     with provider_discovery_snapshot():
         methods = parse_methods_dict(cfg, paths=paths) or {None: None}
@@ -501,6 +502,7 @@ def load_selected(kind, selection, *, paths=None):
     the mapping's values override them. Returns what the capability's entry point returns.
     """
     import sys
+
     from src.app.core.provider_loader import _caller_paths, load_capability
     from src.app.pipeline.config import deep_merge
     if paths is None:

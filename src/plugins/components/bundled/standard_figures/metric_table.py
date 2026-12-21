@@ -4,8 +4,15 @@ import math
 
 import numpy as np
 
-from src.app.api.plotting import (STATISTICS, BasePlotter, auto_text, bootstrap_interval, final_scores, metric_runs,
-                                  vega_lite_figure)
+from src.app.api.plotting import (
+    STATISTICS,
+    BasePlotter,
+    auto_text,
+    bootstrap_interval,
+    final_scores,
+    metric_runs,
+    vega_lite_figure,
+)
 
 from .common import data_title, load_runs, method_styles, metric_title, tooltip
 

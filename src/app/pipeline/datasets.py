@@ -75,7 +75,7 @@ def run_experiment(
     env = get_subprocess_env(site_cfg, paths=paths)
     import json
     env["THETA_CANCEL_TARGETS"] = json.dumps(cancel_targets)
-    from src.app.services.cancellation import requested, TrainingCancelled
+    from src.app.services.cancellation import TrainingCancelled, requested
     if requested(cancel_targets, env.get("THETA_CANCEL_DIR")):
         raise TrainingCancelled()
 
@@ -86,8 +86,10 @@ def run_experiment(
     print(f"Running: {' '.join(cmd)}")
     if env.get('THETA_RESOURCE_POOL') and not coordinator and not any(arg in ('-m', '--multirun') for arg in overrides):
         import json
-        from src.app.services.resource_budget import ResourcePool, workload_estimate, uses_accelerator
+
         from omegaconf import OmegaConf
+
+        from src.app.services.resource_budget import ResourcePool, uses_accelerator, workload_estimate
         pool = ResourcePool(env['THETA_RESOURCE_POOL'], env.get('THETAIDE_SETTINGS_FILE'))
         inherited = json.loads(env.get('THETA_RESOURCE_SPEC', '{}'))
         nested = [arg.lstrip('+') for arg in overrides if '=' in arg and
@@ -121,7 +123,8 @@ def run_experiment(
 
 def _execute_training(cmd, env, output_log, on_start=None):
     import json
-    from src.app.services.cancellation import requested, TrainingCancelled
+
+    from src.app.services.cancellation import TrainingCancelled, requested
     from src.app.services.processes import kill_process_tree
     targets = json.loads(env.get("THETA_CANCEL_TARGETS", "[]"))
     stopped = threading.Event()

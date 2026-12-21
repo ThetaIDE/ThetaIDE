@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from src.app.components.transactions import provider_lease
-from src.app.core.provider_catalog import get_catalog, content_hash, file_hash, provider_hash
+from src.app.core.provider_catalog import content_hash, file_hash, get_catalog, provider_hash
 from src.app.core.provider_loader import resolve_resource
 from src.app.workspace import WorkspacePaths
 
@@ -72,7 +72,9 @@ def run(script, args=(), run_name="__main__"):
         owners = [p for p in get_catalog(paths).packages if p.origin != 'python_distribution' and script.resolve().is_relative_to(p.root)]
         if not owners:
             return runpy.run_path(str(script), run_name=run_name)
-        import importlib, types
+        import importlib
+        import types
+
         from src.app.core.provider_loader import module_prefix
         owner = max(owners, key=lambda p: len(p.root.parts))
         relative = script.relative_to(owner.root).with_suffix('')
@@ -100,8 +102,8 @@ def main():
     # sweeper close their open trials; the default action would exit without cleanup.
     import signal
     signal.signal(signal.SIGTERM, _interrupt_on_terminate)
-    from src.app.services.worker_priority import research_activity
     from src.app.services.resource_budget import configure_worker_threads
+    from src.app.services.worker_priority import research_activity
     configure_worker_threads()
     with research_activity():
         from src.app.core.provider_loader import APPLICATION_BOOTSTRAPS
@@ -116,10 +118,12 @@ def execute_method(cfg):
     """The single assembly/finalization boundary shared by direct and trial jobs."""
     import uuid
     from dataclasses import asdict
+
     from omegaconf import OmegaConf
+
     from src.app.core.execution import RunContext, RunResult, execution_backend
     from src.app.core.paradigm_loader import load_paradigm_definition
-    from src.app.services.cancellation import requested, TrainingCancelled
+    from src.app.services.cancellation import TrainingCancelled, requested
 
     paths = WorkspacePaths.for_process()
     from src.app.pipeline.seeds import settle_worker_seed
@@ -130,8 +134,8 @@ def execute_method(cfg):
     agent = cfg.get("agent") or cfg.get("model") or {}
     name = str(agent.get("name") or "run").replace("/", "_")
     # Each normal execution owns an isolated directory, as do repeats and trials.
-    from src.app.pipeline.trial_artifacts import trial_checkpoint_dir_from_config
     from src.app.pipeline.result_paths import is_seed_version, training_result_version
+    from src.app.pipeline.trial_artifacts import trial_checkpoint_dir_from_config
     from src.app.telemetry.run import _worker_log_version
     method_root = paths.results / "checkpoints" / str(cfg.get("group", "default_group")) / str(cfg.get("experiment_id", "default_exp")) / name
     version = training_result_version(cfg)

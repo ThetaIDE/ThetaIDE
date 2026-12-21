@@ -49,7 +49,7 @@ def main(argv=None):
             command.add_argument('--bundle-sha256')
     args = parser.parse_args(argv)
     from . import transfer
-    from .execution import finalize, run, receipt_path, refresh_status
+    from .execution import finalize, receipt_path, refresh_status, run
     from .storage import read_json
     try:
         if args.root is None:
@@ -66,6 +66,7 @@ def main(argv=None):
         elif args.command == 'ssh':
             # Interactive login using the site's managed SSH options; replaces this process.
             import os
+
             from .transport import ssh_arguments
             config = transfer.connection(args.root, args.site)
             os.execvp('ssh', [*ssh_arguments(args.root, config, True), '--', config['host']])
@@ -96,7 +97,7 @@ def main(argv=None):
             from .sync_queue import queued
             result = queued(args.root)
         elif args.command == 'status':
-            from .detached import tickets, reconcile
+            from .detached import reconcile, tickets
             errors = reconcile(args.root, args.site)
             local = tickets(args.root, args.site)
             for record in local:

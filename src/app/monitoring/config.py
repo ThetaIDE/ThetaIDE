@@ -5,7 +5,6 @@ import copy
 import re
 from collections.abc import Mapping
 
-
 INSTANCE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
 FIELDS = {"component", "target", "enabled", "interval_updates", "max_snapshots", "failure_policy", "probes", "params"}
 PROBE_FIELDS = {"path", "count", "steps", "seed"}
@@ -127,7 +126,7 @@ def validate_context(context, *, catalog, script=None, configured=None):
 
 def validate_monitors(cfg):
     from src.app.core.provider_catalog import get_catalog
-    from src.app.pipeline.config import parse_methods_dict, deep_merge
+    from src.app.pipeline.config import deep_merge, parse_methods_dict
     catalog = get_catalog()
     cfg = plain(cfg)
     methods = parse_methods_dict(cfg, paths=catalog.paths) if "methods" in cfg else {"run": {}}

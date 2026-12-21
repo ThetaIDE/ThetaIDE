@@ -9,8 +9,9 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass, field
-from importlib.metadata import entry_points
 from functools import lru_cache
+from importlib.metadata import entry_points
+
 
 @lru_cache(maxsize=1)
 def _entrypoint_metadata():
@@ -222,7 +223,7 @@ def _unreachable_packages(paths):
                            f"`theta component link {link.resolve()}`")
 
 
-_CATALOGS = {}
+_CATALOGS: dict[Any, Any] = {}
 
 
 def get_catalog(paths=None, app_roots=()):

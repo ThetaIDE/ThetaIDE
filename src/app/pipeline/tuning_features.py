@@ -1,6 +1,6 @@
 """Metadata-only tuner capabilities and selected-provider compatibility checks."""
-from dataclasses import dataclass
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 
 @dataclass(frozen=True)

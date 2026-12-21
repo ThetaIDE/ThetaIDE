@@ -7,8 +7,8 @@ reads declarations and optional standalone catalogs, never model/runner modules.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any, Callable
 
 from .selection import ALWAYS_KEPT
@@ -200,8 +200,8 @@ _CATALOG_MODULES = {}
 
 def _catalog_outputs(package, entry, config, context):
     """Load only the declared lightweight file, bypassing package __init__."""
-    import runpy
     import copy
+    import runpy
     module, _, function = entry.partition(":")
     path = package.resource(module)
     stamp = (str(path), path.stat().st_mtime_ns, path.stat().st_size)
@@ -226,11 +226,12 @@ def available_monitors(cfg: dict, *, catalog=None, script: str | None = None,
     UI callers may collect standalone errors without losing component outputs;
     execution and validation remain strict when errors is omitted.
     """
+    import yaml
+    from omegaconf import OmegaConf
+
     from src.app.core.provider_catalog import get_catalog
     from src.app.pipeline.config import deep_merge, parse_methods_dict
     from src.app.pipeline.engine import DEFAULT_ENGINE_SCRIPT, resolve_engine
-    from omegaconf import OmegaConf
-    import yaml
 
     catalog = catalog or get_catalog()
     paths = catalog.paths
@@ -324,7 +325,7 @@ def available_monitors(cfg: dict, *, catalog=None, script: str | None = None,
             value = context.get(key)
             for selected in value if isinstance(value, list) else [value]:
                 visit(kind, selected)
-        from src.app.monitoring.config import instances, model_defaults, model_capabilities, validate_context
+        from src.app.monitoring.config import instances, model_capabilities, model_defaults, validate_context
         try:
             configured = instances(context, defaults=model_defaults(context, catalog))
         except (ValueError, TypeError, KeyError, OSError) as exc:

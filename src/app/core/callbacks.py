@@ -1,5 +1,5 @@
-import os
 import json
+import os
 import time
 from pathlib import Path
 
@@ -55,6 +55,7 @@ class EnvironmentEvaluatorCallback(L.Callback):
 
     def evaluate_and_log(self, trainer, pl_module, transitions):
         from contextlib import ExitStack
+
         from src.app.telemetry.lightning import ThetaLogger
         with ExitStack() as stages:
             for logger in trainer.loggers:

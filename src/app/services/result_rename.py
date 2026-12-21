@@ -10,7 +10,6 @@ from src.app.pipeline.result_paths import check_result_path, iter_run_dirs, resu
 from . import catalog
 
 
-
 def rename_results(kind: str, group: str, experiment_id: str, new_name: str, *, workspace=None) -> dict:
     catalog.check_path_segment(group)
     catalog.check_path_segment(new_name)

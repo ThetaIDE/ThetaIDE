@@ -13,6 +13,7 @@ ThetaIDE itself is MIT (see [LICENSE.md](../../LICENSE.md)). These declared depe
 |---|---|---|
 | pygame | LGPL | Optional `video` extra. LGPL allows use from non-GPL code; redistributing pygame itself carries LGPL obligations. |
 | PyQt6 | GPL-3.0-only | The GUI is built on it. Riverbank dual-licenses PyQt6: GPL-3.0, or a paid commercial licence. Distributing a binary that links it under GPL terms means the combined work is offered under the GPL. |
+| PyQt6-Pdf | GPL-3.0-only | Same terms; used by the Discussion PDF preview. |
 | PyQt6-WebEngine | GPL-3.0-only | Same terms; used by the embedded terminal and documentation views. |
 | tqdm | MPL-2.0 AND MIT | Weak copyleft, file-level. Unmodified use imposes no obligation on the rest of the project. |
 | vidmaker | GNU GPL v3 | Optional `video` extra. GPL-3.0: a distributed build that bundles it is subject to the GPL, as with PyQt6. |
@@ -52,13 +53,13 @@ Worth settling before any public release.
 
 | Package | Version in use | Licence | Declared as |
 |---|---|---|---|
-| mypy | — | not installed locally | `mypy>=1.0` |
+| [mypy](https://www.mypy-lang.org/) | 2.5.0 | MIT | `mypy>=1.0` |
 | pre-commit | — | not installed locally | `pre-commit>=3.0` |
 | [pytest](https://docs.pytest.org/en/latest/) | 9.1.1 | MIT | `pytest>=7.0` |
 | pytest-cov | — | not installed locally | `pytest-cov>=4.0` |
 | pytest-timeout | — | not installed locally | `pytest-timeout>=2.3` |
 | ruff | — | not installed locally | `ruff>=0.5` |
-| types-PyYAML | — | not installed locally | `types-PyYAML>=6.0` |
+| [types-PyYAML](https://github.com/python/typeshed) | 6.0.12.20261220 | Apache-2.0 | `types-PyYAML>=6.0` |
 
 ### `gui` extra
 
@@ -66,8 +67,9 @@ Worth settling before any public release.
 |---|---|---|---|
 | [Markdown](https://Python-Markdown.github.io/) | 3.11 | BSD-3-Clause | `Markdown>=3.5,<4` |
 | [pyobjc-framework-Cocoa](https://pyobjc.readthedocs.io/en/latest/) | 12.2.2 | MIT | `pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'` |
-| [PyQt6](https://www.riverbankcomputing.com/software/pyqt/) | 6.11.0 | GPL-3.0-only | `PyQt6>=6.7,<7` |
-| [PyQt6-WebEngine](https://www.riverbankcomputing.com/software/pyqtwebengine/) | 6.11.0 | GPL-3.0-only | `PyQt6-WebEngine>=6.7,<7` |
+| [PyQt6](https://www.riverbankcomputing.com/software/pyqt/) | 6.12.1 | GPL-3.0-only | `PyQt6>=6.12,<7` |
+| [PyQt6-Pdf](https://www.riverbankcomputing.com/software/pyqtpdf/) | 6.140.1 | GPL-3.0-only | `PyQt6-Pdf>=6.140,<7` |
+| [PyQt6-WebEngine](https://www.riverbankcomputing.com/software/pyqtwebengine/) | 6.140.1 | GPL-3.0-only | `PyQt6-WebEngine>=6.140,<7` |
 | pywinpty | — | not installed locally | `pywinpty>=2.0; sys_platform == 'win32'` |
 
 ### `video` extra

@@ -19,8 +19,8 @@ def compatibility(config, *, paths=None):
                 'study_continuation', 'dry_run', 'plot_only', *scheduling):
         config.pop(key, None)
     if config.get('tuning') is not None:
-        from src.app.pipeline.tuners import tuner_name
         from src.app.pipeline.tuner_execution import TunerExecutionPlan, remote_tuner
+        from src.app.pipeline.tuners import tuner_name
         tuner = remote_tuner(TunerExecutionPlan(tuner_name(config), '0' * 32), paths=paths)
         config['tuning'] = tuner.continuation_config(config['tuning'])
     return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
@@ -28,7 +28,7 @@ def compatibility(config, *, paths=None):
 
 def pin(root, record, request):
     """Under the project mutation lock, pin parent and exclusive lineage owner."""
-    from .execution import receipt_path, refresh_status, TERMINAL
+    from .execution import TERMINAL, receipt_path, refresh_status
     previous = refresh_status(root, read_json(receipt_path(root, request['execution_id'])))
     if previous.get('scheduler_state') not in TERMINAL:
         raise ValueError('Continuation requires confirmed prior scheduler termination')
@@ -36,7 +36,7 @@ def pin(root, record, request):
         raise ValueError('Prior execution has no retained managed publication')
     work = Path(previous['execution_policy']['work_root'])
     publication = read_json(results_root(work) / 'sites' / previous['execution_id'] / 'publication.json')
-    from src.app.pipeline.tuner_execution import record_plan, record_config
+    from src.app.pipeline.tuner_execution import record_config, record_plan
     from src.app.workspace import WorkspacePaths
     paths = WorkspacePaths(root)
     prior_plan, next_plan = record_plan(previous, paths=paths), record_plan(record, paths=paths)
@@ -73,9 +73,10 @@ def pin(root, record, request):
 
 def restore(runtime, record):
     lineage = record['continuation']
-    from .publication import dependency_versions
     from src.app.pipeline.tuner_execution import record_plan, remote_tuner
     from src.app.workspace import WorkspacePaths
+
+    from .publication import dependency_versions
     paths = WorkspacePaths(runtime)
     plan = record_plan(record, paths=paths)
     if plan is None:

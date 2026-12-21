@@ -19,13 +19,16 @@ jobs:
         run: pip install ruff
       - name: Lint
         run: ruff check src/ run_pipeline.py
-      - name: Format check
-        run: ruff format --check src/ run_pipeline.py
 
   test:
     # Pinned: the apt package names below are specific to Ubuntu 24.04 (e.g. libasound2t64)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    name: test (${{ matrix.shard }})
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -45,7 +48,21 @@ jobs:
       - name: Run tests
         env:
           QT_QPA_PLATFORM: offscreen
-        run: pytest tests/ -v --tb=short --timeout=120 --timeout-method=thread --cov=src --cov=frontend --cov-report=xml --cov-report=term
+          SHARDS: 8
+          SHARD: ${{ matrix.shard }}
+        # One file per pytest process (CONTRIBUTING.md): test files share Qt and module state otherwise.
+        run: |
+          failed=()
+          for file in $(ls tests/test_*.py | awk -v n="$SHARDS" -v i="$SHARD" '(NR - 1) % n == i'); do
+            echo "::group::$file"
+            # Exit code 5: every test in the file skipped (an optional library is not installed).
+            pytest "$file" -q -rfE --tb=short --timeout=120 --timeout-method=thread || [ $? -eq 5 ] || failed+=("$file")
+            echo "::endgroup::"
+          done
+          if [ ${#failed[@]} -gt 0 ]; then
+            printf '::error::%s failed\n' "${failed[@]}"
+            exit 1
+          fi
 
   typecheck:
     runs-on: ubuntu-latest

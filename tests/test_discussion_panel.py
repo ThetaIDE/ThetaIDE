@@ -376,6 +376,12 @@ def wait_until(predicate, timeout=5.0):
     return predicate()
 
 
+def read_metrics_file(paths):
+    """A metrics file the fixture figure reads (its target also holds older dated runs it does not)."""
+    from src.app.core.plotting.metric_sources import metric_files
+    return metric_files(paths, "figs/online")[0].path
+
+
 def bridge_calls(view):
     calls = []
     view.bridge.renderRequested.connect(lambda spec: calls.append(("render", json.loads(spec))))
@@ -581,7 +587,7 @@ def test_warm_figure_checks_for_new_result_data_after_showing_cached_chart(panel
     path = open_fixture(panel, paths)
     previous = panel._display_key
     panel.select_figure(None)
-    csv = next((paths.results / "logs/figs/online").glob("**/metrics.csv"))
+    csv = read_metrics_file(paths)
     csv.write_text(csv.read_text() + "\n")
     panel.select_figure(path)
     assert panel._display_key == previous
@@ -889,8 +895,7 @@ def test_builder_serves_unchanged_figures_from_the_cache_until_forced_or_changed
     doc.set_param("metric", "eval/reward")
     builder.request(doc, immediate=True)
     assert wait_until(lambda: len(builds) == 3 and not builder.busy)
-    metrics = paths.results / "logs/figs/online"
-    csv = next(metrics.glob("**/metrics.csv"))
+    csv = read_metrics_file(paths)
     csv.write_text(csv.read_text() + "\n")  # new logged data changes the target's stamp
     builder.request(doc, immediate=True)
     assert wait_until(lambda: len(builds) == 4 and not builder.busy)

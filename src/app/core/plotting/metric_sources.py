@@ -5,7 +5,6 @@ from pathlib import Path
 
 from src.app.pipeline.result_paths import check_result_path, iter_result_versions
 
-
 FIGURE_SOURCES = "x-theta-sources"
 
 

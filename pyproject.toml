@@ -48,8 +48,10 @@ dev = [
 # The desktop app. It composes configs in-process and runs training as a QProcess,
 # so it installs into the same venv as the pipeline: pip install -e ".[gui]"
 gui = [
-    "PyQt6>=6.7,<7",
-    "PyQt6-WebEngine>=6.7,<7",
+    # Since PyQt6 6.12, QtPdf (the Discussion PDF preview) is its own package, released with WebEngine.
+    "PyQt6>=6.12,<7",
+    "PyQt6-WebEngine>=6.140,<7",
+    "PyQt6-Pdf>=6.140,<7",
     "pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'",
     "pywinpty>=2.0; sys_platform == 'win32'",
     "Markdown>=3.5,<4",  # Shared repository guides rendered in built-in help

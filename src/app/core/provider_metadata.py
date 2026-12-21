@@ -4,7 +4,6 @@ import yaml
 from src.app.core.provider_catalog import DuplicateProvider, get_catalog
 from src.app.core.provider_discovery import discovery_cached
 
-
 # Core data modules and evaluators of the base paradigms. They have no package
 # manifest and declare no compatibility rules.
 BUILTIN_SELECTORS = {

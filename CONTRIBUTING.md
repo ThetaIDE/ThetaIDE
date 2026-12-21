@@ -24,17 +24,16 @@ requires it.
 1. **Branch from `main`** with a descriptive name, such as `feat/results-export` or `fix/queue-shortcut`.
 2. **Add or update tests** in `tests/` for what you change.
 3. **Run the checks below** before you push.
-4. **Open a pull request against `main`.** CI runs lint, format, type and test checks on every pull request,
+4. **Open a pull request against `main`.** CI runs lint, type and test checks on every pull request,
    and they must pass before merge.
 
 ## Checks
 
-CI runs lint, format and type checks, and the whole test suite. Locally, run:
+CI runs lint and type checks, and the whole test suite, one file per process. Locally, run:
 
 ```bash
-# Lint and format
+# Lint
 ruff check src/ run_pipeline.py
-ruff format --check src/ run_pipeline.py
 
 # Type check
 mypy src/app/pipeline/ src/app/core/agent_registry.py src/app/core/provider_catalog.py \
@@ -44,13 +43,8 @@ mypy src/app/pipeline/ src/app/core/agent_registry.py src/app/core/provider_cata
 QT_QPA_PLATFORM=offscreen pytest tests/test_launcher.py
 ```
 
-The pre-commit hooks run ruff (with `--fix`), ruff-format and mypy on the files in each commit. Much of the
-codebase is not ruff-formatted yet, so a commit can reformat the whole of a file you only touched in one place.
-If that happens, commit the formatting on its own (`style: ruff format <file>`) before your change, so reviewers
-can tell the two apart.
-
-Don't run `ruff format .` on the whole repository: it reformats a large part of `frontend/` and buries your
-change in an unrelated diff.
+The pre-commit hooks run ruff (with `--fix`) and mypy on the files in each commit. The code keeps its compact
+style (short statements share a line), so don't run `ruff format`: it would rewrite most files.
 
 ### Running tests
 

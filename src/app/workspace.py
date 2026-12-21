@@ -93,7 +93,7 @@ class WorkspacePaths:
         ``experiment/a/b`` is ``experiments/a/b.yaml``, any other selector a file under ``shared/profiles``."""
         return ((EXPERIMENT_GROUP + "/", self.experiments), ("", self.profiles))
 
-    def config_location(self, selector):
+    def config_location(self, selector) -> Path:
         """The workspace file for config ``selector`` (``group/name[.yaml]``), whether or not it exists."""
         selector = Path(str(selector)).as_posix()
         if selector.startswith(EXPERIMENT_GROUP + "/"):
@@ -329,7 +329,7 @@ class WorkspacePaths:
         return {"THETA_WORKSPACE": str(self.root), "THETA_DATA_DIR": str(self.data_dir), STORE_ENV: str(self.store)}
 
     @classmethod
-    def from_config_root(cls, config_root):
+    def from_config_root(cls, config_root) -> WorkspacePaths:
         root = Path(config_root).resolve()
         frozen, selected = os.environ.get(CONFIG_SNAPSHOT_ENV), os.environ.get("THETA_WORKSPACE")
         if frozen and selected and root == Path(frozen).resolve():
@@ -347,7 +347,7 @@ class WorkspacePaths:
         raise ValueError(f"Not a workspace config root: {root}")
 
     @classmethod
-    def for_process(cls):
+    def for_process(cls) -> WorkspacePaths:
         if os.environ.get("THETA_WORKSPACE"):
             paths = cls(Path(os.environ["THETA_WORKSPACE"]), os.environ.get("THETA_DATA_DIR"))
             _ = paths.identity

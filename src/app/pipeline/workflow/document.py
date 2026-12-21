@@ -91,7 +91,7 @@ class PlotNode:
         return _common(self, data)
 
 
-def _common(node, data):
+def _common(node: Any, data: dict[str, Any]) -> dict[str, Any]:
     if node.label:
         data["label"] = node.label
     data["pos"] = [round(float(node.pos[0]), 1), round(float(node.pos[1]), 1)]
@@ -130,7 +130,7 @@ class Connection:
 
     @property
     def runs(self) -> str:
-        return self.settings.get("runs", "paired")
+        return str(self.settings.get("runs", "paired"))
 
     @property
     def metric(self) -> str | None:
@@ -138,7 +138,7 @@ class Connection:
 
     @property
     def mode(self) -> str:
-        return self.settings.get("mode", "max")
+        return str(self.settings.get("mode", "max"))
 
     @property
     def title(self) -> str:
@@ -364,7 +364,7 @@ def _parse_connection(index, spec, graph, problems) -> Connection | None:
         else:
             owner = f"Connection '{connection_id}'"
     raw_sources = spec["from"] if isinstance(spec["from"], list) else [spec["from"]]
-    sources = [_parse_source(text, graph, owner, problems) for text in raw_sources]
+    parsed = [_parse_source(text, graph, owner, problems) for text in raw_sources]
     target_text = spec["to"]
     node_id, _, key = target_text.partition(".") if isinstance(target_text, str) else ("", "", "")
     if not node_id or not key:
@@ -374,10 +374,11 @@ def _parse_connection(index, spec, graph, problems) -> Connection | None:
     if target_node is None:
         problems.append(f"{owner}: no node '{node_id}'")
         return None
-    if None in sources or not sources:
-        if not sources:
+    if None in parsed or not parsed:
+        if not parsed:
             problems.append(f"{owner}: 'from' is empty")
         return None
+    sources = [s for s in parsed if s is not None]
     settings = {k: v for k, v in spec.items() if k not in _CONNECTION_KEYS}
     if isinstance(target_node, PlotNode):
         schema = PLOT_CONNECTION_SCHEMA
