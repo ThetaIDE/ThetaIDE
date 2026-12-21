@@ -75,7 +75,8 @@ class TestShellHelpers(unittest.TestCase):
 @unittest.skipIf(not HAS_PYQT6, "PyQt6 not installed in current environment")
 class TestTerminalSettings(unittest.TestCase):
     def setUp(self):
-        self.temp_dir = tempfile.TemporaryDirectory()
+        # The window's job watcher can still be writing under jobs/ as it closes.
+        self.temp_dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.window = Window(Path(self.temp_dir.name))
         self.sm = self.window.settings_manager
         self.view = self.window.settings_view

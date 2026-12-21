@@ -416,8 +416,12 @@ def normalize_menu_shortcut(shortcut_str: str) -> str:
 
 
 def _action_chord(combo: str, modifier) -> str:
-    """The menu-style key sequence ("Meta+R" for ⌃R on macOS) that ``Action + R`` also answers to."""
-    if modifier is None or not combo.startswith("Action + ") or combo == DOUBLE_ACTION_SHORTCUT:
+    """The menu-style key sequence ("Meta+R" for ⌃R on macOS) that ``Action + R`` also answers to.
+
+    None when the action modifier is the menu-shortcut modifier (Ctrl on Linux and Windows, ⌘ on
+    macOS): menu shortcuts own those chords, and the action key still works as a leader there."""
+    if (modifier is None or modifier == Qt.KeyboardModifier.ControlModifier
+            or not combo.startswith("Action + ") or combo == DOUBLE_ACTION_SHORTCUT):
         return ""
     key = QKeySequence(combo[len("Action + "):])
     if key.count() != 1:

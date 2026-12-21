@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from importlib.resources import files
+from importlib.util import find_spec
+from pathlib import Path
 from typing import Dict, List, Optional
 
 from markdown import markdown
@@ -23,8 +24,16 @@ GUIDES_URL = "https://github.com/ThetaIDE/ThetaIDE/blob/main/docs/guides/"
 INSTALL_GUIDE_URL = GUIDES_URL + "INSTALL.md"
 
 
+def _guides_folder() -> Path:
+    """The installed ``docs/guides`` folder. An editable install also lists its import hook on the
+    package path, which ``importlib.resources.files`` rejects on Python 3.11, so take the real folder."""
+    spec = find_spec("docs.guides")
+    locations = spec.submodule_search_locations if spec else None
+    return next(Path(location) for location in locations or () if Path(location).is_dir())
+
+
 def _guide_article(filename, article_id, category, summary, keywords, links) -> DocArticle:
-    guide = files("docs.guides").joinpath(filename).read_text(encoding="utf-8")
+    guide = (_guides_folder() / filename).read_text(encoding="utf-8")
     title, _, body = guide.partition("\n")
     rendered = markdown(body, extensions=["fenced_code"])
     for repository_link, help_link in links.items():
