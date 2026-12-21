@@ -1,7 +1,8 @@
 """Knowledge Base panel: one large button per knowledge space.
 
-Most spaces are sidebar tabs, and a space is shown only while its tab exists, so optional plugin spaces
-(Documentation, arXiv, Zotero) appear and disappear as their plugins are enabled or disabled.
+Most spaces are sidebar tabs, and a space is shown only while its tab exists. A plugin makes its panel a
+space by passing ``knowledge`` (a one-line description) to ``add_sidebar_tab``, so plugin spaces appear
+and disappear as their plugins are enabled or disabled; they come after the core spaces, in sidebar order.
 Project Docs and the workspace Archive are shown inside this panel.
 """
 from pathlib import Path
@@ -23,8 +24,6 @@ KNOWLEDGE_SPACES = (
     (PROJECT_DOCS, "Project Docs", "Plans, reports and notes in the project's docs/ folder."),
     ("results", "Results", "Every metric of every run, side by side."),
     ("discussion", "Discussion", "Figures and notes on what the experiments show."),
-    ("arxiv_papers", "arXiv Papers", "Papers behind your methods, models and environments."),
-    ("zotero", "Zotero", "Your library's collections, papers and citations."),
     (ARCHIVE, "Archive", "Archived files and saved exports from your file trees."),
 )
 
@@ -154,9 +153,15 @@ class KnowledgePanel(QWidget):
         return self.docs_dir is not None and self.docs_dir.is_dir()
 
     def available_spaces(self):
-        return [(space_id, title, description) for space_id, title, description in KNOWLEDGE_SPACES
-                if (space_id in self.tabs.tabs or (space_id == PROJECT_DOCS and self.has_project_docs())
-                    or (space_id == ARCHIVE and self.archive_dir is not None))]
+        core = [(space_id, title, description) for space_id, title, description in KNOWLEDGE_SPACES
+                if space_id != ARCHIVE and (space_id in self.tabs.tabs
+                                            or (space_id == PROJECT_DOCS and self.has_project_docs()))]
+        core_ids = {space_id for space_id, _, _ in KNOWLEDGE_SPACES}
+        plugins = [(tab_id, self.tabs.tabs[tab_id]["text"], self.tabs.tabs[tab_id]["knowledge"])
+                   for tab_id in self.tabs.tab_order
+                   if tab_id not in core_ids and self.tabs.tabs[tab_id].get("knowledge")]
+        archive = [space for space in KNOWLEDGE_SPACES if space[0] == ARCHIVE and self.archive_dir is not None]
+        return core + plugins + archive
 
     def icon_for(self, space_id):
         if space_id == ARCHIVE:
@@ -213,7 +218,7 @@ class KnowledgePanel(QWidget):
             if widget is None:
                 return
         self.current_space = space_id
-        self.space_title.setText(next(title for sid, title, _ in KNOWLEDGE_SPACES if sid == space_id))
+        self.space_title.setText(next(title for sid, title, _ in self.available_spaces() if sid == space_id))
         self.space_body.addWidget(widget, 1)
         widget.show()
         self.stack.setCurrentWidget(self.space_page)

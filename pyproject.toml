@@ -52,8 +52,6 @@ gui = [
     "PyQt6-WebEngine>=6.7,<7",
     "pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'",
     "pywinpty>=2.0; sys_platform == 'win32'",
-    "arxiv>=2.1",        # arXiv Papers panel
-    "truststore>=0.9",   # HTTPS through the OS certificate store (networks that inspect TLS)
     "Markdown>=3.5,<4",  # Shared repository guides rendered in built-in help
 ]
 video = [
@@ -61,14 +59,8 @@ video = [
     "vidmaker",
     "opencv-python",
 ]
-tensorboard = [
-    "tensorboard>=2.12",
-]
-zotero = [
-    "mcp>=1.12,<2",
-]
 all = [
-    "theta-ide[dev,gui,video,tensorboard,zotero]",
+    "theta-ide[dev,gui,video]",
 ]
 
 # ── Package discovery ────────────────────────────────────────

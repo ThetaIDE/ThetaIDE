@@ -86,6 +86,7 @@ class PluginContext:
         icon_name: Optional[str] = None,
         short_label: Optional[str] = None,
         visible: bool = True,
+        knowledge: Optional[str] = None,
     ) -> None:
         """Add a panel to the IDE's primary vertical sidebar.
         
@@ -97,6 +98,8 @@ class PluginContext:
             short_label: Short name for launcher searches and panels without an icon (defaults to title).
             visible: Whether the panel shows in the sidebar before the user chooses; Settings and the
                 user's saved layout decide after that.
+            knowledge: A one-line description. With one, the panel is also a space in the Knowledge
+                Base, after the core spaces, for panels of reading and reference (papers, notes).
         """
         resolved_icon = icon_name
         if resolved_icon and hasattr(self._window, "plugin_manager"):
@@ -123,6 +126,7 @@ class PluginContext:
                 short=short_label or title,
                 tab_id=tab_id,
                 visible=visible,
+                knowledge=knowledge,
             )
             if tab_id not in self._registered_tabs:
                 self._registered_tabs.append(tab_id)

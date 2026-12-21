@@ -1,22 +1,22 @@
 {
-  "id": "arxiv_papers",
-  "name": "arXiv Papers",
-  "kind": "plugin",
+  "id": "side_panel",
+  "name": "Side Panel",
+  "kind": "package",
   "version": "1.0.0",
   "storage_version": 3,
   "api_version": 1,
+  "compatibility": {
+    "sdk": ">=3.8,<4"
+  },
   "capabilities": [
     {
-      "id": "arxiv_papers",
+      "id": "side_panel",
       "kind": "plugin",
-      "entry_point": "__init__.py:ArxivPapersPlugin"
+      "entry_point": "panel.py:SidePanelPlugin"
     }
   ],
   "payload": {
     "implementations": [
-      "catalog.py",
-      "__init__.py",
-      "search.py",
       "panel.py"
     ],
     "resources": [],

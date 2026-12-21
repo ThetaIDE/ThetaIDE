@@ -32,9 +32,9 @@ class TestKnowledgePanel(unittest.TestCase):
         self.panel = KnowledgePanel(self.tabs)
         self.tabs.addTab(self.panel, "Knowledge Base", "knowledge", "Knowledge", tab_id="knowledge")
 
-    def add(self, tab_id, icon):
+    def add(self, tab_id, icon, knowledge=None):
         self.pages[tab_id] = QWidget()
-        self.tabs.addTab(self.pages[tab_id], tab_id, icon, tab_id, tab_id=tab_id)
+        self.tabs.addTab(self.pages[tab_id], tab_id, icon, tab_id, tab_id=tab_id, knowledge=knowledge)
 
     def shown(self):
         return [b.tab_id for b in self.panel.buttons]
@@ -43,11 +43,21 @@ class TestKnowledgePanel(unittest.TestCase):
         self.assertEqual(self.shown(), ["results", "discussion"])
 
     def test_plugin_spaces_follow_their_tabs(self):
-        self.add("zotero", "archive")
+        self.add("papers", "archive", knowledge="Papers to read.")
         self.add("documentation", "documentation")
-        self.assertEqual(self.shown(), ["documentation", "results", "discussion", "zotero"])
-        self.tabs.removeTab("zotero")
-        self.assertEqual(self.shown(), ["documentation", "results", "discussion"])
+        self.add("notes", "archive", knowledge="Notes.")
+        self.add("plots", "archive")  # a panel that is not a knowledge space
+        self.assertEqual(self.shown(), ["documentation", "results", "discussion", "papers", "notes"])
+        self.tabs.removeTab("papers")
+        self.assertEqual(self.shown(), ["documentation", "results", "discussion", "notes"])
+
+    def test_a_plugin_space_shows_its_tab_title_and_description(self):
+        self.add("papers", "archive", knowledge="Papers to read.")
+        self.tabs.setCurrentWidget(self.panel)
+        button = next(b for b in self.panel.buttons if b.tab_id == "papers")
+        self.assertEqual(button.description_label.text(), "Papers to read.")
+        button.click()
+        self.assertEqual(self.panel.space_title.text(), "papers")
 
     def test_a_space_opens_inside_the_knowledge_base_with_a_back_bar(self):
         self.tabs.setCurrentWidget(self.panel)
@@ -83,12 +93,12 @@ class TestKnowledgePanel(unittest.TestCase):
         self.assertTrue(self.tabs.is_lent("discussion"))
 
     def test_removing_a_lent_tab_returns_it_first(self):
-        self.add("zotero", "archive")
+        self.add("papers", "archive", knowledge="Papers to read.")
         self.tabs.setCurrentWidget(self.panel)
-        next(b for b in self.panel.buttons if b.tab_id == "zotero").click()
-        self.tabs.removeTab("zotero")
+        next(b for b in self.panel.buttons if b.tab_id == "papers").click()
+        self.tabs.removeTab("papers")
         self.assertIs(self.panel.stack.currentWidget(), self.panel.home)
-        self.assertNotIn("zotero", self.shown())
+        self.assertNotIn("papers", self.shown())
 
 
 @unittest.skipIf(not HAS_PYQT6, "PyQt6 not installed in current environment")

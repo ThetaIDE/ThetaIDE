@@ -492,10 +492,11 @@ class SideTabs(QWidget):
     def icon_names(self):
         return [self.tabs[tid]["icon"] for tid in self.tab_order]
 
-    def addTab(self, widget, text, icon=None, short=None, tab_id=None, visible=True):
+    def addTab(self, widget, text, icon=None, short=None, tab_id=None, visible=True, knowledge=None):
         """Add a panel with an SVG icon and a tooltip drawn from its full title.
 
         ``visible`` is whether it shows before the user chooses; a saved layout decides after that.
+        ``knowledge`` is a one-line description that also lists the panel in the Knowledge Base.
         """
         if tab_id is None:
             tab_id = icon or (short or text).lower().replace(" ", "_")
@@ -520,6 +521,7 @@ class SideTabs(QWidget):
             "button": button,
             "visible": True,
             "shown_by_default": visible,
+            "knowledge": knowledge,
         }
         self.entries.append(tab_id)
         if icon:

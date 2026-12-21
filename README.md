@@ -100,7 +100,7 @@ python -m src.app.core.plotting.manager '<group>/<experiment>/<run>' --experimen
 │   │   ├── data/              # Offline replay data modules
 │   │   └── train.py           # PyTorch Lightning training driver
 │   ├── plugins/               # components/ and app/, each with bundled/ and installed/;
-│   │                          #   built-in app plugins (documentation, TensorBoard, arXiv papers) are in app/bundled/
+│   │                          #   built-in app plugins (documentation, text editor) are in app/bundled/
 │   └── usr/                   # User-authored implementations, environments and rules
 │       ├── config/            # Your Hydra configs and profile overrides: experiment/, agent/, model/, env/, site/, plot/
 │       ├── datasets/          # Local datasets (not tracked)

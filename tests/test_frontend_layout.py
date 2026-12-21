@@ -115,9 +115,9 @@ class TestSideTabsDraggableAndVisibility(unittest.TestCase):
         self.assertEqual(self.side_tabs.tab_order, custom_order)
 
 
-# The panes the window builds itself, in their default order. TensorBoard has a tab
-# too, but it comes from the core plugin rather than the window, so it has no pane
-# slider and is not part of the built-in set.
+# The panes the window builds itself, in their default order. The fixture plugin's
+# panel (side_panel) has a tab too, but it comes from a plugin rather than the window,
+# so it is not part of the built-in set.
 BUILTIN_PANES = [
     "components", "config", "workflows", "monitor", "results", "plots", "terminal", "console",
 ]
@@ -175,7 +175,14 @@ class TestWindowLayoutAndSliders(unittest.TestCase):
             self.addCleanup(patcher.stop)
         self.temp_dir = tempfile.TemporaryDirectory()
         self.data_dir = Path(self.temp_dir.name)
-        self.window = Window(self.data_dir)
+        # A workspace that links one plugin whose panel starts hidden (tests/fixtures/app_plugins/side_panel).
+        import json
+        from src.app.workspace import create_identity, workspace_layout
+        workspace = self.data_dir / "workspace"
+        create_identity(workspace)
+        fixture = Path(__file__).resolve().parent / "fixtures" / "app_plugins" / "side_panel"
+        (workspace / workspace_layout("links")).write_text(json.dumps({"packages": [str(fixture)]}))
+        self.window = Window(self.data_dir, workspace=workspace)
         self.window.settings_view.show_tab("appearance")
 
     def tearDown(self):
@@ -184,24 +191,24 @@ class TestWindowLayoutAndSliders(unittest.TestCase):
 
 
     def test_every_tab_has_a_switch_including_plugin_tabs(self):
-        # Plugins add their tabs after Settings is built; TensorBoard is hidden by default,
+        # Plugins add their tabs after Settings is built; the fixture's panel is hidden by default,
         # so without a switch Settings offered no way to show it.
         self.assertEqual(set(self.window.pane_sliders), set(self.window.tabs.tabs))
-        self.assertIn("tensorboard", self.window.pane_sliders)
-        self.assertFalse(self.window.pane_sliders["tensorboard"].isChecked())
-        self.window.pane_sliders["tensorboard"].setChecked(True)
-        self.assertTrue(self.window.tabs.is_tab_visible("tensorboard"))
+        self.assertIn("side_panel", self.window.pane_sliders)
+        self.assertFalse(self.window.pane_sliders["side_panel"].isChecked())
+        self.window.pane_sliders["side_panel"].setChecked(True)
+        self.assertTrue(self.window.tabs.is_tab_visible("side_panel"))
 
     def test_the_view_menu_lists_plugin_panels(self):
         view = next(a.menu() for a in self.window.menuBar().actions() if a.text() == "View")
         view.aboutToShow.emit()
         view.aboutToShow.emit()  # rebuilt each time, never duplicated
         texts = [a.text() for a in view.actions()]
-        self.assertEqual(texts.count("TensorBoard"), 1)
-        self.assertLess(texts.index("TensorBoard"), texts.index("Terminal"))
-        self.assertTrue(self.window.plugin_manager.disable_plugin("tensorboard"))
+        self.assertEqual(texts.count("Side Panel"), 1)
+        self.assertLess(texts.index("Side Panel"), texts.index("Terminal"))
+        self.assertTrue(self.window.plugin_manager.disable_plugin("side_panel"))
         view.aboutToShow.emit()
-        self.assertNotIn("TensorBoard", [a.text() for a in view.actions()])
+        self.assertNotIn("Side Panel", [a.text() for a in view.actions()])
 
     def test_a_package_with_a_panel_brings_it_in_when_installed(self):
         from src.app.components.archive import component_from_archive
@@ -225,17 +232,17 @@ class TestWindowLayoutAndSliders(unittest.TestCase):
         self.assertNotIn("relay", self.window.tabs.tabs)
 
     def test_a_plugin_switch_comes_and_goes_with_the_plugin(self):
-        self.assertTrue(self.window.plugin_manager.disable_plugin("tensorboard"))
-        self.assertNotIn("tensorboard", self.window.pane_sliders)
-        self.assertTrue(self.window.plugin_manager.enable_plugin("tensorboard"))
-        self.assertIn("tensorboard", self.window.pane_sliders)
+        self.assertTrue(self.window.plugin_manager.disable_plugin("side_panel"))
+        self.assertNotIn("side_panel", self.window.pane_sliders)
+        self.assertTrue(self.window.plugin_manager.enable_plugin("side_panel"))
+        self.assertIn("side_panel", self.window.pane_sliders)
         self.assertEqual(
-            self.window.pane_sliders["tensorboard"].isChecked(), self.window.tabs.is_tab_visible("tensorboard")
+            self.window.pane_sliders["side_panel"].isChecked(), self.window.tabs.is_tab_visible("side_panel")
         )
 
 
     def test_cannot_hide_all_panes(self):
-        # Turn off every pane except one, plugin panes (TensorBoard, arXiv Papers) included
+        # Turn off every pane except one, plugin panes included
         panes = list(self.window.pane_sliders)
         panes.remove("console")
         panes.append("console")

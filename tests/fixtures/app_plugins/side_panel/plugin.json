@@ -1,0 +1,7 @@
+{
+  "id": "side_panel",
+  "name": "Side Panel",
+  "description": "A plugin panel that starts hidden, for the window's layout tests.",
+  "default_enabled": true,
+  "sdk": ">=3.8,<4"
+}

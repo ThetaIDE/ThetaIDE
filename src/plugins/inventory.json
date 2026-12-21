@@ -26,32 +26,14 @@
       "version": "1.1.0"
     },
     {
-      "id": "arxiv_papers",
-      "root": "src/plugins/app/bundled/arxiv_papers",
-      "kind": "plugin",
-      "version": "1.0.0"
-    },
-    {
       "id": "documentation",
       "root": "src/plugins/app/bundled/documentation",
       "kind": "plugin",
       "version": "1.0.0"
     },
     {
-      "id": "tensorboard",
-      "root": "src/plugins/app/bundled/tensorboard",
-      "kind": "package",
-      "version": "2.0.0"
-    },
-    {
       "id": "text_editor",
       "root": "src/plugins/app/bundled/text_editor",
-      "kind": "plugin",
-      "version": "1.0.0"
-    },
-    {
-      "id": "zotero",
-      "root": "src/plugins/app/bundled/zotero",
       "kind": "plugin",
       "version": "1.0.0"
     }

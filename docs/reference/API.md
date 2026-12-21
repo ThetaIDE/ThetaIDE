@@ -122,13 +122,7 @@ runs that started or finished while it was closed. Pipelines the runner itself s
 announce either. `WorkspacePaths.jobs` is the one definition of this folder for the desktop, the runner and
 the terminal.
 
-### 3.4 TensorBoard (`src/plugins/app/bundled/tensorboard/server.py`)
-
-`TensorBoardServer` runs `python -m tensorboard.main --logdir results/tensorboard` on a free local port. It
-emits `ready(url)` when TensorBoard prints that it is serving and `stopped(error)` when it exits (`""` after
-a deliberate `stop()`).
-
-### 3.5 Headless component development
+### 3.4 Headless component development
 
 `src/app/workspace.py` defines `WorkspacePaths` for the current checkout layout. It does not create,
 switch or migrate standalone research workspaces. Component implementations live under

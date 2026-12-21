@@ -64,13 +64,11 @@ Worth settling before any public release.
 
 | Package | Version in use | Licence | Declared as |
 |---|---|---|---|
-| [arxiv](https://github.com/lukasschwab/arxiv.py) | 4.0.1 | MIT | `arxiv>=2.1` |
 | [Markdown](https://Python-Markdown.github.io/) | 3.11 | BSD-3-Clause | `Markdown>=3.5,<4` |
 | [pyobjc-framework-Cocoa](https://pyobjc.readthedocs.io/en/latest/) | 12.2.2 | MIT | `pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'` |
 | [PyQt6](https://www.riverbankcomputing.com/software/pyqt/) | 6.11.0 | GPL-3.0-only | `PyQt6>=6.7,<7` |
 | [PyQt6-WebEngine](https://www.riverbankcomputing.com/software/pyqtwebengine/) | 6.11.0 | GPL-3.0-only | `PyQt6-WebEngine>=6.7,<7` |
 | pywinpty | — | not installed locally | `pywinpty>=2.0; sys_platform == 'win32'` |
-| [truststore](https://truststore.readthedocs.io) | 0.10.4 | MIT | `truststore>=0.9` |
 
 ### `video` extra
 
@@ -79,18 +77,6 @@ Worth settling before any public release.
 | [opencv-python](https://github.com/opencv/opencv-python) | 4.11.0.86 | Apache 2.0 | `opencv-python` |
 | [pygame](https://pygame.org/docs) | 2.6.1 | LGPL | `pygame` |
 | [vidmaker](https://github.com/ArjunSahlot/vidmaker) | 2.3.0 | GNU GPL v3 | `vidmaker` |
-
-### `tensorboard` extra
-
-| Package | Version in use | Licence | Declared as |
-|---|---|---|---|
-| [tensorboard](https://github.com/tensorflow/tensorboard) | 2.21.0 | Apache 2.0 | `tensorboard>=2.12` |
-
-### `zotero` extra
-
-| Package | Version in use | Licence | Declared as |
-|---|---|---|---|
-| mcp | — | not installed locally | `mcp>=1.12,<2` |
 
 ### Vendored libraries and fonts
 

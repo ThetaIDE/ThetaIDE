@@ -1,4 +1,4 @@
-"""Tests for the modernized plugin authoring system and TensorBoard core plugin."""
+"""Plugin authoring: extension slots, commands in the launcher, and supervised child processes."""
 from __future__ import annotations
 
 import os
@@ -15,15 +15,13 @@ from frontend.app import Window
 from frontend.launcher import collect_items
 from frontend.plugins.commands import Command, CommandRegistry
 from frontend.plugins.context import PluginContext
-from src.plugins.app.bundled.tensorboard.plugin import TensorBoardPlugin
-from src.plugins.app.bundled.tensorboard.server import TensorBoardServer
 from frontend.plugins.slots import ExtensionSlot, ExtensionSlotRegistry, ExtensionSlotWidget
 from workspace_helpers import workspace
 
 app = QApplication.instance() or QApplication(sys.argv[:1])
 
 
-class TestPluginAuthoringAndTensorboard(unittest.TestCase):
+class TestPluginAuthoring(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.mkdtemp()
         self.window = Window(data_dir=self.temp_dir, workspace=workspace(Path(self.temp_dir) / "workspace"))
@@ -132,50 +130,22 @@ class TestPluginAuthoringAndTensorboard(unittest.TestCase):
         else:
             self.assertEqual(proc.state(), QProcess.ProcessState.NotRunning)
 
-    def test_tensorboard_core_plugin_lifecycle(self):
-        """TensorBoard plugin mounts tab, contributes footer button, registers command, and deactivates cleanly."""
-        manager = self.window.plugin_manager
-
-        # TensorBoard must be discovered as a core plugin
-        self.assertIn("tensorboard", manager.manifests)
-        manifest = manager.manifests["tensorboard"]
-        self.assertTrue(manifest.is_core)
-        self.assertTrue(manifest.default_enabled)
-
-        # Since it is default_enabled, it is already active
-        self.assertTrue(manager.is_plugin_enabled("tensorboard"))
-        self.assertIn("tensorboard", self.window.tabs.tabs)
-
-        # Verify extension slot contribution in monitor footer
-        monitor_slot = self.window.extension_slots.get_slot("monitor.footer")
-        self.assertIsNotNone(monitor_slot)
-        items = dict(monitor_slot.get_items())
-        self.assertIn("open_tensorboard", items)
-
-        # Verify command registry has tensorboard.open
-        cmd = self.window.command_registry.get_command("tensorboard.open")
-        self.assertIsNotNone(cmd)
-        self.assertEqual(cmd.title, "View: TensorBoard")
-        self.assertEqual(cmd.default_hotkey, "Action + 6")
-
-        # Now disable the plugin dynamically
-        manager.disable_plugin("tensorboard")
-        self.assertFalse(manager.is_plugin_enabled("tensorboard"))
-        self.assertNotIn("tensorboard", self.window.tabs.tabs)
-
-        # Button should be cleanly removed from monitor footer slot
-        items_after = dict(monitor_slot.get_items())
-        self.assertNotIn("open_tensorboard", items_after)
-
-        # Command should be cleanly removed from command registry
-        self.assertIsNone(self.window.command_registry.get_command("tensorboard.open"))
-
-        # Re-enabling restores tab, footer slot, and command
-        manager.enable_plugin("tensorboard")
-        self.assertTrue(manager.is_plugin_enabled("tensorboard"))
-        self.assertIn("tensorboard", self.window.tabs.tabs)
-        self.assertIn("open_tensorboard", dict(monitor_slot.get_items()))
-        self.assertIsNotNone(self.window.command_registry.get_command("tensorboard.open"))
+    def test_plugin_cleanup_returns_without_waiting_for_child_exit(self):
+        """Cleanup kills tracked children without blocking on their exit."""
+        from unittest.mock import patch
+        context = PluginContext("test_cleanup", QWidget(), Path(self.temp_dir) / "settings.json")
+        process = context.spawn_process(sys.executable, ["-c", "import time; time.sleep(30)"])
+        process.start()
+        self.assertTrue(process.waitForStarted(2000))
+        waits = []
+        with patch.object(process, "waitForFinished", lambda *_: waits.append(True)):
+            context.cleanup()
+        self.assertEqual(waits, [])
+        deadline = time.time() + 3
+        while time.time() < deadline and process.state() != QProcess.ProcessState.NotRunning:
+            QCoreApplication.processEvents()
+            time.sleep(0.02)
+        self.assertEqual(process.state(), QProcess.ProcessState.NotRunning)
 
 
 if __name__ == "__main__":

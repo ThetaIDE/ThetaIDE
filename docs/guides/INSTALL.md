@@ -64,11 +64,10 @@ uv pip install -e ".[dev,gui]"
 
 | Extra | Adds |
 |---|---|
-| `gui` | The desktop IDE: PyQt6, PyQt6-WebEngine, psutil, pywinpty (Windows), and `arxiv` and `truststore` for the arXiv panel |
+| `gui` | The desktop IDE: PyQt6, PyQt6-WebEngine, psutil and pywinpty (Windows) |
 | `dev` | pytest (with coverage and timeouts), ruff, mypy, pre-commit, and the Optuna test dependencies |
 | `optuna` | Optuna hyperparameter tuning and the Hydra Optuna adapter |
 | `video` | pygame, vidmaker and OpenCV for rendering and recording |
-| `tensorboard` | TensorBoard for the bundled TensorBoard package: its telemetry sink and its panel |
 | `all` | All of the above |
 
 The IDE composes and validates configurations in-process, then launches training in child processes.

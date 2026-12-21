@@ -72,7 +72,7 @@ ARTICLES: List[DocArticle] = [
   <li><b>In-process pipeline services (<code>src/app/services/</code>) &amp; job manager (<code>frontend/job_manager.py</code>):</b> The app composes and validates configs in-process. A detached runner owns training child processes and queue scheduling; the desktop reconnects to durable status, logs and metrics. There is no HTTP server to start.</li>
   <li><b>Training runtimes:</b> The built-in PyTorch Lightning driver (<code>src/app/train.py</code>) provides automated checkpointing, device acceleration (CUDA/MPS/CPU), and structured logging. Method plugins can declare their own runner entrypoint in each agent profile.</li>
   <li><b>Components from the Theta Hub:</b> A fresh clone provides the framework and generic IDE features without research algorithms, experiment recipes, trained results, or domain environments. Install the components required by an experiment from the <a href="ide://component_hub">Component Hub</a>, or create your own with the <a href="authoring_plugins">Authoring Guide</a>. Each component supplies its own dependencies and integration points.</li>
-  <li><b>Plugin System:</b> Core plugins (Documentation, TensorBoard, arXiv Papers) ship with the IDE and have no effect when switched off; community plugins install from the Theta Hub.</li>
+  <li><b>Plugin System:</b> Core plugins (Documentation, Text Editor) ship with the IDE and have no effect when switched off; every other plugin, TensorBoard, arXiv Papers and Zotero included, installs from the Theta Hub and uninstalls there too.</li>
 </ul>
 
 <p>Use the tree on the left to browse articles by category. The article on the right starts with its title and summary. Its sections appear below the article title in the tree. Use the toolbar to search the documentation or expand and collapse categories. Press <code>Esc</code> in the search field to close it.</p>
@@ -311,7 +311,7 @@ ARTICLES: List[DocArticle] = [
 <p>Every metric, value and file your runs produced: tick runs to chart every metric they logged, compare them, and open their tables, figures, reports and configs. See <a href="results_browser">Results Browser</a>.</p>
 
 <h3>7. TensorBoard (<code>tensorboard</code>)</h3>
-<p>An embedded TensorBoard dashboard for runs logged with <i>Log to TensorBoard</i>. See <a href="tensorboard_tab">TensorBoard Tab</a>.</p>
+<p>An embedded TensorBoard dashboard for runs logged with <i>Log to TensorBoard</i>, from the TensorBoard package on the Theta Hub. See <a href="tensorboard_tab">TensorBoard Tab</a>.</p>
 
 <h3>8. Console (<code>console</code>)</h3>
 <p>Streams the pipeline's output and accepts a few quick commands. See <a href="console_pane">Console</a>.</p>
@@ -321,7 +321,7 @@ ARTICLES: List[DocArticle] = [
 <p>When a LaTeX document is open, use the layout button in the Preview toolbar to switch between side-by-side panes for writing and a full-width PDF above the source for reading. Use <b>Show build diagnostics</b> in the same toolbar to see errors, warnings and the raw log.</p>
 
 <h3>Plugin Tabs</h3>
-<p>Core plugins add their own tabs: <b>arXiv Papers</b> (on by default; see <a href="arxiv_papers">arXiv Papers</a>), <b>TensorBoard</b> (above) and <b>Documentation</b> (this tab, opened with <code>F1</code>). Switch any of them on or off in <i>Settings &rarr; Plugins</i>.</p>
+<p>Plugins add their own tabs: <b>Documentation</b> (this tab, opened with <code>F1</code>) ships with the IDE; Hub packages such as <b>arXiv Papers</b> (see <a href="arxiv_papers">arXiv Papers</a>), <b>TensorBoard</b> (above) and <b>Zotero</b> add theirs once installed. Switch any of them on or off in <i>Settings &rarr; Plugins</i>. A plugin for reading and reference can also list its tab as a space in the <b>Knowledge Base</b>.</p>
 
 <h3>Keep several files or articles open</h3>
 <p>In <b>Components</b>, <b>Discussion</b>, <b>Project Docs</b> in Knowledge Base, and <b>Documentation</b>, single-click a tree item to show it in the current tab. Double-click it to open a new tab. Selecting an already open item focuses that tab. The strip appears when two or more tabs are open. Use <b>+</b> to open another item, drag tabs to reorder them, or click <b>×</b> to close one. The <i>Close tab</i> shortcut closes the active document in the panel you are using.</p>
@@ -1203,7 +1203,7 @@ my_component = "my_pkg.components:MyRunnerOrCallback"</code></pre>
 
 <h3>Requirements</h3>
 <ul>
-  <li>TensorBoard is an optional integration. Install <code>theta-ide[tensorboard]</code> in the training environment for its telemetry sink; if the viewer dependency is missing, the plugin reports that instead of starting.</li>
+  <li>TensorBoard is an optional package: install <b>TensorBoard</b> from the Theta Hub. It needs the <code>tensorboard</code> library in the environment that trains, for its telemetry sink; if the viewer dependency is missing, the plugin reports that instead of starting.</li>
 </ul>
 
 <table class="callout" width="100%" border="1" cellpadding="12" cellspacing="0">
@@ -1244,7 +1244,7 @@ my_component = "my_pkg.components:MyRunnerOrCallback"</code></pre>
         keywords=["arxiv", "papers", "literature", "citation", "bibtex", "abstract", "pdf", "tags", "research"],
         html_content=r"""
 <h2>arXiv Papers</h2>
-<p>The <a href="ide://arxiv_papers">arXiv Papers</a> tab searches <a href="https://arxiv.org">arXiv</a> for the literature behind your components. It comes from a core plugin that is on by default; switch it off in <i>Settings &rarr; Plugins</i>.</p>
+<p>The <a href="ide://arxiv_papers">arXiv Papers</a> tab searches <a href="https://arxiv.org">arXiv</a> for the literature behind your components. It comes from the arXiv Papers package on the Theta Hub, which is on once installed; switch it off in <i>Settings &rarr; Plugins</i> or uninstall it from the Hub.</p>
 
 <h3>Searching</h3>
 <ol>

@@ -436,7 +436,7 @@ def test_an_unusable_cache_file_never_breaks_listing(logs, monkeypatch, tmp_path
 
 
 def _write_artifacts(logs):
-    """A run with plots, checkpoints and TensorBoard files next to its logs, plus another run's file."""
+    """A run with plots and checkpoints next to its logs, plus another run's file."""
     results = logs.parent
     run = write_run(logs, "g", "exp")
     plots = results / "plots" / "g" / "exp"
@@ -447,9 +447,6 @@ def _write_artifacts(logs):
     ckpt = results / "checkpoints" / "g" / "exp" / "ppo" / "0"
     ckpt.mkdir(parents=True)
     (ckpt / "best_model.ckpt").write_bytes(b"weights")
-    tb = results / "tensorboard" / "g" / "exp" / "ppo" / "version_0"
-    tb.mkdir(parents=True)
-    (tb / "events.out.tfevents.1.host.0").write_bytes(b"tb")
     other = results / "plots" / "g" / "other"
     other.mkdir(parents=True)
     (other / "secret.csv").write_text("x\n1\n", encoding="utf-8")
@@ -468,7 +465,6 @@ def test_manifest_lists_every_artifact_of_a_run(logs):
         "plots/g/exp/losses/ppo/losses_value_loss.png": "figure",  # nested plots are found too
         "plots/g/exp/time_report.csv": "table",
         "checkpoints/g/exp/ppo/0/best_model.ckpt": "checkpoint",
-        "tensorboard/g/exp/ppo/version_0/events.out.tfevents.1.host.0": "tensorboard",
     }
     assert data["agents"] == {"ppo": ["version_0"]} and data["truncated"] is False
     metrics = next(a for a in data["artifacts"] if a["kind"] == "metrics")
