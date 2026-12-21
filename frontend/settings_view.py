@@ -415,6 +415,17 @@ def normalize_menu_shortcut(shortcut_str: str) -> str:
     return re.sub(r"(?i)\b(cmd|command)\b", "Ctrl", str(shortcut_str).strip())
 
 
+def _action_chord(combo: str, modifier) -> str:
+    """The menu-style key sequence ("Meta+R" for ⌃R on macOS) that ``Action + R`` also answers to."""
+    if modifier is None or not combo.startswith("Action + ") or combo == DOUBLE_ACTION_SHORTCUT:
+        return ""
+    key = QKeySequence(combo[len("Action + "):])
+    if key.count() != 1:
+        return ""
+    chord = QKeySequence(QKeyCombination(modifier, key[0].key()))
+    return chord.toString(QKeySequence.SequenceFormat.PortableText)
+
+
 def _set_shortcut_state(editor, state):
     if editor.property("shortcutState") != state:
         editor.setProperty("shortcutState", state)
@@ -747,7 +758,7 @@ class SettingsView(QWidget):
                             help_text="Hover over the left edge to reveal the sidebar.")
         self.start_panel_combos = {}
         for key, title, help_text in (
-            ("reopen_panel", "Panel on reopen", "The panel Theta shows when you open it."),
+            ("reopen_panel", "Panel on reopen", "The panel Theta shows when you open it or reopen its running window."),
             ("restart_panel", "Panel on restart", "The panel Theta shows after Restart ThetaIDE or Reload."),
         ):
             combo = QComboBox()
@@ -1128,19 +1139,27 @@ class SettingsView(QWidget):
         combo_map: Dict[str, List[tuple[str, str, str]]] = {}
         combo_display: Dict[str, str] = {}
 
-        # 1. Pane hotkeys
+        # 1. Pane hotkeys. With a modifier action key (ctrl+b), "Action + R" also
+        # answers to that modifier held with R, which a menu shortcut can claim first.
+        sm = getattr(self.window, "settings_manager", None)
+        _, action_modifier = parse_action_key(sm.action_key) if sm and getattr(sm, "action_key", None) else (None, None)
+        pane_keys: Dict[str, List[str]] = {}
         for pid, edit in self.pane_hotkey_edits.items():
             raw_text = edit.text().strip()
             combo = normalize_hotkey_combo(raw_text)
             if combo:
                 title = self._get_pane_title(pid)
-                key = combo.upper()
-                if key not in combo_display:
-                    combo_display[key] = combo
-                combo_map.setdefault(key, []).append(("pane", pid, title))
+                keys = [(combo.upper(), combo)]
+                chord = _action_chord(combo, action_modifier)
+                if chord:
+                    keys.append((chord.upper(), chord))
+                pane_keys[pid] = [key for key, _ in keys]
+                for key, display in keys:
+                    if key not in combo_display:
+                        combo_display[key] = display
+                    combo_map.setdefault(key, []).append(("pane", pid, title))
 
         # 2. Action key (e.g. "CTRL+B")
-        sm = getattr(self.window, "settings_manager", None)
         if sm and getattr(sm, "action_key", None):
             action_key_str = sm.action_key.strip().upper().replace("_", "+")
             if action_key_str in ("CTRL+B", "ALT", "CTRL", "META", "CAPS+LOCK"):
@@ -1179,10 +1198,9 @@ class SettingsView(QWidget):
         for pid, edit in self.pane_hotkey_edits.items():
             warn_lbl = self.pane_conflict_labels.get(pid)
             if pid in conflicting_pids:
-                raw_text = edit.text().strip()
-                combo = normalize_hotkey_combo(raw_text).upper()
-                other_titles = [t for cat, target_id, t in combo_map.get(combo, []) if target_id != pid]
-                other_str = ", ".join(other_titles)
+                other_titles = [t for key in pane_keys.get(pid, [])
+                                for cat, target_id, t in combo_map.get(key, []) if target_id != pid]
+                other_str = ", ".join(dict.fromkeys(other_titles))
 
                 _set_shortcut_state(edit, "conflict")
                 if warn_lbl:

@@ -143,11 +143,7 @@ class TrayController(QObject):
                     f"{what} keeps running in the background. Click the notification to reopen ThetaIDE.")
 
     def show_window(self):
-        if self.window.isMinimized():
-            self.window.setWindowState(self.window.windowState() & ~Qt.WindowState.WindowMinimized)
-        self.window.show()
-        self.window.raise_()
-        self.window.activateWindow()
+        self.window.show_window()
 
     def _notify_terminal(self, shell_number: int, title: str, body: str):
         self.notify(title, body, shell_number=shell_number)
@@ -172,7 +168,7 @@ class TrayController(QObject):
         self._open_notification(shell_number)
 
     def _open_notification(self, shell_number: int | None):
-        self.show_window()
+        self.window.show_window(reopen=shell_number is None)
         panel = self.window.terminal_panel
         if shell_number is not None and self.window.switch_to_pane("terminal"):
             for index, shell in enumerate(panel.terminals):

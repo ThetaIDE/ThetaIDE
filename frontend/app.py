@@ -166,6 +166,30 @@ def configure_macos_application():
         NSApp.setApplicationIconImage_(icon)
 
 
+def install_macos_reopen_delegate():
+    """Install the delegate that Qt forwards macOS reopen requests to."""
+    if sys.platform != "darwin" or os.environ.get("QT_QPA_PLATFORM", "cocoa").split(":", 1)[0] != "cocoa":
+        return None
+    try:
+        from AppKit import NSApplication
+        from Foundation import NSObject
+        from objc import protocolNamed
+    except ImportError:
+        return None
+
+    class ThetaReopenDelegate(NSObject, protocols=[protocolNamed("NSApplicationDelegate")]):
+        def applicationShouldHandleReopen_hasVisibleWindows_(self, _application, _visible):
+            if self.reopen_window is not None:
+                QTimer.singleShot(0, self.reopen_window)
+            return True
+
+    delegate = ThetaReopenDelegate.alloc().init()
+    delegate.reopen_window = None
+    # Cocoa Qt adopts the existing delegate when QApplication is constructed.
+    NSApplication.sharedApplication().setDelegate_(delegate)
+    return delegate
+
+
 def activate_macos_window(window):
     """Activate the configured app and bring its main window forward."""
     if sys.platform != "darwin":
@@ -1420,15 +1444,28 @@ class Window(QMainWindow):
             restarting = sm.get("session", "restarting", default=False) is True
             if restarting:
                 sm.persist_key("session", "restarting", False)
-            pane_id = sm.start_panel(restarting)
-            if pane_id == "last" or pane_id not in self.tabs.tabs:
-                pane_id = sm.get("session", "active_pane", default="config")
-            if pane_id in self.tabs.tabs:
-                self.tabs.setCurrentWidget(self.tabs.tabs[pane_id]["widget"])
+            self._select_start_panel(restart=restarting, fallback=sm.get("session", "active_pane", default="config"))
         except Exception as exc:
             self.log(f"Failed to restore workspace session: {exc}")
         finally:
             self._restoring_session = False
+
+    def _select_start_panel(self, *, restart=False, fallback=None):
+        pane = self.tabs.tabs.get(self.settings_manager.start_panel(restart)) or self.tabs.tabs.get(fallback)
+        if pane is not None:
+            self.tabs.setCurrentWidget(pane["widget"])
+
+    def show_window(self, *, reopen=True):
+        """Bring the live window forward, applying the reopen preference when requested."""
+        if self._shutting_down:
+            return
+        if reopen:
+            self._select_start_panel()
+        if self.isMinimized():
+            self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
 
     def test_backend_connection(self):
         """Settings → Training pipeline: check the pipeline composes in this Python environment."""
@@ -3397,6 +3434,7 @@ def main():
     QApplication.setOrganizationName("ThetaIDE")
     QApplication.setOrganizationDomain("thetaide.org")
 
+    reopen_delegate = install_macos_reopen_delegate()
     app = QApplication(["ThetaIDE"] + sys.argv[1:])
     from .deep_links import LinkEvents, open_link
     link_events = LinkEvents(app)
@@ -3493,6 +3531,8 @@ def main():
     from .tray import TrayController
 
     window.tray = TrayController(window)
+    if reopen_delegate is not None:
+        reopen_delegate.reopen_window = window.show_window
 
     def open_startup_links():
         link_events.connect(lambda value: open_link(window, value))

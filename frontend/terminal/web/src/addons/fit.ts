@@ -43,6 +43,7 @@ export class FitAddon implements ITerminalAddon {
   private _lastCols?: number;
   private _lastRows?: number;
   private _isResizing: boolean = false;
+  private _fitPending: boolean = false;
 
   /**
    * Activate the addon (called by Terminal.loadAddon)
@@ -70,6 +71,7 @@ export class FitAddon implements ITerminalAddon {
     // Clear stored dimensions
     this._lastCols = undefined;
     this._lastRows = undefined;
+    this._fitPending = false;
 
     this._terminal = undefined;
   }
@@ -81,8 +83,10 @@ export class FitAddon implements ITerminalAddon {
    * Does nothing if dimensions cannot be calculated or haven't changed.
    */
   public fit(): void {
-    // Prevent re-entrant calls during resize
+    // A fit asked for while a resize settles runs once it has, so a font change
+    // that lands right after a fit is not lost.
     if (this._isResizing) {
+      this._fitPending = true;
       return;
     }
 
@@ -121,6 +125,10 @@ export class FitAddon implements ITerminalAddon {
       // Clear flag after a short delay to allow DOM to settle
       setTimeout(() => {
         this._isResizing = false;
+        if (this._fitPending && this._terminal) {
+          this._fitPending = false;
+          this.fit();
+        }
       }, 50);
     }
   }

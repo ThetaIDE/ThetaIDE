@@ -54,12 +54,48 @@ def training(win, monkeypatch, busy=True):
 
 def test_clicking_the_tray_icon_reopens_the_window(window, monkeypatch):
     training(window, monkeypatch)
-    window.close()
+    window.settings_manager.set("sidebar", "reopen_panel", "terminal")
+    window.tabs.setCurrentWidget(window.config_panel)
+    window.tray.hide_to_tray()
     window.tray._on_activated(QSystemTrayIcon.ActivationReason.Trigger)
     assert window.isVisible()
+    assert window.tabs.currentWidget() is window.terminal_panel
+
+
+def test_show_from_tray_keeps_the_current_panel_when_set_to_last(window):
+    window.settings_manager.set("sidebar", "reopen_panel", "last")
+    window.tabs.setCurrentWidget(window.results_panel)
+    window.showMinimized()
+    window.tray.show_action.trigger()
+    assert not window.isMinimized()
+    assert window.tabs.currentWidget() is window.results_panel
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS reopen events use AppKit")
+def test_macos_reopen_request_uses_the_live_workspace_preference(window, monkeypatch):
+    from types import SimpleNamespace
+
+    AppKit = pytest.importorskip("AppKit")
+    from frontend.app import install_macos_reopen_delegate
+
+    delegates = []
+    native_app = SimpleNamespace(setDelegate_=delegates.append)
+    monkeypatch.setattr(AppKit, "NSApplication", SimpleNamespace(sharedApplication=lambda: native_app))
+    monkeypatch.setenv("QT_QPA_PLATFORM", "cocoa")
+    delegate = install_macos_reopen_delegate()
+    assert delegates == [delegate]
+    delegate.reopen_window = window.show_window
+
+    window.settings_manager.set("sidebar", "restart_panel", "results")
+    window.settings_manager.set("sidebar", "reopen_panel", "terminal")
+    window.tabs.setCurrentWidget(window.config_panel)
+    assert delegate.applicationShouldHandleReopen_hasVisibleWindows_(None, True)
+    app.processEvents()
+    assert window.tabs.currentWidget() is window.terminal_panel
 
 
 def test_terminal_notifications_reach_the_tray_from_a_hidden_shell(window):
+    window.settings_manager.set("sidebar", "reopen_panel", "config")
     panel = window.terminal_panel
     terminal = panel.new_shell(output_only=True)
     panel.new_shell(output_only=True)

@@ -610,6 +610,31 @@ class TestHotkeysSettingsPage(unittest.TestCase):
         # Restore default
         self.settings._reset_menu_shortcuts_to_default()
 
+    def test_menu_shortcut_conflicts_with_action_modifier_chord(self):
+        """With a ctrl+b action key, "Action + R" also answers to ⌃R, so a ⌃R menu shortcut conflicts."""
+        from PyQt6.QtGui import QKeySequence
+
+        from frontend.hotkeys import parse_action_key
+        from frontend.settings_view import _action_chord
+
+        self.window.settings_manager.set("hotkeys", "action_key", "ctrl+b")
+        self.settings.show_tab("hotkeys")
+        self.settings.pane_hotkey_edits["config"].setText("Action + R")
+        chord = _action_chord("Action + R", parse_action_key("ctrl+b")[1])
+        self.assertEqual(chord, "Meta+R" if sys.platform == "darwin" else "Ctrl+R")
+        edit_restart = self.settings.menu_shortcut_edits["restart_app"]
+
+        edit_restart.setKeySequence(QKeySequence(chord))
+        self.assertTrue(self.settings._validate_hotkey_conflicts())
+        self.assertTrue(self.settings.menu_conflict_labels["restart_app"].isVisible())
+        self.assertTrue(self.settings.pane_conflict_labels["config"].isVisible())
+        self.assertIn(self.settings._get_menu_action_title("restart_app"),
+                      self.settings.pane_conflict_labels["config"].text())
+
+        edit_restart.setKeySequence(QKeySequence())
+        self.assertFalse(self.settings._validate_hotkey_conflicts())
+        self.settings._reset_menu_shortcuts_to_default()
+
     def test_menu_shortcut_clear_and_escape_cancel(self):
         """User can clear a menu shortcut via backspace or cancel recording via Escape."""
         from PyQt6.QtCore import Qt, QEvent

@@ -253,6 +253,11 @@
         return false;
       };
 
+      // Every grid resize reaches the PTY, including a fit the add-on deferred.
+      term.onResize(({ cols, rows }) => {
+        if (window.bridge) window.bridge.resize_pty(cols, rows);
+      });
+
       term.onDesktopNotification(({ title, body }) => {
         if (window.bridge) window.bridge.show_notification(title, body);
       });

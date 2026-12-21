@@ -83,7 +83,8 @@ def build(self, data, resolved, tree, paradigm, is_base):
         m_layout.addWidget(inherited_label)
         inherited_names = [name for name in inherited_methods if name not in methods_dict]
         inherited_label.setText("Inherited methods: " + ", ".join(inherited_names) if inherited_names else "")
-        inherited_label.setVisible(bool(inherited_names))
+        if not inherited_names:
+            inherited_label.hide()
 
     if show_params:
         p_card = QFrame()
