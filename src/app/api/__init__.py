@@ -35,7 +35,7 @@ it.
 """
 from __future__ import annotations
 
-SDK_VERSION = "3.7"
+SDK_VERSION = "3.11"
 
 
 def sdk_requirement_error(spec) -> str | None:

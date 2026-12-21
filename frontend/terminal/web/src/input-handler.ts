@@ -594,7 +594,7 @@ export class InputHandler {
         this.encoder.setOption(KeyEncoderOption.CURSOR_KEY_APPLICATION, appCursorMode);
       }
 
-      // For letter/number keys, even with modifiers, pass the base character
+      // For printable keys, even with modifiers, pass the base character
       // This helps the encoder produce correct control sequences (e.g., Ctrl+A = 0x01)
       // For special keys (Enter, Arrow keys, etc.), don't pass utf8
       const utf8 =
@@ -1231,14 +1231,28 @@ export class InputHandler {
   }
 }
 
+const BASE_PUNCTUATION: Record<string, string | undefined> = {
+  Space: ' ',
+  Minus: '-',
+  Equal: '=',
+  BracketLeft: '[',
+  BracketRight: ']',
+  Backslash: '\\',
+  Semicolon: ';',
+  Quote: "'",
+  Backquote: '`',
+  Comma: ',',
+  Period: '.',
+  Slash: '/',
+};
+
 /**
- * The character a letter or digit key types without modifiers, from its
- * physical code: Alt as Meta sends ESC and this even when the layout makes
- * Alt+key type something else (macOS Option+A types 'å').
+ * The unmodified US-layout character for a physical key. Use it when Alt as
+ * Meta needs a base character but the browser reports an Option-generated glyph.
  */
 function baseCharacter(code: string): string | undefined {
   const letter = /^Key([A-Z])$/.exec(code);
   if (letter) return letter[1].toLowerCase();
   const digit = /^Digit([0-9])$/.exec(code);
-  return digit ? digit[1] : undefined;
+  return digit ? digit[1] : BASE_PUNCTUATION[code];
 }

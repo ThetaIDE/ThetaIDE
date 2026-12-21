@@ -13,6 +13,10 @@ import yaml
 from src.app.components.transactions import FileTransaction, assert_idle, workspace_lock
 from src.app.core.provider_catalog import get_catalog, kind_name
 from src.app.core.provider_loader import invalidate
+from src.app.verifier.language import COMPONENT_KEYS, profile_identity
+
+NAMING_KEYS = COMPONENT_KEYS | {"component"}
+"""Keys whose value names a component: a selection's or profile's, and a tuning objective's or monitor's."""
 
 
 def fork_package(paths, reference, new_id, name=None):
@@ -25,7 +29,7 @@ def fork_package(paths, reference, new_id, name=None):
     if any(catalog.candidates(c.kind,new_id) for p in catalog.packages for c in p.capabilities):
         raise ValueError(f"Runtime identity already exists: {new_id}")
     kind = kind_name(owner.manifest.get('kind', owner.capabilities[0].kind if owner.capabilities else 'package'))
-    target = paths.user(kind if kind in ('model','algorithm','datamodule','evaluator','env','plotter','objective','rules','monitor','tuner','plugin') else 'package') / new_id
+    target = paths.components / new_id
     if target.exists(): raise ValueError(f"User destination already exists: {target}")
     primary = [c for c in owner.capabilities if c.kind == kind]
     identities = {c.id: (new_id if len(primary)==1 and c is primary[0] else f"{new_id}/{c.id}") for c in owner.capabilities}
@@ -120,11 +124,11 @@ def fork_package(paths, reference, new_id, name=None):
                 if old.is_file() and old != stage / relative: shutil.copy2(old, stage / relative)
                 profile_text = (stage / relative).read_text()
                 data = yaml.safe_load(profile_text) or {}
-                if kind=='model' and dest.startswith('model/') and len(primary)==1 and not any(k in data for k in ('architecture','name','type')):
+                if kind=='model' and dest.startswith('model/') and len(primary)==1 and not profile_identity('model', data):
                     data['architecture']=primary[0].id
                 def remap(value):
                     if isinstance(value, dict):
-                        return {k: (map_defaults(v) if k=='defaults' and isinstance(v,list) else selectors.get(v,v) if k in ('name','architecture','algorithm','component','type') and isinstance(v,str) else remap(v)) for k,v in value.items()}
+                        return {k: (map_defaults(v) if k=='defaults' and isinstance(v,list) else selectors.get(v,v) if k in NAMING_KEYS and isinstance(v,str) else remap(v)) for k,v in value.items()}
                     if isinstance(value,str) and value.startswith('package://' + owner.id + '/'):
                         return 'package://' + new_id + '/' + value.split('/',3)[3]
                     if isinstance(value, list): return [remap(v) for v in value]
@@ -147,7 +151,7 @@ def fork_package(paths, reference, new_id, name=None):
                 profile_schemas = schema.get('x-theta-config-schemas', {})
                 schema['x-theta-config-schemas'] = {destination_map.get(key,key):value for key,value in profile_schemas.items()}
                 for selected_schema in [schema, *profile_schemas.values()]:
-                    for key in ('name','architecture','algorithm','component','type'):
+                    for key in NAMING_KEYS:
                         domain = selected_schema.get('properties', {}).get(key)
                         if not isinstance(domain,dict): continue
                         for field in ('const','default'):

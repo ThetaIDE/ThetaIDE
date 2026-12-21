@@ -4,9 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import tempfile
-import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -57,19 +55,8 @@ def digest(path):
 
 
 def workspace_id(root):
-    path = Path(root) / '.thetaide/workspace.json'
-    if not path.exists():
-        # Exclusive creation also handles two GUI panels initializing together.
-        path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            with path.open('x') as stream:
-                json.dump({'id': uuid.uuid4().hex}, stream)
-        except FileExistsError:
-            pass
-    value = read_json(path)['id']
-    if not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', value):
-        raise ValueError('Invalid persistent workspace ID')
-    return value
+    from src.app.workspace import read_identity
+    return read_identity(root)['id']
 
 
 def safe_path(root, relative):

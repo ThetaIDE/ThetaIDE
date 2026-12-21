@@ -25,7 +25,7 @@ from src.app.services.config_service import LaunchError, prepare_launch
 from src.app.services.job_store import JobStore
 from src.app.services.metrics import AgentFeed
 from src.app.services.processes import kill_process_tree, process_stats
-from src.app.services.resource_budget import ResourceBudget, ResourcePool, host_capacity, tree_memory, managed_environment
+from src.app.services.resource_budget import ResourceBudget, ResourcePool, host_capacity, load_training_settings, tree_memory, managed_environment
 from src.app.services.terminal_runs import RUNNER_JOB_VARIABLE, announcements, is_terminal, process_alive, read as read_announcement
 from src.app.telemetry.records import metrics_row
 
@@ -60,7 +60,7 @@ class JobManager(QObject):
         self.project_root = paths.root
         self.results_root = paths.results
         if not python:
-            venv_bin = self.project_root / "venv" / ("Scripts" if sys.platform == "win32" else "bin")
+            venv_bin = paths.application / "venv" / ("Scripts" if sys.platform == "win32" else "bin")
             venv_python = venv_bin / ("python.exe" if sys.platform == "win32" else "python")
             if venv_python.is_file():
                 python = str(venv_python)
@@ -158,18 +158,7 @@ class JobManager(QObject):
         return sum(1 for j in self.jobs.values() if j.get("status") in ACTIVE_STATUSES)
 
     def _load_resource_settings(self):
-        import tomllib
-        values = {}
-        paths = [Path.home() / '.config/thetaide/settings.toml', self.settings_path] if self.settings_path else []
-        for path in paths:
-            try:
-                with path.open('rb') as stream:
-                    section = tomllib.load(stream).get('training', {})
-                    if isinstance(section, dict):
-                        values.update(section)
-            except (OSError, ValueError, TypeError):
-                pass
-        self.resource_budget = ResourceBudget.from_settings(values)
+        self.resource_budget = ResourceBudget.from_settings(load_training_settings(self.settings_path))
         self.max_parallel = self.resource_budget.max_parallel or None
 
     def _resource_reason(self, job):
@@ -204,14 +193,16 @@ class JobManager(QObject):
             self._emit_queue()
 
     def set_max_parallel(self, count: int):
-        """Update the workspace-wide leaf-worker cap, including detached workers."""
-        from frontend.settings import _parse_toml_file, _write_toml_file
-        if self.settings_path is None:
-            self.settings_path = self.project_root / '.thetaide/settings.toml'
-        values = _parse_toml_file(self.settings_path)
-        values.setdefault('training', {})['max_parallel'] = max(0, int(count))
-        self.settings_path.parent.mkdir(parents=True, exist_ok=True)
-        _write_toml_file(self.settings_path, values)
+        """Update the shared leaf-worker cap read by detached workers."""
+        from frontend.settings import _parse_toml_file, _write_toml_file, settings_lock
+        from src.app.user_settings import user_settings_path
+
+        path = self.settings_path or user_settings_path()
+        with settings_lock(path):
+            values = _parse_toml_file(path)
+            values.setdefault('training', {})['max_parallel'] = max(0, int(count))
+            _write_toml_file(path, values)
+        self._load_resource_settings()
         self._start_next_queued()
         self._emit_queue()
 
@@ -394,7 +385,7 @@ class JobManager(QObject):
     # ── Launching ────────────────────────────────────────────────────────────
 
     def launch(self, experiment: str, overrides: list[str] | None = None, queue: bool = False,
-               overwrite: bool = False, _plan: dict | None = None, _request_id: str | None = None) -> dict[str, Any]:
+               overwrite: bool = False, plan: dict | None = None, _request_id: str | None = None) -> dict[str, Any]:
         """Validate exactly as the pipeline will, then start the run (or queue it). Raises LaunchError."""
         if _request_id is not None and _request_id in self.jobs:
             job = self.public(self.jobs[_request_id])
@@ -402,8 +393,9 @@ class JobManager(QObject):
             return dict(job, position=position, queue_running=self.queue_running)
         self._load_resource_settings()
         taken = [self.public(j) for j in self.jobs.values() if j.get("status") in ("queued", *ACTIVE_STATUSES)]
-        plan = _plan or prepare_launch(experiment, overrides, overwrite=overwrite, active_jobs=taken)
-        if _plan and any((j.get("group"), j.get("experiment_id")) == (plan["group"], plan["experiment_id"]) for j in taken):
+        prepared = plan is not None
+        plan = plan or prepare_launch(experiment, overrides, overwrite=overwrite, active_jobs=taken)
+        if prepared and any((j.get("group"), j.get("experiment_id")) == (plan["group"], plan["experiment_id"]) for j in taken):
             raise LaunchError("An active or queued job already uses these results.", conflict=True)
         job_id = _request_id or str(uuid.uuid4())
         job = {

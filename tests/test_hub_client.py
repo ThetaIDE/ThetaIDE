@@ -1,4 +1,7 @@
 """Unit and integration tests for Theta HubClient, HubInstaller, and models."""
+import hashlib
+
+import pytest
 import json
 import os
 import shutil
@@ -11,6 +14,8 @@ from unittest.mock import patch
 from io import BytesIO
 
 from hub_test_support import native_component
+from src.app.workspace import WorkspacePaths
+from workspace_helpers import workspace
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
@@ -30,9 +35,8 @@ except ImportError:
 class TestHubClientAndInstaller(unittest.TestCase):
     def setUp(self):
         self.temp_dir = Path(tempfile.mkdtemp(prefix="theta_test_hub_"))
-        self.workspace_dir = self.temp_dir / "workspace"
+        self.workspace_dir = workspace(self.temp_dir / "workspace")
         self.data_dir = self.temp_dir / "data"
-        self.workspace_dir.mkdir(parents=True)
         self.data_dir.mkdir(parents=True)
 
         self.client = HubClient(
@@ -107,12 +111,19 @@ class TestHubClientAndInstaller(unittest.TestCase):
 
         with patch("urllib.request.urlopen", side_effect=fetch) as network:
             assert self.client.fetch_index_sync()[0].id == "remote"
-            path = self.client.installer.download_and_verify("https://example.org/component.zip")
+            digest = hashlib.sha256(b"remote archive").hexdigest()
+            path = self.client.installer.download_and_verify("https://example.org/component.zip", digest)
             try:
                 assert path.read_bytes() == b"remote archive"
             finally:
                 path.unlink()
             assert network.call_count == 2
+
+    def test_a_remote_release_without_a_hash_is_refused_before_download(self):
+        with patch("urllib.request.urlopen") as network:
+            with pytest.raises(ValueError, match="names no SHA-256"):
+                self.client.installer.download_and_verify("https://example.org/component.zip")
+            network.assert_not_called()
 
     def test_search_and_filtering(self):
         c1 = HubComponent.from_dict({
@@ -148,8 +159,8 @@ class TestHubClientAndInstaller(unittest.TestCase):
     def test_target_directory_resolution_by_kind(self):
         for kind in ("plugin", "method", "model", "env"):
             component = HubComponent(id="example", name="Example", kind=kind, version="1.0.0")
-            family = "app" if kind == "plugin" else "components"
-            expected = self.workspace_dir / "src/plugins" / family / "installed/example"
+            paths = WorkspacePaths(self.workspace_dir)
+            expected = (paths.installed_app if kind == "plugin" else paths.installed_components) / "example"
             self.assertEqual(self.client.installer.resolve_target_dir(component), expected.resolve())
             self.assertFalse(self.client.installer.resolve_target_dir(component).is_relative_to(self.data_dir.resolve()))
 
@@ -168,7 +179,7 @@ class TestHubClientAndInstaller(unittest.TestCase):
         self.assertTrue((dest / "main.py").is_file())
         self.assertEqual(deployed_cfg, dest / "configs/agent/sample-rl-agent.yaml")
         self.assertEqual(deployed_cfg.read_text(), "learning_rate: 0.001\n")
-        self.assertFalse((installer.paths.config / "agent/sample-rl-agent.yaml").exists())
+        self.assertFalse((installer.paths.profiles / "agent/sample-rl-agent.yaml").exists())
         self.assertEqual((dest / "main.py").stat().st_mode & 0o222, 0)
         self.assertEqual((dest / ".theta_component.json").stat().st_mode & 0o222, 0)
         self.assertTrue(installer.is_installed_file(deployed_cfg))
@@ -207,89 +218,257 @@ class TestHubClientAndInstaller(unittest.TestCase):
         dest = installer.resolve_target_dir(comp)
         self.assertFalse(dest.exists())
 
-    def test_hub_dialog_ui_initialization(self):
-        """HubDialog builds UI and filter pills cleanly."""
-        dialog = HubDialog(self.client, mode="components")
-        self.assertEqual(dialog.windowTitle(), "Theta Community Hub")
-        self.assertIn("method", dialog.pills)
+    def test_kind_choices_come_from_the_registry_and_audiences_split_plugins(self):
+        """Every listed kind is selectable (tuners included); absent kinds are not offered.
+        App plugins belong to the plugin Hub, everything else to the Component Hub."""
+        from frontend.hub.dialog import HubView
+        self.client.components = [
+            HubComponent(id="algo", name="Algo", kind="method", version="1.0.0",
+                         is_installed=True, installed_version="1.0.0"),
+            HubComponent(id="sweeper", name="Sweeper", kind="tuner", version="1.0.0"),
+            HubComponent(id="notes", name="Notes", kind="plugin", version="1.0.0"),
+        ]
+        view = HubView(self.client, audience="components")
+        view._populate_cards(self.client.components)
+        categories = view.kind_list
+        labels = [categories.item(i).text() for i in range(categories.count())]
+        self.assertEqual(labels, ["All kinds", "Algorithms", "Tuners"])
+        self.assertEqual(set(view.cards), {"algo", "sweeper"})
+        self.assertTrue(view.show_installed.isChecked())
+        self.assertEqual(view.visible_ids(), ["algo", "sweeper"])
+        view.show_installed.setChecked(False)
+        self.assertEqual(view.visible_ids(), ["sweeper"])
+        view.show_installed.setChecked(True)
+        view._select_kind("tuner")
+        self.assertEqual(view.visible_ids(), ["sweeper"])
+        view._select_kind("all")
+        from PyQt6.QtTest import QTest
+        view.show()
+        app.processEvents()
+        rows = [categories.visualItemRect(categories.item(i)) for i in range(categories.count())]
+        self.assertTrue(all(first.bottom() < second.top() for first, second in zip(rows, rows[1:])))
+        self.assertLess(categories.geometry().right(), view.scroll_area.geometry().left())
+        for button in (view.btn_search, view.btn_layout, view.btn_filter, view.btn_refresh):
+            self.assertLess(button.geometry().bottom(), categories.geometry().top())
+            self.assertLessEqual(categories.geometry().left(), button.geometry().left())
+            self.assertLessEqual(button.geometry().right(), categories.geometry().right())
+        self.assertTrue(view.search_input.isHidden())
+        self.assertFalse(view.btn_search.icon().isNull())
+        view.btn_search.click()
+        self.assertTrue(view.search_input.isVisible())
+        self.assertTrue(view.search_input.hasFocus())
+        QTest.keyClicks(view.search_input, "algo")
+        self.assertEqual(view.visible_ids(), ["algo"])
+        QTest.keyClick(view.search_input, Qt.Key.Key_Escape)
+        self.assertTrue(view.search_input.isHidden())
+        self.assertEqual(view.visible_ids(), ["algo", "sweeper"])
+        view.resize(420, 400)
+        app.processEvents()
+        self.assertLessEqual(view.cards["algo"].geometry().right(), view.scroll_area.viewport().rect().right())
+        view.deleteLater()
+
+        dialog = HubDialog(self.client)
+        self.assertEqual(dialog.windowTitle(), "Theta plugins")
+        dialog.hub_view._populate_cards(self.client.components)
+        self.assertEqual(set(dialog.hub_view.cards), {"notes"})
+        self.assertTrue(dialog.hub_view.kind_list.isHidden())  # one kind: nothing to choose
         dialog.close()
 
-        plugins_dialog = HubDialog(self.client, mode="plugins")
-        self.assertEqual(plugins_dialog.windowTitle(), "Theta Community Plugins")
-        self.assertIn("plugin", plugins_dialog.pills)
-        plugins_dialog.close()
+    def test_sites_tab_lists_site_profiles_and_scheduler_packages(self):
+        from frontend.hub.dialog import HubView
 
-    def test_hub_component_card_button_colors_and_state(self):
-        """Cards use the theme install color and destructive uninstall color."""
-        comp = HubComponent(
-            id="test-card-comp",
-            name="Card Comp",
-            kind="method",
-            version="1.0.0",
-            is_installed=False,
-        )
-        card = HubComponentCard(comp, self.client)
-        # Uninstalled components use the theme primary color
-        self.assertEqual(card.btn_action.text(), "Install")
-        self.assertIn(theme_color("primary"), card.btn_action.styleSheet())  # Install follows the theme
-        self.assertEqual(card.btn_action.objectName(), "actionInstall")
+        fixtures = Path(__file__).parent / "fixtures"
+        self.client.components = [
+            HubComponent.from_dict(json.loads((fixtures / "batch_scheduler/.theta_component.json").read_text())),
+            HubComponent.from_dict(json.loads((fixtures / "template_site/.theta_component.json").read_text())),
+            HubComponent(id="general", name="General package", kind="package", version="1.0.0"),
+        ]
+        view = HubView(self.client)
+        categories = view.kind_list
+        self.assertEqual([categories.item(i).text() for i in range(categories.count())], ["All kinds", "Packages", "Sites"])
+        categories.setCurrentRow(2)
+        self.assertEqual(view.visible_ids(), ["batch-scheduler", "template-site"])
+        self.assertTrue(view.cards["batch-scheduler"].meta_label.toolTip().startswith("Scheduler"))
+        self.assertEqual(view.cards["batch-scheduler"].component.kind, "package")
+        categories.setCurrentRow(1)
+        self.assertEqual(view.visible_ids(), ["general"])
+        view.deleteLater()
 
-        # Simulate install completion
-        comp.is_installed = True
-        comp.installed_version = "1.0.0"
-        card.update_action_state()
+    def test_grid_has_three_columns_when_wide_and_fewer_when_narrow(self):
+        from frontend.hub.dialog import COLUMNS, HubView
+        self.client.components = [HubComponent(id=f"c{i}", name=f"C{i}", kind="model", version="1.0.0")
+                                  for i in range(7)]
+        view = HubView(self.client)
+        view._populate_cards(self.client.components)
+        view.resize(1200, 800)
+        view.show()
+        app.processEvents()
+        self.assertEqual(COLUMNS, 3)
+        positions = {cid: view.grid.getItemPosition(view.grid.indexOf(card))[:2] for cid, card in view.cards.items()}
+        self.assertEqual(positions["c0"], (0, 0))
+        self.assertEqual(positions["c2"], (0, 2))
+        self.assertEqual(positions["c3"], (1, 0))
+        grid_icon = view.btn_layout.icon()
+        self.assertFalse(grid_icon.isNull())
+        view.btn_layout.click()
+        self.assertNotEqual(view.btn_layout.icon().cacheKey(), grid_icon.cacheKey())
+        self.assertEqual(view.grid.getItemPosition(view.grid.indexOf(view.cards["c2"]))[:2], (2, 0))
+        app.processEvents()
+        self.assertGreater(view.cards["c1"].geometry().top(), view.cards["c0"].geometry().bottom())
+        view.btn_layout.click()
+        self.assertEqual(view.btn_layout.icon().cacheKey(), grid_icon.cacheKey())
+        self.assertEqual(view.grid.getItemPosition(view.grid.indexOf(view.cards["c2"]))[:2], (0, 2))
+        view.resize(420, 800)
+        app.processEvents()
+        self.assertEqual(view.grid.getItemPosition(view.grid.indexOf(view.cards["c1"]))[:2], (1, 0))
+        self.assertLess(view.minimumSizeHint().width(), 420)
+        view.deleteLater()
 
-        # Installed component has red Uninstall button
-        self.assertEqual(card.btn_action.text(), "Uninstall")
-        self.assertIn("#cc241d", card.btn_action.styleSheet())
-        self.assertEqual(card.btn_action.objectName(), "actionUninstall")
+    def test_experiment_card_accepts_versioned_dependency_entries(self):
+        """Dependencies may be an ID or {"id", "version"}; the card lists both."""
+        experiment = HubComponent.from_dict({
+            "id": "hpo", "name": "HPO", "kind": "experiment", "version": "0.1.0",
+            "dependencies": {"components": [{"id": "sb3-suite", "version": ">=2.3,<3"}, "dehb"]}})
+        sb3 = HubComponent(id="sb3-suite", name="SB3", kind="method", version="2.4.0")
+        dehb = HubComponent(id="dehb", name="DEHB", kind="tuner", version="0.1.0")
+        self.client.components = [experiment, sb3, dehb]
+        self.assertEqual(experiment.dependency_ids, ["sb3-suite", "dehb"])
+        card = HubComponentCard(experiment, self.client)
+        self.assertEqual(set(card.child_rows), {"sb3-suite", "dehb"})
 
-        # Update available has update styling
-        comp.version = "2.0.0"
+    def test_updates_are_upgrades_of_managed_installations_only(self):
+        comp = HubComponent(id="tuner", name="Tuner", kind="tuner", version="1.3.1",
+                            is_installed=True, installed_version="1.4.0", installed_origin="hub")
+        self.assertFalse(comp.has_update)  # a newer local install is not offered a downgrade
+        comp.installed_version = "1.3.0"
         self.assertTrue(comp.has_update)
+        comp.installed_version = "1.10.0"
+        comp.version = "1.9.0"
+        self.assertFalse(comp.has_update)  # compared as versions, not strings
+        comp.version, comp.installed_origin = "2.0.0", "user"
+        self.assertFalse(comp.has_update)
+
+    def test_user_owned_installation_offers_no_install_actions(self):
+        """Install, update and uninstall cannot act on user source; the card says who owns it."""
+        comp = HubComponent(id="dev-algo", name="Dev", kind="method", version="0.1.0", is_installed=True,
+                            installed_version="0.13.0", installed_origin="user")
+        card = HubComponentCard(comp, self.client)
+        self.assertTrue(card.btn_action.isHidden())
+        self.assertFalse(card.act_uninstall.isVisible())
+        self.assertEqual(card.source_label.text(), "Your source")
+
+    def test_lookup_never_matches_a_similarly_named_package(self):
+        self.client.components = [
+            HubComponent(id="blendrl", name="BlendRL", kind="model", version="1.0.0"),
+            HubComponent(id="sb3-suite", name="SB3", kind="method", version="1.0.0",
+                         extra={"provides": ["sb3_ppo"]}),
+        ]
+        self.assertIsNone(self.client.get_component("unpublished_package"))
+        self.assertIsNone(self.client.get_component("sb3"))
+        self.assertEqual(self.client.get_component("sb3_suite").id, "sb3-suite")
+        self.assertEqual(self.client.get_component("sb3-ppo").id, "sb3-suite")
+
+    def test_forced_refresh_keeps_the_cache_when_the_registry_is_unreachable(self):
+        self.client.cache_file.write_text(json.dumps({"components": [
+            {"id": "cached", "name": "Cached", "kind": "model", "version": "1.0.0"}]}))
+        self.client.registry_url = (self.temp_dir / "missing.json").as_uri()
+        components = self.client.fetch_index_sync(force=True)
+        self.assertEqual([c.id for c in components], ["cached"])
+        self.assertTrue(self.client.cache_file.exists())
+        self.assertIn("cached registry", self.client.registry_notice)
+
+    def test_card_primary_and_icon_actions_follow_install_state(self):
+        comp = HubComponent(id="test-card-comp", name="Card Comp", kind="method", version="1.0.0",
+                            repository="https://example.com/repo")
+        card = HubComponentCard(comp, self.client)
+        self.assertEqual(card.btn_action.text(), "")
+        self.assertEqual(card.btn_action.toolTip(), "Install")
+        self.assertEqual(card.btn_action.accessibleName(), "Install")
+        self.assertFalse(card.btn_action.icon().isNull())
+        install_icon = card.btn_action.icon().cacheKey()
+        self.assertEqual(card.btn_action.objectName(), "actionInstall")
+        self.assertIn(theme_color("primary"), card.btn_action.styleSheet())
+        self.assertTrue(card.source_label.isHidden())
+        self.assertFalse(card.act_edit.isEnabled())  # nothing installed to edit yet
+        self.assertTrue(card.act_repo.isVisible())
+        self.assertFalse(card.icon_tile.pixmap().isNull())
+
+        comp.is_installed, comp.installed_version = True, "1.0.0"
         card.update_action_state()
-        self.assertIn("Update to v2.0.0", card.btn_action.text())
-        self.assertIn(theme_color("secondary"), card.btn_action.styleSheet())  # Update follows the theme
-        self.assertFalse(card.btn_uninstall_update.isHidden())
-        self.assertEqual(card.btn_uninstall_update.text(), "Uninstall")
-        self.assertIn("#cc241d", card.btn_uninstall_update.styleSheet())
+        self.assertEqual(card.btn_action.text(), "")
+        self.assertEqual(card.btn_action.toolTip(), "Uninstall")
+        self.assertEqual(card.btn_action.accessibleName(), "Uninstall")
+        self.assertFalse(card.btn_action.icon().isNull())
+        self.assertNotEqual(card.btn_action.icon().cacheKey(), install_icon)
+        self.assertEqual(card.btn_action.objectName(), "actionUninstall")
+        self.assertIn("#cc241d", card.btn_action.styleSheet())
+        self.assertTrue(card.source_label.isHidden())
+        self.assertTrue(card.act_edit.isEnabled())
+        self.assertFalse(card.act_uninstall.isVisible())  # the button already uninstalls
+
+        comp.version = "2.0.0"
+        card.update_action_state()
+        self.assertEqual(card.btn_action.text(), "Update")
+        self.assertTrue(card.btn_action.icon().isNull())
+        self.assertEqual(card.btn_action.toolTip(), "Update to v2.0.0")
+        self.assertIn(theme_color("secondary"), card.btn_action.styleSheet())
+        self.assertEqual(card.source_label.text(), "Update available")
+        self.assertTrue(card.act_uninstall.isVisible())
+        self.assertFalse(card.act_uninstall.icon().isNull())
         requested = []
         card._prompt_and_uninstall = lambda: requested.append(True)
-        card.btn_uninstall_update.click()
+        card.act_uninstall.trigger()
         self.assertEqual(requested, [True])
 
-        # Simulate uninstall completion
-        comp.is_installed = False
-        comp.installed_version = None
+        comp.is_installed, comp.installed_version = False, None
         card.update_action_state()
-        self.assertEqual(card.btn_action.text(), "Install")
-        self.assertIn(theme_color("primary"), card.btn_action.styleSheet())  # Install follows the theme
-        self.assertTrue(card.btn_uninstall_update.isHidden())
+        self.assertEqual(card.btn_action.toolTip(), "Install")
+        self.assertFalse(card.act_uninstall.isVisible())
 
-    def test_suite_expands_to_individual_member_actions(self):
+    def test_failure_replaces_the_description_until_the_next_action(self):
+        comp = HubComponent(id="c", name="C", kind="model", version="1.0.0", description="About C")
+        card = HubComponentCard(comp, self.client)
+        card.show_error("Download failed")
+        self.assertTrue(card.desc_label.isHidden())
+        self.assertFalse(card.operation_error.isHidden())
+        self.client.install_async = lambda component: None
+        card._on_action_clicked()
+        self.assertFalse(card.desc_label.isHidden())
+        self.assertTrue(card.operation_error.isHidden())
+
+    def test_suite_contents_list_member_actions(self):
         suite = HubComponent(id="suite", name="Suite", kind="suite", version="1",
                              is_installed=True, installed_version="1",
                              extra={"dependencies": {"components": ["child"]}})
         child = HubComponent(id="child", name="Child", kind="model", version="1")
         self.client.components = [suite, child]
         card = HubComponentCard(suite, self.client)
-        self.assertTrue(card.btn_action.isHidden())
-        self.assertTrue(card.btn_uninstall_update.isHidden())
-        self.assertTrue(card.members.isHidden())
+        self.assertEqual(card.btn_action.toolTip(), "Uninstall")
+        self.assertFalse(card.btn_action.isHidden())
+        self.assertEqual(card.btn_members.text(), "Contents (1)")
+        self.assertFalse(card.btn_members.isHidden())
+        self.assertFalse(card.members.isVisible())
         card.btn_members.click()
-        self.assertFalse(card.members.isHidden())
-        self.assertEqual(card.child_rows["child"][1].text(), "Install")
+        self.assertTrue(card.members.isVisible())
+        child_button = card.child_rows["child"][1]
+        self.assertEqual(child_button.text(), "")
+        self.assertEqual(child_button.toolTip(), "Install")
+        self.assertFalse(child_button.icon().isNull())
         requested = []
         self.client.install_async = lambda component: requested.append(component.id)
         card.child_rows["child"][1].click()
         self.assertEqual(requested, ["child"])
         child.is_installed = True
         card.update_action_state()
-        self.assertEqual(card.child_rows["child"][1].text(), "Uninstall")
+        self.assertEqual(child_button.text(), "")
+        self.assertEqual(child_button.toolTip(), "Uninstall")
+        self.assertFalse(child_button.icon().isNull())
+        card.members.hide()
         suite.version = "2"
         card.update_action_state()
-        self.assertEqual(card.btn_action.text(), "Update to v2")
-        self.assertTrue(card.btn_uninstall_update.isHidden())
+        self.assertEqual(card.btn_action.text(), "Update")
+        self.assertEqual(card.btn_action.toolTip(), "Update to v2")
+        self.assertTrue(card.act_uninstall.isVisible())
 
     def test_bulk_member_actions_follow_state_and_run_sequentially(self):
         from unittest.mock import patch
@@ -303,6 +482,9 @@ class TestHubClientAndInstaller(unittest.TestCase):
         self.client.components = [suite, a, b]
         card = HubComponentCard(suite, self.client)
         self.assertFalse(card.btn_install_all.isHidden())
+        self.assertEqual(card.btn_install_all.text(), "")
+        self.assertEqual(card.btn_install_all.toolTip(), "Install all")
+        self.assertFalse(card.btn_install_all.icon().isNull())
         self.assertTrue(card.btn_uninstall_all.isHidden())
         requested = []
         self.client.install_async = lambda child: requested.append(child.id)
@@ -315,6 +497,9 @@ class TestHubClientAndInstaller(unittest.TestCase):
         self.client.installFinished.emit("b", True, "")
         self.assertTrue(card.btn_install_all.isHidden())
         self.assertFalse(card.btn_uninstall_all.isHidden())
+        self.assertEqual(card.btn_uninstall_all.text(), "")
+        self.assertEqual(card.btn_uninstall_all.toolTip(), "Uninstall all")
+        self.assertFalse(card.btn_uninstall_all.icon().isNull())
         self.client.uninstall_async = lambda child: requested.append(child.id)
         with patch("frontend.hub.dialog.UninstallComponentDialog.exec", return_value=QDialog.DialogCode.Accepted):
             card.btn_uninstall_all.click()
@@ -328,7 +513,7 @@ class TestHubClientAndInstaller(unittest.TestCase):
         self.assertFalse(card.btn_install_all.isHidden())
         self.assertFalse(card.btn_uninstall_all.isHidden())
 
-    def test_experiment_members_visible_only_after_install(self):
+    def test_experiment_contents_are_listed_before_install(self):
         experiment = HubComponent(id="experiment", name="Experiment", kind="experiment", version="1",
                                   extra={"dependencies": {"components": ["suite"]}})
         suite = HubComponent(id="suite", name="Suite", kind="suite", version="1",
@@ -336,19 +521,13 @@ class TestHubClientAndInstaller(unittest.TestCase):
         model = HubComponent(id="model", name="Model", kind="model", version="1")
         self.client.components = [experiment, suite, model]
         card = HubComponentCard(experiment, self.client)
-        self.assertTrue(card.btn_members.isHidden())
-        experiment.is_installed = True
-        experiment.installed_version = "1"
-        card.update_action_state()
         self.assertFalse(card.btn_members.isHidden())
-        self.assertEqual(card.btn_action.text(), "Uninstall")
-        card.btn_members.click()
-        self.assertIn("model", card.child_rows)
-        self.assertEqual(card.child_rows["model"][1].text(), "Install")
-        experiment.is_installed = False
+        self.assertEqual(card.btn_action.toolTip(), "Install")
+        self.assertIn("model", card.child_rows)  # nested suites are flattened
+        self.assertFalse(card.act_copy.isVisible())  # experiments are edited, not copied
+        experiment.is_installed, experiment.installed_version = True, "1"
         card.update_action_state()
-        self.assertTrue(card.btn_members.isHidden())
-        self.assertTrue(card.members.isHidden())
+        self.assertEqual(card.btn_action.toolTip(), "Uninstall")
 
     def test_suite_dependencies_remain_browsable_as_independent_packages(self):
         suite = HubComponent(id="example-suite", name="Suite", kind="suite", version="1.0.0",
@@ -358,15 +537,41 @@ class TestHubClientAndInstaller(unittest.TestCase):
         plugin = HubComponent(id="example-plugin", name="Plugin", kind="plugin", version="1.0.0")
         self.client.components = [suite, model, data, plugin]
         self.assertEqual({c.id for c in self.client.search()}, {suite.id, model.id, data.id, plugin.id})
-        plugin_dialog = HubDialog(self.client, mode="plugins")
-        self.assertTrue(plugin_dialog._matches_mode(plugin))
+        plugin_dialog = HubDialog(self.client)
+        self.assertTrue(plugin_dialog.hub_view._matches_audience(plugin))
         for component in (suite, model, data):
-            self.assertFalse(plugin_dialog._matches_mode(component))
+            self.assertFalse(plugin_dialog.hub_view._matches_audience(component))
         plugin_dialog.close()
-        component_dialog = HubDialog(self.client, mode="components")
-        for component in self.client.components:
-            self.assertTrue(component_dialog._matches_mode(component))
-        component_dialog.close()
+        from frontend.hub.dialog import HubView
+        components = HubView(self.client, audience="components")
+        for component in (suite, model, data):
+            self.assertTrue(components._matches_audience(component))
+        self.assertFalse(components._matches_audience(plugin))
+        components.deleteLater()
+
+    def test_a_package_that_adds_a_panel_is_listed_in_the_plugin_hub(self):
+        """A package whose capabilities include a panel (a sink with its panel, like W&B)
+        belongs to the plugin Hub, shows as a plugin, and is not offered for copying."""
+        from frontend.hub.dialog import HubComponentCard, HubView, _display_kind
+        tracker = HubComponent(id="tracker", name="Tracker", kind="package", version="0.1.0", extra={
+            "capabilities": [{"id": "tracker", "kind": "telemetry_sink", "entry_point": "sink.py:create_sink"},
+                             {"id": "tracker", "kind": "plugin", "entry_point": "panel.py:Panel"}]})
+        site = HubComponent(id="cluster", name="Cluster", kind="package", version="1.0.0", extra={
+            "capabilities": [{"id": "cluster", "kind": "scheduler", "entry_point": "s.py:S"}]})
+        self.client.components = [tracker, site]
+        self.assertTrue(tracker.provides_panel)
+        self.assertFalse(site.provides_panel)
+        self.assertEqual(_display_kind(tracker), "plugin")
+        plugins = HubView(self.client, audience="plugins")
+        components = HubView(self.client, audience="components")
+        self.assertTrue(plugins._matches_audience(tracker))
+        self.assertFalse(plugins._matches_audience(site))
+        self.assertFalse(components._matches_audience(tracker))
+        self.assertTrue(components._matches_audience(site))
+        card = HubComponentCard(tracker, self.client)
+        self.assertFalse(card._develops)
+        for widget in (plugins, components, card):
+            widget.deleteLater()
 
     def test_suite_dependencies_have_independent_installations(self):
         model = native_component(self.temp_dir, "suite-model", configs={

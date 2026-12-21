@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
@@ -31,9 +32,9 @@ class TestKnowledgePanel(unittest.TestCase):
         self.panel = KnowledgePanel(self.tabs)
         self.tabs.addTab(self.panel, "Knowledge Base", "knowledge", "Knowledge", tab_id="knowledge")
 
-    def add(self, tab_id, icon):
+    def add(self, tab_id, icon, knowledge=None):
         self.pages[tab_id] = QWidget()
-        self.tabs.addTab(self.pages[tab_id], tab_id, icon, tab_id, tab_id=tab_id)
+        self.tabs.addTab(self.pages[tab_id], tab_id, icon, tab_id, tab_id=tab_id, knowledge=knowledge)
 
     def shown(self):
         return [b.tab_id for b in self.panel.buttons]
@@ -42,11 +43,21 @@ class TestKnowledgePanel(unittest.TestCase):
         self.assertEqual(self.shown(), ["results", "discussion"])
 
     def test_plugin_spaces_follow_their_tabs(self):
-        self.add("zotero", "archive")
+        self.add("papers", "archive", knowledge="Papers to read.")
         self.add("documentation", "documentation")
-        self.assertEqual(self.shown(), ["documentation", "results", "discussion", "zotero"])
-        self.tabs.removeTab("zotero")
-        self.assertEqual(self.shown(), ["documentation", "results", "discussion"])
+        self.add("notes", "archive", knowledge="Notes.")
+        self.add("plots", "archive")  # a panel that is not a knowledge space
+        self.assertEqual(self.shown(), ["documentation", "results", "discussion", "papers", "notes"])
+        self.tabs.removeTab("papers")
+        self.assertEqual(self.shown(), ["documentation", "results", "discussion", "notes"])
+
+    def test_a_plugin_space_shows_its_tab_title_and_description(self):
+        self.add("papers", "archive", knowledge="Papers to read.")
+        self.tabs.setCurrentWidget(self.panel)
+        button = next(b for b in self.panel.buttons if b.tab_id == "papers")
+        self.assertEqual(button.description_label.text(), "Papers to read.")
+        button.click()
+        self.assertEqual(self.panel.space_title.text(), "papers")
 
     def test_a_space_opens_inside_the_knowledge_base_with_a_back_bar(self):
         self.tabs.setCurrentWidget(self.panel)
@@ -82,12 +93,12 @@ class TestKnowledgePanel(unittest.TestCase):
         self.assertTrue(self.tabs.is_lent("discussion"))
 
     def test_removing_a_lent_tab_returns_it_first(self):
-        self.add("zotero", "archive")
+        self.add("papers", "archive", knowledge="Papers to read.")
         self.tabs.setCurrentWidget(self.panel)
-        next(b for b in self.panel.buttons if b.tab_id == "zotero").click()
-        self.tabs.removeTab("zotero")
+        next(b for b in self.panel.buttons if b.tab_id == "papers").click()
+        self.tabs.removeTab("papers")
         self.assertIs(self.panel.stack.currentWidget(), self.panel.home)
-        self.assertNotIn("zotero", self.shown())
+        self.assertNotIn("papers", self.shown())
 
 
 @unittest.skipIf(not HAS_PYQT6, "PyQt6 not installed in current environment")
@@ -131,6 +142,40 @@ class TestProjectDocs(unittest.TestCase):
         view._on_link(QUrl("plans/PLAN.md"))
         self.assertEqual(view.current, self.docs / "plans" / "PLAN.md")
         self.assertIn("Step one.", view.browser.toPlainText())
+
+    def test_document_tabs_keep_the_source_editor_open_when_save_fails(self):
+        view = self.open_docs()
+        readme = self.docs / "README.md"
+        plan = self.docs / "plans" / "PLAN.md"
+        tabs = view.document_tabs
+        assert tabs.isHidden()
+        self.panel.resize(950, 600)
+        self.panel.show()
+        self.addCleanup(self.panel.close)
+        tree = view.docs_tree.tree
+        item = view.docs_tree.item_for(plan)
+        item.parent().setExpanded(True)
+        app.processEvents()
+        pos = tree.visualItemRect(item).center()
+        QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        assert view.current == plan and tabs.keys() == [plan] and tabs.isHidden()
+        QTest.mouseDClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        assert tabs.keys() == [readme, plan]
+        assert not tabs.isHidden()
+        view.start_edit()
+        view.editor.insertPlainText("Revised ")
+        with patch.object(view, "save", return_value=False):
+            tabs.bar.setCurrentIndex(0)
+            assert tabs.bar.currentIndex() == 1
+            assert view.current == plan and view.editing()
+            assert not self.panel.close_current_tab()
+        tabs.bar.setCurrentIndex(0)
+        assert view.current == readme
+        assert plan.read_text().startswith("# Revised ")
+        plan.unlink()
+        view.docs_tree.refresh()
+        assert tabs.keys() == [readme] and tabs.isHidden()
+        assert self.panel.close_current_tab() and view.current is None
 
     def test_expanding_a_folder_previews_its_only_nested_document(self):
         outer = self.docs / "reports"

@@ -6,10 +6,11 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import hydra
+
 from src.app.workspace import WorkspacePaths
 
 
-@hydra.main(version_base=None, config_path=str(WorkspacePaths.for_process().primary_config), config_name="config")
+@hydra.main(version_base=None, config_path=str(WorkspacePaths.for_process().framework_config), config_name="config")
 def main(cfg):
     from src.app.pipeline.provider_worker import execute_method
     result = execute_method(cfg)

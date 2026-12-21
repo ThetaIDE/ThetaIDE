@@ -246,10 +246,9 @@ class TestBuildMethodOverrides:
                 "cql_composite_hierarchical": {
                     "agent": "cql",
                     "model": {
-                        "composite_fixture": {
-                            "encoder": {"architecture": "fixture_encoder", "hidden_sizes": [256, 128]},
-                            "reasoner": {"type": "fixture_reasoner", "threshold": 0.03},
-                        }
+                        "name": "composite_fixture",
+                        "encoder": {"architecture": "fixture_encoder", "hidden_sizes": [256, 128]},
+                        "reasoner": {"type": "fixture_reasoner", "threshold": 0.03},
                     }
                 }
             }

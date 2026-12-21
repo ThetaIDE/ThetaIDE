@@ -7,8 +7,6 @@ from src.app.telemetry.selection import evaluation_off, selection_errors, select
 
 @pytest.mark.parametrize("config,off", [
     ({"eval_freq_steps": 0}, True),
-    ({"eval_freq": 0}, True),
-    ({"eval_freq_steps": 0, "eval_freq": 500}, True),
     ({"eval_freq_steps": 2048}, False),
     ({}, False),
     ({"eval_freq_steps": False}, False),

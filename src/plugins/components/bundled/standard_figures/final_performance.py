@@ -2,11 +2,29 @@
 
 import numpy as np
 
-from src.app.api.plotting import (STATISTICS, BasePlotter, auto_text, bootstrap_interval, final_scores, metric_runs,
-                                  vega_lite_figure, zoom_param)
+from src.app.api.plotting import (
+    STATISTICS,
+    BasePlotter,
+    auto_text,
+    bootstrap_interval,
+    final_scores,
+    metric_runs,
+    vega_lite_figure,
+    zoom_param,
+)
 
-from .common import colors, data_title, finite, legend_opacity, legend_param, load_runs, method_styles, metric_title, tooltip, \
-    y_encoding
+from .common import (
+    colors,
+    data_title,
+    finite,
+    legend_opacity,
+    legend_param,
+    load_runs,
+    method_styles,
+    metric_title,
+    tooltip,
+    y_encoding,
+)
 
 LIVE = ["title", "opacity", "y_label", "y_min", "y_max"]
 SCORE_TITLES = {"final": "Final", "best": "Best", "lowest": "Lowest"}

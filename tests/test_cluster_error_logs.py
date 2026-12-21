@@ -12,6 +12,7 @@ from src.app.services import catalog
 from src.app.services.process_output import ProcessOutput
 from src.app.sites import execution
 from src.app.sites.storage import write_json
+from src.app.workspace import workspace_layout
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -68,7 +69,7 @@ def test_remote_failed_run_opens_nonempty_log_without_local_job_id(tmp_path, mon
     app = QApplication.instance() or QApplication([])
     from src.app.workspace import WorkspacePaths
     paths = WorkspacePaths(tmp_path)
-    directory = tmp_path / 'src/usr/results/sites/execution'
+    directory = tmp_path / workspace_layout('results', 'sites/execution')
     directory.mkdir(parents=True)
     for name, text in files.items():
         (directory / name).write_text(text)

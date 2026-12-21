@@ -10,6 +10,7 @@ import pytest
 from src.app.sites import transfer, transfer_output
 from src.app.sites.transport import ssh_arguments
 from src.app.sites.storage import workspace_id
+from src.app.workspace import workspace_layout
 
 
 def fixture(tmp_path, *, roots=1, generation=None):
@@ -20,11 +21,11 @@ def fixture(tmp_path, *, roots=1, generation=None):
         origin = tmp_path / f'remote-{index % roots}'
         data = f'payload-{index}'.encode()
         sha = hashlib.sha256(data).hexdigest()
-        source = f'src/usr/results/sites/job/objects/{sha}'
+        source = f'{workspace_layout("results")}/sites/job/objects/{sha}'
         path = origin / source
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-        files.append({'path': f'src/usr/results/output-{index}.bin', 'size': len(data), 'sha256': sha,
+        files.append({'path': f'{workspace_layout("results")}/output-{index}.bin', 'size': len(data), 'sha256': sha,
                       'remote_root': str(origin), 'chunks': [{'source': source, 'size': len(data), 'sha256': sha}]})
     return local, {'host': 'fake', 'remote_root': '/control'}, {
         'files': files, 'executions': [], 'generation': generation}
@@ -58,7 +59,7 @@ def test_one_batch_per_root_and_no_transfer_when_unchanged(tmp_path, monkeypatch
     assert sum(map(len, calls)) == 6
     assert result['transferred'] == 6
     for index in range(6):
-        assert (local / f'src/usr/results/output-{index}.bin').read_bytes() == f'payload-{index}'.encode()
+        assert (local / f'{workspace_layout("results")}/output-{index}.bin').read_bytes() == f'payload-{index}'.encode()
     result = transfer.sync_objects(local, 'cluster', config, listing)
     assert result['transferred'] == result['bytes'] == 0
     assert len(calls) == roots
@@ -83,7 +84,7 @@ def test_failed_batch_retains_verified_objects_and_retry_requests_only_missing(t
     monkeypatch.setattr(transfer, 'run_transfer', pull)
     with pytest.raises(RuntimeError, match='connection lost'):
         transfer.sync_objects(local, 'cluster', config, listing)
-    assert not (local / 'src/usr/results/output-0.bin').exists()
+    assert not (local / workspace_layout('results', 'output-0.bin')).exists()
     assert list((local / '.thetaide').rglob('unfinished'))
     result = transfer.sync_objects(local, 'cluster', config, listing)
     assert len(calls[1]) == 4 and not set(calls[0][:2]) & set(calls[1])
@@ -101,7 +102,7 @@ def test_corrupt_batch_is_not_materialized(tmp_path, monkeypatch):
     monkeypatch.setattr(transfer, 'run_transfer', pull)
     with pytest.raises(ValueError, match='checksum mismatch'):
         transfer.sync_objects(local, 'cluster', config, listing)
-    assert not (local / 'src/usr/results/output-0.bin').exists()
+    assert not (local / workspace_layout('results', 'output-0.bin')).exists()
 
 
 def test_lease_renewal_is_time_based_within_a_single_batch(tmp_path, monkeypatch):
@@ -180,7 +181,7 @@ def test_profiles_sharing_a_remote_checkout_share_what_was_synced(tmp_path, monk
     data = b'payload-0 and a later log line'
     grown['sha256'] = sha = hashlib.sha256(data).hexdigest()
     grown['size'] = len(data)
-    grown['chunks'] = [{'source': f'src/usr/results/sites/job/objects/{sha}', 'size': len(data), 'sha256': sha}]
+    grown['chunks'] = [{'source': f'{workspace_layout("results")}/sites/job/objects/{sha}', 'size': len(data), 'sha256': sha}]
     (Path(grown['remote_root']) / grown['chunks'][0]['source']).write_bytes(data)
     result = transfer.sync_objects(local, 'cluster/cpu', config, {**listing, 'files': [grown, *listing['files'][1:]]})
     assert result['transferred'] == 1
@@ -207,6 +208,6 @@ def test_a_malformed_entry_is_skipped_and_the_rest_sync(tmp_path, monkeypatch):
     monkeypatch.setattr(transfer, 'run_transfer', lambda args, **kwargs: copy_objects(args))
     result = transfer.sync_objects(local, 'cluster', config, listing)
     assert result['transferred'] == 5
-    assert result['rejected'] == [{'path': 'src/usr/results/output-2.bin', 'error': 'Invalid chunk lengths'}]
-    assert not (local / 'src/usr/results/output-2.bin').exists()
-    assert (local / 'src/usr/results/output-3.bin').read_bytes() == b'payload-3'
+    assert result['rejected'] == [{'path': workspace_layout('results', 'output-2.bin'), 'error': 'Invalid chunk lengths'}]
+    assert not (local / workspace_layout('results', 'output-2.bin')).exists()
+    assert (local / workspace_layout('results', 'output-3.bin')).read_bytes() == b'payload-3'

@@ -10,6 +10,7 @@ from omegaconf import OmegaConf
 
 from src.app.pipeline.result_paths import format_run_path, iter_run_dirs, result_experiment_id, saved_run_id, saved_run_label
 from src.app.services import catalog
+from src.app.workspace import workspace_layout
 
 
 @pytest.mark.parametrize('identity', ['run', 'nested/run'])
@@ -44,18 +45,18 @@ def mixed_results(tmp_path, monkeypatch):
     monkeypatch.setenv('THETA_WORKSPACE', str(tmp_path))
     for root in catalog.RESULT_ROOTS:
         for identity in ('run', 'run/20261112-120000'):
-            folder = tmp_path / 'src/usr/results' / root / 'g' / identity
+            folder = tmp_path / workspace_layout('results') / root / 'g' / identity
             folder.mkdir(parents=True)
             (folder / 'config.yaml').write_text('seed: 1\n')
     for identity in ('run', 'run/20261112-120000'):
-        agent = (tmp_path / 'src/usr/results/logs') / 'g' / identity / 'agent/version_0'
+        agent = (tmp_path / workspace_layout('results', 'logs')) / 'g' / identity / 'agent/version_0'
         agent.mkdir(parents=True)
         (agent / 'metrics.csv').write_text('step,eval/reward\n1,42\n')
     return tmp_path
 
 
 def test_direct_and_nested_runs_are_discovered_without_mixing_artifacts(mixed_results):
-    assert {p.relative_to((mixed_results / 'src/usr/results/logs')).as_posix() for p in iter_run_dirs((mixed_results / 'src/usr/results/logs'))} == {
+    assert {p.relative_to((mixed_results / workspace_layout('results', 'logs'))).as_posix() for p in iter_run_dirs((mixed_results / workspace_layout('results', 'logs')))} == {
         'g/run', 'g/run/20261112-120000'}
     manifest = catalog.run_manifest('g', 'run')
     assert manifest['agents'] == {'agent': ['version_0']}
@@ -66,15 +67,15 @@ def test_direct_and_nested_runs_are_discovered_without_mixing_artifacts(mixed_re
         assert all('/20261112-120000/' not in name for name in archive.namelist())
     catalog.delete_run('g', 'run')
     for root in catalog.RESULT_ROOTS:
-        assert (mixed_results / 'src/usr/results' / root / 'g/run/20261112-120000/config.yaml').exists()
-        assert not (mixed_results / 'src/usr/results' / root / 'g/run/config.yaml').exists()
+        assert (mixed_results / workspace_layout('results') / root / 'g/run/20261112-120000/config.yaml').exists()
+        assert not (mixed_results / workspace_layout('results') / root / 'g/run/config.yaml').exists()
 
 
 def test_result_inventory_refreshes_named_runs_without_scanning_siblings(mixed_results, monkeypatch):
     before = next(entry for entry in catalog.list_runs() if entry["experiment_id"] == "run")
     monkeypatch.setattr(catalog, "iter_run_dirs",
                         lambda _root: pytest.fail("Targeted refresh scanned the full archive"))
-    metrics = mixed_results / "src/usr/results/logs/g/run/agent/version_0/metrics.csv"
+    metrics = mixed_results / workspace_layout("results", "logs/g/run/agent/version_0/metrics.csv")
     metrics.write_text("step,eval/reward\n1,24\n")
     [updated] = catalog.list_runs(targets={("g", "run")})
     assert updated["experiment_id"] == "run"
@@ -91,8 +92,8 @@ def test_overwriting_direct_run_preserves_saved_runs(mixed_results):
     from src.app.pipeline.local_runner import _setup_output_dirs
     _setup_output_dirs(OmegaConf.create({'group': 'g', 'experiment_id': 'run', 'no_plot': False, 'plots': ['losses']}))
     for root in ('logs', 'checkpoints', 'plots'):
-        assert (mixed_results / 'src/usr/results' / root / 'g/run/20261112-120000/config.yaml').exists()
-        assert not (mixed_results / 'src/usr/results' / root / 'g/run/config.yaml').exists()
+        assert (mixed_results / workspace_layout('results') / root / 'g/run/20261112-120000/config.yaml').exists()
+        assert not (mixed_results / workspace_layout('results') / root / 'g/run/config.yaml').exists()
 
 
 def test_timestamp_queue_ids_always_nest_and_handle_collisions(tmp_path, monkeypatch):
@@ -111,8 +112,6 @@ def test_timestamp_queue_ids_always_nest_and_handle_collisions(tmp_path, monkeyp
     assert second == first + '-2'
     assert app.Window.unique_experiment_id(window, 'nested/run') == first + '-3'
     assert app.Window.unique_experiment_id(window, first, is_recover=True) == first
-    window.composed_config = {'experiment_stamp_format': '%Y%m%d-%H%M%S'}
-    assert app.Window.unique_experiment_id(window, 'nested/run') == 'nested/run/20261130-111150'
 
 
 def test_results_tree_groups_nested_saves_and_keeps_siblings_apart():
@@ -209,7 +208,7 @@ def test_variability_results_are_nested(tmp_path, monkeypatch, identity):
     context = {'methods': {'agent': {'name': 'agent'}}, 'sanitized_extra_args': []}
     plan = {'training_seeds': [1], 'parallel_runs': 1, 'evaluation_seed': None}
     run_execution(cfg, context, plan)
-    manifest_path, = tmp_path.glob('src/usr/results/executions/g/' + identity + '/*/manifest.json')
+    manifest_path, = tmp_path.glob(workspace_layout('results', 'executions/g') + '/' + identity + '/*/manifest.json')
     manifest = json.loads(manifest_path.read_text())
     assert manifest['result_experiment_id'].startswith('nested/run/')
     assert result_experiment_id(manifest['result_experiment_id']) == 'nested/run'
@@ -224,10 +223,10 @@ def test_renaming_nested_run_keeps_experiment_group(mixed_results):
     from PyQt6.QtWidgets import QApplication
     from frontend.results.explorer import RunExplorer
     application = QApplication.instance() or QApplication([])
-    snapshot = (mixed_results / 'src/usr/results/logs') / 'g/run/20261112-120000/config.yaml'
+    snapshot = (mixed_results / workspace_layout('results', 'logs')) / 'g/run/20261112-120000/config.yaml'
     snapshot.write_text('experiment_id: run/20261112-120000\n')
     rename_results('run', 'g', 'run/20261112-120000', 'best')
-    summary = catalog.run_config_summary((mixed_results / 'src/usr/results/logs') / 'g/run/best')
+    summary = catalog.run_config_summary((mixed_results / workspace_layout('results', 'logs')) / 'g/run/best')
     explorer = RunExplorer()
     explorer.set_runs([{'group': 'g', 'experiment_id': 'run/best', 'config': summary,
                         'agents': [{'name': 'agent'}]}])
@@ -237,17 +236,17 @@ def test_renaming_nested_run_keeps_experiment_group(mixed_results):
 
 def test_renaming_experiment_moves_nested_runs_and_execution_references(mixed_results):
     from src.app.services.result_rename import rename_results
-    manifest = mixed_results / 'src/usr/results/executions/g/run/execution/manifest.json'
+    manifest = mixed_results / workspace_layout('results', 'executions/g/run/execution/manifest.json')
     manifest.parent.mkdir(parents=True)
     manifest.write_text(json.dumps({'group': 'g', 'experiment_id': 'run',
                                    'result_experiment_id': 'run/20261112-120000',
                                    'runs': [{'experiment_id': 'run/20261112-120000', 'status': 'completed'}]}))
     renamed = rename_results('experiment', 'g', 'run', 'renamed')
     assert renamed['runs']['g/run/20261112-120000'] == 'g/renamed/20261112-120000'
-    document = json.loads((mixed_results / 'src/usr/results/executions/g/renamed/execution/manifest.json').read_text())
+    document = json.loads((mixed_results / workspace_layout('results', 'executions/g/renamed/execution/manifest.json')).read_text())
     assert document['result_experiment_id'] == document['runs'][0]['experiment_id'] == 'renamed/20261112-120000'
     for root in catalog.RESULT_ROOTS:
-        assert (mixed_results / 'src/usr/results' / root / 'g/renamed/20261112-120000/config.yaml').exists()
+        assert (mixed_results / workspace_layout('results') / root / 'g/renamed/20261112-120000/config.yaml').exists()
 
 
 def test_failed_launch_nested_in_an_experiment_is_listed(tmp_path):
@@ -304,19 +303,19 @@ def test_untuned_saved_execution_writes_seed_folders(tmp_path, monkeypatch):
     runs = json.loads(path.read_text())['runs']
     assert [run['version'] for run in runs] == ['seed_5', 'seed_6']
     assert all(run['output_log'].endswith(f"/m/{run['version']}/worker.log") for run in runs)
-    assert (tmp_path / 'src/usr/results/logs/g/run/20261112-120000/m/execution.json').is_file()
+    assert (tmp_path / workspace_layout('results', 'logs/g/run/20261112-120000/m/execution.json')).is_file()
 
 
 def test_catalog_and_results_tree_show_untuned_seeds_directly_below_the_method(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv('THETA_WORKSPACE', str(tmp_path))
     identity = 'run/20261112-120000'
-    run = tmp_path / 'src/usr/results/logs/g' / identity
+    run = tmp_path / workspace_layout('results', 'logs/g') / identity
     for seed in (11, 12):
         (run / f'ppo/seed_{seed}').mkdir(parents=True)
         (run / f'ppo/seed_{seed}/metrics.csv').write_text('step,eval/reward\n1,42\n')
     (run / 'config.yaml').write_text('seed: 1\n')
-    assert [p.relative_to(tmp_path / 'src/usr/results/logs').as_posix() for p in iter_run_dirs(tmp_path / 'src/usr/results/logs')] == [
+    assert [p.relative_to(tmp_path / workspace_layout('results', 'logs')).as_posix() for p in iter_run_dirs(tmp_path / workspace_layout('results', 'logs'))] == [
         'g/' + identity]
     manifest = catalog.run_manifest('g', identity)
     assert manifest['agents'] == {'ppo': ['seed_11', 'seed_12']}
@@ -337,7 +336,8 @@ def test_catalog_and_results_tree_show_untuned_seeds_directly_below_the_method(t
     explorer.deleteLater()
 
 
-def test_untuned_objective_scores_the_method_with_seed_folders_below_it(tmp_path, monkeypatch):
+@pytest.mark.parametrize("explicit_objective", [True, False])
+def test_untuned_objective_scores_the_method_with_seed_folders_below_it(tmp_path, monkeypatch, explicit_objective):
     from src.app.pipeline.repeated_task import run_objective
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv('THETA_WORKSPACE', str(tmp_path))
@@ -345,16 +345,18 @@ def test_untuned_objective_scores_the_method_with_seed_folders_below_it(tmp_path
     identity = 'run/20261112-120000'
 
     def execute(child, directory):
-        (directory / 'metrics.csv').write_text(f'step,score\n1,{child.seed}\n')
+        (directory / 'metrics.csv').write_text(f'step,val/loss\n1,{child.seed}\n')
 
     cfg = OmegaConf.create({
         'group': 'g', 'experiment_id': identity, 'seed': 1, 'model': {'name': 'm'},
-        'objective': {'component': 'final_metric', 'params': {'metric': 'score'}},
+        'objective': {'component': 'final_metric', 'params': {'metric': 'val/loss'}} if explicit_objective else None,
         'variability': {'training_seeds': [3, 4], 'parallel_runs': 1}})
     assert run_objective(cfg, execute=execute) == 3.5
-    method = tmp_path / 'src/usr/results/logs/g' / identity / 'm'
+    method = tmp_path / workspace_layout('results', 'logs/g') / identity / 'm'
     assert sorted(p.name for p in method.iterdir() if p.is_dir()) == ['seed_3', 'seed_4']
     assert (method / 'objective.json').is_file()
     record = __import__('json').loads((method / 'objective.json').read_text())
+    assert record['params'] == {'metric': 'val/loss'}
+    assert record['objective'] == (OmegaConf.to_container(cfg.objective) if explicit_objective else None)
     assert record['runs'] and all('events' not in run and 'artifacts' in run for run in record['runs'])
     assert not list(method.glob('trial_*'))

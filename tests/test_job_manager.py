@@ -19,10 +19,13 @@ pytest.importorskip("PyQt6")
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from frontend.job_manager import JobManager  # noqa: E402
-from frontend.model import BASE_EXPERIMENT, Config, metric_points  # noqa: E402
+from frontend.model import Config, metric_points  # noqa: E402
+
+BASE_EXPERIMENT = "thetaide/cartpole_ppo_reference"
 from src.app.workspace import WorkspacePaths  # noqa: E402
 from src.app.services.config_service import LaunchError  # noqa: E402
 from src.app.services.job_store import JobStore  # noqa: E402
+from src.app.workspace import workspace_layout
 
 app = QApplication.instance() or QApplication(sys.argv[:1])
 
@@ -209,6 +212,21 @@ def test_runner_recovers_legacy_queued_job_and_replays_launch_receipt(tmp_path):
     receipt = runner.launch("unused", queue=True, _request_id="request-id")
     assert receipt["job_id"] == "request-id" and receipt["position"] == 0
     assert runner.queue_order == ["request-id"]
+
+
+def test_desktop_queue_command_launches_with_the_prepared_plan(jobs):
+    """The desktop queues through submit_command with the plan its validation process prepared."""
+    from src.app.services.config_service import prepare_launch
+
+    overrides = Config(name=f"planned_{tag()}", method_name="ppo", agent="sb3-dev/ppo", model="dnn").overrides()
+    plan = prepare_launch(BASE_EXPERIMENT, overrides, active_jobs=jobs.manager.launch_claims())
+    results = []
+    jobs.manager.submit_command("launch", BASE_EXPERIMENT, overrides, queue=True, overwrite=False, plan=plan,
+                                done=lambda result, error: results.append((result, error)))
+    pump(lambda: results)
+    [(result, error)] = results
+    assert error is None and result["status"] == "queued"
+    assert result["experiment_id"] == plan["experiment_id"]
 
 
 def test_desktop_cancel_acknowledges_and_the_runner_publishes_the_new_queue(jobs):
@@ -458,7 +476,7 @@ def experiment_ids(project_root):
     yield make
     for experiment_id in created:
         for kind in ("logs", "checkpoints", "plots", "tensorboard"):
-            shutil.rmtree(project_root / "src/usr/results" / kind / "thetaide" / experiment_id, ignore_errors=True)
+            shutil.rmtree(WorkspacePaths.for_process().results / kind / "thetaide" / experiment_id, ignore_errors=True)
 
 
 def real_overrides(experiment_id, total_timesteps):

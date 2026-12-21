@@ -17,6 +17,8 @@ from ...widgets import (
     label,
 )
 from ..catalogs import (
+    CHECKPOINT_KEYS,
+    DEDICATED_KEYS,
     _recorded_metrics,
     config_tree,
 )
@@ -77,7 +79,9 @@ def runtime(host, data, resolved, tree, paradigm, show_resolved):
         ("eval_every_n_epochs", "Eval Frequency (Epochs)", "spin_eval_every", 1, 1),
     ]
     for key, title, attribute, default, minimum in declarations:
-        value = data.get(key, resolved.get(key, default))
+        value = data.get(key, resolved.get(key))
+        shown = value is not None
+        value = default if value is None else value
         if key == "seed" and value is None:
             continue  # unset: each launch draws its seed; adding one pins it to reproduce a run
         field = value_editor(
@@ -90,71 +94,43 @@ def runtime(host, data, resolved, tree, paradigm, show_resolved):
             field.setToolTip(rules.disabled_reason(key))
             if hasattr(field, "setSuffix"):
                 field.setSuffix(f"   (fixed by {paradigm})")
-        visible = key in data or show_resolved
-        if key in ("total_timesteps", "eval_episodes"):
-            visible &= timesteps
-        if key in ("epochs", "eval_every_n_epochs"):
-            visible &= not timesteps
-        if visible:
+        # A budget the paradigm does not train by is shown only when the experiment sets it,
+        # so the verifier's problem with it has a field to mark.
+        applies = timesteps if key in ("total_timesteps", "eval_episodes") else (
+            not timesteps if key in ("epochs", "eval_every_n_epochs") else True)
+        if key in data or show_resolved and shown and applies:
             form.add_parameter((key,), title, _parameter_row(field, remove=host._parameter_remove((key,))))
-    if timesteps:
-        freq_key = "eval_freq_steps" if "eval_freq_steps" in data or "eval_freq_steps" in resolved else "eval_freq"
-        if freq_key in data or show_resolved and freq_key in resolved:
-            field = value_editor(
-                data.get(freq_key, resolved.get(freq_key)),
-                {"type": "integer", "minimum": 0},
-                lambda value: host._on_field_edited(freq_key, value),
-            )
-            # 0 turns evaluation off (src/app/telemetry/selection.py: evaluation_off).
-            field.setToolTip("Steps between evaluations. 0 turns evaluation off: no evaluation episodes run "
-                             "and no eval/ metrics are recorded or streamed.")
-            if hasattr(field, "setSpecialValueText"):
-                field.setSpecialValueText("Off")
-            host.field_widgets[freq_key] = field
-            form.add_parameter(
-                (freq_key,), "Eval Frequency", _parameter_row(field, remove=host._parameter_remove((freq_key,)))
-            )
+    freq_key = "eval_freq_steps"
+    if freq_key in data or timesteps and show_resolved and freq_key in resolved:
+        field = value_editor(
+            data.get(freq_key, resolved.get(freq_key)),
+            {"type": "integer", "minimum": 0},
+            lambda value: host._on_field_edited(freq_key, value),
+        )
+        # 0 turns evaluation off (src/app/telemetry/selection.py: evaluation_off).
+        field.setToolTip("Steps between evaluations. 0 turns evaluation off: no evaluation episodes run "
+                         "and no eval/ metrics are recorded or streamed.")
+        if hasattr(field, "setSpecialValueText"):
+            field.setSpecialValueText("Off")
+        host.field_widgets[freq_key] = field
+        form.add_parameter(
+            (freq_key,), "Eval Frequency", _parameter_row(field, remove=host._parameter_remove((freq_key,)))
+        )
+    if all(key in data for key in CHECKPOINT_KEYS):
+        # The schedule takes one of the two; show both so the one to remove can be removed.
+        for key in CHECKPOINT_KEYS:
+            field = value_editor(data[key], {"type": "integer", "minimum": 1},
+                                 lambda value, k=key: host._on_field_edited(k, value))
+            host.field_widgets[key] = field
+            form.add_parameter((key,), key, _parameter_row(field, remove=host._parameter_remove((key,))))
+    elif timesteps or any(key in data for key in CHECKPOINT_KEYS):
         row = host._checkpoint_row(data, resolved)
         if row is not None:
             form.add_parameter(("checkpoint_schedule",), "Checkpoints", row, children=row._parameter_block)
 
-    standard = {
-        "defaults",
-        "paradigm",
-        "experiment_id",
-        "description",
-        "seed",
-        "total_timesteps",
-        "eval_episodes",
-        "parallel_eval",
-        "one_job_per_method",
-        "eval_freq_steps",
-        "eval_freq",
-        "epochs",
-        "eval_every_n_epochs",
-        "checkpoint_every_steps",
-        "num_checkpoints",
-        "save_models",
-        "run_in_parallel",
-        "timestamp_experiment",
-        "experiment_stamp_format",
-        "methods",
-        "env",
-        "site",
-        "trainer",
-        "resources",
-        "dataset",
-        "dataset_path",
-        "no_plot",
-        "save_dataset",
-        "recover",
-        "hydra",
-        "plots",
-        "tuning",
-    }
     booleans = []
     for key, value in data.items():
-        if key in standard or not isinstance(value, (int, float, str, bool)) and value is not None:
+        if key in DEDICATED_KEYS or not isinstance(value, (int, float, str, bool)) and value is not None:
             continue
         field = host._parameter_editor(key, value, (key,))
         row = _parameter_row(field, remove=host._parameter_remove((key,)))
@@ -289,8 +265,7 @@ def build(self):
             self.combo_env = ComboBox()
             self.combo_env.setMinimumWidth(280)
             self.combo_env.setMaximumWidth(360)
-            inherited_env = tree.group(self._group_name() or "").env
-            inherited_env = inherited_env or self._inherited_env()
+            inherited_env = self._inherited_env()
             explicit_env = self._get_explicit_env()
             has_explicit_override = bool(explicit_env and explicit_env != inherited_env)
             inherited_is_compatible = self._environment_is_compatible(tree, inherited_env, paradigm)
@@ -342,14 +317,9 @@ def build(self):
         box_inputs = context(self, data, resolved)
 
         rules = tree.paradigms.get(paradigm) if tree else None
-        if rules and rules.uses_static_dataset and ("dataset_path" in data or show_resolved):
-            self._add_dataset_source_fields(
-                box_inputs,
-                data,
-                resolved,
-                required=rules.uses_static_dataset,
-                paradigm=paradigm,
-            )
+        static = bool(rules and rules.uses_static_dataset)
+        if "dataset_path" in data or static and show_resolved:
+            self._add_dataset_source_fields(box_inputs, data, resolved, required=static, paradigm=paradigm)
 
         top_box = box_inputs
 
@@ -367,21 +337,16 @@ def build(self):
         (("recover",), "Recover Checkpoint"),
         (("no_plot",), "No Plots"),
         (("run_in_parallel",), "Run methods in parallel"),
-        (("parallel_eval",), "Parallel evaluation"),
         (("one_job_per_method",), "One job per method"),
         (("timestamp_experiment",), "Timestamp experiment"),
         (("save_models",), "Save models"),
     ]
-    run_loggers = self._run_logger_toggles()
-    OPTIONAL_RUNTIME_FLAGS[0:0] = run_loggers
-    ALWAYS_SHOWN = (("run_in_parallel",), ("timestamp_experiment",), ("parallel_eval",), ("one_job_per_method",),
-                    ("save_models",))
+    ALWAYS_SHOWN = (("run_in_parallel",), ("timestamp_experiment",), ("one_job_per_method",), ("save_models",))
     # Flags whose unset value is true: unchecking writes false, checking removes the override.
     DEFAULT_ON = (("timestamp_experiment",), ("save_models",))
     TOOLTIPS = {
         ("timestamp_experiment",): "Save each launch under its own timestamp to keep previous runs.",
         ("run_in_parallel",): "Train every configured method in a separate process at the same time.",
-        ("parallel_eval",): "Batch sampled evaluation across environments when supported by the training backend.",
         ("one_job_per_method",): "For batch sites, submit a separate scheduler allocation for each enabled method.",
         ("save_models",): "Save each run's trained models (best, final and periodic checkpoints). Turn off for "
                           "experiments read only through their metrics, such as tuning sweeps.",
@@ -461,7 +426,6 @@ def build(self):
         runtime_form.addWidget(flag)
 
     self.chk_timestamp_experiment = chk_widgets.get(("timestamp_experiment",))
-    self.run_logger_toggles = {path[2]: chk_widgets[path] for path, _label in run_loggers if path in chk_widgets}
     self.chk_save_ds = chk_widgets.get(("save_dataset",))
     self.chk_recover = chk_widgets.get(("recover",))
     self.chk_no_plot = chk_widgets.get(("no_plot",))
@@ -509,6 +473,12 @@ def build(self):
     # --- ADD CONFIGURATION BLOCK DROPDOWN BUTTON ---
     self._render_metrics_box(data, resolved)
     self._render_monitors_box(data, resolved)
+    self._render_sinks_box(data, resolved)
+
+    from .inherited import build as build_inherited, mark_sources
+
+    build_inherited(self)
+    mark_sources(self)
 
     btn_add_block_row = QHBoxLayout()
     self.btn_add_block = _make_subtle_tool_button("plus", "Add overrides", size=26, icon_size=14)
@@ -572,6 +542,10 @@ def build(self):
         if isinstance(config.get("telemetry"), dict):
             telemetry.update(config["telemetry"])
     act_monitors.setEnabled(telemetry.get("monitors") is None)
+    act_sinks = add_menu.addAction("Destinations")
+    act_sinks.setToolTip("Send the run's records to installed destinations")
+    act_sinks.triggered.connect(lambda: self.add_block("sinks"))
+    act_sinks.setEnabled(not isinstance(telemetry.get("sinks"), dict))
     self.btn_add_block.setMenu(add_menu)
     btn_add_block_row.addWidget(self.btn_add_block)
 

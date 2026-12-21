@@ -13,7 +13,8 @@ class Scheduler:
 
     @staticmethod
     def validate_allocation(cfg, *, paths=None):
-        resources = dict((cfg.get('site') or {}).get('resources') or {})
+        # The experiment's own request, which this scheduler declares, over the site profile's.
+        resources = {**((cfg.get('site') or {}).get('resources') or {}), **(cfg.get('resources') or {})}
         resources.setdefault('nodes', int(((cfg.get('trainer') or {}).get('num_nodes')) or 1))
         return resources
 

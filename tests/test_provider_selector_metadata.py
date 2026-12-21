@@ -22,8 +22,8 @@ ONLINE = {"level": "block", "config": "paradigm", "in": ["online_rl"]}
 @pytest.fixture
 def selector_workspace(tmp_path, monkeypatch):
     paths = WorkspacePaths(tmp_path)
-    paths.config.mkdir(parents=True)
-    root = paths.user("package") / "selectors"
+    paths.profiles.mkdir(parents=True)
+    root = paths.components / "selectors"
     root.mkdir(parents=True)
     (root / "provider.py").write_text("raise AssertionError('selector executed provider code')\n")
     profile = root / "configs/data/selector_train.yaml"
@@ -63,7 +63,7 @@ def selector_viewer(selector_workspace, monkeypatch):
 
     app = QApplication.instance() or QApplication([])
     paths, _ = selector_workspace
-    tree = ConfigTree(paths.config)
+    tree = ConfigTree(paths.profiles)
     monkeypatch.setattr("frontend.config_viewer.config_tree", lambda *args, **kwargs: tree)
     widget = ConfigViewer()
     widget.raw_data = {"paradigm": "supervised"}
@@ -150,7 +150,7 @@ def test_loader_profiles_are_read_once_and_copies_are_isolated(selector_workspac
 
 def test_duplicate_selectors_respect_explicit_overrides(selector_workspace):
     paths, root = selector_workspace
-    other = paths.user("package") / "duplicate"
+    other = paths.components / "duplicate"
     other.mkdir()
     (other / "provider.py").write_text("raise AssertionError('executed')")
     meta = json.loads((root / ".theta_component.json").read_text())
@@ -166,7 +166,7 @@ def test_duplicate_selectors_respect_explicit_overrides(selector_workspace):
         assert selector_metadata("datamodule", paths)["TrainAlias"]["requires"] == [ONLINE]
 
 
-def test_cold_themes_form_never_attempts_training_or_plot_imports(tmp_path):
+def test_cold_form_never_attempts_training_or_plot_imports(tmp_path, fixture_workspace):
     script = r'''
 import importlib.abc
 import sys
@@ -182,20 +182,18 @@ from PyQt6.QtWidgets import QApplication
 from frontend.config_viewer import ConfigViewer
 app = QApplication([])
 widget = ConfigViewer()
-widget.load_file(Path(sys.argv[1]) / 'src/usr/packages/themes-dev/configs/experiment/AL/codex/themes_synthetic.yaml', 'experiment/AL/codex/themes_synthetic.yaml')
-assert 'ticc_em_edm' in widget.raw_data.get('methods', {}), widget.raw_data
-assert widget._inherited_paradigm() == 'apprenticeship'
+from src.app.workspace import workspace_layout
+widget.load_file(Path(sys.argv[1]) / workspace_layout('experiments', 'theta_validation/online_smoke.yaml'), 'experiment/theta_validation/online_smoke.yaml')
+assert widget.raw_data.get('methods'), widget.raw_data
+assert widget._inherited_paradigm() == 'online_rl'
 assert widget.field_widgets, 'form failed to render'
 for kind in ('data_module', 'evaluator', 'plots'):
     widget._component_choices(kind)
 assert not attempted, attempted
 assert not any(name.split('.')[0] in {'torch', 'lightning', 'matplotlib'} for name in sys.modules)
 '''
-    from themes_fixtures import themes_package
-    workspace = tmp_path / "workspace"
-    themes_package(workspace)
-    result = subprocess.run([sys.executable, "-c", script, str(workspace)], cwd=Path(__file__).resolve().parents[1],
+    result = subprocess.run([sys.executable, "-c", script, str(fixture_workspace)], cwd=Path(__file__).resolve().parents[1],
                             env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "MPLCONFIGDIR": str(tmp_path),
-                                 "THETA_WORKSPACE": str(workspace)},
+                                 "THETA_WORKSPACE": str(fixture_workspace)},
                             capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr

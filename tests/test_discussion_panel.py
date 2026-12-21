@@ -15,6 +15,7 @@ from discussion_fixtures import build_discussion_workspace
 from frontend.discussion import model
 from frontend.discussion.picker import NO_CANDIDATES, FigurePicker
 from frontend.discussion.tree import DiscussionTree
+from frontend.widgets import ToggleSlider
 from src.app.workspace import WorkspacePaths
 
 
@@ -179,15 +180,27 @@ def test_file_type_filters_combine_with_search_and_survive_refresh(app, paths):
     figure = paths.discussion / "figs/online/fixture_curve.yaml"
     document = tree.add_document("figs/online", "report")
     tree.add_figure("other/solo", "convergence")
-    assert tree.type_filters.isVisibleTo(tree)
+    menu = tree.sort_menu
+    assert not menu.isVisible()
+    assert not tree.findChildren(ToggleSlider)
+    default, alphabetical, created, updated, separator, documents, figures = menu.actions()
+    assert [action.text() for action in (default, alphabetical, created, updated)] == [
+        "Default", "Alphabetical", "Last created", "Last updated",
+    ]
+    assert separator.isSeparator()
+    assert [documents.text(), figures.text()] == ["LaTeX", "Figure"]
+    assert documents.isChecked() and figures.isChecked()
+
     tree.btn_search.click()
     assert tree.search.isVisibleTo(tree)
     assert not find(tree, figure).isHidden()
     assert not find(tree, document).isHidden()
 
-    figures = tree.file_type_toggles["figure"]
-    documents = tree.file_type_toggles["document"]
-    figures.click()
+    tree.btn_sort.click()
+    assert menu.isVisible()
+    QTest.mouseClick(menu, Qt.MouseButton.LeftButton, pos=menu.actionGeometry(figures).center())
+    assert not menu.isVisible()
+    assert documents.isChecked() and not figures.isChecked()
     assert find(tree, figure).isHidden()
     assert find(tree, "other").isHidden()
     assert not find(tree, document).isHidden()
@@ -199,18 +212,23 @@ def test_file_type_filters_combine_with_search_and_survive_refresh(app, paths):
     assert not find(tree, document).isHidden()
     assert find(tree, figure).isHidden()
 
-    documents.click()
+    documents.trigger()
     assert all(tree.tree.topLevelItem(i).isHidden() for i in range(tree.tree.topLevelItemCount()))
-    figures.click()
+    figures.trigger()
     tree.search.clear()
     assert find(tree, document).isHidden()
     assert not find(tree, figure).isHidden()
 
     tree.btn_search.click()
     assert tree.search.isHidden()
-    assert tree.type_filters.isVisibleTo(tree)
+    tree.btn_sort.click()
+    assert menu.isVisible()
     assert figures.isChecked() and not documents.isChecked()
+    assert default.isChecked()
     assert find(tree, document).isHidden()
+    QTest.mouseClick(menu, Qt.MouseButton.LeftButton, pos=menu.actionGeometry(alphabetical).center())
+    assert tree.sort_mode == "name"
+    assert figures.isChecked() and not documents.isChecked()
 
 
 def test_opening_a_folder_follows_its_only_subfolder(app, paths):
@@ -356,6 +374,12 @@ def wait_until(predicate, timeout=5.0):
         QTimer.singleShot(10, loop.quit)
         loop.exec()
     return predicate()
+
+
+def read_metrics_file(paths):
+    """A metrics file the fixture figure reads (its target also holds older dated runs it does not)."""
+    from src.app.core.plotting.metric_sources import metric_files
+    return metric_files(paths, "figs/online")[0].path
 
 
 def bridge_calls(view):
@@ -563,7 +587,7 @@ def test_warm_figure_checks_for_new_result_data_after_showing_cached_chart(panel
     path = open_fixture(panel, paths)
     previous = panel._display_key
     panel.select_figure(None)
-    csv = next((paths.results / "logs/figs/online").glob("**/metrics.csv"))
+    csv = read_metrics_file(paths)
     csv.write_text(csv.read_text() + "\n")
     panel.select_figure(path)
     assert panel._display_key == previous
@@ -578,7 +602,7 @@ def test_panel_is_laid_out_like_the_experiment_tab(panel, paths):
     assert panel.discussion_box.title_label.text() == "Discussion"
     assert panel.discussion_box.isAncestorOf(panel.discussion)
     open_fixture(panel, paths)
-    assert panel.title.text() == "figs / online"
+    assert panel.title.text() == "figs / online / fixture_curve"
     assert panel.parameters.title_label.text() == "fixture_curve"  # the box names the figure
     holder = panel.parameter_scroll.widget()
     assert holder is not panel.parameters and holder.isAncestorOf(panel.parameters)
@@ -871,8 +895,7 @@ def test_builder_serves_unchanged_figures_from_the_cache_until_forced_or_changed
     doc.set_param("metric", "eval/reward")
     builder.request(doc, immediate=True)
     assert wait_until(lambda: len(builds) == 3 and not builder.busy)
-    metrics = paths.results / "logs/figs/online"
-    csv = next(metrics.glob("**/metrics.csv"))
+    csv = read_metrics_file(paths)
     csv.write_text(csv.read_text() + "\n")  # new logged data changes the target's stamp
     builder.request(doc, immediate=True)
     assert wait_until(lambda: len(builds) == 4 and not builder.busy)
@@ -966,7 +989,7 @@ def test_folder_delete_removes_every_figure_and_its_discussion(app, paths, monke
         assert not figure.exists() and not model.discussion_path(figure).exists()
     assert find(tree, "figs") is None
     assert other.exists()
-    assert (paths.config / "experiment/figs/online.yaml").exists()
+    assert (paths.experiments / "figs/online.yaml").exists()
     assert (paths.results / "logs" / target / "config.yaml").exists()
 
 

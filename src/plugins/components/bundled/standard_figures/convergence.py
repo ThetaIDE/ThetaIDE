@@ -1,11 +1,29 @@
 #!/usr/bin/env python3
 import math
 
-from src.app.api.plotting import (BasePlotter, aggregate, auto_text, by_method, metric_runs, smooth, thin_xy,
-                                  vega_lite_figure)
+from src.app.api.plotting import (
+    BasePlotter,
+    aggregate,
+    auto_text,
+    by_method,
+    metric_runs,
+    smooth,
+    thin_xy,
+    vega_lite_figure,
+)
 
-from .common import (colors, data_title, hover_points, interactive_line, load_runs, method_styles, metric_title, tooltip,
-                     x_axis, y_encoding)
+from .common import (
+    colors,
+    data_title,
+    hover_points,
+    interactive_line,
+    load_runs,
+    method_styles,
+    metric_title,
+    tooltip,
+    x_axis,
+    y_encoding,
+)
 
 LIVE = ["line_width", "opacity", "title", "x_label", "y_label", "y_min", "y_max"]
 

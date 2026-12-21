@@ -1,13 +1,13 @@
 """Page, section and row layouts shared by the IDE preferences."""
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFrame, QPushButton, QVBoxLayout, QWidget
 
 from .config_panel.controls import (
     ConfigBox, NUMBER_FIELD_WIDTH, PAGE_SPACING, PARAM_FIELD_WIDTH, PARAM_LABEL_WIDTH,
     ParameterForm, ParameterRow,
 )
-from .widgets import label
+from .widgets import ToggleSlider, label
 
 
 def settings_page():
@@ -27,7 +27,18 @@ def settings_row(title, editor, *, help_text="", expand=False, actions=(), compa
     caption.setBuddy(editor)
     if tooltip:
         caption.setToolTip(tooltip)
-    form.addRow(caption, ParameterRow(editor, expand=expand, extra_actions=actions))
+    if isinstance(editor, ToggleSlider):
+        editor.setProperty("settingsToggle", True)
+        row = ParameterRow()
+        row.addWidget(caption, 1)
+        for action in actions:
+            row.addWidget(action)
+        row.addWidget(editor)
+        if not editor.accessibleName():
+            editor.setAccessibleName(title)
+        form.addRow(row)
+    else:
+        form.addRow(caption, ParameterRow(editor, expand=expand, extra_actions=actions))
     if help_text:
         form.setVerticalSpacing(2)
         form.addRow(label(help_text, "muted", wrap=True))
@@ -35,9 +46,21 @@ def settings_row(title, editor, *, help_text="", expand=False, actions=(), compa
     return form
 
 
+def settings_rule():
+    rule = QFrame()
+    rule.setObjectName("settingsRule")
+    rule.setFixedHeight(1)
+    return rule
+
+
 class SettingsSection(ConfigBox):
-    def __init__(self, title, description=""):
+    def __init__(self, title, description="", *, subsection=False):
         super().__init__(section=title)
+        if subsection:
+            self.setObjectName("")
+            self.setProperty("configBox", False)
+            self.setProperty("configBoxBody", True)
+            self.layout.setContentsMargins(0, 0, 0, 0)
         self.title_label = label(title, "cardTitle", wrap=True)
         self.add_widget(self.title_label)
         if description:
@@ -45,6 +68,12 @@ class SettingsSection(ConfigBox):
 
     def add_setting(self, title, editor, **options):
         self.add_layout(settings_row(title, editor, **options))
+
+    def add_subsection(self, title):
+        self.add_widget(settings_rule())
+        section = SettingsSection(title, subsection=True)
+        self.add_widget(section)
+        return section
 
     def add_action(self, title, slot, tooltip=""):
         button = QPushButton(title)

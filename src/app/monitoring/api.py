@@ -149,7 +149,7 @@ class ProbeSet:
         return digest.hexdigest()
 
     def save(self, path):
-        from .budget import estimate, admit, bounded_json
+        from .budget import admit, bounded_json, estimate
         estimate({'observations': self.observations, 'sample_ids': self.sample_ids})
         path = Path(path)
         temporary = path.with_name('.' + path.stem + '.tmp.npz')
@@ -244,7 +244,7 @@ def write_snapshot(directory, context, result, *, model_hash, provider, elapsed,
     values = {k: np.asarray(v) for k, v in result.arrays.items()}
     if any(value.dtype.hasobject for value in values.values()):
         raise ValueError("Monitor artifacts cannot contain object arrays")
-    from .budget import estimate, admit, bounded_json
+    from .budget import admit, bounded_json, estimate
     estimate(values)
     temporary_arrays = directory / f".{stem}.tmp.npz"
     metadata = {"schema": "theta.monitor-snapshot/v1", "instance": context.identity,
@@ -303,7 +303,7 @@ def save_monitor_state(path, state):
     tree = encode(state)
     path = Path(path)
     temporary = path.with_suffix(".tmp.npz")
-    from .budget import estimate, admit, bounded_json
+    from .budget import admit, bounded_json, estimate
     estimate(arrays)
     try:
         np.savez_compressed(temporary, metadata=np.asarray(bounded_json({"schema": "theta.monitor-state/v1", "state": tree})), **arrays)

@@ -6,13 +6,15 @@ import json
 import sys
 from pathlib import Path
 
+from src.app.workspace import WorkspacePaths
+
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(prog='theta site', description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
     for name in ('list', 'cancel', 'configure', 'check', 'ssh', 'push', 'launch', 'sync', 'status', 'clean', '_index', '_run', '_clean', 'finalize', '_activate', '_release', '_renew', '_status', 'maintenance', 'inventory', 'sync-queue'):
         command = commands.add_parser(name)
-        command.add_argument('--root', type=Path, default=Path.cwd())
+        command.add_argument('--root', type=Path, help='Selected workspace or remote root')
         if name in ('configure', 'check', 'ssh', 'push', 'launch', 'sync', 'status', 'clean'): command.add_argument('site')
         if name == 'configure':
             command.add_argument('--host', required=True)
@@ -47,9 +49,11 @@ def main(argv=None):
             command.add_argument('--bundle-sha256')
     args = parser.parse_args(argv)
     from . import transfer
-    from .execution import finalize, run, receipt_path, refresh_status
+    from .execution import finalize, receipt_path, refresh_status, run
     from .storage import read_json
     try:
+        if args.root is None:
+            args.root = WorkspacePaths.for_process().root
         if args.command in ('maintenance', 'inventory'):
             from .maintenance import collect, inventory
             result = collect(args.root, apply=args.apply) if args.command == 'maintenance' else inventory(args.root)
@@ -62,6 +66,7 @@ def main(argv=None):
         elif args.command == 'ssh':
             # Interactive login using the site's managed SSH options; replaces this process.
             import os
+
             from .transport import ssh_arguments
             config = transfer.connection(args.root, args.site)
             os.execvp('ssh', [*ssh_arguments(args.root, config, True), '--', config['host']])
@@ -76,7 +81,6 @@ def main(argv=None):
                 raise ValueError('--override requires --detach')
             from .catalog import load
             from .scheduler_api import get_scheduler
-            from src.app.workspace import WorkspacePaths
             cfg = {'site': load(args.root, args.site)}
             provider = get_scheduler(cfg=cfg, paths=WorkspacePaths(args.root))
             launch = getattr(provider, 'launch_in_terminal', None)
@@ -93,7 +97,7 @@ def main(argv=None):
             from .sync_queue import queued
             result = queued(args.root)
         elif args.command == 'status':
-            from .detached import tickets, reconcile
+            from .detached import reconcile, tickets
             errors = reconcile(args.root, args.site)
             local = tickets(args.root, args.site)
             for record in local:

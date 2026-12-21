@@ -68,7 +68,8 @@ def _render_variability_box(self, data, resolved):
         header.addWidget(remove)
     box.add_layout(header)
     form = ParameterForm()
-    explicit_seed_mode = value.get("training_seeds") is not None
+    # An empty seed list is not valid, so choosing seeds shows an empty field without writing it.
+    explicit_seed_mode = value.get("training_seeds") is not None or getattr(self, "_drafting_training_seeds", False)
     training_count = integer_field(
         int(value.get("training_runs") if value.get("training_runs") is not None else 1), minimum=1
     )
@@ -84,15 +85,23 @@ def _render_variability_box(self, data, resolved):
     episodes.setToolTip("0 disables evaluation where supported; adding this box does not change the inherited value")
 
     def set_seeds():
+        from ..editors import set_error
+
         text = seeds.text().strip()
         try:
             parsed = [int(x.strip()) for x in text.split(",") if x.strip()]
         except ValueError:
-            from ..editors import set_error
-
             set_error(seeds, "Enter comma-separated integer seeds")
             return
-        self._on_nested_edited("variability", "training_seeds", parsed)
+        if not parsed:
+            return
+        updated = dict(self.raw_data.get("variability") or {})
+        updated.pop("training_runs", None)
+        updated["training_seeds"] = parsed
+        result = self.document.set(("variability",), updated)
+        set_error(seeds, result.error)
+        if result.changed:
+            self._drafting_training_seeds = False
 
     def set_count(value_count):
         self._on_nested_edited("variability", "training_runs", value_count)
@@ -100,14 +109,16 @@ def _render_variability_box(self, data, resolved):
     def switch_seed_mode():
         import copy
 
-        updated = copy.deepcopy(self.raw_data.get("variability") or {})
-        if explicit_seed_mode:
-            updated.update(training_seeds=None, training_runs=max(1, len(value.get("training_seeds") or [])))
-        else:
-            updated.update(training_runs=None, training_seeds=[])
-        result = self.document.set(("variability",), updated)
-        if result.changed:
+        if not explicit_seed_mode:
+            self._drafting_training_seeds = True
             self._render_boxes()
+            return
+        self._drafting_training_seeds = False
+        updated = copy.deepcopy(self.raw_data.get("variability") or {})
+        updated.pop("training_seeds", None)
+        updated["training_runs"] = max(1, len(value.get("training_seeds") or []))
+        self.document.set(("variability",), updated)
+        self._render_boxes()
 
     def set_evaluation():
         text = evaluation.text().strip()

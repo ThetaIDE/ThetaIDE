@@ -19,6 +19,7 @@ from src.app.monitoring.measurements import linear_cka
 from src.app.monitoring.runtime import MonitorManager
 from src.app.telemetry.run import Run
 from src.app.telemetry.sinks import MemorySink
+from workspace_helpers import workspace
 
 
 class KnownCircuit(nn.Module):
@@ -254,7 +255,7 @@ def test_probe_artifact_roundtrip_reopens_identity(tmp_path):
 def test_reference_experiment_discovers_both_monitor_components():
     import yaml
     from src.app.telemetry.monitors import available_monitors
-    cfg = yaml.safe_load((Path(__file__).parent / "fixtures/workspace_config/experiment/newMonitors/onlineRL.yaml").read_text())
+    cfg = yaml.safe_load((Path(__file__).parent / "fixtures/workspace_config/experiments/newMonitors/onlineRL.yaml").read_text())
     names = {spec.name for spec in available_monitors(cfg)}
     assert "interp/activations/cka_initial" in names
     assert "interp/circuit/heldout_mediation_effect" in names
@@ -276,12 +277,12 @@ def test_monitor_native_export_and_install(tmp_path):
     from src.app.workspace import WorkspacePaths
     component = HubComponent.from_dict(manifest)
     component.releases = {component.version: ReleaseInfo(component.version, result.export_path.as_uri(), file_hash(result.export_path))}
-    isolated = tmp_path / "workspace"
+    isolated = workspace(tmp_path / "workspace")
     installer = HubInstaller(isolated, isolated / ".thetaide")
     installer.install(component, install_dependencies=False)
     installed = ProviderCatalog(WorkspacePaths(isolated)).resolve("monitor", "activation-evolution")
     assert installed is not None
-    assert installed[0].root.is_relative_to(isolated)
+    assert installed[0].root.is_relative_to(WorkspacePaths(isolated).installed_components)
 
 
 def test_monitor_scaffold_has_native_capability_and_exact_output_catalog(tmp_path):
@@ -298,6 +299,7 @@ def test_monitor_scaffold_has_native_capability_and_exact_output_catalog(tmp_pat
 
 @pytest.mark.parametrize("algorithm", ["ppo", "dqn"])
 def test_real_sb3_training_is_identical_with_and_without_diagnostics(tmp_path, fixture_workspace, algorithm):
+    pytest.importorskip("stable_baselines3")
     module = load_module(get_catalog().package("sb3-dev"), "theta_sb3_policy.py")
     algorithm_class = module.ThetaPPO if algorithm == "ppo" else module.ThetaDQN
     policy = module.ThetaActorCriticPolicy if algorithm == "ppo" else module.ThetaDQNPolicy
@@ -342,7 +344,7 @@ def test_monitor_suggestions_follow_installed_capabilities(tmp_path):
 
     paths = WorkspacePaths(tmp_path)
     for package, ids in (("probe-a", ["probe-a/salience", "probe-a/drift"]), ("probe-b", ["probe-b/drift"])):
-        root = paths.user("monitor") / package
+        root = paths.components / package
         root.mkdir(parents=True)
         (root / "monitor.py").write_text("raise AssertionError('schema executed monitor code')\n")
         (root / ".theta_component.json").write_text(json.dumps({

@@ -7,6 +7,23 @@ import numpy as np
 import torch
 
 
+def _transition_arrays(obs, action, reward, next_obs, done):
+    def to_cpu(value, *, observation=False):
+        if isinstance(value, torch.Tensor):
+            value = value.detach().cpu().numpy()
+        if observation and value is not None:
+            return value.astype(np.uint8 if len(value.shape) > 2 else np.float32)
+        return value
+
+    return {
+        "obs": to_cpu(obs, observation=True),
+        "action": to_cpu(action),
+        "reward": to_cpu(reward),
+        "next_obs": to_cpu(next_obs, observation=True),
+        "done": to_cpu(done),
+    }
+
+
 class DatasetWriter:
     """Writes RL transitions to chunked offline datasets."""
 
@@ -29,35 +46,14 @@ class DatasetWriter:
         self.cfg = cfg
 
         # Determine starting chunk index for recovery
-        existing_chunks = list(self.save_dir.glob(f"dataset_{self.env_name}_*.pkl"))
-        if existing_chunks:
-            max_idx = max(
-                [int(p.stem.split("_")[-1]) for p in existing_chunks if p.stem.split("_")[-1].isdigit()] + [-1]
-            )
-            self.chunk_idx = max_idx + 1
-        else:
-            self.chunk_idx = 0
+        chunks = self.save_dir.glob(f"dataset_{self.env_name}_*.pkl")
+        suffixes = (path.stem.rsplit("_", 1)[-1] for path in chunks)
+        self.chunk_idx = max((int(suffix) for suffix in suffixes if suffix.isdigit()), default=-1) + 1
 
     def add(self, obs, action, reward, next_obs, done):
         """Add one standard observation/action/reward transition."""
 
-        def to_cpu(x, is_obs=False):
-            if isinstance(x, torch.Tensor):
-                x = x.detach().cpu().numpy()
-            if is_obs and x is not None:
-                if len(x.shape) > 2:
-                    return x.astype(np.uint8)
-                return x.astype(np.float32)
-            return x
-
-        transition = {
-            "obs": to_cpu(obs, is_obs=True),
-            "action": to_cpu(action),
-            "reward": to_cpu(reward),
-            "next_obs": to_cpu(next_obs, is_obs=True),
-            "done": to_cpu(done),
-        }
-        self.buffer.append(transition)
+        self.buffer.append(_transition_arrays(obs, action, reward, next_obs, done))
         if len(self.buffer) >= self.chunk_size:
             self.flush()
 
@@ -74,30 +70,9 @@ class DatasetWriter:
         else:
             batch_size = len(obs)
 
-        def to_cpu(x, is_obs=False):
-            if isinstance(x, torch.Tensor):
-                x = x.detach().cpu().numpy()
-            if is_obs and x is not None:
-                if len(x.shape) > 2:
-                    return x.astype(np.uint8)
-                return x.astype(np.float32)
-            return x
-
-        obs_cpu = to_cpu(obs, is_obs=True)
-        action_cpu = to_cpu(action)
-        reward_cpu = to_cpu(reward)
-        next_obs_cpu = to_cpu(next_obs, is_obs=True)
-        done_cpu = to_cpu(done)
-
+        batch = _transition_arrays(obs, action, reward, next_obs, done)
         for i in range(batch_size):
-            transition = {
-                "obs": obs_cpu[i],
-                "action": action_cpu[i],
-                "reward": reward_cpu[i],
-                "next_obs": next_obs_cpu[i],
-                "done": done_cpu[i],
-            }
-            self.buffer.append(transition)
+            self.buffer.append({key: values[i] for key, values in batch.items()})
 
         if len(self.buffer) >= self.chunk_size:
             self.flush()
@@ -105,21 +80,10 @@ class DatasetWriter:
     def write(self, obs, action, reward, next_obs, done):
         """Standard keyword-based write interface for online RL agents."""
         if hasattr(obs, "shape") and len(obs.shape) > 1 and not (len(obs.shape) == 3 and obs.shape[0] in [1, 3, 4]):
-            self.batch_add(
-                obs=obs,
-                action=action,
-                reward=reward,
-                next_obs=next_obs,
-                done=done,
-            )
+            add = self.batch_add
         else:
-            self.add(
-                obs=obs,
-                action=action,
-                reward=reward,
-                next_obs=next_obs,
-                done=done,
-            )
+            add = self.add
+        add(obs=obs, action=action, reward=reward, next_obs=next_obs, done=done)
 
     def flush(self):
         """
@@ -136,7 +100,6 @@ class DatasetWriter:
             os.fsync(f.fileno())
         os.replace(tmp_filename, filename)
 
-        # print(f"Saved dataset chunk {self.chunk_idx} with {len(self.buffer)} transitions to {filename}")
         self.total_steps += len(self.buffer)
         self.buffer = []
         self.chunk_idx += 1

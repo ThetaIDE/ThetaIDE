@@ -13,11 +13,21 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .execution import TERMINAL, finalize, launch_files, owned_files, receipt_path, refresh_status, refresh_many
-from . import bundle
+from src.app.workspace import LAYOUT_VERSION, workspace_layout
+
+from . import bundle, transfer_output
+from .execution import TERMINAL, finalize, launch_files, owned_files, receipt_path, refresh_many, refresh_status
+from .storage import (
+    digest,
+    read_json,
+    results_relative,
+    results_root,
+    safe_path,
+    transfer_lock,
+    workspace_id,
+    write_json,
+)
 from .transport import rsync_shell
-from . import transfer_output
-from .storage import digest, read_json, results_relative, results_root, safe_path, transfer_lock, workspace_id, write_json
 
 
 def configure(root, site, host, remote_root, python='venv/bin/python3', *, scheduler=None):
@@ -33,9 +43,10 @@ def configure(root, site, host, remote_root, python='venv/bin/python3', *, sched
 
 
 def connections(root):
+    from src.app.workspace import WorkspacePaths
+
     from . import profiles
     from .catalog import all_profiles, load
-    from src.app.workspace import WorkspacePaths
     paths = WorkspacePaths(root)
     available = all_profiles(paths)
     return {selector: load(paths, selector, available=available).get('connection', {})
@@ -114,9 +125,10 @@ def remote_requirements(root, site):
 
     A `None` note marks a required command; a string is printed when an optional one is absent.
     """
+    from src.app.workspace import WorkspacePaths
+
     from .catalog import load
     from .scheduler_api import get_scheduler
-    from src.app.workspace import WorkspacePaths
     site_config = load(root, site)
     if (site_config.get('scheduler') or 'local') == 'local':
         return []
@@ -145,17 +157,24 @@ def check(root, site):
     return {'site': site, 'checks': output.strip(), 'python': python_version}
 
 
-DATASET_ROOT = 'src/usr/datasets'
+DATASET_ROOT = workspace_layout('datasets')
 ARCHIVES = '.thetaide/bundles'
 UPLOADS = '.thetaide/uploads'
+
+
+def _require_remote_layout(identity, remote_root):
+    """A remote root keeps the workspace layout it was made with; an older one is refused."""
+    if identity and identity.get('layout') != LAYOUT_VERSION:
+        raise ValueError(f'Remote directory {remote_root} uses workspace layout {identity.get("layout")!r}, '
+                         f'not {LAYOUT_VERSION}; set the site\'s connection.remote_root to a new directory')
 
 
 def _upload_bases(config, project_id):
     # A staging tree can provide matching files even if activation never ran.
     # Rsync checks each candidate file by checksum, and activation verifies the bundle.
     probe = r"""
-if [ -f .thetaide/workspace.json ]; then
-    cat .thetaide/workspace.json || exit
+if [ -f "$2" ]; then
+    cat -- "$2" || exit
 else
     printf '{}'
 fi
@@ -171,9 +190,10 @@ if (( ${#candidates[@]} )); then
 fi
 printf '\n%s\n' "${latest##*/}"
 """
-    output = ssh(config, ['bash', '-c', probe, 'theta-upload-probe', UPLOADS], log_stdout=False)
+    output = ssh(config, ['bash', '-c', probe, 'theta-upload-probe', UPLOADS, workspace_layout('identity')], log_stdout=False)
     identity, _, latest = output.removesuffix('\n').rpartition('\n')
     existing = json.loads(identity)
+    _require_remote_layout(existing, config['remote_root'])
     if existing.get('id') and existing['id'] != project_id:
         raise ValueError('Remote directory belongs to another project; choose a new directory')
     remote_root = config['remote_root']
@@ -193,7 +213,7 @@ def push(root, site, experiment, *, overrides=(), datasets=False, live_output=Fa
     announce('Checking local rsync...')
     require_local_rsync(config)
     # A launch outranks a background sync: wait for it instead of failing.
-    waiting = lambda: announce('Waiting for a site sync to finish...')
+    def waiting(): announce('Waiting for a site sync to finish...')
     with transfer_lock(root, waiting=waiting), tempfile.TemporaryDirectory(prefix='theta-push-') as temporary:
         stage = Path(temporary)
         announce(f'Building the bundle of {experiment}...')
@@ -324,10 +344,11 @@ def _index(root, mode, execution_id=None, diagnostics=False, *, experiment=None,
     only the transfer's own snapshots and the files of executions without a publication.
     The caller picks the files its mode wants from the manifest.
     """
+    from src.app.workspace import WorkspacePaths
+
     from .execution import is_submission_file
     from .publication import SMALL
     from .scheduler_api import get_scheduler
-    from src.app.workspace import WorkspacePaths
 
     root = Path(root).resolve()
     records, files, stubs = [], [], []
@@ -863,9 +884,12 @@ def activate(root, source, *, bundle_sha256=None):
         manifest = bundle.verify(source)
         if bundle_sha256 is not None and manifest['bundle_sha256'] != bundle_sha256:
             raise ValueError('Staged bundle changed while waiting for the allocation. Launch again to upload it.')
-        identity_path = root / '.thetaide/workspace.json'
-        if identity_path.exists() and read_json(identity_path).get('id') != manifest['project_id']:
-            raise ValueError('Remote directory belongs to another project')
+        identity_path = root / workspace_layout('identity')
+        if identity_path.exists():
+            existing = read_json(identity_path)
+            _require_remote_layout(existing, root)
+            if existing.get('id') != manifest['project_id']:
+                raise ValueError('Remote directory belongs to another project')
         previous = bundle.current(root)
         for relative in set(previous.get('files', {})) - set(manifest['files']):
             path = safe_path(root, relative)

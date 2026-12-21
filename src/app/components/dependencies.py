@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import importlib.util
-from importlib import metadata
 import re
 import subprocess
 import sys
+from importlib import metadata
 from pathlib import Path
 from typing import List, Optional, Tuple
 

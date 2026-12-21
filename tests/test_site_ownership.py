@@ -5,6 +5,7 @@ from src.app.sites.catalog import create, load, configure, defaults_path
 from src.app.sites import profiles
 from src.app.sites.transfer import connection
 from src.app.workspace import WorkspacePaths
+from src.app.workspace import workspace_layout
 
 
 def component(root):
@@ -31,13 +32,12 @@ def test_native_profiles_compose_through_hydra(tmp_path):
     from hydra.core.global_hydra import GlobalHydra
     from omegaconf import OmegaConf
     component(tmp_path)
-    config = tmp_path / 'src/usr/config'
+    config = tmp_path / workspace_layout('profiles')
     config.mkdir(parents=True)
-    (config / 'config.yaml').write_text('defaults:\n  - site: example/cpu\n  - _self_\n')
     paths = WorkspacePaths(tmp_path)
-    search = '[' + ','.join('file://' + str(p) for p in paths.config_roots() if p != config) + ']'
+    search = '[' + ','.join('file://' + str(p) for p in paths.config_roots() if p != paths.framework_config) + ']'
     GlobalHydra.instance().clear()
-    with initialize_config_dir(config_dir=str(config), version_base=None):
+    with initialize_config_dir(config_dir=str(paths.framework_config), version_base=None):
         cfg = compose(config_name='config', overrides=['site=example/gpu', 'hydra.searchpath=' + search])
     assert OmegaConf.to_container(cfg.site) == load(tmp_path, 'example/gpu')
 
@@ -48,8 +48,8 @@ def test_components_tree_groups_site_profiles(tmp_path, monkeypatch):
     from frontend.config_tree import ConfigTreeWidget
     app = QApplication.instance() or QApplication([])
     component(tmp_path)
-    (tmp_path / 'src/usr/config').mkdir(parents=True)
-    tree = ConfigTreeWidget(root_dir=tmp_path / 'src/usr/config', mode='components')
+    (tmp_path / workspace_layout('profiles')).mkdir(parents=True)
+    tree = ConfigTreeWidget(root_dir=tmp_path / workspace_layout('profiles'), mode='components')
     def visit(node):
         for i in range(node.childCount()):
             child = node.child(i)
@@ -59,7 +59,7 @@ def test_components_tree_groups_site_profiles(tmp_path, monkeypatch):
     site = next(node for node in nodes if node.text(0) == 'example')
     assert {site.child(i).text(0) for i in range(site.childCount())} == {'Defaults', 'default', 'cpu', 'gpu'}
     for i in range(site.childCount()):
-        assert Path(site.child(i).data(0, Qt.ItemDataRole.UserRole)['path']).is_relative_to(tmp_path / 'src/usr/sites/example')
+        assert Path(site.child(i).data(0, Qt.ItemDataRole.UserRole)['path']).is_relative_to(tmp_path / workspace_layout('components', 'example'))
     tree.close()
 
 

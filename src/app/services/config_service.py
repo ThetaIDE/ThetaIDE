@@ -5,9 +5,9 @@ from __future__ import annotations
 
 import copy
 import functools
+import os
 import shutil
 import sys
-import tempfile
 import threading
 from collections import OrderedDict
 from pathlib import Path
@@ -18,6 +18,7 @@ from hydra import compose, initialize_config_dir
 from hydra.core.global_hydra import GlobalHydra
 from omegaconf import OmegaConf
 
+from src.app.file_revisions import FileMemo, file_revision
 from src.app.pipeline.compose import (
     _HYDRA_LOCK,
     compose_experiment,
@@ -27,6 +28,8 @@ from src.app.pipeline.compose import (
     validate_composed,
 )
 from src.app.pipeline.config import normalize_agent_name
+from src.app.verifier.problems import composition_problem
+from src.app.verifier.verify import verify
 from src.app.workspace import WorkspacePaths
 
 
@@ -42,57 +45,51 @@ _COMPOSE_CACHE_LOCK = threading.Lock()
 
 
 def _authored_sources(paths):
-    """Python sources and manifests under src/usr; run output in `paths.results` is never walked."""
+    """Python sources and manifests in the workspace; run output, data and local state are never walked."""
     import fnmatch
-    import os
-    found = []
-    for directory, children, names in os.walk(paths.research):
-        if Path(directory) == paths.results.parent:
-            children[:] = [name for name in children if Path(directory, name) != paths.results]
+    found, skipped = [], set(paths.unauthored)
+    for directory, children, names in os.walk(paths.root):
+        children[:] = [name for name in children if not name.startswith(".") and Path(directory, name) not in skipped]
         found.extend(Path(directory, name) for name in names
                      if fnmatch.fnmatch(name, "*.py") or name in (".theta_component.json", "plugin.json"))
     return sorted(found)
 
 
-def provider_fingerprint(workspace=None) -> int:
-    """Hash of what imported provider code depends on: authored Python and manifests under src/usr,
+def provider_fingerprint(workspace=None, *, memo: FileMemo | None = None) -> int:
+    """Hash of what imported provider code depends on: authored Python and manifests in the research folder,
     every package manifest, and provider selection/enablement. Config YAML is not part of it: a
     process that imported providers only has to re-import them when this changes."""
     paths = _workspace(workspace)
-    parts: list[Any] = [(str(paths.root), str(paths.application), str(paths.data_dir))]
-    for path in [*_authored_sources(paths), *paths.manifests(),
-                 paths.data_dir / "provider_overrides.json", paths.data_dir / "extensions.json"]:
-        try:
-            parts.append((str(path), path.read_bytes()))
-        except OSError:
-            continue
-    return hash(tuple(parts))
+    files = [*_authored_sources(paths), *paths.manifests(),
+             paths.data_dir / "provider_overrides.json", paths.data_dir / "extensions.json"]
+    return hash((paths, file_revision(files, memo)))
 
 
-def _inputs_fingerprint(workspace=None) -> int:
+def inputs_fingerprint(workspace=None, *, providers: int | None = None, memo: FileMemo | None = None) -> int:
     """Hash of everything a compose can depend on: provider inputs, every effective config file
     (paths and exact contents), and the agents registered in memory (hot reload and tests register
     agents without touching files)."""
     registry_module = sys.modules.get("src.app.core.agent_registry")  # don't import it just to look
     registry = getattr(registry_module, "AGENT_REGISTRY", None) or {}
     paths = _workspace(workspace)
-    parts: list[Any] = [tuple(sorted((name, id(cls)) for name, cls in registry.items())), provider_fingerprint(paths)]
-    for path in (path for root in paths.config_roots() for pattern in ("*.yaml", "*.yml") for path in sorted(root.rglob(pattern))):
-        try:
-            parts.append((str(path), path.read_bytes()))
-        except OSError:
-            continue
-    return hash(tuple(parts))
+    if providers is None:
+        providers = provider_fingerprint(paths)
+    files = (Path(directory, name) for root in paths.config_folders() for directory, _, names in os.walk(root)
+             for name in names if name.endswith((".yaml", ".yml")))
+    agents = tuple(sorted((name, id(cls)) for name, cls in registry.items()))
+    return hash((agents, providers, file_revision(files, memo)))
 
 
 def _cached_on_inputs(fn):
-    """Memoize `fn` on its arguments plus _inputs_fingerprint(). Errors are cached too: with the
+    """Memoize `fn` on its arguments and input revision. Errors are cached too: with the
     same inputs a failed compose fails again. Callers get copies, so they can't alter the cache."""
 
     @functools.wraps(fn)
     @one_discovery
-    def wrapper(*args, **kwargs):
-        key = (fn.__name__, repr(args), repr(sorted(kwargs.items())), _inputs_fingerprint(kwargs.get("workspace")))
+    def wrapper(*args, input_revision=None, **kwargs):
+        if input_revision is None:
+            input_revision = inputs_fingerprint(kwargs.get("workspace"))
+        key = (fn.__name__, repr(args), repr(sorted(kwargs.items())), input_revision)
         with _COMPOSE_CACHE_LOCK:
             hit = _COMPOSE_CACHE.get(key)
             if hit is not None:
@@ -168,7 +165,7 @@ def config_schema(*, workspace=None) -> dict[str, Any]:
     from src.app.config_resolution import configuration_context
     with _HYDRA_LOCK, configuration_context(paths):
         GlobalHydra.instance().clear()
-        initialize_config_dir(version_base=None, config_dir=str(paths.primary_config))
+        initialize_config_dir(version_base=None, config_dir=str(paths.framework_config))
         compose(config_name="config", return_hydra_config=True)
 
     return {
@@ -185,21 +182,11 @@ def compose_report(experiment: str, overrides: list[str] | None = None, draft_ya
     overrides = list(overrides or [])
     paths = _workspace(workspace)
     if draft_yaml is not None:
+        from src.app.config_resolution import experiment_overlay
         from src.app.pipeline.config import resolve_experiment_config_name
         resolved = resolve_experiment_config_name(experiment, paths=paths)
-        with tempfile.TemporaryDirectory(prefix="theta-config-preview-") as directory:
-            draft_dir = Path(directory) / "config"
-            draft_dir.mkdir()
-            # Copy effective files, including provider defaults, without writing
-            # into their package or inferring a workspace from the draft path.
-            resolver = paths.config_resolver()
-            for selector in resolver.selectors():
-                target = draft_dir / selector
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(resolver.resolve(selector, required=True).file.read_bytes())
-            (draft_dir / "experiment" / f"{resolved}.yaml").parent.mkdir(parents=True, exist_ok=True)
-            (draft_dir / "experiment" / f"{resolved}.yaml").write_text(draft_yaml, encoding="utf-8")
-            return _compose_report(experiment, overrides, draft_dir, workspace=paths)
+        with experiment_overlay(resolved, draft_yaml) as overlay:
+            return _compose_report(resolved, overrides, overlay, workspace=paths)
     return _compose_report(experiment, overrides, None, workspace=paths)
 
 
@@ -216,13 +203,15 @@ def _compose_report(experiment, overrides, config_dir, *, workspace=None):
             "config": None,
             "config_yaml": "",
             "notices": [],
-            "errors": [{"stage": "compose", "message": str(e)}],
+            "errors": [composition_problem(e).as_dict("compose")],
         }
 
     errors, notices, methods = [], [], {}
     try:
-        notices = validate_composed(composed)
-    except Exception as e:
+        report = verify(composed)
+        notices = report.notices
+        errors += [problem.as_dict("validation") for problem in report.problems]
+    except Exception as e:  # a component's code may fail while it is inspected
         errors.append({"stage": "validation", "message": str(e).strip()})
     try:
         methods = method_plans(composed)

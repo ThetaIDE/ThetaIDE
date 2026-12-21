@@ -17,7 +17,7 @@ The file must also be listed in `payload.implementations`. Discovery runs no cod
 
 ## Which plugins run
 
-By default, the daemon runs every installed plugin with a `headless` capability that is turned on. The rule is the window's plugin toggle (`plugin_enabled` in `src/app/core/run_logger_plugins.py`): `THETA_ENABLED_PLUGINS`, then the user's and the workspace's `settings.toml`, then the plugin's `default_enabled`. `--plugin ID` (repeatable, by package or capability id) serves those plugins instead, whether turned on or not. The daemon holds a provider lease on them while it runs, so the Hub cannot replace a plugin in use.
+By default, the daemon runs every installed plugin with a `headless` capability that is turned on. The rule is the window's plugin toggle (`plugin_enabled` in `frontend/daemon.py`): `THETA_ENABLED_PLUGINS`, then the user's `settings.toml`, then the plugin's `default_enabled`. `--plugin ID` (repeatable, by package or capability id) serves those plugins instead, whether turned on or not. The daemon holds a provider lease on them while it runs, so the Hub cannot replace a plugin in use.
 
 ## The factory
 
@@ -34,7 +34,7 @@ class Service:
 ```
 
 - **`add_arguments(parser)`**: adds the plugin's own options to the daemon's command line, in an argument group named after the plugin. They appear in `python -m frontend.daemon --help`. Options are parsed together, so plugins must not reuse each other's or the host's names (`--workspace`, `--data-dir`, `--plugin`, `--stop`).
-- **`session`**: the `HeadlessSession` (`frontend/headless_session.py`), the window-shaped surface the window's services back: runs, the selected experiment and its validation, launching, the job runner and the Hub client. It runs on the Qt thread. In the window, the same plugin gets the window's session from `PluginContext.ide_session()` (SDK 3.7), so one code path serves both.
+- **`session`**: the `HeadlessSession` (`frontend/headless_session.py`), the window-shaped surface the window's services back: runs, the selected experiment and its validation, launching, the job runner and the Hub client. It runs on the Qt thread. In the window, the same plugin gets the window's session from `PluginContext.ide_session()` (SDK 3.11), so one code path serves both.
 - **`workspace`, `data_dir`**: the resolved workspace and the IDE's data folder (`<workspace>/.thetaide` by default).
 - **`log(message)`**: prints to the daemon's console.
 - **`on_shutdown()`**: asks the daemon to stop. It is safe to call from any thread: it only sets a flag, which the host checks on the Qt thread.

@@ -5,30 +5,31 @@
     run.event("checkpoint", "saved best_model.ckpt")
     run.finish()
 
-Which sinks a run writes to is a list of names (see sinks.py), so the destination can change without
-changing any training code. Hydra runs read it from the `telemetry` config key:
-    ++telemetry.sinks=[csv,stream]  ++telemetry.system_interval=2   (0 turns system sampling off)
-and `telemetry.metrics` chooses which metrics are recorded (selection.py).
+A run always writes the host's records (metrics.csv and events.jsonl) and, from the config it is given,
+every package destination the experiment turns on under `telemetry.sinks` (see sinks.py), so
+destinations change without changing any training code. `telemetry.system_interval` sets the system
+sampling interval (0 turns it off) and `telemetry.metrics` chooses which metrics are recorded
+(selection.py).
 """
 
 from __future__ import annotations
 
 import atexit
-from contextlib import contextmanager
-from contextvars import ContextVar
 import math
 import os
 import platform
 import sys
 import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from .monitors import available_monitors, monitors_from_config, system_monitors
 from .records import is_finite_number, record, scalar
 from .selection import MetricSelection, selection_from_config
-from .monitors import available_monitors, monitors_from_config, system_monitors
-from .sinks import DEFAULT_SINKS, Sink, resolve_sink
+from .sinks import DEFAULT_SINKS, Sink, package_sinks, resolve_sink
 from .system import DEFAULT_INTERVAL, SystemSampler
 
 _worker_log_version = ContextVar("worker_log_version", default=None)
@@ -53,6 +54,7 @@ class Run:
         self._stage = "starting"
         self.version_dir.mkdir(parents=True, exist_ok=True)
         self.sinks: list[Sink] = [resolve_sink(spec, self.version_dir) for spec in sinks]
+        self.sinks += package_sinks(config, self.version_dir, meta or {})
         self.summary: dict[str, Any] = {}  # the latest value of every metric, like a WandB run summary
         self.finished = False
         self.exit_status = "ended"  # how the run is finished if the process exits first (see _at_exit)
@@ -272,15 +274,14 @@ def init(
 
 
 def settings_from_config(cfg: Any) -> tuple[list[str], float]:
-    """(sinks, system_interval) from a run config's `telemetry` key, with the defaults for anything unset.
+    """(the host's sinks, system_interval) for a run config. Package sinks come from the config `init` gets.
 
     A `telemetry.metrics` list without a system/ entry turns system sampling off (nothing would record it).
     """
     section = cfg.get("telemetry") if hasattr(cfg, "get") else None
     section = section if hasattr(section, "get") else {}
-    sinks = section.get("sinks")
     interval = section.get("system_interval")
     interval = float(interval) if interval is not None else float(os.environ.get("THETA_SYSTEM_INTERVAL", DEFAULT_INTERVAL))
     if not selection_from_config(cfg).keeps_section("system"):
         interval = 0.0
-    return [str(s) for s in sinks] if sinks is not None else list(DEFAULT_SINKS), interval
+    return list(DEFAULT_SINKS), interval

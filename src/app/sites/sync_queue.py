@@ -22,8 +22,8 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from .storage import read_json, write_json
 from . import transfer_output
+from .storage import read_json, write_json
 
 QUEUE = '.thetaide/site-sync-queue.json'
 QUEUE_LOCK = '.thetaide/site-sync-queue.lock'

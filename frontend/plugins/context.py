@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import QDockWidget, QMainWindow, QWidget
 from src.app.services.processes import kill_process_tree
 from .commands import Command
 from .slots import ExtensionSlot
+from ..theme import typography_style
 
 if TYPE_CHECKING:
     from ..app import Window
@@ -95,6 +96,8 @@ class PluginContext:
         title: str,
         icon_name: Optional[str] = None,
         short_label: Optional[str] = None,
+        visible: bool = True,
+        knowledge: Optional[str] = None,
     ) -> None:
         """Add a panel to the IDE's primary vertical sidebar.
         
@@ -103,7 +106,11 @@ class PluginContext:
             widget: QWidget to display when tab is selected.
             title: Full display title (and tooltip).
             icon_name: SVG icon name in frontend/icons/ or absolute path to an .svg.
-            short_label: Short text label under the icon in the sidebar (defaults to title).
+            short_label: Short name for launcher searches and panels without an icon (defaults to title).
+            visible: Whether the panel shows in the sidebar before the user chooses; Settings and the
+                user's saved layout decide after that.
+            knowledge: A one-line description. With one, the panel is also a space in the Knowledge
+                Base, after the core spaces, for panels of reading and reference (papers, notes).
         """
         resolved_icon = icon_name
         if resolved_icon and hasattr(self._window, "plugin_manager"):
@@ -129,6 +136,8 @@ class PluginContext:
                 icon=resolved_icon,
                 short=short_label or title,
                 tab_id=tab_id,
+                visible=visible,
+                knowledge=knowledge,
             )
             if tab_id not in self._registered_tabs:
                 self._registered_tabs.append(tab_id)
@@ -140,8 +149,11 @@ class PluginContext:
         if tab_id in self._registered_tabs:
             self._registered_tabs.remove(tab_id)
 
-    def select_sidebar_tab(self, tab_id: str) -> None:
-        """Switch the active view to the specified sidebar tab."""
+    def select_sidebar_tab(self, tab_id: str, *, reveal: bool = False) -> None:
+        """Switch to a sidebar tab, optionally revealing it in the sidebar."""
+        if reveal:
+            self._window.switch_to_pane(tab_id)
+            return
         if hasattr(self._window, "tabs") and self._window.tabs is not None:
             entry = self._window.tabs.tabs.get(tab_id)
             if entry and "widget" in entry:
@@ -188,11 +200,8 @@ class PluginContext:
             self._window.show_settings(page)
 
     def open_component_hub(self) -> None:
-        """Open the Component Hub inside the Components panel."""
-        panel = getattr(self._window, "components_panel", None)
-        if panel is not None and hasattr(panel, "show_hub"):
-            self._window.tabs.setCurrentWidget(panel)
-            panel.show_hub()
+        """Open the Component Hub panel."""
+        self.select_sidebar_tab("component_hub")
 
     # ── Extension Slots ──────────────────────────────────────────────────────
 
@@ -390,6 +399,7 @@ class PluginContext:
         prepare_copy: Optional[Callable[[], bool]] = None,
         *,
         make_default: bool = False,
+        actions: tuple[QWidget, Callable[[str], Any]] | None = None,
     ) -> None:
         """Offer this plugin as a text-editor provider for host file actions.
 
@@ -397,11 +407,13 @@ class PluginContext:
         opens a component folder; ``prepare_copy()`` may refuse a component copy while
         unsaved buffers exist. ``make_default`` selects this provider as the user's
         default editor (do so only when the user enabled the plugin explicitly).
+        Pass ``actions=(panel, callback)`` to receive editor menu actions while that
+        panel is active.
         """
         service = getattr(self._window, "editor_service", None)
         if service is None:
             return
-        service.register(self.plugin_id, name, open_file, open_folder, prepare_copy)
+        service.register(self.plugin_id, name, open_file, open_folder, prepare_copy, actions=actions)
         self._editor_registered = True
         settings = getattr(self._window, "settings_manager", None)
         if make_default and settings is not None:
@@ -430,12 +442,19 @@ class PluginContext:
         settings = getattr(self._window, "settings_manager", None)
         return float(getattr(settings, "zoom", 1.0) or 1.0)
 
+    def ui_text_styles(self, *roles: str) -> tuple[tuple[str, int], ...]:
+        """Get a (font family, display-pixel size) pair for each appearance typography role."""
+        theme = getattr(self._window, "theme_manager", None)
+        if theme is not None:
+            return theme.text_styles(*roles)
+        return tuple(typography_style(role, self.ui_zoom()) for role in roles)
+
     def add_appearance_listener(self, callback: Callable[[], None]) -> None:
         """Call ``callback()`` after the theme or appearance settings change."""
         if callback in self._appearance_listeners:
             return
-        for source in self._appearance_sources():
-            source.changed.connect(callback)
+        for signal in self._appearance_signals():
+            signal.connect(callback)
         self._appearance_listeners.append(callback)
 
     def remove_appearance_listener(self, callback: Callable[[], None]) -> None:
@@ -443,16 +462,17 @@ class PluginContext:
         if callback not in self._appearance_listeners:
             return
         self._appearance_listeners.remove(callback)
-        for source in self._appearance_sources():
+        for signal in self._appearance_signals():
             try:
-                source.changed.disconnect(callback)
+                signal.disconnect(callback)
             except (TypeError, RuntimeError):
                 pass
 
-    def _appearance_sources(self):
-        return [source for source in (getattr(self._window, "theme_manager", None),
-                                      getattr(self._window, "settings_manager", None))
-                if source is not None and hasattr(source, "changed")]
+    def _appearance_signals(self):
+        theme = getattr(self._window, "theme_manager", None)
+        settings = getattr(self._window, "settings_manager", None)
+        return [signal for signal in (getattr(theme, "changed", None), getattr(theme, "typography_changed", None),
+                                      getattr(settings, "changed", None)) if signal is not None]
 
     def tree_toolbar_store(self):
         """Settings store for shared tree toolbars (pass as ``settings_manager`` to

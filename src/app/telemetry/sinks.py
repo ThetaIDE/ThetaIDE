@@ -1,19 +1,28 @@
 """Sinks: where a run's telemetry records go. Any object with start/write/finish is one.
 
-Built in:
+The host's own, by name:
     csv     metrics.csv through ContractLogger (metrics records only), the file the Results browser reads
     stream  events.jsonl: every record, one JSON object per line, appended as it happens (the live feed)
     memory  a list in memory, for tests and in-process consumers
 
-Other destinations plug in without touching the training code: register_sink("name", factory), or name
-a factory by import path in the run's sink list ("my_package.sinks:WandbSink").
+Every other destination is a package's `telemetry_sink` capability. An experiment turns one on as a
+named instance under `telemetry.sinks`; `package_sinks` builds them for a run:
+
+    telemetry:
+      sinks:
+        wandb: {project: offline-rl}        # instance `wandb` of the sink `wandb`
+        shared: {component: wandb, enabled: false}
+
+The capability's entry point is `create_sink(settings, context)`: `settings` are the instance's keys
+other than `component` and `enabled`, passed through as given, and `context` is a `SinkContext`.
 """
 
 from __future__ import annotations
 
-import importlib
 import os
+import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Protocol, runtime_checkable
 
@@ -119,23 +128,90 @@ class MemorySink:
 
 SINKS: dict[str, SinkFactory] = {"csv": CsvSink, "stream": StreamSink, "memory": MemorySink}
 DEFAULT_SINKS = ("csv", "stream")
-
-
-def register_sink(name: str, factory: SinkFactory) -> None:
-    """Make `name` usable in a run's sink list (e.g. telemetry.sinks=[csv,stream,name])."""
-    SINKS[name] = factory
+SINK_KIND = "telemetry_sink"
+INSTANCE_KEYS = ("component", "enabled")
+"""The keys of a `telemetry.sinks` instance that the host reads; every other key is the sink's."""
 
 
 def resolve_sink(spec: str | Sink, version_dir: Path) -> Sink:
-    """A sink from a registered name, a "module:attribute" import path, or a ready-made sink object."""
+    """One of the host's sinks by name, or a ready-made sink object."""
     if not isinstance(spec, str):
         return spec
     factory = SINKS.get(spec)
     if factory is None:
-        module_name, _, attribute = spec.partition(":")
-        if not attribute:
-            raise ValueError(
-                f"Unknown telemetry sink {spec!r}: use one of {', '.join(sorted(SINKS))} or 'package.module:Factory'"
-            )
-        factory = getattr(importlib.import_module(module_name), attribute)
+        raise ValueError(
+            f"Unknown telemetry sink {spec!r}: the host's sinks are {', '.join(sorted(SINKS))}. "
+            "Packages add destinations under telemetry.sinks."
+        )
     return factory(Path(version_dir))
+
+
+@dataclass(frozen=True)
+class SinkContext:
+    """What every package sink is told about its run, the same in every runner."""
+
+    instance: str
+    """The instance's name under `telemetry.sinks`."""
+    version_dir: Path
+    """The run's results/logs/<group>/<experiment_id>/<method>/version_N folder."""
+    results_dir: Path
+    """The workspace's results folder, for sinks that declare a results category of their own."""
+    group: str
+    experiment_id: str
+    method: str
+    seed: int | None
+    trial: dict[str, Any] | None
+    """``{"study": name, "number": n}`` when the run is a sweep trial."""
+    config: dict[str, Any]
+    """The run's resolved configuration."""
+
+
+def sink_instances(config: Any) -> list[tuple[str, str, dict[str, Any]]]:
+    """``(instance, sink ID, settings)`` for each `telemetry.sinks` instance that is not disabled."""
+    section = config.get("telemetry") if hasattr(config, "get") else None
+    instances = section.get("sinks") if hasattr(section, "get") else None
+    if not hasattr(instances, "items"):
+        return []
+    result = []
+    for name, value in instances.items():
+        settings = dict(value.items()) if hasattr(value, "items") else {}
+        enabled = settings.pop("enabled", True)
+        component = settings.pop("component", None) or str(name)
+        if enabled is not False:
+            result.append((str(name), str(component), settings))
+    return result
+
+
+def package_sinks(config: dict[str, Any] | None, version_dir: Path, meta: dict[str, Any]) -> list[Sink]:
+    """The package sinks a run's configuration turns on.
+
+    An instance whose sink no installed package provides is an error. A sink that fails to start is
+    reported and left out, as a sink that fails later is: a destination never stops training.
+    """
+    instances = sink_instances(config or {})
+    if not instances:
+        return []
+    from src.app.core.provider_catalog import get_catalog
+    from src.app.core.provider_loader import load_capability
+
+    catalog = get_catalog()
+    tuning = config.get("theta_tuning") if hasattr(config.get("theta_tuning"), "get") else {}
+    trial = ({"study": str(tuning["study_name"]), "number": int(tuning["trial_number"])}
+             if tuning.get("study_name") and tuning.get("trial_number") is not None else None)
+    seed = config.get("seed")
+    sinks = []
+    for instance, component, settings in instances:
+        selected = catalog.resolve(SINK_KIND, component)
+        if selected is None:
+            raise ValueError(f"telemetry.sinks.{instance}: no installed package provides the sink {component!r}")
+        context = SinkContext(
+            instance=instance, version_dir=Path(version_dir), results_dir=catalog.paths.results,
+            group=str(meta.get("group", "")), experiment_id=str(meta.get("experiment_id", "")),
+            method=str(meta.get("agent", "")), seed=seed if isinstance(seed, int) else None, trial=trial,
+            config=config,
+        )
+        try:
+            sinks.append(load_capability(*selected, paths=catalog.paths)(settings, context))
+        except Exception as exc:
+            print(f"[telemetry] sink {instance!r} did not start: {exc!r}", file=sys.stderr)
+    return sinks

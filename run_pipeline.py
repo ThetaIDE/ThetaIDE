@@ -16,7 +16,12 @@ if __name__ == "__main__":
 
 def cli():
     """The ``theta`` command: experiments, workflows and headless tooling."""
-    command = sys.argv[1] if len(sys.argv) > 1 else None
+    from src.app import cli as commands
+
+    command, *args = sys.argv[1:] or ["--help"]
+    if command in ("-h", "--help"):
+        commands.print_help()
+        return 0
     # Dispatch component and site tooling before importing training/configuration backends.
     if command == "component":
         from src.app.components.__main__ import main as component_main
@@ -27,26 +32,39 @@ def cli():
     if command == "link":
         from src.app.artifact_links import main as link_main
         return link_main(sys.argv[2:])
-    from src.app.workspace import WorkspacePaths
-    paths = WorkspacePaths.for_process()
+    if command == "workspace":
+        from src.app.workspace_setup import main as workspace_main
+        return workspace_main(sys.argv[2:])
+    try:
+        if command in ("python", "test", "pip"):
+            return commands.python_tool(command, args)
+        if command in ("validate", "runs", "docs"):
+            return getattr(commands, command)(args)
+        if command == "workflow" and args in (["--help"], ["-h"]):
+            from src.app.pipeline.workflow.executor import main as workflow_main
+            return workflow_main(args)
+        pipeline_args = commands.launch_args(args) if command == "launch" else [command, *args]
+        paths = commands.select_workspace()
+    except (OSError, ValueError) as exc:
+        print(f"theta: {exc}", file=sys.stderr)
+        return 2
     os.environ.update(paths.process_environment())
     if command == "workflow":
         # Each node's pipeline freezes its own config, so the workflow itself takes no snapshot.
         from src.app.pipeline.workflow.executor import main as workflow_main
-        return workflow_main(sys.argv[2:])
-    if command not in (None, "-h", "--help"):
-        print(f"Initializing Theta pipeline for: {command} ...", flush=True)
-    if command in (None, "-h", "--help", "scaffold", "new-plugin"):
-        main(paths)
+        return workflow_main(args)
+    if command in ("scaffold", "new-plugin"):
+        main(paths, pipeline_args)
     else:
+        print(f"Initializing Theta pipeline for: {pipeline_args[0]} ...", flush=True)
         # Workers read private inputs; live components stay editable during the launch.
         from src.app.pipeline.launch_config import frozen_config
         with frozen_config(paths):
-            main(paths)
+            main(paths, pipeline_args)
     return 0
 
 
-def main(paths):
+def main(paths, argv):
     from omegaconf import OmegaConf
 
     from src.app.pipeline.compose import compose_experiment, validate_composed
@@ -57,66 +75,10 @@ def main(paths):
     # A workflow node's pipeline inherits its parent's PID; only the outermost pipeline is a job.
     nested = "THETA_PIPELINE_PID" in os.environ
     os.environ["THETA_PIPELINE_PID"] = str(os.getpid())
-    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
-        print("Usage: python run_pipeline.py <group>/<experiment_id> [Hydra Overrides]")
-        print("Component development: python run_pipeline.py component --help")
-        print("Cluster workflow: python run_pipeline.py site --help")
-        print("Workflow: python run_pipeline.py workflow <group>/<name>")
-        print("Standard Orchestration Overrides (use Hydra syntax, e.g. key=value):")
-        print(
-            "  site=local            Interactive CLI execution (default, for local machine or cluster interactive node)"
-        )
-        print("  site=<profile>        Run through a site profile of an installed scheduler component")
-        print("  plot_only=true        Plot prior local results (unavailable for scheduler sites)")
-        print("  no_plot=false         Enable plotting of configured figures and tables (opt-in)")
-        print("  no_online=true        Skip online training phase")
-        print("  no_offline=true       Skip offline training phase")
-        print("  dry_run=true          Validate config and exit")
-        print("  ++tuning.component=<tuner>  Sweep with an installed tuner component")
-        print("  dash=true             Launch the selected tuner's dashboard during the run")
-        print("  dash_only=true        Launch the selected tuner's dashboard and exit")
-        print("  remake=true           Force recalculation of summaries")
-        print("  one_job_per_method=true  Submit each enabled method as a separate batch job")
-        print("  consolidate=true      Use the scheduler's larger resource defaults")
-        print("  experiment_id=...     Override the experiment directory name")
-        sys.exit(0)
-
-    raw_experiment = sys.argv[1]
-    extra_args = sys.argv[2:]
+    raw_experiment, *extra_args = argv
     if os.environ.get("THETA_IN_ALLOCATION") == "1":
         # One worker at a time shares the allocation's one training device.
         extra_args += ["++run_in_parallel=false"]
-
-    # Direct CLI component scaffolding
-    if raw_experiment in ("scaffold", "new-plugin"):
-        if len(extra_args) < 2:
-            print("Usage: python run_pipeline.py scaffold <kind> <name> [--author '...'] [--desc '...']")
-            print("Available kinds: model, agent, env, datamodule, evaluator, monitor, site")
-            sys.exit(1)
-        kind = extra_args[0].lower()
-        name = extra_args[1]
-        author = "Theta Researcher"
-        desc = ""
-        for i, a in enumerate(extra_args):
-            if a == "--author" and i + 1 < len(extra_args):
-                author = extra_args[i + 1]
-            elif a == "--desc" and i + 1 < len(extra_args):
-                desc = extra_args[i + 1]
-
-        from src.app.services.plugin_scaffolder import PluginScaffolder, ScaffoldOptions
-
-        scaffolder = PluginScaffolder(workspace_root=paths.root)
-        opts = ScaffoldOptions(name=name, kind=kind, author=author, description=desc)
-        res = scaffolder.scaffold(opts)
-        if res.success:
-            print(f"Successfully scaffolded {kind} plugin '{name}' at {res.target_dir}")
-            print("Generated files:")
-            for f in res.created_files:
-                print(f"  - {f}")
-            sys.exit(0)
-        else:
-            print(f"Scaffolding failed: {res.error}")
-            sys.exit(1)
 
     # Resolve experiment config path
     experiment_arg = resolve_experiment_config_name(raw_experiment)
@@ -237,6 +199,7 @@ def main(paths):
         import json
         import uuid
         from datetime import datetime
+
         from src.app.pipeline.result_paths import saved_run_id
 
         result_id = saved_run_id(str(cfg.experiment_id), f"{datetime.now():%Y%m%d-%H%M%S}_{uuid.uuid4().hex[:8]}")

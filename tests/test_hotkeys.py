@@ -107,6 +107,55 @@ class TestHotkeyManagerNavigation(unittest.TestCase):
         self.window.close()
         self.temp_dir.cleanup()
 
+    def press_pane_shortcut(self, key):
+        action = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_CapsLock, Qt.KeyboardModifier.NoModifier)
+        release = QKeyEvent(QEvent.Type.KeyRelease, Qt.Key.Key_CapsLock, Qt.KeyboardModifier.NoModifier)
+        shortcut = QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier)
+        self.assertTrue(self.hm.eventFilter(self.window, action))
+        self.assertTrue(self.hm.eventFilter(self.window, release))
+        self.assertTrue(self.hm.eventFilter(self.window, shortcut))
+
+    def test_repeating_a_pane_shortcut_obeys_the_setting(self):
+        tabs = self.window.tabs
+        tabs.setCurrentWidget(self.window.components_panel)
+        self.press_pane_shortcut(Qt.Key.Key_2)
+        self.press_pane_shortcut(Qt.Key.Key_2)
+        self.assertIs(tabs.currentWidget(), self.window.config_panel)
+
+        self.window.settings_manager.set("hotkeys", "repeat_returns_to_previous_pane", True)
+        self.assertTrue(self.hm.switch_to_pane("config"))
+        self.assertIs(tabs.currentWidget(), self.window.config_panel)
+        self.press_pane_shortcut(Qt.Key.Key_2)
+        self.assertIs(tabs.currentWidget(), self.window.components_panel)
+
+    def test_previous_pane_shortcut_tracks_sidebar_and_settings(self):
+        tabs = self.window.tabs
+        tabs.setCurrentWidget(self.window.config_panel)
+        self.window.show_settings()
+        self.press_pane_shortcut(Qt.Key.Key_Semicolon)
+        self.assertIs(tabs.currentWidget(), self.window.config_panel)
+        self.press_pane_shortcut(Qt.Key.Key_Semicolon)
+        self.assertIs(tabs.currentWidget(), self.window.settings_panel)
+
+    def test_previous_pane_chord_ignores_auto_repeat(self):
+        self.window.settings_manager.set("hotkeys", "action_key", "ctrl+b")
+        tabs = self.window.tabs
+        tabs.setCurrentWidget(self.window.components_panel)
+        tabs.setCurrentWidget(self.window.config_panel)
+        mods = get_ctrl_modifier()
+        for repeated in (False, True):
+            event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Semicolon, mods, "", repeated)
+            self.assertTrue(self.hm.eventFilter(self.window, event))
+            self.assertIs(tabs.currentWidget(), self.window.components_panel)
+
+    def test_previous_pane_shortcut_ignores_removed_pane(self):
+        tabs = self.window.tabs
+        tabs.setCurrentWidget(self.window.components_panel)
+        tabs.setCurrentWidget(self.window.config_panel)
+        tabs.removeTab("components")
+        self.press_pane_shortcut(Qt.Key.Key_Semicolon)
+        self.assertIs(tabs.currentWidget(), self.window.config_panel)
+
     def test_pane_resolution_by_index(self):
         # 0 -> settings
         self.assertEqual(self.hm.get_pane_id_by_index(0), "settings")
@@ -120,8 +169,8 @@ class TestHotkeyManagerNavigation(unittest.TestCase):
         self.assertEqual(self.hm.get_pane_id_by_index(4), "results")
         # 5 -> plots
         self.assertIsNone(self.hm.get_pane_id_by_index(5))
-        # 6 -> tensorboard
-        self.assertEqual(self.hm.get_pane_id_by_index(6), "tensorboard")
+        # 6 is free: a plugin binds its own panel's key through its command
+        self.assertIsNone(self.hm.get_pane_id_by_index(6))
         # The Job queue pane moved into the Monitor; 7 -> terminal
         self.assertEqual(self.hm.get_pane_id_by_index(7), "terminal")
         # 8 -> console
@@ -252,6 +301,28 @@ class TestHotkeyManagerNavigation(unittest.TestCase):
         # Tap again
         self.hm.eventFilter(self.window, e_caps)
         self.assertFalse(self.hm._leader_active)
+
+    def test_action_double_tap_opens_terminal(self):
+        self.window.settings_manager.set("hotkeys", "action_key", "ctrl+b")
+        self.window.settings_manager.set("hotkeys", "bindings", {"terminal": "Action + Action"})
+        self.window.tabs.setCurrentWidget(self.window.config_panel)
+
+        mods = get_ctrl_modifier()
+        press = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_B, mods)
+        release = QKeyEvent(QEvent.Type.KeyRelease, Qt.Key.Key_B, mods)
+        repeat = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_B, mods, "", True)
+        self.assertTrue(self.hm.eventFilter(self.window, press))
+        self.assertTrue(self.hm.eventFilter(self.window, repeat))
+        self.assertIs(self.window.tabs.currentWidget(), self.window.config_panel)
+        self.assertTrue(self.hm.eventFilter(self.window, release))
+
+        self.assertTrue(self.hm.eventFilter(self.window, press))
+        terminal = self.window.terminal_panel
+        self.assertIs(self.window.tabs.currentWidget(), terminal)
+        self.assertFalse(self.hm._leader_active)
+        self.assertTrue(self.hm.eventFilter(terminal, repeat))
+        self.assertTrue(self.hm.eventFilter(terminal, release))
+        self.assertFalse(self.hm.eventFilter(terminal, press))
 
     def test_shift_caps_lock_passes_through(self):
         """Shift + Caps Lock passes through without activating action key."""

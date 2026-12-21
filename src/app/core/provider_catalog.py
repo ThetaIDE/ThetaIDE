@@ -9,8 +9,9 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass, field
-from importlib.metadata import entry_points
 from functools import lru_cache
+from importlib.metadata import entry_points
+
 
 @lru_cache(maxsize=1)
 def _entrypoint_metadata():
@@ -18,13 +19,13 @@ def _entrypoint_metadata():
 from pathlib import Path
 from typing import Any
 
-from src.app.workspace import WorkspacePaths
+from src.app.workspace import WORKSPACE_LAYOUT, WorkspacePaths
 
 KINDS = {"method": "algorithm", "agent": "algorithm", "data": "datamodule", "eval": "evaluator",
          "plot": "plotter", "environment": "env"}
 GROUPS = {"model": "theta.models", "algorithm": "theta.agents", "env": "theta.environments",
           "datamodule": "theta.datamodules", "evaluator": "theta.evaluators", "plotter": "theta.plotters",
-          "monitor": "theta.monitors", "tuner": "theta.tuners", "scheduler": "theta.schedulers", "run_logger": "thetaide.run_loggers", "component": "theta.components",
+          "monitor": "theta.monitors", "tuner": "theta.tuners", "scheduler": "theta.schedulers", "telemetry_sink": "theta.telemetry_sinks", "component": "theta.components",
           "plugin": "theta.plugins"}
 
 
@@ -116,13 +117,16 @@ class ProviderCatalog:
                                     for item in self.distribution_inventory) else "unknown"
         if any(root.is_relative_to(p.resolve()) for p in self.paths.managed_roots):
             return meta.get("origin") if meta.get("origin") in ("hub", "local_archive") else "local_archive"
-        if root.is_relative_to(self.paths.research) or any(root.is_relative_to(p.resolve()) for p in self.extra_app_roots): return "user"
+        if (root.is_relative_to(self.paths.root) or any(root.is_relative_to(p.resolve()) for p in self.extra_app_roots)
+                or root in {p.resolve() for p in self.paths.linked_packages}): return "user"
         return "unknown"
 
     def _discover(self, manifests=None):
         if manifests is None:
             manifests = list(self.paths.manifests())
             manifests.extend(p for root in self.extra_app_roots if root.is_dir() for p in root.rglob(".theta_component.json"))
+        if self.paths.launch_inputs_snapshot() is None:
+            self.diagnostics.extend(_unreachable_packages(self.paths))
         seen = set()
         for path in sorted(set(manifests)):
             root = path.parent.resolve()
@@ -202,7 +206,24 @@ class ProviderCatalog:
                 "state": str(self.paths.data_dir), "packages": [p.record(hashes) for p in self.packages],
                 "diagnostics": self.diagnostics}
 
-_CATALOGS = {}
+def _unreachable_packages(paths):
+    """Package folders discovery cannot use: a linked folder that lost its manifest, and a symlinked
+    package folder in the workspace, which discovery does not follow."""
+    import os
+    for root in paths.linked_packages:
+        if not (root / ".theta_component.json").is_file():
+            yield f"{root}: linked package has no .theta_component.json; restore it or run `theta component unlink {root}`"
+    for base in paths.authored_component_roots:
+        for directory, names, _ in os.walk(base):
+            names[:] = [n for n in names if n not in ("__pycache__", ".git", "node_modules")]
+            for name in names:
+                link = Path(directory) / name
+                if link.is_symlink() and (link / ".theta_component.json").is_file():
+                    yield (f"{link}: symlinked package folders are not discovered; remove the link and run "
+                           f"`theta component link {link.resolve()}`")
+
+
+_CATALOGS: dict[Any, Any] = {}
 
 
 def get_catalog(paths=None, app_roots=()):
@@ -217,7 +238,8 @@ def get_catalog(paths=None, app_roots=()):
     manifests = list(paths.manifests())
     manifests.extend(p for root in extra if root.is_dir() for p in root.rglob(".theta_component.json"))
     files = [*manifests, *(p.parent / "plugin.json" for p in manifests),
-             paths.application / "src/plugins/inventory.json", paths.data_dir / "provider_overrides.json"]
+             paths.application / "src/plugins/inventory.json", paths.data_dir / "provider_overrides.json",
+             paths.root / WORKSPACE_LAYOUT["links"]]
     stamp = tuple((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in sorted(set(files)) if p.is_file())
     cached = _CATALOGS.get(key)
     if cached is None or cached[0] != stamp:

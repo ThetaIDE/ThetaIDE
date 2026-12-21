@@ -16,7 +16,7 @@ def tree(tmp_path_factory):
     from conftest import build_fixture_workspace
     from src.app.workspace import WorkspacePaths
     paths = WorkspacePaths(build_fixture_workspace(tmp_path_factory.mktemp("config-model")))
-    return ConfigTree(paths.config, workspace=paths)
+    return ConfigTree(paths.profiles, workspace=paths)
 
 
 # --------------------------------------------------------------- loading
@@ -24,7 +24,7 @@ def tree(tmp_path_factory):
 
 def test_discover_finds_config_tree(tree):
     assert tree.config_root.is_dir()
-    assert tree.config_root.name == "config"
+    assert tree.config_root.name == "profiles"
 
 
 def test_known_paradigms_load(tree):

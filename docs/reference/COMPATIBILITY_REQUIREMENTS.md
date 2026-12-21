@@ -45,7 +45,7 @@ A rule's own `key.` paths describe the owning capability's settings. A picker do
 
 ### `provides`
 
-Contract IDs the capability satisfies. They are opaque strings agreed between packages (`themes.models/v1`, `symbolic_state/v1`); core only compares them.
+Contract IDs the capability satisfies. They are opaque strings agreed between packages (`symbolic_state/v1`); core only compares them.
 
 ### `preflight`
 
@@ -75,13 +75,13 @@ A package that reads authored files declares them as a workspace resource:
 "workspace_resources": {"rules": {"path": "resources/rules", "depth": 2}}
 ```
 
-The entries of resource `rules` are the directories `depth` levels below `src/usr/rules` and below the package's own `path` (optional), named by their relative path (`cartpole/anticipatory_v1`). Two packages declaring the same name must agree on `depth`. An entry ID found in more than one root with different contents is an error, not a choice; identical copies count once. `{"x-theta-resource": "rules"}` makes a parameter a picker of the entries. An `open-in-editor` action on it opens the selected entry, or the user's directory for that resource. Package code reads entries with `src.app.api.packages.resource_entries(name)` and `resource_entry(name, entry)`.
+The entries of resource `rules` are the directories `depth` levels below the workspace's `shared/resources/rules` and below the package's own `path` (optional), named by their relative path (`cartpole/anticipatory_v1`). Two packages declaring the same name must agree on `depth`. An entry ID found in more than one root with different contents is an error, not a choice; identical copies count once. `{"x-theta-resource": "rules"}` makes a parameter a picker of the entries. An `open-in-editor` action on it opens the selected entry, or the user's directory for that resource. Package code reads entries with `src.app.api.packages.resource_entries(name)` and `resource_entry(name, entry)`.
 
 NSFR declares `rules` and exports `resolve_ruleset`, which NEUMANN and BlendRL use; MIMIC declares the same resource for its own rules.
 
-## Run logger results
+## Telemetry sink results
 
-A run logger declares the results category and file patterns it writes:
+A [telemetry sink](MONITOR_CONTRACT.md#telemetry-sinks) that writes files of its own declares their results category and file patterns:
 
 ```json
 "results": {"category": "tensorboard", "patterns": ["events.out.tfevents*"]}

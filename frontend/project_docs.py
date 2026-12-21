@@ -20,10 +20,11 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QLabe
 from src.app.services.file_activity import NO_ACTIVITY, stat_activity
 from src.app.services.knowledge_archive import move_entry, original_paths, restore_entry, trash_entry
 
+from .breadcrumbs import tree_choices
+from .document_tabs import DocumentTabs, DocumentTree
 from .sidetabs import svg_icon
 from .theme import theme_color
-from .tree_tools import (TOOL_ICON_COLORS, DraggableToolButton, FileTreeItem, FileTreeWidget, folder_icon, refresh_tool_icons,
-                         style_tool_button)
+from .tree_tools import TOOL_ICON_COLORS, FileTreeItem, FileTreeWidget, folder_icon, refresh_tool_icons
 
 TEXT_SUFFIXES = {".md", ".markdown", ".txt", ".rst", ".yaml", ".yml", ".json", ".toml", ".csv", ".log", ".py"}
 MARKDOWN_SUFFIXES = {".md", ".markdown"}
@@ -71,6 +72,7 @@ class DocsTree(FileTreeWidget):
     path_trashed = pyqtSignal(object)
     paths_restored = pyqtSignal(object)
     about_to_refresh = pyqtSignal()
+    refreshed = pyqtSignal()
 
     mode = "project_docs"
 
@@ -107,7 +109,7 @@ class DocsTree(FileTreeWidget):
         self.watch_search()
         layout.addWidget(self.search)
 
-        self.tree = QTreeWidget()
+        self.tree = DocumentTree()
         self.tree.setHeaderLabels(["Name", "Modified"])
         self.tree.setIndentation(20)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -121,9 +123,6 @@ class DocsTree(FileTreeWidget):
         self.tree.itemActivated.connect(self._activated)
         self._connect_file_tree(self.tree)
         layout.addWidget(self.tree, 1)
-
-    def _tool_button(self, icon_name, tooltip, button_id):
-        return style_tool_button(DraggableToolButton(button_id), icon_name, tooltip)
 
     def _toolbar_groups(self):
         return {
@@ -142,12 +141,7 @@ class DocsTree(FileTreeWidget):
     # ── Contents ─────────────────────────────────────────────────────────────
 
     def items(self):
-        def walk(item):
-            for i in range(item.childCount()):
-                child = item.child(i)
-                yield child
-                yield from walk(child)
-        return list(walk(self.tree.invisibleRootItem()))
+        return list(self._tree_items())
 
     def item_for(self, path):
         path = str(Path(path))
@@ -161,6 +155,7 @@ class DocsTree(FileTreeWidget):
         """The toolbar's reload: let the viewer save an open edit, then rescan."""
         self.about_to_refresh.emit()
         self.populate()
+        self.refreshed.emit()
 
     def populate(self):
         """Rescan docs/, keeping expansion, selection and the filter."""
@@ -303,7 +298,7 @@ class DocsTree(FileTreeWidget):
                 folder.setExpanded(True)
 
     def _current_changed(self, item, _previous):
-        if item is not None and not item.is_dir():
+        if item is not None and not item.is_dir() and not self.tree.document_mouse_selection:
             self.file_selected.emit(item.path())
 
     def _activated(self, item, _column):
@@ -402,6 +397,8 @@ class DocsTree(FileTreeWidget):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
+            return
+        if self._prepare_archive_edit is not None and not self._prepare_archive_edit():
             return
         for path in targets:
             try:
@@ -546,6 +543,7 @@ class ProjectDocsView(QWidget):
         self.docs_dir = Path(docs_dir).resolve()
         self.current = None
         self._editable = False
+        self._loaded = False
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(16, 12, 16, 16)
@@ -556,11 +554,20 @@ class ProjectDocsView(QWidget):
         self.docs_tree.file_selected.connect(self.show_file)
         self.docs_tree.path_trashed.connect(self._trashed)
         self.docs_tree.about_to_refresh.connect(self.commit_edit)
+        self.docs_tree.refreshed.connect(self._remove_missing_tabs)
 
         right = QWidget()
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(6)
+        self.document_tabs = None
+        if not archive:
+            self.document_tabs = DocumentTabs(self._activate_tab, self._tab_choices)
+            self.docs_tree.tree.set_document_clicks(
+                lambda item: not item.is_dir() and item.path().suffix.lower() in TEXT_SUFFIXES,
+                self._open_clicked_document,
+            )
+            right_layout.addWidget(self.document_tabs)
         self.path_label = QLabel("")
         self.path_label.setObjectName("knowledgeSpaceDescription")
         self.path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -607,16 +614,23 @@ class ProjectDocsView(QWidget):
         self.commit_edit()
 
     def reload(self):
-        self.commit_edit()
-        selected = self.current
+        if not self.commit_edit():
+            return
+        first_load = not self._loaded
+        self._loaded = True
         scroll = self.browser.verticalScrollBar().value()
         self.docs_tree.populate()
-        target = selected if selected and selected.exists() else None
-        if target is None and not self.docs_tree.archive:
+        selected = self.current
+        self._remove_missing_tabs()
+        if self.current != selected:
+            return  # the tab switch already rendered the next document
+        target = selected if selected and selected.is_file() else None
+        if target is None and first_load and not self.docs_tree.archive:
             target = self.docs_dir / "README.md"
         if target is not None and target.is_file():
             self.select(target)
             if target == selected:
+                self._render_file()
                 self.browser.verticalScrollBar().setValue(scroll)
         else:
             if self.docs_tree.archive:
@@ -635,14 +649,46 @@ class ProjectDocsView(QWidget):
         self.browser.setPlainText(message)
 
     def _trashed(self, path):
+        if self.document_tabs is not None:
+            self._remove_missing_tabs()
+            return
         if self.current is not None and (self.current == path or self.current.is_relative_to(path)):
             self._clear()
 
     # ── showing files ────────────────────────────────────────────────────────
 
     def select(self, path):
-        self.docs_tree.select(path, notify=False)
-        self.show_file(Path(path))
+        return self.show_file(Path(path))
+
+    def _open_clicked_document(self, item, new_tab):
+        path = item.path()
+        return self.document_tabs.open_from_tree(
+            lambda separate: self.show_file(path, new_tab=separate), new_tab,
+            scroll=self.browser.verticalScrollBar().value())
+
+    def _tab_choices(self):
+        return tree_choices(
+            self.docs_tree.tree, None, 0, lambda item: self.show_file(item.path(), new_tab=True),
+            openable=lambda item: not item.is_dir(),
+        )
+
+    def _activate_tab(self, path):
+        if path is not None:
+            return self.select(path)
+        if not self.commit_edit():
+            return False
+        self._clear()
+        self.docs_tree.tree.setCurrentItem(None)
+        return True
+
+    def _remove_missing_tabs(self):
+        if self.document_tabs is not None:
+            self.document_tabs.remove_matching(lambda path: not path.is_file())
+
+    def close_current_tab(self):
+        if self.document_tabs is None:
+            return False
+        return self.document_tabs.close_current_tab()
 
     def _update_path_label(self):
         path = self.current
@@ -664,12 +710,30 @@ class ProjectDocsView(QWidget):
             hint = "  ·  click to edit" if self._editable else ""
             self.path_label.setText(f"{shown}  ·  modified {modified}{hint}")
 
-    def show_file(self, path):
+    def show_file(self, path, *, new_tab=False):
         path = Path(path)
-        if path.is_dir() or not path.exists():
-            return
-        self.commit_edit()
+        if not path.is_file():
+            return False
+        if path == self.current:
+            self.docs_tree.select(path, notify=False)
+            return True
+        if not self.commit_edit():
+            if self.current is not None:
+                self.docs_tree.select(self.current, notify=False)
+            return False
         self.current = path
+        self.docs_tree.select(path, notify=False)
+        scroll = 0
+        if self.document_tabs is not None:
+            tooltip = str(path.relative_to(self.docs_dir)) if path.is_relative_to(self.docs_dir) else str(path)
+            scroll = self.document_tabs.show_document(path, path.name, tooltip,
+                                                      scroll=self.browser.verticalScrollBar().value(), new_tab=new_tab)
+        self._render_file()
+        self.browser.verticalScrollBar().setValue(scroll)
+        return True
+
+    def _render_file(self):
+        path = self.current
         self.content.setCurrentWidget(self.browser)
         suffix = path.suffix.lower()
         self._editable = False
@@ -744,24 +808,25 @@ class ProjectDocsView(QWidget):
 
     def commit_edit(self):
         """Save and leave the editor, if it is open."""
-        if self.editing():
-            self.finish_edit()
+        return not self.editing() or self.finish_edit()
 
     def _save_before_archive(self):
-        self.commit_edit()
-        return not self.editing()
+        return self.commit_edit()
 
     def finish_edit(self):
         """Save, then show the file rendered again near the same place."""
-        if not self.editing() or not self.save():
-            return
+        if not self.editing():
+            return True
+        if not self.save():
+            return False
         bar = self.editor.verticalScrollBar()
         fraction = bar.value() / bar.maximum() if bar.maximum() else 0.0
         self.content.setCurrentWidget(self.browser)
         if self.current is not None:
-            self.show_file(self.current)
+            self._render_file()
             browser_bar = self.browser.verticalScrollBar()
             browser_bar.setValue(round(fraction * browser_bar.maximum()))
+        return True
 
     def _apply_reading_style(self, markdown):
         """Markdown reads in the UI's sans font with theme-colored links; other text stays monospace."""

@@ -1,5 +1,5 @@
-import os
 import json
+import os
 import time
 from pathlib import Path
 
@@ -31,7 +31,6 @@ class EnvironmentEvaluatorCallback(L.Callback):
         total_timesteps = getattr(pl_module.cfg, "total_timesteps", 10000)
         eval_freq = (
             pl_module.cfg.get("eval_freq_steps", None)
-            or pl_module.cfg.get("eval_freq", None)
             or (
                 pl_module.cfg.agent.get("eval_freq_steps")
                 if hasattr(pl_module.cfg, "agent") and hasattr(pl_module.cfg.agent, "get")
@@ -56,6 +55,7 @@ class EnvironmentEvaluatorCallback(L.Callback):
 
     def evaluate_and_log(self, trainer, pl_module, transitions):
         from contextlib import ExitStack
+
         from src.app.telemetry.lightning import ThetaLogger
         with ExitStack() as stages:
             for logger in trainer.loggers:
@@ -108,7 +108,7 @@ class EnvironmentEvaluatorCallback(L.Callback):
             metrics["epoch"] = float(pl_module.current_epoch)
 
         log_step = self._lightning_log_step(trainer, transitions)
-        # trainer.logger is only the first logger when several are configured (CSV, then TensorBoard)
+        # trainer.logger is only the first logger when several are configured (CSV, then telemetry)
         for logger in trainer.loggers:
             logger.log_metrics(metrics, step=log_step)
 

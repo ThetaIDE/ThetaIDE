@@ -1,6 +1,6 @@
 """Vertical tab bar with themed SVG icons: a drop-in for the subset of QTabWidget the window uses.
 
-Tabs can be grouped into named bins: drag one tab onto the middle of another (or onto a bin's header) to
+Tabs can be grouped into bins: drag one tab onto the middle of another (or onto a bin's header) to
 group them. A bin's header expands or collapses it on click and renames it on double-click. Dragging a tab
 by the top or bottom edge of another item reorders instead, and dropping it outside a bin takes it out.
 
@@ -20,9 +20,14 @@ from .theme import theme_color
 
 ICON_DIR = Path(__file__).resolve().parent / "icons"
 ICON_SIZE = 20
+PANEL_ICON_SIZE = 26
 AUTO_HIDE_EDGE = 6  # px strip left visible while the bar is tucked away
 AUTO_HIDE_DELAY_MS = 350
 SETTINGS_LOGO_SIZE = 40
+BAR_WIDTH = 56
+BAR_INSET = 6  # px between the bar's edges and its buttons; the selection bar sits in the left gap
+SELECTION_BAR_WIDTH = 2
+BIN_ICON_SIZE = 8
 TAB_MIME = "application/x-thetatab-id"
 BIN_MIME = "application/x-thetabin-id"
 MERGE_ZONE = 0.28  # dropping in the top or bottom 28% of an item reorders; the middle groups
@@ -75,8 +80,8 @@ def _render_svg_icon(source: bytes, colors: tuple, size: int, ratio: float) -> Q
 TAB_ICON_COLORS = {
     (QIcon.Mode.Normal, QIcon.State.Off): "muted",
     (QIcon.Mode.Active, QIcon.State.Off): "text",
-    (QIcon.Mode.Normal, QIcon.State.On): "accent",
-    (QIcon.Mode.Active, QIcon.State.On): "accent",
+    (QIcon.Mode.Normal, QIcon.State.On): "text",
+    (QIcon.Mode.Active, QIcon.State.On): "text",
 }
 
 
@@ -132,7 +137,8 @@ class DraggableTabButton(QToolButton):
         menu = QMenu(self)
         bin_id = self.side_tabs.bin_of(self.tab_id)
         if bin_id:
-            menu.addAction(f"Remove from {self.side_tabs.bins[bin_id]['name']}",
+            name = self.side_tabs.bins[bin_id]["name"]
+            menu.addAction(f"Remove from {name or 'group'}",
                            lambda: self.side_tabs.remove_from_bin(self.tab_id))
         menu.addAction("Add to new bin", lambda: self.side_tabs.new_bin([self.tab_id], rename=True))
         menu.exec(event.globalPos())
@@ -148,8 +154,7 @@ class BinHeader(DraggableTabButton):
         self.setObjectName("sideTabBin")
         self.setCheckable(True)  # checked while it hides the open panel (collapsed with an active member)
         self.setAutoRaise(True)
-        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.setIconSize(QSize(10, 10))
+        self.setIconSize(QSize(BIN_ICON_SIZE, BIN_ICON_SIZE))
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.clicked.connect(self._on_clicked)
         self.editor = None
@@ -189,13 +194,17 @@ class BinHeader(DraggableTabButton):
         entry = self.side_tabs.bins.get(self.bin_id)
         if not entry:
             return
-        room = max(12, self.width() - self.iconSize().width() - 12)
-        self.setText(self.fontMetrics().elidedText(entry["name"], Qt.TextElideMode.ElideRight, room))
+        name = entry["name"]
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon if name
+                                else Qt.ToolButtonStyle.ToolButtonIconOnly)
+        room = max(12, self.width() - 6)
+        self.setText(self.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, room))
         count = len(entry["members"])
         state = "click to collapse" if entry["expanded"] else "click to expand"
-        self.setToolTip(f"{entry['name']} ({count} panel{'s' if count != 1 else ''}): {state}, "
+        description = name or "Unnamed group"
+        self.setToolTip(f"{description} ({count} panel{'s' if count != 1 else ''}): {state}, "
                         f"double-click to rename")
-        self.setAccessibleName(f"{entry['name']} bin")
+        self.setAccessibleName(f"{name} bin" if name else description)
 
     def contextMenuEvent(self, event):
         entry = self.side_tabs.bins[self.bin_id]
@@ -269,14 +278,15 @@ class _BinNameEditor(QLineEdit):
 
 
 class SideTabBar(QWidget):
-    """Container widget that accepts tab and bin drops, draws bins' trays and the drop indicator."""
+    """Container widget that accepts tab and bin drops; draws bins' trays, the selection bar and the drop
+    indicator."""
 
     def __init__(self, side_tabs, parent=None):
         super().__init__(parent)
         self.side_tabs = side_tabs
         self.setObjectName("sideTabs")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        self.setFixedWidth(BAR_WIDTH)
         self.setAcceptDrops(True)
         self._drop_slot = None
         self._merge_target = None  # ("tab" | "bin", id) highlighted as the group target
@@ -363,16 +373,24 @@ class SideTabBar(QWidget):
         super().paintEvent(event)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        # Bins' trays behind their header and members
+        # Outline each bin on the sidebar's background.
         for bin_id in self.side_tabs.entries:
             rect = self.side_tabs.bin_rect(bin_id)
             if rect is None:
                 continue
             path = QPainterPath()
-            path.addRoundedRect(QRectF(rect), 7, 7)
-            painter.fillPath(path, QColor(theme_color("base")))
+            path.addRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10)
             painter.setPen(QPen(QColor(theme_color("border")), 1))
             painter.drawPath(path)
+
+        # A sharp bar at the left edge, as tall as the item, marks the open panel (or the collapsed bin
+        # hiding it, or Settings); the item's icon is drawn brighter.
+        selected = next((w for _kind, _id, w in self.side_tabs.visible_items() if w.isChecked()), None)
+        if selected is None and self.side_tabs.settings_button.isChecked():
+            selected = self.side_tabs.settings_button
+        if selected is not None:
+            geometry = selected.geometry()
+            painter.fillRect(0, geometry.top(), SELECTION_BAR_WIDTH, geometry.height(), QColor(theme_color("text")))
 
         accent = QColor(theme_color("accent"))
         if self._merge_target is not None:
@@ -380,7 +398,7 @@ class SideTabBar(QWidget):
             if widget is not None and widget.isVisible():
                 painter.setPen(QPen(accent, 2))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawRoundedRect(QRectF(widget.geometry()).adjusted(1, 1, -1, -1), 6, 6)
+                painter.drawRoundedRect(QRectF(widget.geometry()).adjusted(1, 1, -1, -1), 8, 8)
         elif self._drop_slot is not None:
             widgets = [widget for _kind, _id, widget in self.side_tabs.visible_items()]
             if widgets:
@@ -400,7 +418,7 @@ class SideTabBar(QWidget):
 
 
 class SideTabs(QWidget):
-    """Icon-over-label buttons stacked on the left, with the pages in a QStackedWidget beside them."""
+    """Sidebar buttons stacked on the left, with the pages in a QStackedWidget beside them."""
     currentChanged = pyqtSignal(int)
     settingsClicked = pyqtSignal()  # the gear opens Settings
     tabOrderChanged = pyqtSignal(list)  # also emitted when bins change, so the layout is saved
@@ -415,8 +433,8 @@ class SideTabs(QWidget):
         layout.setSpacing(0)
         self.bar = SideTabBar(self)
         self.bar_layout = QVBoxLayout(self.bar)
-        # Inset the buttons so the rounded selection sits inside the bar, clear of its 1 px right border.
-        self.bar_layout.setContentsMargins(5, 6, 6, 6)
+        # The extra pixel on the right clears the bar's border.
+        self.bar_layout.setContentsMargins(BAR_INSET, BAR_INSET, BAR_INSET + 1, BAR_INSET)
         self.bar_layout.setSpacing(3)
         self.bar_layout.addStretch()
 
@@ -425,11 +443,10 @@ class SideTabs(QWidget):
         self.settings_button.setObjectName("sideTab")
         self.settings_button.setCheckable(True)
         self.settings_button.setAutoRaise(True)
-        self.settings_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-        self.settings_button.setText("Settings")
+        self.settings_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
         self.settings_button.setToolTip("Settings")
         self.settings_button.setAccessibleName("Settings")
-        self.settings_button.setIconSize(QSize(ICON_SIZE, ICON_SIZE))
+        self.settings_button.setIconSize(QSize(PANEL_ICON_SIZE, PANEL_ICON_SIZE))
         self.settings_button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.settings_button_logo = False
@@ -475,8 +492,12 @@ class SideTabs(QWidget):
     def icon_names(self):
         return [self.tabs[tid]["icon"] for tid in self.tab_order]
 
-    def addTab(self, widget, text, icon=None, short=None, tab_id=None):
-        """icon names an SVG in frontend/icons/; short is the label shown under it (text becomes the tooltip)."""
+    def addTab(self, widget, text, icon=None, short=None, tab_id=None, visible=True, knowledge=None):
+        """Add a panel with an SVG icon and a tooltip drawn from its full title.
+
+        ``visible`` is whether it shows before the user chooses; a saved layout decides after that.
+        ``knowledge`` is a one-line description that also lists the panel in the Knowledge Base.
+        """
         if tab_id is None:
             tab_id = icon or (short or text).lower().replace(" ", "_")
         index = self.stack.addWidget(widget)
@@ -484,11 +505,11 @@ class SideTabs(QWidget):
         button.setObjectName("sideTab")
         button.setCheckable(True)
         button.setAutoRaise(True)
-        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
         button.setText(short or text)
         button.setToolTip(text)
         button.setAccessibleName(text)
-        button.setIconSize(QSize(ICON_SIZE, ICON_SIZE))
+        button.setIconSize(QSize(PANEL_ICON_SIZE, PANEL_ICON_SIZE))
         button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         button.clicked.connect(lambda: self.setCurrentWidget(widget))
 
@@ -499,11 +520,15 @@ class SideTabs(QWidget):
             "icon": icon,
             "button": button,
             "visible": True,
+            "shown_by_default": visible,
+            "knowledge": knowledge,
         }
         self.entries.append(tab_id)
         if icon:
-            button.setIcon(svg_icon(icon, TAB_ICON_COLORS))
+            button.setIcon(svg_icon(icon, TAB_ICON_COLORS, size=PANEL_ICON_SIZE))
         self._rebuild(emit=False)
+        if not visible:
+            self.set_tab_visible(tab_id, False)
         if len(self.tab_order) == 1:
             button.setChecked(True)
         self.tabsChanged.emit()
@@ -611,7 +636,7 @@ class SideTabs(QWidget):
                 button = self.tabs[t]["button"]
                 if button.isVisible():
                     rect = rect.united(button.geometry())
-        return rect.adjusted(-3, -1, 3, 1)
+        return rect.adjusted(-3, -2, 3, 2)
 
     def _rebuild(self, emit=True):
         """Lay the widgets out from `entries`, apply visibility, refresh bins' headers; save if `emit`."""
@@ -623,7 +648,7 @@ class SideTabs(QWidget):
             widget.setVisible(shown)
         for bin_id, b in self.bins.items():
             b["header"].setIcon(svg_icon("bin_expanded" if b["expanded"] else "bin_collapsed",
-                                         TAB_ICON_COLORS, size=10))
+                                         TAB_ICON_COLORS, size=BIN_ICON_SIZE))
             b["header"].refresh_text()
         self._sync_bin_highlight()
         self.bar.update()
@@ -679,7 +704,7 @@ class SideTabs(QWidget):
         self.entries.insert(self.entries.index(self._top_level_of(tab_ids[0])), marker)
         for t in tab_ids:
             self._detach(t)
-        bin_id = self._make_bin(name or self._default_bin_name(), tab_ids)
+        bin_id = self._make_bin(self._default_bin_name() if name is None else name, tab_ids)
         self.entries[self.entries.index(marker)] = bin_id
         self._rebuild()
         if rename:
@@ -736,7 +761,7 @@ class SideTabs(QWidget):
 
     def rename_bin(self, bin_id, name):
         name = " ".join(str(name).split())[:BIN_NAME_LIMIT]
-        if bin_id in self.bins and name and name != self.bins[bin_id]["name"]:
+        if bin_id in self.bins and name != self.bins[bin_id]["name"]:
             self.bins[bin_id]["name"] = name
             self._rebuild()
 
@@ -755,6 +780,7 @@ class SideTabs(QWidget):
         for b in self.bins.values():
             hides_current = not b["expanded"] and any(self.tabs[t]["widget"] is current for t in b["members"])
             b["header"].setChecked(hides_current)
+        self.bar.update()  # the selection bar follows the open panel
 
     # ── bins: saving and restoring ───────────────────────────────────────────
 
@@ -776,7 +802,8 @@ class SideTabs(QWidget):
             index = min(self.entries.index(t) for t in members)
             for t in members:
                 self.entries.remove(t)
-            name = " ".join(str(spec.get("name") or "").split())[:BIN_NAME_LIMIT] or self._default_bin_name()
+            name = spec.get("name")
+            name = " ".join(name.split())[:BIN_NAME_LIMIT] if isinstance(name, str) else self._default_bin_name()
             bin_id = self._make_bin(name, members, spec.get("expanded", True))
             self.entries.insert(index, bin_id)
         self._rebuild(emit=False)
@@ -895,10 +922,10 @@ class SideTabs(QWidget):
         """Re-render icons in the current theme's colors."""
         for item in self.tabs.values():
             if item["icon"]:
-                item["button"].setIcon(svg_icon(item["icon"], TAB_ICON_COLORS))
+                item["button"].setIcon(svg_icon(item["icon"], TAB_ICON_COLORS, size=PANEL_ICON_SIZE))
         for b in self.bins.values():
             b["header"].setIcon(svg_icon("bin_expanded" if b["expanded"] else "bin_collapsed",
-                                         TAB_ICON_COLORS, size=10))
+                                         TAB_ICON_COLORS, size=BIN_ICON_SIZE))
         self._refresh_settings_button_icon()
         self.bar.update()
 
@@ -906,14 +933,9 @@ class SideTabs(QWidget):
         """Choose the Theta logo or gear for the Settings sidebar button."""
         self.settings_button_logo = bool(enabled)
         self.settings_button.setObjectName("sideTabLogo" if self.settings_button_logo else "sideTab")
-        self.settings_button.setToolButtonStyle(
-            Qt.ToolButtonStyle.ToolButtonIconOnly if self.settings_button_logo
-            else Qt.ToolButtonStyle.ToolButtonTextUnderIcon
-        )
-        self.settings_button.setText("" if self.settings_button_logo else "Settings")
         self.settings_button.setIconSize(
             QSize(SETTINGS_LOGO_SIZE, SETTINGS_LOGO_SIZE)
-            if self.settings_button_logo else QSize(ICON_SIZE, ICON_SIZE)
+            if self.settings_button_logo else QSize(PANEL_ICON_SIZE, PANEL_ICON_SIZE)
         )
         self.settings_button.style().unpolish(self.settings_button)
         self.settings_button.style().polish(self.settings_button)
@@ -931,7 +953,7 @@ class SideTabs(QWidget):
             }
             icon = svg_icon("theta_bracket_mark", accent, size=SETTINGS_LOGO_SIZE)
         else:
-            icon = svg_icon("gear", TAB_ICON_COLORS)
+            icon = svg_icon("gear", TAB_ICON_COLORS, size=PANEL_ICON_SIZE)
         self.settings_button.setIcon(icon)
 
     # ── Auto-hide ────────────────────────────────────────────────────────────
@@ -1032,5 +1054,6 @@ class SideTabs(QWidget):
         """Keep the Settings button state correct even when the stack changes directly."""
         active = index >= 0 and self.stack.widget(index) is self.settings_widget
         self.settings_button.setChecked(active)
+        self.bar.update()
         if not active:
             self.settings_button.clearFocus()

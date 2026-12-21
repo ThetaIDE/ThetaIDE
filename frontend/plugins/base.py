@@ -23,6 +23,7 @@ class PluginManifest:
     plugin_dir: Optional[Path] = None
     is_core: bool = False
     extra: Dict[str, Any] = field(default_factory=dict)
+    commands: tuple[str, ...] = ()
 
 
 class Plugin(ABC):

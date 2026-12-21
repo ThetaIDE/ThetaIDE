@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List
 
@@ -19,7 +20,6 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
-    QSlider,
     QStackedWidget,
     QToolButton,
     QVBoxLayout,
@@ -28,11 +28,16 @@ from PyQt6.QtWidgets import (
 
 from src.app.workspace import PROJECT_ROOT
 
-from .hotkeys import parse_action_key
-from .settings_controls import SettingsSection, settings_page, settings_row
-from .settings import default_hotkey_bindings
-from .theme import theme_color
+from .hotkeys import DOUBLE_ACTION_SHORTCUT, parse_action_key
+from .config_panel.controls import BOX_COLUMN_MARGINS, CONTENT_WIDTH
+from .settings_controls import SettingsSection, settings_page, settings_row, settings_rule
+from .settings import PREVIOUS_PANE_BINDING, default_hotkey_bindings
+from .theme import (
+    DEFAULT_TYPOGRAPHY_THEME, TYPOGRAPHY_ROLES, TYPOGRAPHY_SIZE_RANGE, TYPOGRAPHY_THEMES, default_typography_family,
+    resolve_typography, theme_color, typography_families, typography_overrides,
+)
 from .theme_gallery import ThemeGallery
+from .typography_gallery import TypographyGallery
 from .widgets import SmoothScrollArea, SpinBox as QSpinBox, ToggleSlider, label
 
 if TYPE_CHECKING:
@@ -85,16 +90,10 @@ TAB_SPECS = [
         "icon": "appearance",
     },
     {
-        "id": "core_plugins",
-        "title": "Core Plugins",
-        "subtitle": "Enable and configure the plugins bundled with ThetaIDE.",
+        "id": "plugins",
+        "title": "Plugins",
+        "subtitle": "Manage bundled and community plugins",
         "icon": "plugins_core",
-    },
-    {
-        "id": "community_plugins",
-        "title": "Community Plugins",
-        "subtitle": "Installed plugins, extensions, and Community Hub",
-        "icon": "plugins_community",
     },
     {
         "id": "hotkeys",
@@ -134,6 +133,7 @@ ALL_TAB_SPECS = TAB_SPECS
 AVAILABLE_PANES = [
     ("settings", "Settings"),
     ("components", "Components"),
+    ("component_hub", "Component Hub"),
     ("config", "Experiment Builder"),
     ("monitor", "Training Monitor"),
     ("results", "Results Browser"),
@@ -183,6 +183,7 @@ DEFAULT_MENU_SHORTCUTS = [
 # Sidebar panes the app always has, in their default order; plugin tabs follow them.
 BUILT_IN_PANES = (
     ("components", "Components"),
+    ("component_hub", "Component Hub"),
     ("config", "Experiment Builder"),
     ("workflows", "Workflows"),
     ("monitor", "Training Monitor"),
@@ -248,7 +249,9 @@ class DynamicStackedWidget(QStackedWidget):
     A plain QStackedWidget's layout takes its minimum height from the tallest page, so inside a
     scroll area every short page gained the Hotkeys page's height of empty space to scroll into.
     Hidden pages get the Ignored size policy, which the stacked layout skips. Width is
-    unconstrained to prevent child sizeHint blowup in the QScrollArea.
+    unconstrained to prevent child sizeHint blowup in the QScrollArea. The height hints include the
+    stack's contents margins. The stack must be the scroll area's widget itself: a layout around it
+    would ask the stacked layout (tallest page) instead of heightForWidth below.
     """
 
     def __init__(self, parent=None):
@@ -275,10 +278,14 @@ class DynamicStackedWidget(QStackedWidget):
         if isinstance(area, QScrollArea):
             QApplication.sendEvent(area, QEvent(QEvent.Type.LayoutRequest))
 
+    def _vertical_margins(self) -> int:
+        margins = self.contentsMargins()
+        return margins.top() + margins.bottom()
+
     def minimumSizeHint(self) -> QSize:
         curr = self.currentWidget()
         h = curr.minimumSizeHint().height() if curr is not None else 0
-        return QSize(0, h)
+        return QSize(0, h + self._vertical_margins())
 
     def hasHeightForWidth(self) -> bool:
         return True
@@ -289,24 +296,24 @@ class DynamicStackedWidget(QStackedWidget):
         # current page only.
         curr = self.currentWidget()
         if curr is None:
-            return 0
-        hfw = curr.heightForWidth(width) if curr.hasHeightForWidth() else -1
-        return max(hfw, curr.minimumSizeHint().height())
+            return self._vertical_margins()
+        margins = self.contentsMargins()
+        inner = max(0, width - margins.left() - margins.right())
+        hfw = curr.heightForWidth(inner) if curr.hasHeightForWidth() else -1
+        return max(hfw, curr.minimumSizeHint().height()) + self._vertical_margins()
 
     def sizeHint(self) -> QSize:
         curr = self.currentWidget()
         h = curr.sizeHint().height() if curr is not None else 0
-        return QSize(0, h)
+        return QSize(0, h + self._vertical_margins())
 
 
 class SettingsDetailWindow(QFrame):
     """The settings page area: the active category's header over its scrollable page.
 
-    The page fills the content area up to a readable width (MAX_PAGE_WIDTH); wider windows leave
-    the rest empty rather than stretching every row across the screen.
+    The page's boxes form a centered column as wide as the Experiments and Components boxes
+    (CONTENT_WIDTH); wider windows leave the space on both sides empty.
     """
-
-    MAX_PAGE_WIDTH = 920
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -320,14 +327,12 @@ class SettingsDetailWindow(QFrame):
 
         self.card = QFrame(self)
         self.card.setObjectName("settingsDetailCard")
-        self.card.setMaximumWidth(self.MAX_PAGE_WIDTH)
         self.card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
         card_layout = QVBoxLayout(self.card)
         card_layout.setContentsMargins(24, 20, 24, 20)
         card_layout.setSpacing(14)
 
-        # Header: the category's icon, title and subtitle
         header_row = QHBoxLayout()
         header_row.setSpacing(12)
 
@@ -336,14 +341,8 @@ class SettingsDetailWindow(QFrame):
         self.icon_label.setScaledContents(True)
         header_row.addWidget(self.icon_label)
 
-        title_layout = QVBoxLayout()
-        title_layout.setSpacing(2)
         self.title_label = label("Settings", "heading")
-        title_layout.addWidget(self.title_label)
-
-        self.subtitle_label = label("", "muted", wrap=True)
-        title_layout.addWidget(self.subtitle_label)
-        header_row.addLayout(title_layout, 1)
+        header_row.addWidget(self.title_label, 1)
 
         card_layout.addLayout(header_row)
 
@@ -365,15 +364,16 @@ class SettingsDetailWindow(QFrame):
             self.scroll_area.viewport().setAutoFillBackground(True)
 
         self.pages_stack = DynamicStackedWidget()
+        self.pages_stack.setMaximumWidth(CONTENT_WIDTH)
+        self.pages_stack.setContentsMargins(*BOX_COLUMN_MARGINS)
         self.scroll_area.setWidget(self.pages_stack)
+        self.scroll_area.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
         card_layout.addWidget(self.scroll_area, 1)
 
         self.outer_layout.addWidget(self.card, 1)
-        self.outer_layout.addStretch(0)
 
-    def set_header(self, title: str, subtitle: str, icon_name: str):
+    def set_header(self, title: str, icon_name: str):
         self.title_label.setText(title)
-        self.subtitle_label.setText(subtitle)
         icon = get_settings_icon(icon_name, 28)
         if not icon.isNull():
             pix = icon.pixmap(28, 28)
@@ -398,6 +398,8 @@ def normalize_hotkey_combo(text: str) -> str:
     cleaned = cleaned.upper()
     if not cleaned:
         return ""
+    if cleaned == "ACTION":
+        return DOUBLE_ACTION_SHORTCUT
     return f"Action + {cleaned}"
 
 
@@ -413,6 +415,21 @@ def normalize_menu_shortcut(shortcut_str: str) -> str:
     return re.sub(r"(?i)\b(cmd|command)\b", "Ctrl", str(shortcut_str).strip())
 
 
+def _action_chord(combo: str, modifier) -> str:
+    """The menu-style key sequence ("Meta+R" for ⌃R on macOS) that ``Action + R`` also answers to.
+
+    None when the action modifier is the menu-shortcut modifier (Ctrl on Linux and Windows, ⌘ on
+    macOS): menu shortcuts own those chords, and the action key still works as a leader there."""
+    if (modifier is None or modifier == Qt.KeyboardModifier.ControlModifier
+            or not combo.startswith("Action + ") or combo == DOUBLE_ACTION_SHORTCUT):
+        return ""
+    key = QKeySequence(combo[len("Action + "):])
+    if key.count() != 1:
+        return ""
+    chord = QKeySequence(QKeyCombination(modifier, key[0].key()))
+    return chord.toString(QKeySequence.SequenceFormat.PortableText)
+
+
 def _set_shortcut_state(editor, state):
     if editor.property("shortcutState") != state:
         editor.setProperty("shortcutState", state)
@@ -424,14 +441,17 @@ class HotkeyComboEdit(QLineEdit):
     """Interactive hotkey input field for pane navigation chords.
 
     Accepts keyboard input directly (e.g. pressing '1' sets 'Action + 1',
-    pressing 'T' sets 'Action + T', Backspace/Delete clears).
+    pressing 'T' sets 'Action + T', pressing the leader sets 'Action + Action',
+    and Backspace/Delete clears).
     """
 
     comboChanged = pyqtSignal(str)
     _is_hotkey_editor = True
 
-    def __init__(self, canonical_combo: str = "", parent=None):
+    def __init__(self, canonical_combo: str = "", parent=None, *,
+                 is_action_key: Callable[[QKeyEvent], bool]):
         super().__init__(parent)
+        self._is_action_key = is_action_key
         self._canonical_combo = canonical_combo
         self.setText(canonical_combo)
         self.setPlaceholderText("Unassigned")
@@ -453,6 +473,12 @@ class HotkeyComboEdit(QLineEdit):
         self.blockSignals(False)
 
     def keyPressEvent(self, event):
+        if self._is_action_key(event):
+            if not event.isAutoRepeat():
+                self.set_canonical_combo(DOUBLE_ACTION_SHORTCUT)
+                self.comboChanged.emit(DOUBLE_ACTION_SHORTCUT)
+            return
+
         key = event.key()
         # Ignore pure modifiers alone
         if key in (Qt.Key.Key_Control, Qt.Key.Key_Shift, Qt.Key.Key_Alt, Qt.Key.Key_Meta):
@@ -479,8 +505,8 @@ class HotkeyComboEdit(QLineEdit):
             return
 
         # Check for letter/printable text
-        text = event.text().strip().upper()
-        if text and len(text) == 1 and (text.isalnum() or text in "+-_/"):
+        text = ";" if key == Qt.Key.Key_Semicolon else event.text().strip().upper()
+        if text and len(text) == 1 and (text.isalnum() or text in "+-_/;"):
             combo = f"Action + {text}"
             self.set_canonical_combo(combo)
             self.comboChanged.emit(combo)
@@ -676,8 +702,7 @@ class SettingsView(QWidget):
         self.page_widgets: Dict[str, QWidget] = {}
         self._page_builders = {
             "appearance": self._build_appearance_page,
-            "core_plugins": self._build_core_plugins_page,
-            "community_plugins": self._build_community_plugins_page,
+            "plugins": self._build_plugins_page,
             "hotkeys": self._build_hotkeys_page,
             "backend": self._build_backend_page,
             "terminal": self._build_terminal_page,
@@ -710,52 +735,17 @@ class SettingsView(QWidget):
     def _build_appearance_page(self) -> QWidget:
         page = settings_page()
         layout = page.layout()
-        theme = SettingsSection("Color theme")
+        theme = SettingsSection("Themes")
         self.theme_gallery = ThemeGallery(self.window.theme_manager)
         self.theme_gallery.theme_selected.connect(self.window.settings_theme_selected)
         theme.add_widget(self.theme_gallery)
-        theme.add_action("Customize palette…", self.window.show_theme_builder)
         layout.addWidget(theme)
 
-        zoom = SettingsSection("Display scale")
-        current_zoom = getattr(self.window, "zoom_factor", 1.0)
-        current_pct = int(round(current_zoom * 100))
+        layout.addWidget(self._build_typography_section())
 
-        zoom_row = QHBoxLayout()
-        zoom_row.setSpacing(10)
-
-        btn_zoom_out = QPushButton("−")
-        btn_zoom_out.setToolTip("Zoom out (decrease text size)")
-        btn_zoom_out.setAccessibleName("Zoom out")
-        btn_zoom_out.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_zoom_out.clicked.connect(self.window.zoom_out)
-        zoom_row.addWidget(btn_zoom_out)
-
-        self.window.zoom_slider = QSlider(Qt.Orientation.Horizontal)
-        self.window.zoom_slider.setAccessibleName("Display scale")
-        self.window.zoom_slider.setRange(60, 240)
-        self.window.zoom_slider.setSingleStep(10)
-        self.window.zoom_slider.setValue(current_pct)
-        self.window.zoom_slider.setToolTip("Drag to adjust display scaling factor (60% – 240%)")
-        self.window.zoom_slider.valueChanged.connect(lambda val: self.window.set_zoom(val / 100.0))
-        zoom_row.addWidget(self.window.zoom_slider, 1)
-
-        btn_zoom_in = QPushButton("+")
-        btn_zoom_in.setToolTip("Zoom in (increase text size)")
-        btn_zoom_in.setAccessibleName("Zoom in")
-        btn_zoom_in.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_zoom_in.clicked.connect(self.window.zoom_in)
-        zoom_row.addWidget(btn_zoom_in)
-
-        self.window.zoom_percent_label = label(f"{current_pct}%", "badge")
-        self.window.zoom_percent_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        zoom_row.addWidget(self.window.zoom_percent_label)
-
-        zoom.add_layout(zoom_row)
-        zoom.add_action("Reset to 100%", self.window.reset_zoom)
-        layout.addWidget(zoom)
-
-        sidebar = SettingsSection("Sidebar and layout")
+        layout_section = SettingsSection("Layout")
+        layout.addWidget(layout_section)
+        sidebar = layout_section.add_subsection("Sidebar behavior")
         self.window.settings_button_logo_toggle = ToggleSlider(
             checked=self.window.settings_manager.settings_button_logo
         )
@@ -770,10 +760,23 @@ class SettingsView(QWidget):
         self.window.auto_hide_slider.toggled.connect(lambda on: self.window.tabs.set_auto_hide(on))
         sidebar.add_setting("Auto-hide sidebar", self.window.auto_hide_slider,
                             help_text="Hover over the left edge to reveal the sidebar.")
+        self.start_panel_combos = {}
+        for key, title, help_text in (
+            ("reopen_panel", "Panel on reopen", "The panel Theta shows when you open it or reopen its running window."),
+            ("restart_panel", "Panel on restart", "The panel Theta shows after Restart ThetaIDE or Reload."),
+        ):
+            combo = QComboBox()
+            combo.setAccessibleName(title)
+            combo.currentIndexChanged.connect(lambda index, k=key: self._select_start_panel(k, index))
+            sidebar.add_setting(title, combo, help_text=help_text)
+            self.start_panel_combos[key] = combo
+        self._refresh_start_panels()
+        if getattr(self.window, "tabs", None) is not None:
+            self.window.tabs.tabsChanged.connect(self._refresh_start_panels)
+        self.window.settings_manager.changed.connect(self._refresh_start_panels)
         sidebar.add_action("Reset UI layout", self._reset_ui_layout, "Restore default pane sizes and layout")
-        layout.addWidget(sidebar)
 
-        panels = SettingsSection("Sidebar panels")
+        panels = layout_section.add_subsection("Sidebar panels")
         self.panes_grid = QVBoxLayout()
         self.panes_grid.setSpacing(8)
         panels.add_layout(self.panes_grid)
@@ -783,9 +786,8 @@ class SettingsView(QWidget):
             self.window.tabs.tabVisibilityChanged.connect(self._sync_pane_switch)
         panels.add_action("Restore default sidebar", self.window.reset_sidebar_layout,
                           "Show all panels and restore their original order")
-        layout.addWidget(panels)
 
-        defaults = SettingsSection("Experiment panel defaults")
+        defaults = layout_section.add_subsection("Experiment panel defaults")
         self.defaults_toggle = ToggleSlider(checked=self.window.settings_manager.show_resolved_defaults)
         self.defaults_toggle.toggled.connect(self._on_show_resolved_defaults_toggled)
         self.window.toggle_resolved_defaults = self.defaults_toggle
@@ -802,24 +804,53 @@ class SettingsView(QWidget):
         self.all_defaults_toggle = ToggleSlider(checked=self.window.settings_manager.show_all_default_params)
         self.all_defaults_toggle.toggled.connect(self._on_show_all_default_params_toggled)
         defaults.add_setting("Show all default parameters", self.all_defaults_toggle)
-        layout.addWidget(defaults)
-        layout.addWidget(self._build_developer_card())
+        developer = layout_section.add_subsection("Developer")
+        self._add_developer_settings(developer)
         return page
+
+    def _refresh_start_panels(self):
+        panes = self._pane_names()
+        for key, combo in self.start_panel_combos.items():
+            chosen = self.window.settings_manager.start_panel(key == "restart_panel")
+            with QSignalBlocker(combo):
+                combo.clear()
+                combo.addItem("Last used panel", "last")
+                for pid, name in panes:
+                    combo.addItem(name, pid)
+                selected = combo.findData(chosen)
+                if selected < 0:
+                    combo.addItem(f"{chosen} (unavailable; opens the last used panel)", chosen)
+                    selected = combo.count() - 1
+                combo.setCurrentIndex(selected)
+
+    def _select_start_panel(self, key, index):
+        value = self.start_panel_combos[key].itemData(index)
+        if value:
+            self.window.settings_manager.set("sidebar", key, value)
+
+    def _pane_names(self):
+        """(id, name) of every sidebar tab: the built-in panes first, then any a plugin added."""
+        tabs = getattr(self.window, "tabs", None)
+        present = tabs.tabs if tabs is not None else {}
+        panes = [(pid, name) for pid, name in BUILT_IN_PANES if pid in present]
+        known = {pid for pid, _ in panes}
+        for tid, entry in present.items():
+            if tid not in known:
+                panes.append((tid, entry.get("text") or entry.get("short") or tid.capitalize()))
+        return panes
 
     def _reset_ui_layout(self):
         self.window.restoreState(self.window.default_layout)
         self.window.statusBar().showMessage("Restored default UI layout.", 4000)
 
-    def _build_developer_card(self) -> QFrame:
-        developer_card = SettingsSection("Developer")
+    def _add_developer_settings(self, section):
         self.reload_button_toggle = ToggleSlider(checked=self.window.settings_manager.show_reload_button)
         self.reload_button_toggle.setAccessibleName("Show Reload button in footer")
         self.reload_button_toggle.setToolTip("Show a button at the bottom right to restart ThetaIDE and load code changes.")
         self.reload_button_toggle.toggled.connect(
             lambda enabled: self.window.settings_manager.set("appearance", "show_reload_button", bool(enabled))
         )
-        developer_card.add_setting("Show reload button in footer", self.reload_button_toggle)
-        return developer_card
+        section.add_setting("Show reload button in footer", self.reload_button_toggle)
 
     def rebuild_pane_switches(self):
         """One visibility switch per sidebar tab: the built-in panes first, then any a plugin added."""
@@ -836,12 +867,7 @@ class SettingsView(QWidget):
             widget.deleteLater()
 
         tabs = getattr(self.window, "tabs", None)
-        present = tabs.tabs if tabs is not None else {}
-        pane_metadata = [(pid, name) for pid, name in BUILT_IN_PANES if pid in present]
-        known = {pid for pid, _ in pane_metadata}
-        for tid, entry in present.items():
-            if tid not in known:
-                pane_metadata.append((tid, entry.get("text") or entry.get("short") or tid.capitalize()))
+        pane_metadata = self._pane_names()
 
         self.window.pane_sliders = {}
         for pid, name in pane_metadata:
@@ -851,6 +877,7 @@ class SettingsView(QWidget):
             slider.toggled.connect(lambda chk, p=pid: self.window.on_pane_slider_toggled(p, chk))
             self.window.pane_sliders[pid] = slider
             row = QWidget()
+            row.setProperty("configBoxBody", True)
             row.setLayout(settings_row(name, slider))
             grid.addWidget(row)
         if hasattr(self.window, "update_pane_sliders_state"):
@@ -880,29 +907,17 @@ class SettingsView(QWidget):
         if hasattr(self.window, "settings_manager") and self.window.settings_manager:
             self.window.settings_manager.show_all_default_params = checked
 
-    def _build_core_plugins_page(self) -> QWidget:
+    def _build_plugins_page(self) -> QWidget:
         page = settings_page()
-        installed = SettingsSection("Bundled plugins")
-        self.window.core_plugins_grid = QVBoxLayout()
-        self.window.core_plugins_grid.setSpacing(10)
-        installed.add_layout(self.window.core_plugins_grid)
+        self.window.plugin_cards = QVBoxLayout()
+        self.window.plugin_cards.setSpacing(page.layout().spacing())
+        page.layout().addLayout(self.window.plugin_cards)
         self.window.refresh_plugins_ui()
-        page.layout().addWidget(installed)
-        return page
 
-    def _build_community_plugins_page(self) -> QWidget:
-        page = settings_page()
-        installed = SettingsSection("Installed plugins")
-        self.window.plugins_grid = QVBoxLayout()
-        self.window.plugins_grid.setSpacing(10)
-        installed.add_layout(self.window.plugins_grid)
-        self.window.refresh_plugins_ui()
-        installed.add_action("Browse Community Hub…", lambda: self.window.open_hub("plugin", mode="plugins"))
-        page.layout().addWidget(installed)
-        page.layout().addWidget(SettingsSection(
-            "Component configurations",
-            "Uninstalling a component hides its configurations. Reinstall it to restore your edits and copied profiles.",
-        ))
+        browse = QPushButton("Browse plugins on the Hub…")
+        browse.setCursor(Qt.CursorShape.PointingHandCursor)
+        browse.clicked.connect(lambda: self.window.open_plugin_hub())
+        page.layout().addWidget(browse, 0, Qt.AlignmentFlag.AlignLeft)
         return page
 
     def _build_hotkeys_page(self) -> QWidget:
@@ -928,16 +943,35 @@ class SettingsView(QWidget):
                            help_text="Send the action key to the shell when the terminal has focus.")
         page.layout().addWidget(action)
 
-        panes = SettingsSection("Pane shortcuts", "Select a shortcut and press a key to assign it.")
+        panes = SettingsSection(
+            "Pane shortcuts",
+            "Select a shortcut and press its second key. Press the leader key to assign a double tap.",
+        )
+        sm = self.window.settings_manager
+        self.slider_repeat_pane = ToggleSlider(checked=sm.hotkeys_repeat_returns_to_previous_pane)
+        self.slider_repeat_pane.toggled.connect(
+            lambda checked: sm.set("hotkeys", "repeat_returns_to_previous_pane", checked)
+        )
+        panes.add_setting(
+            "Repeat shortcut to return to previous pane",
+            self.slider_repeat_pane,
+            help_text="Press the active pane’s shortcut again to return to the last pane you used.",
+        )
         self.conflict_banner, self.conflict_banner_label = self._shortcut_banner(panes)
-        bindings = self.window.settings_manager.hotkey_bindings
-        for pane in self._get_all_tracked_panes():
+        bindings = sm.hotkey_bindings
+        tracked = self._get_all_tracked_panes()
+        tracked.append({"id": PREVIOUS_PANE_BINDING, "title": self._get_pane_title(PREVIOUS_PANE_BINDING)})
+        for pane in tracked:
             pid, title = pane["id"], pane["title"]
-            edit = HotkeyComboEdit(bindings.get(pid) or "")
+            edit = HotkeyComboEdit(
+                bindings.get(pid) or "",
+                is_action_key=lambda event: self.window.hotkey_manager.is_action_key(event),
+            )
             edit.comboChanged.connect(lambda combo, p=pid: self._on_pane_hotkey_changed(p, combo))
             self.pane_hotkey_edits[pid] = edit
             self.pane_conflict_labels[pid] = self._add_shortcut(
-                panes, title, edit, edit.clear_binding, tooltip=f"{pid} · {pane['status']}",
+                panes, title, edit, edit.clear_binding,
+                tooltip=f"{pid} · {pane['status']}" if "status" in pane else "Return to the last active pane",
             )
         panes.add_action("Restore default pane shortcuts", self._reset_pane_mappings_to_default)
         page.layout().addWidget(panes)
@@ -986,6 +1020,8 @@ class SettingsView(QWidget):
 
     def _get_pane_title(self, pane_id: str) -> str:
         """Resolve a human-readable title for a pane ID."""
+        if pane_id == PREVIOUS_PANE_BINDING:
+            return "Previous pane"
         for pid, title in AVAILABLE_PANES:
             if pid == pane_id:
                 return title
@@ -1107,19 +1143,27 @@ class SettingsView(QWidget):
         combo_map: Dict[str, List[tuple[str, str, str]]] = {}
         combo_display: Dict[str, str] = {}
 
-        # 1. Pane hotkeys
+        # 1. Pane hotkeys. With a modifier action key (ctrl+b), "Action + R" also
+        # answers to that modifier held with R, which a menu shortcut can claim first.
+        sm = getattr(self.window, "settings_manager", None)
+        _, action_modifier = parse_action_key(sm.action_key) if sm and getattr(sm, "action_key", None) else (None, None)
+        pane_keys: Dict[str, List[str]] = {}
         for pid, edit in self.pane_hotkey_edits.items():
             raw_text = edit.text().strip()
             combo = normalize_hotkey_combo(raw_text)
             if combo:
                 title = self._get_pane_title(pid)
-                key = combo.upper()
-                if key not in combo_display:
-                    combo_display[key] = combo
-                combo_map.setdefault(key, []).append(("pane", pid, title))
+                keys = [(combo.upper(), combo)]
+                chord = _action_chord(combo, action_modifier)
+                if chord:
+                    keys.append((chord.upper(), chord))
+                pane_keys[pid] = [key for key, _ in keys]
+                for key, display in keys:
+                    if key not in combo_display:
+                        combo_display[key] = display
+                    combo_map.setdefault(key, []).append(("pane", pid, title))
 
         # 2. Action key (e.g. "CTRL+B")
-        sm = getattr(self.window, "settings_manager", None)
         if sm and getattr(sm, "action_key", None):
             action_key_str = sm.action_key.strip().upper().replace("_", "+")
             if action_key_str in ("CTRL+B", "ALT", "CTRL", "META", "CAPS+LOCK"):
@@ -1158,10 +1202,9 @@ class SettingsView(QWidget):
         for pid, edit in self.pane_hotkey_edits.items():
             warn_lbl = self.pane_conflict_labels.get(pid)
             if pid in conflicting_pids:
-                raw_text = edit.text().strip()
-                combo = normalize_hotkey_combo(raw_text).upper()
-                other_titles = [t for cat, target_id, t in combo_map.get(combo, []) if target_id != pid]
-                other_str = ", ".join(other_titles)
+                other_titles = [t for key in pane_keys.get(pid, [])
+                                for cat, target_id, t in combo_map.get(key, []) if target_id != pid]
+                other_str = ", ".join(dict.fromkeys(other_titles))
 
                 _set_shortcut_state(edit, "conflict")
                 if warn_lbl:
@@ -1214,7 +1257,7 @@ class SettingsView(QWidget):
         sm = getattr(self.window, "settings_manager", None)
         if sm:
             bindings = dict(sm.hotkey_bindings)
-            if normalized:
+            if normalized or pane_id == PREVIOUS_PANE_BINDING:
                 bindings[pane_id] = normalized
             elif pane_id in bindings:
                 del bindings[pane_id]
@@ -1301,6 +1344,101 @@ class SettingsView(QWidget):
         if hasattr(self.window, "statusBar") and self.window.statusBar():
             self.window.statusBar().showMessage("Restored default application menu shortcuts.", 3000)
 
+    def _build_typography_section(self):
+        section = SettingsSection("Typography")
+        settings = self.window.settings_manager
+        themes = section.add_subsection("Typography theme")
+        self.typography_gallery = TypographyGallery(settings.typography)
+        self.typography_gallery.theme_selected.connect(
+            lambda key: settings.set("appearance", "typography_theme", key)
+        )
+        themes.add_widget(self.typography_gallery)
+
+        custom = section.add_subsection("Customize theme")
+        self.typography_role = QComboBox()
+        self.typography_role.setAccessibleName("Text style")
+        for key, role in TYPOGRAPHY_ROLES.items():
+            self.typography_role.addItem(role.label, key)
+        custom.add_setting("Text style", self.typography_role)
+
+        self.typography_font = QComboBox()
+        self.typography_font.setAccessibleName("Font family")
+        self.typography_font.addItem("Default", "")
+        for family in typography_families():
+            self.typography_font.addItem(family, family)
+        self.typography_font.activated.connect(
+            lambda index: settings.set(
+                "appearance", "typography", self._typography_theme(), self.typography_role.currentData(),
+                "family", self.typography_font.itemData(index),
+            )
+        )
+        custom.add_setting("Font family", self.typography_font)
+
+        self.typography_size = QSpinBox()
+        self.typography_size.setAccessibleName("Font size")
+        self.typography_size.setRange(*TYPOGRAPHY_SIZE_RANGE)
+        self.typography_size.setSuffix(" px")
+        self.typography_size.setKeyboardTracking(False)
+        self.typography_size.valueChanged.connect(
+            lambda size: settings.set(
+                "appearance", "typography", self._typography_theme(), self.typography_role.currentData(), "size", size,
+            )
+        )
+        custom.add_setting("Font size", self.typography_size, tooltip="Font size at 100% display scale")
+        custom.add_action("Reset theme", self._reset_typography_theme,
+                          "Restore every text style of this typography theme")
+        self.typography_role.currentIndexChanged.connect(self._sync_typography_controls)
+        self._sync_typography_controls()
+        section.add_widget(settings_rule())
+        current_pct = int(round(getattr(self.window, "zoom_factor", 1.0) * 100))
+        zoom_control = QWidget()
+        zoom_control.setObjectName("displayScale")
+        zoom_row = QHBoxLayout(zoom_control)
+        zoom_row.setContentsMargins(0, 0, 0, 0)
+        zoom_row.setSpacing(10)
+
+        btn_zoom_out = QPushButton("−")
+        btn_zoom_out.setToolTip("Zoom out (decrease text size)")
+        btn_zoom_out.setAccessibleName("Zoom out")
+        btn_zoom_out.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_zoom_out.clicked.connect(self.window.zoom_out)
+        zoom_row.addWidget(btn_zoom_out)
+
+        self.window.zoom_percent_label = label(f"{current_pct}%", "badge")
+        self.window.zoom_percent_label.setAccessibleName("Display scale")
+        self.window.zoom_percent_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        zoom_row.addWidget(self.window.zoom_percent_label)
+
+        btn_zoom_in = QPushButton("+")
+        btn_zoom_in.setToolTip("Zoom in (increase text size)")
+        btn_zoom_in.setAccessibleName("Zoom in")
+        btn_zoom_in.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_zoom_in.clicked.connect(self.window.zoom_in)
+        zoom_row.addWidget(btn_zoom_in)
+        zoom_row.addStretch(1)
+
+        section.add_setting("Display scale", zoom_control, expand=True)
+        return section
+
+    def _typography_theme(self):
+        key = self.window.settings_manager.typography_theme
+        return key if key in TYPOGRAPHY_THEMES else DEFAULT_TYPOGRAPHY_THEME
+
+    def _sync_typography_controls(self):
+        settings = self.window.settings_manager
+        theme, key = self._typography_theme(), self.typography_role.currentData()
+        chosen = typography_overrides(theme, settings.typography)[key]
+        size = resolve_typography(theme, settings.typography)[key]["size"] or TYPOGRAPHY_ROLES[key].size
+        self.typography_gallery.sync(theme, settings.typography)
+        with QSignalBlocker(self.typography_size):
+            default = default_typography_family(key, theme, settings.typography)
+            self.typography_font.setItemText(0, f"{default} (default)")
+            self.typography_font.setCurrentIndex(self.typography_font.findData(chosen["family"]))
+            self.typography_size.setValue(size)
+
+    def _reset_typography_theme(self):
+        self.window.settings_manager.set("appearance", "typography", self._typography_theme(), {})
+
     def sync_from_settings(self):
         """Keep UI in sync with settings_manager without triggering feedback loops."""
         sm = getattr(self.window, "settings_manager", None)
@@ -1310,12 +1448,20 @@ class SettingsView(QWidget):
         if hasattr(self, "terminal_shell_sidebar_slider"):
             with QSignalBlocker(self.terminal_shell_sidebar_slider):
                 self.terminal_shell_sidebar_slider.setChecked(sm.terminal_show_shell_sidebar)
+        if hasattr(self, "terminal_startup_command_edit"):
+            edit = self.terminal_startup_command_edit
+            if not edit.isModified() and edit.text() != sm.terminal_startup_command:
+                edit.setText(sm.terminal_startup_command)
 
         # 1. Terminal precedence
         if hasattr(self, "slider_term") and self.slider_term:
             self.slider_term.blockSignals(True)
             self.slider_term.setChecked(sm.hotkeys_terminal_precedence)
             self.slider_term.blockSignals(False)
+
+        if hasattr(self, "slider_repeat_pane"):
+            with QSignalBlocker(self.slider_repeat_pane):
+                self.slider_repeat_pane.setChecked(sm.hotkeys_repeat_returns_to_previous_pane)
 
         # 2. Action key combo
         if hasattr(self.window, "settings_action_key_combo") and self.window.settings_action_key_combo:
@@ -1358,12 +1504,11 @@ class SettingsView(QWidget):
         # 5. Zoom controls sync
         zoom_val = getattr(self.window, "zoom_factor", sm.zoom)
         zoom_pct = int(round(zoom_val * 100))
-        if hasattr(self.window, "zoom_slider") and self.window.zoom_slider:
-            self.window.zoom_slider.blockSignals(True)
-            self.window.zoom_slider.setValue(zoom_pct)
-            self.window.zoom_slider.blockSignals(False)
         if hasattr(self.window, "zoom_percent_label") and self.window.zoom_percent_label:
             self.window.zoom_percent_label.setText(f"{zoom_pct}%")
+
+        if hasattr(self, "typography_gallery"):
+            self._sync_typography_controls()
 
         # Settings sidebar icon
         if hasattr(self.window, "settings_button_logo_toggle") and self.window.settings_button_logo_toggle:
@@ -1438,9 +1583,15 @@ class SettingsView(QWidget):
         self.terminal_shell_status.setWordWrap(True)
         shell.add_widget(self.terminal_shell_status)
 
+        self.terminal_startup_command_edit = QLineEdit(sm.terminal_startup_command)
+        self.terminal_startup_command_edit.setPlaceholderText("Optional")
+        self.terminal_startup_command_edit.editingFinished.connect(self._save_terminal_startup_command)
+        shell.add_setting("Startup command", self.terminal_startup_command_edit, expand=True,
+                          help_text="Run once in each new or restarted interactive shell.")
+
         # Start folder
         self.terminal_cwd_edit = QLineEdit(sm.terminal_cwd)
-        self.terminal_cwd_edit.setPlaceholderText(f"Launch folder ({Path.cwd().name})")
+        self.terminal_cwd_edit.setPlaceholderText("Workspace folder")
         browse = QPushButton("Browse…")
         browse.setCursor(Qt.CursorShape.PointingHandCursor)
         browse.clicked.connect(self._browse_terminal_cwd)
@@ -1505,8 +1656,15 @@ class SettingsView(QWidget):
         self._update_terminal_shell_status(command)
         self.window.settings_manager.set("terminal", "shell", command)
 
+    def _save_terminal_startup_command(self):
+        edit = self.terminal_startup_command_edit
+        command = edit.text().strip()
+        self.window.settings_manager.set("terminal", "startup_command", command)
+        edit.setText(command)
+        edit.setModified(False)
+
     def _browse_terminal_cwd(self):
-        start = self.terminal_cwd_edit.text().strip() or str(Path.cwd())
+        _, start, _ = self.window.terminal_config()
         folder = QFileDialog.getExistingDirectory(self, "Terminal start folder", start)
         if folder:
             self.terminal_cwd_edit.setText(folder)
@@ -1517,7 +1675,8 @@ class SettingsView(QWidget):
         if panel is None:
             return
         command, cwd, env = self.window.terminal_config()
-        panel.configure(command=command, cwd=cwd, env=env)
+        panel.configure(command=command, cwd=cwd, env=env,
+                        startup_command=self.window.settings_manager.terminal_startup_command)
         panel.terminal.restart_session()  # the active shell; other open shells pick it up on restart
         self.window.statusBar().showMessage("Terminal restarted with the new settings.", 4000)
 
@@ -1663,7 +1822,7 @@ class SettingsView(QWidget):
         self.default_editor_combo.currentIndexChanged.connect(self._select_default_editor)
         self.editor_wrap_toggle.toggled.connect(lambda value: self.window.settings_manager.set("editor", "wrap_lines", value))
         card.add_widget(label("Enable the Text Editor plugin to edit files inside ThetaIDE.", "muted", wrap=True))
-        card.add_action("Manage core plugins", lambda: self.show_tab("core_plugins"))
+        card.add_action("Manage plugins", lambda: self.show_tab("plugins"))
         page.layout().addWidget(card)
         self.window.editor_service.providersChanged.connect(self._refresh_editor_settings)
         self.window.settings_manager.changed.connect(self._refresh_editor_settings)
@@ -1703,7 +1862,7 @@ class SettingsView(QWidget):
 
         settings_file = SettingsSection("Settings file", "ThetaIDE reloads changes when you save the file.")
         settings_file.add_action("Open settings.toml", self.window.open_settings_file,
-                                 str(self.window.settings_manager.workspace_settings_path))
+                                 str(self.window.settings_manager.settings_path))
         page.layout().addWidget(settings_file)
         return page
 
@@ -1732,9 +1891,8 @@ class SettingsView(QWidget):
 
         spec = next((s for s in ALL_TAB_SPECS if s["id"] == tab_id), None)
         title = spec["title"] if spec else tab_id.title()
-        subtitle = spec["subtitle"] if spec else ""
         icon_name = spec["icon"] if spec else "settings"
-        self.settings_window.set_header(title, subtitle, icon_name)
+        self.settings_window.set_header(title, icon_name)
         self.settings_window.current_tab_id = tab_id
 
         self.settings_window.pages_stack.setCurrentWidget(self.page_widgets[tab_id])
@@ -1800,7 +1958,6 @@ class SettingsView(QWidget):
             QFrame#settingsDetailCard {{
                 background-color: {panel_col};
                 border: none;
-                border-right: 1px solid {border_col};
             }}
             QFrame#card {{
                 background-color: {surface_col};
@@ -1844,5 +2001,5 @@ class SettingsView(QWidget):
         if self.active_tab_id:
             spec = next((s for s in ALL_TAB_SPECS if s["id"] == self.active_tab_id), None)
             if spec:
-                self.settings_window.set_header(spec["title"], spec["subtitle"], spec["icon"])
+                self.settings_window.set_header(spec["title"], spec["icon"])
 

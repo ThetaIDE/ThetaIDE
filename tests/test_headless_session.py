@@ -63,9 +63,11 @@ class FakeBackend:
 
 @pytest.fixture
 def session(tmp_path):
+    from src.app.workspace import WorkspacePaths
     workspace = tmp_path / "ws"
-    (workspace / "in" / "config" / "experiment" / "g").mkdir(parents=True)
-    (workspace / "in" / "config" / "experiment" / "g" / "cartpole.yaml").write_text(
+    experiment = WorkspacePaths(workspace).config_location("experiment/g/cartpole.yaml")
+    experiment.parent.mkdir(parents=True)
+    experiment.write_text(
         "experiment_id: cartpole\ndescription: try it\nmethods:\n  ppo:\n    agent: ppo\n", encoding="utf-8")
     jobs, backend = FakeJobs(tmp_path), FakeBackend()
     s = HeadlessSession(workspace, tmp_path / ".thetaide", jobs=jobs, backend=backend, hub_client=object(), configure=False)
@@ -75,8 +77,8 @@ def session(tmp_path):
 
 
 def select(session):
-    config = session.workspace_paths.root / "in" / "config"
-    session.on_config_file_opened(config / "experiment" / "g" / "cartpole.yaml", "experiment/g/cartpole.yaml")
+    selector = "experiment/g/cartpole.yaml"
+    session.on_config_file_selected(session.workspace_paths.config_location(selector), selector)
 
 
 def test_runs_live_where_the_desktop_keeps_them(tmp_path):

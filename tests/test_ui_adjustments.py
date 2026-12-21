@@ -14,6 +14,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import yaml
+from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
@@ -37,10 +39,10 @@ class TestUIAdjustments(unittest.TestCase):
         from frontend.config_panel.catalogs import set_config_tree
 
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.tmp_root = Path(self.temp_dir.name)
+        self.tmp_root = workspace(self.temp_dir.name)
 
         # A real workspace layout: the config tree resolves profiles through the workspace.
-        config_dir = self.tmp_root / "src/usr/config"
+        config_dir = self.tmp_root / workspace_layout("profiles")
         agent_dir = config_dir / "agent"
         agent_dir.mkdir(parents=True, exist_ok=True)
         (agent_dir / "ppo.yaml").write_text("algorithm: ppo\nlr: 0.0003\nclip_range: 0.2\n", encoding="utf-8")
@@ -61,8 +63,8 @@ class TestUIAdjustments(unittest.TestCase):
             "experiment_id: test_exp\n"
             "paradigm: null\n"
             "env: null\n"
-            "logging:\n"
-            "  backends:\n"
+            "telemetry:\n"
+            "  sinks:\n"
             "    tensorboard:\n"
             "      enabled: true\n"
             "custom_bool: false\n"
@@ -85,8 +87,8 @@ class TestUIAdjustments(unittest.TestCase):
         """Boolean settings in Box 1 and runtime flags render as ToggleSlider."""
         sliders = self.viewer.findChildren(ToggleSlider)
         self.assertTrue(len(sliders) >= 1, "Expected at least one ToggleSlider for boolean flags/parameters")
-        self.assertIsInstance(self.viewer.run_logger_toggles["tensorboard"], ToggleSlider)
-        self.assertTrue(self.viewer.run_logger_toggles["tensorboard"].isChecked())
+        self.assertIsInstance(self.viewer.field_widgets["telemetry.sinks.tensorboard.enabled"], ToggleSlider)
+        self.assertTrue(self.viewer.field_widgets["telemetry.sinks.tensorboard.enabled"].isChecked())
 
     def test_item2_paradigm_env_labels_remove_required(self):
         """Labels for Paradigm and Environment should not contain '(Required)'."""
@@ -132,14 +134,14 @@ class TestUIAdjustments(unittest.TestCase):
 
     def test_item5_minimal_experiment_creation(self):
         """Creating an experiment should not write redundant seed/total_timesteps/eval_episodes."""
-        tree_widget = ConfigTreeWidget(self.tmp_root, mode="experiments")
+        tree_widget = ConfigTreeWidget(self.tmp_root / workspace_layout("profiles"), mode="experiments")
         exp_path = tree_widget._write_experiment_from_defaults("cartpole", "minimal_exp.yaml", "minimal_exp")
         self.assertIsNotNone(exp_path)
-        created_file = self.tmp_root / "experiment" / "cartpole" / "minimal_exp.yaml"
+        created_file = self.tmp_root / workspace_layout("experiments", "cartpole/minimal_exp.yaml")
         self.assertTrue(created_file.exists())
         data = yaml.safe_load(created_file.read_text(encoding="utf-8"))
         self.assertEqual(data["experiment_id"], "minimal_exp")
-        self.assertIn("cartpole/_base", data["defaults"])
+        self.assertNotIn("defaults", data)  # the folder's group defaults apply on their own
         self.assertNotIn("seed", data, "Redundant seed should not be written")
         self.assertNotIn("total_timesteps", data, "Redundant total_timesteps should not be written")
         self.assertNotIn("eval_episodes", data, "Redundant eval_episodes should not be written")
@@ -147,7 +149,7 @@ class TestUIAdjustments(unittest.TestCase):
 
     def test_item6_play_button_always_shows_tooltip_explaining_cannot_run(self):
         """The play button has WA_AlwaysShowToolTips and explains why it cannot run when disabled."""
-        tree_widget = ConfigTreeWidget(self.tmp_root, mode="experiments")
+        tree_widget = ConfigTreeWidget(self.tmp_root / workspace_layout("profiles"), mode="experiments")
         btn = tree_widget.btn_launch
         self.assertIsNotNone(btn)
         self.assertTrue(btn.testAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips))
@@ -173,7 +175,7 @@ class TestUIAdjustments(unittest.TestCase):
         app_mock.compose_error = None
 
         Window.update_launch_state(app_mock)
-        self.assertIn("Base templates (_base.yaml) cannot be run directly", app_mock.start_button.toolTip())
+        self.assertIn("group defaults (_base.yaml) are not an experiment", app_mock.start_button.toolTip())
 
         app_mock.active_config_rel_path = ""
         Window.update_launch_state(app_mock)
@@ -244,10 +246,11 @@ class TestUIAdjustments(unittest.TestCase):
     def test_group_defaults_one_default_method_and_inheritance(self):
         """Group defaults allow at most 1 method, and experiments inherit from it."""
         # Create a group base with a default method
-        group_dir = self.mock_tree.config_root / "experiment" / "cartpole"
+        group_dir = self.mock_tree.workspace.experiments / "cartpole"
         group_dir.mkdir(parents=True, exist_ok=True)
         base_file = group_dir / "_base.yaml"
         base_file.write_text(
+            "# @package _global_\n"
             "paradigm: online_rl\n"
             "env: CartPole-v1\n"
             "methods:\n"
@@ -266,7 +269,7 @@ class TestUIAdjustments(unittest.TestCase):
 
         # Now load an experiment in the same group and add a method
         exp_file = group_dir / "child_exp.yaml"
-        exp_file.write_text("experiment_id: child_exp\n", encoding="utf-8")
+        exp_file.write_text("# @package _global_\ndefaults: [_self_]\nexperiment_id: child_exp\n", encoding="utf-8")
         exp_viewer = ConfigViewer()
         exp_viewer.load_file(exp_file, "experiment/cartpole/child_exp.yaml")
         meth_name = exp_viewer.add_method()
@@ -299,8 +302,9 @@ class TestUIAdjustments(unittest.TestCase):
         labels_after_all = [lbl.text() for lbl in viewer.findChildren(QLabel)]
         self.assertIn("(default)", labels_after_all)
         self.assertIn("Learning Rate (lr)", labels_after_all)
-        self.assertIn("Batch Size", labels_after_all)
-        self.assertIn("Discount Factor (γ)", labels_after_all)
+        # Neither the method nor its algorithm sets these, so no value is made up for them.
+        self.assertNotIn("Batch Size", labels_after_all)
+        self.assertNotIn("Discount Factor (γ)", labels_after_all)
         viewer.close()
 
     def test_training_parameters_unindented_and_no_header(self):
@@ -320,7 +324,7 @@ class TestUIAdjustments(unittest.TestCase):
         from frontend.config_panel.controls import IndentedHierarchyBlock
         from frontend.config_panel.catalogs import set_config_tree
 
-        config_dir = self.tmp_root / "src/usr/config"
+        config_dir = self.tmp_root / workspace_layout("profiles")
         model_dir = config_dir / "model"
         model_dir.mkdir(parents=True, exist_ok=True)
         (model_dir / "blendrl.yaml").write_text(

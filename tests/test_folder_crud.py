@@ -20,21 +20,23 @@ from frontend.config_model import ConfigTree, Experiment
 from frontend.config_tree import ConfigTreeWidget
 from frontend.tree_tools import TOOL_ICON_COLORS
 from frontend.sidetabs import svg_icon
+from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 
 class TestFolderCRUD(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name) / "src/usr/config"
+        self.root = workspace(self.tmp.name) / workspace_layout("profiles")
 
         # Setup standard directory structure
-        self.exp_root = self.root / "experiment"
+        self.exp_root = Path(self.tmp.name) / workspace_layout("experiments")
         self.group = self.exp_root / "cartpole"
         self.group.mkdir(parents=True)
 
         self.base = self.group / "_base.yaml"
-        self.base.write_text("paradigm: online_rl\nenv: cartpole\n", encoding="utf-8")
+        self.base.write_text("# @package _global_\nparadigm: online_rl\nenv: cartpole\n", encoding="utf-8")
 
         self.exp1 = self.group / "quick_test.yaml"
         self.exp1.write_text("experiment_id: quick_test\nseed: 42\nbudget: {total_timesteps: 1000}\n", encoding="utf-8")
@@ -48,47 +50,81 @@ class TestFolderCRUD(unittest.TestCase):
         self.assertTrue((self.group / "ablations").is_dir())
         self.assertFalse((self.group / "ablations" / "_base.yaml").exists())
 
-    def test_nested_bases_are_templates_not_group_defaults(self):
+    def test_a_nested_base_is_group_defaults_like_a_top_level_one(self):
         nested = self.group / "experiment" / "ablations"
         nested.mkdir(parents=True)
         (nested / "_base.yaml").write_text("seed: 99\n", encoding="utf-8")
 
-        for root in (self.root, self.exp_root):
+        for root in (self.root,):
             with self.subTest(root=root):
                 widget = ConfigTreeWidget(root_dir=root, mode="experiments")
                 group = widget.tree.topLevelItem(0)
                 self.assertEqual(group.child(0).text(0), "group defaults")
-                folder = group.child(1)
-                nested_folder = folder.child(0)
+                template = widget.find_file_item("experiment/cartpole/experiment/ablations/_base.yaml")
+                self.assertIsNotNone(template)
+                nested_folder = template.parent()
+                folder = nested_folder.parent()
                 self.assertFalse(folder.data(0, Qt.ItemDataRole.UserRole)["is_group"])
                 self.assertFalse(nested_folder.data(0, Qt.ItemDataRole.UserRole)["is_group"])
-                template = nested_folder.child(0)
-                self.assertEqual(template.text(0), "_base")
-                self.assertFalse(template.data(0, Qt.ItemDataRole.UserRole)["is_base"])
+                self.assertEqual(template.text(0), "group defaults")
+                self.assertTrue(template.data(0, Qt.ItemDataRole.UserRole)["is_base"])
+                same_icon = template.icon(0).pixmap(16).toImage() == group.child(0).icon(0).pixmap(16).toImage()
+                self.assertTrue(same_icon)
                 widget.close()
 
-    def test_nested_experiments_use_top_level_group_default_method(self):
+    def test_nested_experiments_get_group_defaults_from_every_folder_above(self):
         from frontend.config_viewer import ConfigViewer
 
-        self.base.write_text("paradigm: online_rl\nmethods:\n  group_method:\n    model: dnn\n", encoding="utf-8")
+        self.base.write_text("# @package _global_\nparadigm: online_rl\nmethods:\n  group_method:\n    model: dnn\n", encoding="utf-8")
         nested = self.group / "ablations" / "deep"
         nested.mkdir(parents=True)
         local_base = nested / "_base.yaml"
-        local_base.write_text("methods:\n  folder_method:\n    model: cnn\n", encoding="utf-8")
+        local_base.write_text("# @package _global_\nmethods:\n  folder_method:\n    model: cnn\n", encoding="utf-8")
         exp = nested / "trial.yaml"
-        exp.write_text("experiment_id: trial\n", encoding="utf-8")
+        exp.write_text("# @package _global_\ndefaults: [_self_]\nexperiment_id: trial\n", encoding="utf-8")
 
         viewer = ConfigViewer()
         with patch("frontend.config_viewer.config_tree", return_value=ConfigTree(self.root)):
             viewer.load_file(exp, "experiment/cartpole/ablations/deep/trial.yaml")
+            self.assertEqual(set(ConfigTree(self.root).group("cartpole/ablations/deep").base_methods),
+                             {"group_method", "folder_method"})
             self.assertEqual(viewer._get_group_default_method(), ("group_method", {"model": "dnn"}))
             name = viewer.add_method(name="trial_method")
             self.assertEqual(name, "trial_method")
             viewer.save_to_disk()
             self.assertEqual(yaml.safe_load(exp.read_text())["methods"][name], {"model": "dnn"})
             viewer.load_file(local_base, "experiment/cartpole/ablations/deep/_base.yaml")
-            self.assertFalse(viewer._is_base_config())
-            self.assertEqual(viewer.file_title.text(), "_base")
+            self.assertTrue(viewer._is_base_config())
+        viewer.close()
+
+    def test_config_title_can_open_a_file_in_a_different_group_and_folder(self):
+        from frontend.config_viewer import ConfigViewer
+        from src.app.workspace import WorkspacePaths
+
+        target = self.exp_root / "another" / "nested" / "target.yaml"
+        target.parent.mkdir(parents=True)
+        target.write_text("seed: 2\n", encoding="utf-8")
+        self.widget.populate()
+        viewer = ConfigViewer(workspace=WorkspacePaths.from_config_root(self.root))
+        viewer.navigation_tree = self.widget
+        self.widget.file_selected.connect(viewer.load_file)
+        self.widget.select_file("experiment/cartpole/quick_test.yaml")
+
+        group_menu = viewer.group_badge.menu()
+        group_menu.aboutToShow.emit()
+        group = next(action.menu() for action in group_menu.actions() if action.text() == "another")
+        group.aboutToShow.emit()
+        folder = next(action.menu() for action in group.actions() if action.text() == "nested")
+        folder.aboutToShow.emit()
+        next(action for action in folder.actions() if action.text() == "target").trigger()
+
+        self.assertEqual(viewer.current_path.resolve(), target.resolve())
+        self.assertEqual(viewer.breadcrumb.text(), "another / nested / target")
+        file_menu = viewer.file_title.menu()
+        file_menu.aboutToShow.emit()
+        file_menu.actions()[0].trigger()
+        self.assertFalse(viewer.title_editor.isHidden())
+        viewer._cancel_title_edit()
         viewer.close()
 
     def test_create_subfolder_rejects_empty_or_invalid(self):
@@ -214,7 +250,7 @@ class TestFolderCRUD(unittest.TestCase):
         # Escape cancels inline group
         editor.escape_pressed.emit()
         self.assertIsNone(self.widget._active_inline_item)
-        self.assertFalse((self.root / "experiment" / "new_group").exists())
+        self.assertFalse((self.exp_root / "new_group").exists())
 
     def test_inline_group_creation_success_creates_empty_defaults(self):
         """Committing valid group name creates empty plain _base.yaml and selects it."""
@@ -227,7 +263,7 @@ class TestFolderCRUD(unittest.TestCase):
         editor.setText("robotics")
         editor.returnPressed.emit()
 
-        base_file = self.root / "experiment" / "robotics" / "_base.yaml"
+        base_file = self.exp_root / "robotics" / "_base.yaml"
         self.assertTrue(base_file.is_file())
         content = base_file.read_text(encoding="utf-8")
         self.assertIn("paradigm: null", content)
@@ -273,19 +309,19 @@ class TestFolderCRUD(unittest.TestCase):
         # 1. Cartpole defines paradigm: online_rl and env: cartpole
         exp_rel = self.widget._write_experiment_from_defaults("cartpole", "test_cartpole.yaml", "test_cartpole")
         self.assertEqual(exp_rel, "experiment/cartpole/test_cartpole.yaml")
-        exp_text = (self.root / "experiment" / "cartpole" / "test_cartpole.yaml").read_text(encoding="utf-8")
-        self.assertIn("defaults:\n  - cartpole/_base", exp_text)
+        exp_text = (self.exp_root / "cartpole" / "test_cartpole.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("defaults:", exp_text)  # the folder's group defaults apply on their own
         self.assertNotIn("paradigm:", exp_text)  # inherited
         self.assertNotIn("env:", exp_text)       # inherited
 
         # 2. Group with null defaults prompts paradigm and env with null
-        empty_group_dir = self.root / "experiment" / "empty_group"
+        empty_group_dir = self.exp_root / "empty_group"
         empty_group_dir.mkdir(parents=True, exist_ok=True)
-        (empty_group_dir / "_base.yaml").write_text("paradigm: null\ndefaults:\n  - override /env: null\n", encoding="utf-8")
+        (empty_group_dir / "_base.yaml").write_text("# @package _global_\nparadigm: null\ndefaults:\n  - override /env: null\n", encoding="utf-8")
 
         exp_rel2 = self.widget._write_experiment_from_defaults("empty_group", "test_empty.yaml", "test_empty")
-        exp_text2 = (self.root / "experiment" / "empty_group" / "test_empty.yaml").read_text(encoding="utf-8")
-        self.assertIn("defaults:\n  - empty_group/_base", exp_text2)
+        exp_text2 = (self.exp_root / "empty_group" / "test_empty.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("defaults:", exp_text2)
         self.assertIn("paradigm: null", exp_text2)  # prompted
         self.assertIn("env: null", exp_text2)       # prompted
 
@@ -293,14 +329,14 @@ class TestFolderCRUD(unittest.TestCase):
         """ConfigViewer displays Group Paradigm & Environment card on _base.yaml and preserves paradigm."""
         from frontend.config_panel.controls import ConfigBox
         from frontend.config_viewer import ConfigViewer
-        base_file = self.root / "experiment" / "cartpole" / "_base.yaml"
+        base_file = self.exp_root / "cartpole" / "_base.yaml"
         base_file.write_text(
             "# @package _global_\ndefaults:\n  - override /env: cartpole\nparadigm: online_rl\nseed: 1\n",
             encoding="utf-8"
         )
         viewer = ConfigViewer()
         env_dir = self.root / "env"
-        env_dir.mkdir()
+        env_dir.mkdir(parents=True)
         (env_dir / "cartpole.yaml").write_text(
             "env_id: CartPole-v1\n", encoding="utf-8"
         )
@@ -323,7 +359,7 @@ class TestFolderCRUD(unittest.TestCase):
         # Saving does not strip paradigm or defaults
         with patch("frontend.config_viewer.config_tree", return_value=tree):
             viewer.save_to_disk()
-        saved = (self.root / "experiment" / "cartpole" / "_base.yaml").read_text(encoding="utf-8")
+        saved = (self.exp_root / "cartpole" / "_base.yaml").read_text(encoding="utf-8")
         self.assertIn("paradigm: online_rl", saved)
         self.assertIn("override /env: cartpole", saved)
 
@@ -331,7 +367,7 @@ class TestFolderCRUD(unittest.TestCase):
         """Experiments with null paradigm and env show prompt controls in budget card."""
         from frontend.config_panel.controls import ConfigBox
         from frontend.config_viewer import ConfigViewer
-        exp_file = self.root / "experiment" / "cartpole" / "prompt_exp.yaml"
+        exp_file = self.exp_root / "cartpole" / "prompt_exp.yaml"
         exp_file.write_text(
             "experiment_id: prompt_exp\nparadigm: null\nenv: null\ntotal_timesteps: 5000\n",
             encoding="utf-8"
@@ -340,7 +376,7 @@ class TestFolderCRUD(unittest.TestCase):
         viewer.load_file(exp_file, "experiment/cartpole/prompt_exp.yaml")
 
         cards = viewer.findChildren(ConfigBox)
-        self.assertEqual(len(cards), 2)  # Budget & Methods
+        self.assertEqual(len(cards), 3)  # Budget, Methods & Inherited Settings
         budget_card = cards[0]
         labels = [lbl.text() for lbl in budget_card.findChildren(QLabel)]
         self.assertIn("Paradigm", labels)

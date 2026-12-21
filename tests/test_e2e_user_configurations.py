@@ -22,7 +22,6 @@ from src.app.core.base_agent import OfflineAgentBase, OnlineAgentBase
 from src.app.pipeline.commands import build_method_overrides
 from src.app.pipeline.config import parse_methods_dict, normalize_agent_name
 from src.app.pipeline.engine import resolve_engine
-from src.app.pipeline.validation import validate_experiment_config
 from src.app.core.lightning_builder import build_trainer
 from lightning.pytorch.callbacks import ModelCheckpoint
 
@@ -39,7 +38,7 @@ def declare_provider(workspace, kind, capability, source, entry_point):
     """Author a native package for one capability and select its workspace for the process."""
     import json
     from src.app.workspace import WorkspacePaths
-    root = WorkspacePaths(workspace).user(kind) / capability
+    root = WorkspacePaths(workspace).components / capability
     root.mkdir(parents=True)
     (root / "provider.py").write_text(source, encoding="utf-8")
     (root / ".theta_component.json").write_text(json.dumps({
@@ -88,14 +87,14 @@ class TestAlgorithmConfigurationAdherence:
         assert "model=dueling_resnet" in overrides
 
     def test_nested_agent_specification_honored(self):
-        """User can specify agent as a nested dict with type and custom parameters."""
+        """User can specify agent as a mapping with its name and custom parameters."""
         cfg = OmegaConf.create({
             "experiment_name": "test/dqn_exp",
             "paradigm": "online_rl",
             "methods": {
                 "dqn_nested": {
                     "agent": {
-                        "type": "dqn",
+                        "name": "dqn",
                         "buffer_size": 50000,
                         "target_update_interval": 250,
                         "exploration_fraction": 0.25,
@@ -465,13 +464,13 @@ class TestUniversalParamsInheritance:
         # Method 1 (inherited)
         m1 = parsed["ppo_inherited"]
         m1_overrides = build_method_overrides("ppo_inherited", m1, cfg=cfg)
-        assert "++epochs=50" in m1_overrides
-        assert "++gamma=0.99" in m1_overrides
+        assert "++agent.epochs=50" in m1_overrides
+        assert "++agent.gamma=0.99" in m1_overrides
         assert "++agent.clip_range=0.18" in m1_overrides
 
         # Method 2 (overridden)
         m2 = parsed["ppo_overridden"]
         m2_overrides = build_method_overrides("ppo_overridden", m2, cfg=cfg)
-        assert "++epochs=150" in m2_overrides  # Overridden!
-        assert "++gamma=0.99" in m2_overrides   # Preserved!
+        assert "++agent.epochs=150" in m2_overrides  # Overridden!
+        assert "++agent.gamma=0.99" in m2_overrides   # Preserved!
         assert "++agent.clip_range=0.18" in m2_overrides

@@ -25,13 +25,14 @@ COPYLEFT = ("GPL", "LGPL", "AGPL", "MPL")
 COPYLEFT_NOTES = {
     "pyqt6": "The GUI is built on it. Riverbank dual-licenses PyQt6: GPL-3.0, or a paid commercial licence. "
              "Distributing a binary that links it under GPL terms means the combined work is offered under the GPL.",
+    "pyqt6-pdf": "Same terms; used by the Discussion PDF preview.",
     "pyqt6-webengine": "Same terms; used by the embedded terminal and documentation views.",
     "tqdm": "Weak copyleft, file-level. Unmodified use imposes no obligation on the rest of the project.",
     "pygame": "Optional `video` extra. LGPL allows use from non-GPL code; redistributing pygame itself carries LGPL obligations.",
     "vidmaker": "Optional `video` extra. GPL-3.0: a distributed build that bundles it is subject to the GPL, as with PyQt6.",
 }
 
-# Browser libraries shipped as files inside the desktop app rather than declared as Python
+# Browser libraries and fonts shipped as files inside the desktop app rather than declared as Python
 # dependencies: (name, pinned version, licence, homepage, vendored files).
 VENDORED = [
     ("vega", "6.4.0", "BSD-3-Clause", "https://github.com/vega/vega", "frontend/discussion/vendor/vega.min.js"),
@@ -45,6 +46,11 @@ VENDORED = [
      "https://github.com/aurigax-ai/ghostty-web", "frontend/terminal/web/src"),
     ("JetBrains Mono", "2.304", "OFL-1.1", "https://github.com/JetBrains/JetBrainsMono",
      "frontend/terminal/vendor/JetBrainsMono-Variable.ttf"),
+    ("DM Sans", "4.004", "OFL-1.1", "https://github.com/googlefonts/dm-fonts", "frontend/fonts/DMSans-Variable.ttf"),
+    ("IBM Plex Sans", "3.201", "OFL-1.1", "https://github.com/IBM/plex", "frontend/fonts/IBMPlexSans-Variable.ttf"),
+    ("Manrope", "4.505", "OFL-1.1", "https://github.com/googlefonts/manrope", "frontend/fonts/Manrope-Variable.ttf"),
+    ("Source Serif 4", "4.004", "OFL-1.1", "https://github.com/adobe-fonts/source-serif", "frontend/fonts/SourceSerif4-Variable.ttf"),
+    ("VT323", "2.000", "OFL-1.1", "https://github.com/phoikoi/VT323", "frontend/fonts/VT323-Regular.ttf"),
 ]
 
 HEADER = """# Third-Party Libraries
@@ -135,8 +141,8 @@ def render() -> str:
         for _, label, version, lic, declared in sorted(rows, key=lambda r: r[0].lower()):
             parts.append(f"| {label} | {version} | {lic} | {declared} |")
         parts.append("")
-    parts.append("### Vendored browser libraries\n")
-    parts.append("Shipped as pinned files with their licence texts beside them (`LICENSE-<name>.txt`).\n")
+    parts.append("### Vendored libraries and fonts\n")
+    parts.append("Shipped as pinned files with their licence texts beside them (`LICENSE-<name>.txt`, or `<Font>-OFL.txt` for fonts).\n")
     parts.append("| Package | Version in use | Licence | Vendored as |\n|---|---|---|---|")
     for name, version, lic, url, path in VENDORED:
         parts.append(f"| [{name}]({url}) | {version} | {lic} | `{path}` |")

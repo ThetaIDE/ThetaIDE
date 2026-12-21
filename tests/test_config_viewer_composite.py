@@ -4,6 +4,7 @@ Runs against the fixture workspace: ``blendrl-dev`` is the composite model (its
 ``neural`` and ``symbolic`` parameters select models), ``sb3-dev``/``d3rlpy-dev``
 supply the algorithms and ``test-models`` supplies ``basics/dnn``.
 """
+import json
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,6 @@ from frontend.config_panel.controls import ConfigBox
 COMPOSITE = "blendrl-dev"
 OFFLINE = """# @package _global_
 defaults:
-  - /paradigms: offline_rl
   - /env: mimic
   - _self_
 paradigm: offline_rl
@@ -39,7 +39,6 @@ methods:
 """
 ONLINE = """# @package _global_
 defaults:
-  - /paradigms: online_rl
   - /env: cartpole
   - _self_
 paradigm: online_rl
@@ -141,7 +140,11 @@ def test_scoped_candidate_hyperparameters(qapp):
     assert {"blend_ent_coef", "blend_q_values", "logic_lr"} <= set(blend)
     assert "clip_range" not in blend
 
-    assert {"lr", "batch_size", "gamma", "epochs"} <= set(get_training_candidate_hyperparameters())
+    assert {"lr", "batch_size", "epochs"} <= set(get_training_candidate_hyperparameters())
+    # A menu offers only what the selected algorithm takes: SB3 names its rate learning_rate,
+    # and settings outside the core runner's (gamma) are offered with the algorithm's own.
+    sb3 = get_training_candidate_hyperparameters(set(), "sb3-dev/ppo", tree)
+    assert "lr" not in sb3 and "batch_size" in sb3 and "gamma" not in sb3
 
 
 def test_indented_hierarchy_blocks_in_gui(qapp, tmp_path):
@@ -171,37 +174,67 @@ def section_titles(viewer):
 
 def test_top_box_defaults_hidden_until_added(qapp, tmp_path):
     viewer, _ = online(tmp_path)
-    assert viewer.run_logger_toggles == {}
     assert (viewer.chk_save_ds, viewer.chk_recover, viewer.chk_no_plot) == (None,) * 3
-
-    viewer.raw_data["logging"] = {"backends": {"tensorboard": {"enabled": True}}}
+    viewer.raw_data["telemetry"] = {"sinks": {"tensorboard": {}}}
     viewer._render_boxes()
-    assert viewer.run_logger_toggles["tensorboard"].isChecked()
-    assert (viewer.chk_save_ds, viewer.chk_recover, viewer.chk_no_plot) == (None,) * 3
-    assert "++logging.backends.tensorboard.enabled=true" in viewer.get_overrides()
-
-    viewer.raw_data.pop("logging", None)
-    viewer._render_boxes()
-    assert viewer.run_logger_toggles == {}
+    assert (viewer.chk_save_ds, viewer.chk_recover, viewer.chk_no_plot) == (None,) * 3  # sinks are not runtime flags
 
 
-def test_run_logger_toggle_edits_its_backend_switch(qapp, tmp_path):
-    """Each run-logger toggle owns logging.backends.<id>.enabled; other logging settings keep their section."""
+def tracker_sink(workspace):
+    """A user sink that declares its settings."""
+    root = workspace / "components" / "tracker"
+    root.mkdir(parents=True)
+    (root / "sink.py").write_text("def create_sink(settings, context):\n    raise RuntimeError\n")
+    schema = {"type": "object", "properties": {
+        "project": {"type": "string", "default": "demo"},
+        "mode": {"type": "string", "enum": ["online", "offline"], "default": "online"},
+        "entity": {"type": "string"}}}
+    (root / ".theta_component.json").write_text(json.dumps({
+        "id": "tracker", "name": "Tracker", "kind": "package", "version": "1.0.0", "storage_version": 3,
+        "api_version": 1, "capabilities": [{"id": "tracker", "kind": "telemetry_sink",
+                                            "entry_point": "sink.py:create_sink", "label": "Track runs",
+                                            "parameter_schema": schema}],
+        "payload": {"implementations": ["sink.py"], "resources": [], "configs": {}}}))
+
+
+def test_destinations_box_adds_toggles_and_removes_sink_instances(qapp, tmp_path, workspace):
+    tracker_sink(workspace)
     viewer, _ = online(tmp_path)
-    viewer.raw_data["logging"] = {"backends": {"tensorboard": {"enabled": True}, "wandb": {"enabled": True}}}
-    viewer._render_boxes()
-    assert list(viewer.run_logger_toggles) == ["tensorboard"]  # wandb has no provider in this workspace
-    assert "logging" in section_titles(viewer)  # so it is still rendered generically
+    assert "Destinations" not in section_titles(viewer)  # absent until added
 
-    viewer.run_logger_toggles["tensorboard"].setChecked(False)
-    assert viewer.raw_data["logging"] == {"backends": {"wandb": {"enabled": True}}}
-    assert "tensorboard" not in viewer.raw_data
+    viewer.add_block("sinks")
+    assert viewer.raw_data["telemetry"] == {"sinks": {}}
+    assert "Destinations" in section_titles(viewer)
 
-    viewer.raw_data["logging"] = {"backends": {"tensorboard": {"enabled": True}}}
+    viewer._add_sink_instance("tracker")  # named after the sink, with its declared defaults
+    viewer._add_sink_instance("tracker")  # a second instance names its sink
+    qapp.processEvents()
     viewer._render_boxes()
-    assert "logging" not in section_titles(viewer)
-    viewer.run_logger_toggles["tensorboard"].setChecked(False)
-    assert "logging" not in viewer.raw_data
+    assert viewer.raw_data["telemetry"]["sinks"] == {
+        "tracker": {"project": "demo", "mode": "online"},
+        "tracker_2": {"component": "tracker", "project": "demo", "mode": "online"}}
+    assert "Track runs" in labels(viewer) and "Track runs · tracker_2" in labels(viewer)
+    assert viewer._component_parameter_schema(("telemetry", "sinks", "tracker_2", "mode"))["enum"] == ["online", "offline"]
+    assert "telemetry" not in section_titles(viewer)  # the box owns telemetry.sinks
+
+    viewer.field_widgets["telemetry.sinks.tracker.enabled"].setChecked(False)
+    assert viewer.raw_data["telemetry"]["sinks"]["tracker"]["enabled"] is False
+
+    viewer._remove_sink_instance("tracker_2")
+    assert list(viewer.raw_data["telemetry"]["sinks"]) == ["tracker"]
+    viewer.remove_block("sinks")
+    assert "telemetry" not in viewer.raw_data
+    assert "Destinations" not in section_titles(viewer)
+
+
+def test_an_instance_without_its_sink_stays_editable(qapp, tmp_path):
+    viewer, _ = online(tmp_path)
+    viewer.raw_data["telemetry"] = {"sinks": {"absent": {"project": "p"}}}
+    viewer._render_boxes()
+    assert "absent (not installed)" in labels(viewer)
+    from PyQt6.QtWidgets import QWidget
+    editors = [w for w in viewer.findChildren(QWidget) if w.property("parameterPath") == "telemetry.sinks.absent.project"]
+    assert editors  # its settings are still edited in place
 
 
 def test_method_card_duplicate_and_header_plus_icons(qapp, tmp_path):
@@ -296,14 +329,14 @@ def test_composite_model_parameters_render_only_when_added(qapp, tmp_path):
 
     # The declared model domain is edited with the generic model selector, which keeps
     # the profile's default (a model this workspace does not provide) visible.
-    selected = viewer.raw_data["methods"][method]["symbolic"]["type"]
+    selected = viewer.raw_data["methods"][method]["symbolic"]["name"]
     selectors = [c for c in viewer.findChildren(ComboBox) if c.currentText() == selected
                  and "basics/dnn" in {c.itemText(i) for i in range(c.count())}]
     assert len(selectors) == 1, "Expected a model selector for the declared model parameter"
     selectors[0].setCurrentText("basics/dnn")
     qapp.processEvents()
     symbolic = viewer.raw_data["methods"][method]["symbolic"]
-    assert symbolic == "basics/dnn" or symbolic.get("type") == "basics/dnn" or symbolic.get("name") == "basics/dnn"
+    assert symbolic == "basics/dnn" or symbolic.get("name") == "basics/dnn"
 
     viewer._on_method_model_parameter_edited(method, COMPOSITE, ("symbolic", "rules"), "custom_rules")
     assert viewer.raw_data["methods"][method]["symbolic"]["rules"] == "custom_rules"
@@ -470,7 +503,7 @@ def test_experiment_methods_start_from_the_group_default_method(qapp, tmp_path):
     and keeps them on save. Without a default, a new method starts empty."""
     from frontend.config_panel.controls import InlineTitleEditor
 
-    group = config_tree().config_root / "experiment" / "probe_group"
+    group = config_tree().workspace.experiments / "probe_group"
     group.mkdir(parents=True)
     base = group / "_base.yaml"
     default = {"agent": "ppo", "model": "dnn", "lr": 0.0003, "clip_coef": 0.1}

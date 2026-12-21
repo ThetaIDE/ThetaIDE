@@ -1,9 +1,8 @@
+import argparse
+import json
 import os
 import sys
 from pathlib import Path
-
-import argparse
-import json
 from typing import Optional
 
 import pandas as pd

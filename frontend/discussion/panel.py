@@ -4,14 +4,16 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QPlainTextEdit, QScrollArea, QSplitter,
+from PyQt6.QtCore import QSignalBlocker, Qt, QTimer
+from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QScrollArea, QSplitter,
                              QStackedWidget, QVBoxLayout, QWidget)
 
 from src.app.pipeline.result_paths import format_run_path
 
 from ..config_panel.controls import PAGE_MARGINS, PAGE_SPACING, ConfigBox, _make_subtle_tool_button, _parameter_header
 from ..local_backend import LocalBackend
+from ..breadcrumbs import BreadcrumbTitle, tree_choices
+from ..document_tabs import DocumentTabs
 from ..widgets import SmoothScrollArea, label
 from . import latex, model
 from .document_view import DocumentPage
@@ -179,13 +181,15 @@ class DiscussionPanel(QWidget):
         header = QHBoxLayout(self.header_bar)
         header.setContentsMargins(12, 6, 12, 6)
         header.setSpacing(10)
-        self.title = label(NO_EXPERIMENT, "heading")
+        self.title = BreadcrumbTitle(NO_EXPERIMENT)
         header.addWidget(self.title)
         header.addStretch()
         page = QWidget()
         page_layout = QVBoxLayout(page)
         page_layout.setContentsMargins(0, 0, 0, 0)
         page_layout.setSpacing(8)
+        self.document_tabs = DocumentTabs(self._activate_tab, self._tab_choices)
+        page_layout.addWidget(self.document_tabs)
         page_layout.addWidget(self.header_bar)
         page_layout.addWidget(self.body_stack, 1)
 
@@ -203,25 +207,95 @@ class DiscussionPanel(QWidget):
         self.builder.finished.connect(lambda: self.figure_view.set_busy(False))
         self.builder.built.connect(self._built)
         self.builder.failed.connect(self._figure_error)
-        self.tree.figure_selected.connect(self.select_figure)
-        self.tree.document_selected.connect(self.select_document)
         self.tree.rename_requested.connect(self.start_rename)
         self.tree.about_to_modify.connect(self._release)
-        self.tree.experiment_selected.connect(self._experiment_selected)
+        self.tree.experiment_selected.connect(self._on_tree_selection)
+        self.tree.tree.set_document_clicks(lambda item: self.tree._figure_at(item) is not None,
+                                           self._open_clicked_document)
+        self.tree.populated.connect(self._remove_missing_tabs)
         self.discussion.textChanged.connect(self._text_changed)
         QApplication.instance().aboutToQuit.connect(self.shutdown)
 
-    def select_figure(self, path, *, reload=False):
-        path = Path(path) if path is not None else None
-        if (path is None and self.body_stack.currentIndex() == self.DOCUMENT_BODY
-                and self.tree.selected_document() == self.document_page.path):
+    def _tab_choices(self):
+        return tree_choices(
+            self.tree.tree, None, 0, lambda item: self._open_clicked_document(item, True),
+            openable=lambda item: self.tree._figure_at(item) is not None,
+        )
+
+    def _open_clicked_document(self, item, new_tab):
+        path = self.tree._figure_at(item)
+        return self.document_tabs.open_from_tree(
+            lambda separate: self._activate_tab(path, new_tab=separate), new_tab)
+
+    def _show_tab(self, path, *, new_tab=False):
+        self.document_tabs.show_document(path, path.stem, str(path.relative_to(self.paths.discussion))
+                                         if path.is_relative_to(self.paths.discussion) else str(path), new_tab=new_tab)
+
+    def _rename_tab(self, old, new):
+        self.document_tabs.rename(old, new, new.stem, new.relative_to(self.paths.discussion).as_posix())
+
+    def _remove_missing_tabs(self):
+        self.document_tabs.remove_matching(lambda path: not path.is_file())
+
+    def _save_before_switch(self):
+        try:
+            self.flush_pending_save()
+        except OSError as exc:
+            QMessageBox.warning(self, "Save failed", str(exc))
+            return False
+        return True
+
+    def _on_tree_selection(self, experiment):
+        if self.tree.tree.document_mouse_selection:
             return
+        path = self.tree.selected_document() or self.tree.selected_figure()
+        if self._show_selection(path) is False:
+            with QSignalBlocker(self.tree.tree):
+                if self.document_tabs.current_key is not None:
+                    self.tree.select_figure(self.document_tabs.current_key)
+            return
+        if path is None:
+            self._experiment_selected(experiment)
+
+    def _show_selection(self, path, *, new_tab=False):
+        if path is not None and path.suffix == latex.SUFFIX:
+            return self.select_document(path, new_tab=new_tab)
+        return self.select_figure(path, new_tab=new_tab)
+
+    def _activate_tab(self, path, *, new_tab=False):
+        if path is not None and not path.is_file():
+            return False
+        if self._show_selection(path, new_tab=new_tab) is False:
+            with QSignalBlocker(self.tree.tree):
+                if self.document_tabs.current_key is not None:
+                    self.tree.select_figure(self.document_tabs.current_key)
+            return False
+        with QSignalBlocker(self.tree.tree):
+            if path is None:
+                self.tree.tree.setCurrentItem(None)
+                self._update_title(None)
+            else:
+                self.tree.select_figure(path)
+        return True
+
+    def close_current_tab(self):
+        return self.document_tabs.close_current_tab()
+
+    def select_figure(self, path, *, reload=False, new_tab=False, clear_tab=True):
+        path = Path(path) if path is not None else None
+        if not self._save_before_switch():
+            return False
+        if path is None and clear_tab:
+            self.document_tabs.park()
+        elif path is not None:
+            self._show_tab(path, new_tab=new_tab)
+            self._update_title(self.tree._find(path))
         self._selection_generation += 1
         self._display_check.stop()
-        if not reload and self.doc is not None and path == self.doc.path:
+        if (not reload and self.doc is not None and path == self.doc.path
+                and self.body_stack.currentIndex() == self.FIGURE_BODY):
             self._display_check.start()
             return
-        self.flush_pending_save()
         self._park_document()
         self.body_stack.setCurrentIndex(self.FIGURE_BODY)
         self.builder.cancel()
@@ -357,17 +431,22 @@ class DiscussionPanel(QWidget):
             page.shutdown()
             self._documents[page.path] = page
 
-    def select_document(self, path):
+    def select_document(self, path, *, new_tab=False):
         """Show a document's source and last PDF in place of the figure columns."""
         if path is None:
-            if self.body_stack.currentIndex() == self.DOCUMENT_BODY:
-                self._park_document()
-                self.body_stack.setCurrentIndex(self.FIGURE_BODY)
-            return
+            return self.select_figure(None)
         path = Path(path)
-        if self.document_page.path == path and self.body_stack.currentIndex() == self.DOCUMENT_BODY:
-            return
-        self._park_document()
+        if self.body_stack.currentIndex() == self.FIGURE_BODY:
+            if self.select_figure(None, clear_tab=False) is False:
+                return False
+        else:
+            if not self._save_before_switch():
+                return False
+            if self.document_page.path == path:
+                self._show_tab(path)
+                return
+            self._park_document()
+        self._show_tab(path, new_tab=new_tab)
         page = self._documents.pop(path, None)
         if page is None:
             page = self.document_page if self.document_page.path is None else self._create_document_page()
@@ -378,9 +457,7 @@ class DiscussionPanel(QWidget):
             self.document_stack.removeWidget(evicted)
             evicted.deleteLater()
         self._discard_picker()
-        rel = latex.document_folder(self.paths, path)
-        self.title.setText(rel.replace("/", " / ") if rel else "Workspace")
-        self.title.setToolTip(rel)
+        self._update_title(self.tree._find(path))
         self.body_stack.setCurrentIndex(self.DOCUMENT_BODY)
         try:
             page.open(path)
@@ -407,6 +484,7 @@ class DiscussionPanel(QWidget):
             return
         self.document_page.close_document()
         self._documents.pop(path, None)
+        self._rename_tab(path, target)
         self.tree.populate(select=target)
 
     def _open_document_line(self, path, line):
@@ -484,6 +562,7 @@ class DiscussionPanel(QWidget):
             return
         self._discard_display(original)
         self.doc = None  # the old path is gone; nothing more is written there
+        self._rename_tab(original, path)
         self.tree.populate(select=path)
 
     # ── Figure toolbar ───────────────────────────────────────────────────────
@@ -497,9 +576,20 @@ class DiscussionPanel(QWidget):
             QApplication.clipboard().setImage(image)
 
     def _experiment_selected(self, experiment):
-        title = format_run_path(experiment).replace("/", " / ") if experiment else ""
-        self.title.setText(title or NO_EXPERIMENT)
-        self.title.setToolTip(title)
+        item = self.tree.tree.currentItem()
+        if item is None and experiment:
+            item = self.tree._find(experiment)
+        if item is None and experiment:
+            tree = self.tree.tree
+            self.title.set_path(format_run_path(experiment).split("/"),
+                                lambda depth: tree_choices(tree, None, depth, self.tree.open_breadcrumb_item,
+                                                           openable=self.tree.breadcrumb_openable))
+        else:
+            self._update_title(item)
+
+    def _update_title(self, item, fallback=NO_EXPERIMENT):
+        self.title.set_tree_path(self.tree.tree, item, self.tree.open_breadcrumb_item,
+                                 openable=self.tree.breadcrumb_openable, fallback=fallback)
 
     # ── Adding figures ───────────────────────────────────────────────────────
 

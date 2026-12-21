@@ -61,6 +61,34 @@ def stop_running(workspace: Path, data_dir: Path | None = None, *, wait: float =
     return False, f"The daemon (process {pid}) is still stopping after {wait:.0f} s."
 
 
+def plugin_enabled(plugin_id: str) -> bool:
+    """The window's plugin toggle: THETA_ENABLED_PLUGINS (set for child runs), then the user's settings.toml
+    ([plugins] enabled/disabled), then the plugin's default_enabled."""
+    env_state = os.environ.get("THETA_ENABLED_PLUGINS")
+    if env_state is not None:
+        try:
+            enabled = json.loads(env_state)
+        except (TypeError, json.JSONDecodeError):
+            enabled = []
+        return isinstance(enabled, list) and plugin_id in enabled
+    import tomllib
+
+    from src.app.user_settings import user_settings_path
+    try:
+        with user_settings_path().open("rb") as settings_file:
+            plugins = tomllib.load(settings_file).get("plugins", {})
+    except (OSError, tomllib.TOMLDecodeError):
+        plugins = {}
+    plugins = plugins if isinstance(plugins, dict) else {}
+    if plugin_id in plugins.get("disabled", []):
+        return False
+    if plugin_id in plugins.get("enabled", []):
+        return True
+    from src.app.core.provider_catalog import get_catalog
+    selected = get_catalog().resolve("plugin", plugin_id)
+    return bool(selected and selected[1].metadata.get("default_enabled", False))
+
+
 def headless_capabilities(catalog) -> list[tuple[Any, Any]]:
     """(package, capability) for every installed plugin that can run in the daemon."""
     return [(p, c) for p in catalog.packages for c in p.capabilities if c.kind == HEADLESS]
@@ -89,12 +117,20 @@ def choose(found: list[tuple[Any, Any]], wanted: list[str] | None,
     return chosen
 
 
-def host_parser(add_help: bool = True) -> argparse.ArgumentParser:
-    from src.app.workspace import WorkspacePaths
+def default_workspace() -> Path:
+    """The process's workspace (THETA_WORKSPACE, else the workspace at or above the current folder)."""
+    from src.app.workspace import NotAWorkspace, WorkspacePaths
+    try:
+        return WorkspacePaths.for_process().root
+    except NotAWorkspace as exc:
+        raise RuntimeError(f"{exc} Or name one with --workspace.") from None
 
+
+def host_parser(add_help: bool = True) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m frontend.daemon", description=__doc__.split("\n\n")[0],
                                      add_help=add_help)
-    parser.add_argument("--workspace", type=Path, default=WorkspacePaths.for_process().root)
+    parser.add_argument("--workspace", type=Path,
+                        help="the workspace to serve (default: THETA_WORKSPACE, else the one at or above this folder)")
     parser.add_argument("--data-dir", type=Path, help="the IDE's data folder (default: <workspace>/.thetaide)")
     parser.add_argument("--plugin", action="append", dest="plugins", metavar="ID",
                         help="serve this plugin (repeatable; default: every installed one that is turned on)")
@@ -105,6 +141,14 @@ def host_parser(add_help: bool = True) -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     first, _rest = host_parser(add_help=False).parse_known_args(argv)
+    if first.workspace is None:
+        try:
+            first.workspace = default_workspace()
+        except RuntimeError as exc:
+            if "-h" in argv or "--help" in argv:
+                host_parser().parse_args(argv)  # the host's options only: plugins come with a workspace
+            print(f"ThetaIDE daemon: {exc}", file=sys.stderr)
+            return 1
     if first.stop:
         stopped, message = stop_running(first.workspace, first.data_dir)
         print(message, file=sys.stdout if stopped else sys.stderr)
@@ -113,7 +157,6 @@ def main(argv: list[str] | None = None) -> int:
     from src.app.components.transactions import provider_lease
     from src.app.core.provider_catalog import get_catalog
     from src.app.core.provider_loader import load_capability
-    from src.app.core.run_logger_plugins import plugin_enabled
     from src.app.workspace import WorkspacePaths
 
     from .launching import data_dirs

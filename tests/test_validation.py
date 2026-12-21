@@ -1,9 +1,17 @@
-from unittest.mock import MagicMock, patch
-
 import pytest
 
 from src.app.pipeline.exceptions import ConfigurationError
-from src.app.pipeline.validation import list_paradigms, validate_experiment_config
+from src.app.pipeline.validation import check_experiment, list_paradigms
+from workspace_helpers import workspace_paths
+from src.app.workspace import workspace_layout
+
+
+def check(cfg):
+    """The notices of a valid experiment; its problems raised together otherwise."""
+    problems, notices = check_experiment(cfg, "test_exp")
+    if problems:
+        raise ConfigurationError("\n".join(map(str, problems)))
+    return notices
 
 
 def MockCfg(**kwargs):
@@ -59,10 +67,10 @@ def _declare_test_providers(tmp_path, monkeypatch):
     """Preflight exercises real native declarations rather than registry side effects."""
     import json
     from src.app.workspace import WorkspacePaths
-    paths=WorkspacePaths(tmp_path/'providers')
+    paths=workspace_paths(tmp_path/'providers')
     for kind, names in [('algorithm',['ppo','cql','iql','cew','unsupported_algo']),('model',['dnn','mlp_classifier']),('env',['cartpole','mimic'])]:
         for name in names:
-            root=paths.user(kind)/name;root.mkdir(parents=True)
+            root=paths.components/name;root.mkdir(parents=True)
             (root/'provider.py').write_text('class Provider: pass\n')
             paradigms=['online_rl'] if name=='ppo' else ['offline_rl'] if kind=='algorithm' else []
             capability={'id':name,'kind':kind,'entry_point':'provider.py:Provider'}
@@ -78,29 +86,25 @@ def _declare_test_providers(tmp_path, monkeypatch):
     return paths
 
 
-@patch("src.app.pipeline.validation._load_raw_experiment_yaml", return_value={})
-def test_missing_paradigm(mock_yaml, mock_cfg_online):
+def test_missing_paradigm(mock_cfg_online):
     mock_cfg_online.merge_with({"paradigm": None})
     with pytest.raises(ConfigurationError, match="has no 'paradigm' declared"):
-        validate_experiment_config(mock_cfg_online, "test_exp")
+        check(mock_cfg_online)
 
 
-@patch("src.app.pipeline.validation._load_raw_experiment_yaml", return_value={})
-def test_unknown_paradigm(mock_yaml, mock_cfg_online):
+def test_unknown_paradigm(mock_cfg_online):
     mock_cfg_online.merge_with({"paradigm": "unknown_xyz"})
     with pytest.raises(ConfigurationError, match="Unknown paradigm 'unknown_xyz'"):
-        validate_experiment_config(mock_cfg_online, "test_exp")
+        check(mock_cfg_online)
 
 
-@patch("src.app.pipeline.validation._load_raw_experiment_yaml", return_value={})
-def test_eval_episodes_need_a_paradigm_that_allows_them(mock_yaml, mock_cfg_supervised):
+def test_eval_episodes_need_a_paradigm_that_allows_them(mock_cfg_supervised):
     mock_cfg_supervised.merge_with({"eval_episodes": 100, "group": "", "experiment_id": ""})
-    with pytest.raises(ConfigurationError, match="disables simulated gym rollouts"):
-        validate_experiment_config(mock_cfg_supervised, "test_exp")
+    with pytest.raises(ConfigurationError, match="has no simulator to evaluate in"):
+        check(mock_cfg_supervised)
 
 
-@patch("src.app.pipeline.validation._load_raw_experiment_yaml", return_value={})
-def test_missing_methods_online_rl(mock_yaml, mock_cfg_online):
+def test_missing_methods_online_rl(mock_cfg_online):
     mock_cfg_online["methods"] = {}
     mock_cfg_online.merge_with({
         "paradigm": "online_rl",
@@ -109,31 +113,28 @@ def test_missing_methods_online_rl(mock_yaml, mock_cfg_online):
         "experiment_id": "",
     })
     with pytest.raises(ConfigurationError, match="declares no enabled methods"):
-        validate_experiment_config(mock_cfg_online, "test_exp")
+        check(mock_cfg_online)
 
 
-@patch("src.app.pipeline.validation._load_raw_experiment_yaml", return_value={})
-def test_supervised_paradigm_passes_without_component_plugins(mock_yaml, mock_cfg_supervised, monkeypatch):
+def test_supervised_paradigm_passes_without_component_plugins(mock_cfg_supervised, monkeypatch):
     """Paradigm validation can be tested without requiring optional model or dataset plugins."""
-    monkeypatch.setattr("src.app.pipeline.validation.find_missing_components", lambda _cfg, **kwargs: [])
+    monkeypatch.setattr("src.app.pipeline.validation._missing_selections", lambda *args, **kwargs: [])
     monkeypatch.setattr("src.app.pipeline.validation._validate_offline_dataset_paths", lambda _cfg, _notices, **kwargs: None)
-    notices = validate_experiment_config(mock_cfg_supervised, "test_exp")
+    notices = check(mock_cfg_supervised)
     assert isinstance(notices, list)
 
 
-@patch("src.app.pipeline.validation._load_raw_experiment_yaml", return_value={})
-def test_successful_validation_online_rl(mock_yaml, mock_cfg_online, _declare_test_providers, monkeypatch):
+def test_successful_validation_online_rl(mock_cfg_online, _declare_test_providers, monkeypatch):
     monkeypatch.chdir(_declare_test_providers.root)
-    notices = validate_experiment_config(mock_cfg_online, "test_exp")
+    notices = check(mock_cfg_online)
     assert isinstance(notices, list)
 
 
-@patch("src.app.pipeline.validation._load_raw_experiment_yaml", return_value={"eval_episodes": 5})
-def test_offline_rl_accepts_an_environment_evaluation(mock_yaml, mock_cfg_offline):
+def test_offline_rl_accepts_an_environment_evaluation(mock_cfg_offline):
     mock_cfg_offline.merge_with({"paradigm": "offline_rl", "group": "", "experiment_id": ""})
     # The evaluation passes; validation goes on to the missing dataset.
     with pytest.raises(ConfigurationError, match="requires a valid dataset"):
-        validate_experiment_config(mock_cfg_offline, "test_exp")
+        check(mock_cfg_offline)
 
 
 def test_list_paradigms_includes_base_paradigms():
@@ -144,84 +145,76 @@ def test_list_paradigms_includes_base_paradigms():
     assert "online_rl" in paradigms
 
 
-@patch("src.app.pipeline.validation._load_raw_experiment_yaml", return_value={})
-def test_cql_forbidden_in_supervised(mock_yaml, mock_cfg_supervised):
+def test_cql_forbidden_in_supervised(mock_cfg_supervised):
     """Supervised paradigm must reject RL agents like cql."""
     mock_cfg_supervised["methods"] = {
         "cql_dnn": {"agent": "cql", "model": "dnn"}
     }
     with pytest.raises(ConfigurationError, match="does not use RL agent harnesses"):
-        validate_experiment_config(mock_cfg_supervised, "test_exp")
+        check(mock_cfg_supervised)
 
 
-@patch("src.app.pipeline.validation._load_raw_experiment_yaml", return_value={})
-def test_ppo_forbidden_in_offline_rl(mock_yaml, mock_cfg_offline):
+def test_ppo_forbidden_in_offline_rl(mock_cfg_offline):
     """Offline RL paradigm must reject online agents like ppo."""
     mock_cfg_offline["methods"] = {
         "ppo_dnn": {"agent": "ppo", "model": "dnn"}
     }
     with pytest.raises(ConfigurationError, match=r"requires paradigm in \['online_rl'\]; got 'offline_rl'"):
-        validate_experiment_config(mock_cfg_offline, "test_exp")
+        check(mock_cfg_offline)
 
 
-@patch("src.app.pipeline.validation._load_raw_experiment_yaml", return_value={})
-def test_disallowed_agent_in_online_rl(mock_yaml, mock_cfg_online):
+def test_disallowed_agent_in_online_rl(mock_cfg_online):
     """An algorithm that declares another paradigm is blocked in online_rl."""
     mock_cfg_online["methods"] = {
         "bad_method": {"agent": "unsupported_algo", "model": "dnn"}
     }
     with pytest.raises(ConfigurationError, match=r"requires paradigm in \['offline_rl'\]; got 'online_rl'"):
-        validate_experiment_config(mock_cfg_online, "test_exp")
+        check(mock_cfg_online)
 
 
-@patch("src.app.pipeline.validation._load_raw_experiment_yaml", return_value={})
-def test_cql_forbidden_in_online_rl(mock_yaml, mock_cfg_online):
+def test_cql_forbidden_in_online_rl(mock_cfg_online):
     """Online RL paradigm must reject offline agents like cql."""
     mock_cfg_online["methods"] = {
         "cql_dnn": {"agent": "cql", "model": "dnn"}
     }
     with pytest.raises(ConfigurationError, match=r"requires paradigm in \['offline_rl'\]; got 'online_rl'"):
-        validate_experiment_config(mock_cfg_online, "test_exp")
+        check(mock_cfg_online)
 
 
-@patch("src.app.pipeline.validation._load_raw_experiment_yaml", return_value={})
-def test_iql_forbidden_in_online_rl(mock_yaml, mock_cfg_online):
+def test_iql_forbidden_in_online_rl(mock_cfg_online):
     """Online RL paradigm must reject offline agents like iql."""
     mock_cfg_online["methods"] = {
         "iql_dnn": {"agent": "iql", "model": "dnn"}
     }
     with pytest.raises(ConfigurationError, match=r"requires paradigm in \['offline_rl'\]; got 'online_rl'"):
-        validate_experiment_config(mock_cfg_online, "test_exp")
+        check(mock_cfg_online)
 
 
-@patch("src.app.pipeline.validation._load_raw_experiment_yaml", return_value={})
-def test_cew_forbidden_in_online_rl(mock_yaml, mock_cfg_online):
+def test_cew_forbidden_in_online_rl(mock_cfg_online):
     """Online RL paradigm must reject offline agents like cew."""
     mock_cfg_online["methods"] = {
         "cew_dnn": {"agent": "cew", "model": "dnn"}
     }
     with pytest.raises(ConfigurationError, match=r"requires paradigm in \['offline_rl'\]; got 'online_rl'"):
-        validate_experiment_config(mock_cfg_online, "test_exp")
+        check(mock_cfg_online)
 
 
-@patch("src.app.pipeline.validation._load_raw_experiment_yaml", return_value={})
-def test_method_missing_model_raises(mock_yaml, mock_cfg_offline):
+def test_method_missing_model_raises(mock_cfg_offline):
     """Methods missing required 'model' key must raise ConfigurationError."""
     mock_cfg_offline["methods"] = {
         "broken_method": {"agent": "cql"}
     }
     with pytest.raises(ConfigurationError, match="missing required key 'model'"):
-        validate_experiment_config(mock_cfg_offline, "test_exp")
+        check(mock_cfg_offline)
 
 
-@patch("src.app.pipeline.validation._load_raw_experiment_yaml", return_value={})
-def test_offline_rl_method_missing_agent_raises(mock_yaml, mock_cfg_offline):
+def test_offline_rl_method_missing_agent_raises(mock_cfg_offline):
     """Offline RL methods missing required 'agent' key must raise ConfigurationError."""
     mock_cfg_offline["methods"] = {
         "dnn_only": {"model": "dnn"}
     }
     with pytest.raises(ConfigurationError, match="requires an agent harness"):
-        validate_experiment_config(mock_cfg_offline, "test_exp")
+        check(mock_cfg_offline)
 
 
 def test_algorithm_declares_its_own_paradigms(tmp_path, monkeypatch):
@@ -231,7 +224,7 @@ def test_algorithm_declares_its_own_paradigms(tmp_path, monkeypatch):
     from src.app.core.requirements import compatibility
     from src.app.workspace import WorkspacePaths
 
-    method_dir = tmp_path / "src" / "usr" / "algorithms" / "custom_agent"
+    method_dir = tmp_path / workspace_layout("components") / "custom_agent"
     method_dir.mkdir(parents=True, exist_ok=True)
     (method_dir / ".theta_component.json").write_text(json.dumps({"id":"custom_agent","name":"Custom agent","kind":"algorithm","version":"1.0.0","storage_version":3,"api_version":1,"capabilities":[{"id":"custom_agent","kind":"algorithm","entry_point":"agent.py:Agent","requires":[{"level":"warn","config":"paradigm","in":["offline_rl"],"message":"Only tested offline."}]}],"payload":{"implementations":["agent.py"],"resources":[],"configs":{}}}), encoding="utf-8")
     (method_dir / "agent.py").write_text("class Agent: pass\n")
@@ -267,13 +260,12 @@ def test_find_missing_components_detects_uninstalled_components():
     assert not any("fixture_encoder" in m for m in missing)
 
 
-@patch("src.app.pipeline.validation._load_raw_experiment_yaml", return_value={})
-def test_missing_components_raises_configuration_error(mock_yaml, mock_cfg_online):
-    """validate_experiment_config must raise ConfigurationError when components are missing."""
+def test_missing_components_raises_configuration_error(mock_cfg_online):
+    """Uninstalled components are reported by name."""
     mock_cfg_online["methods"] = {
         "bad_model_method": {"agent": "ppo", "model": "nonexistent_model_123"}
     }
     with pytest.raises(ConfigurationError, match="references missing component"):
-        validate_experiment_config(mock_cfg_online, "test_exp")
+        check(mock_cfg_online)
 
 

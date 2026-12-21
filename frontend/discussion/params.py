@@ -23,13 +23,14 @@ import copy
 
 from PyQt6 import sip
 from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal
-from PyQt6.QtWidgets import QApplication, QLayout, QLineEdit, QWidget
+from PyQt6.QtWidgets import QApplication, QLineEdit, QWidget
 
 from ..config_panel.controls import (ConfigBox, IndentedHierarchyBlock, ParameterForm,
                                      _collapsible_parameter_label, _make_param_adder_button,
                                      _make_subtle_tool_button, _parameter_row)
 from ..config_panel.editors import ChoiceListEditor, schema_kind, set_error, value_editor
 from ..config_panel.rendering import ParameterNode, render_nodes
+from ..widgets import clear_layout
 from .model import FIGURE_SOURCES, FigureError, target_runs
 from .sources import populate_sources, source_label
 
@@ -47,19 +48,6 @@ def initial_value(schema: dict):
         value = schema.get("minimum", 0)
         return int(value) if kind == "integer" else value
     return {"string": "", "boolean": False, "array": [], "object": {}}.get(kind)
-
-
-def _clear(layout: QLayout):
-    while layout.count():
-        item = layout.takeAt(0)
-        widget, child = item.widget(), item.layout()
-        if widget is not None:
-            widget.hide()
-            widget.setParent(None)  # out of the box at once; deleted later
-            widget.deleteLater()
-        elif child is not None:
-            _clear(child)
-            child.deleteLater()
 
 
 class RenamableTitle:
@@ -174,7 +162,7 @@ class ParametersBox(RenamableTitle, ConfigBox):
     def render(self):
         self._render_pending = False
         self.name_editor = None
-        _clear(self.layout)
+        clear_layout(self.layout)
         self.editors, self.groups = {}, {}
         properties = self.doc.schema().get("properties") or {}
         values = self.doc.values()

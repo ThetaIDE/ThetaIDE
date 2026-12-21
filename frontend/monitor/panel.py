@@ -5,10 +5,9 @@ the queue) stays on the host window, which the rest of the app also reads.
 """
 from __future__ import annotations
 
-from ..method_labels import monitor_method_label, parent_trial_label
+from ..method_labels import live_legend_labels, parent_trial_label
 
 from typing import TYPE_CHECKING
-from html import escape
 
 from PyQt6.QtCore import QEvent, Qt, QTimer
 from PyQt6.QtWidgets import (
@@ -25,15 +24,16 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from src.app.pipeline.result_paths import SAVED_RUN_NAME, format_run_path
+from src.app.pipeline.result_paths import SAVED_RUN_NAME, format_run_path, result_experiment_id, saved_run_label
 
 from ..model import LIVE_STATUSES, METRIC_COLUMNS, available_metrics, remote_run_is_active
 from ..results.metrics_catalog import describe, group_sort_key, metric_group
 from ..queue_panel import QueuePanel
-from ..theme import theme_color
+from ..breadcrumbs import BreadcrumbButton, BreadcrumbTitle, BreadcrumbChoice
 from ..widgets import ElidedLabel, label
 from .live_view import PALETTE, ChartsView, StatusStrip, SystemView, latest_problem
 from .pipeline_strip import PipelineStrip, pipeline_segments
+from ..run_legend import RunLegend
 from .runs_sidebar import RunsSidebar
 
 if TYPE_CHECKING:
@@ -188,6 +188,7 @@ class MonitorPanel(QWidget):
         self._history_pending = False
         self._history = ([], {})
         self._display_lives = {}
+        self._overview_inputs = ({}, {}, False)
         self._deferred_sweep_view = False
         # The runs list lives in the Plots tab (the window places it there): its ticks choose what the Plot
         # Viewer draws. This panel shows only the current or most recent run (host.selected).
@@ -206,56 +207,33 @@ class MonitorPanel(QWidget):
         self.site_sync = MonitorSiteSyncControl(self, runs_provider=lambda: getattr(host, 'runs', []),
                                                 run_provider=self._current_run)
         self.site_sync.synced.connect(lambda _: host.site_synced())
-        # Long names give way first, ending in … (the full text is on the tooltip), so the row fits.
-        self.run_title = ElidedLabel("Your next experiment")
-        self.run_title.setObjectName("heading")
+        self.run_title = BreadcrumbTitle("Your next experiment")
         self.run_caption = ElidedLabel("Configure an experiment, then launch training.")
         self.run_caption.setObjectName("muted")
-        for widget in (self.run_title, self.run_caption):
-            widget.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        self.run_caption.setProperty("typographyRole", "subtitle")
         title_block = QWidget()
         title_layout = QVBoxLayout(title_block)
         title_layout.setContentsMargins(0, 0, 0, 0)
         title_layout.setSpacing(2)
         title_row = QHBoxLayout()
         title_row.setContentsMargins(0, 0, 0, 0)
-        title_row.setSpacing(0)
+        title_row.setSpacing(6)
         title_row.addWidget(self.run_title)
-        self.run_title.hide()
-        self.group_button = QPushButton()
-        self.experiment_button = QPushButton()
-        for button, tooltip in ((self.group_button, "Choose an experiment group"),
-                                (self.experiment_button, "Choose an experiment to monitor")):
-            button.setObjectName("monitorMethodTitle")
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setToolTip(tooltip)
+        self.run_title.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        for level in ("method", "trial", "seed"):
+            crumb = BreadcrumbTitle(leading_separator=True)
+            crumb.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+            button = BreadcrumbButton()
+            crumb.set_path([""], buttons={0: button})
+            # Method and trial menus are updated with the live metrics snapshot.
             button.setMenu(QMenu(button))
-            button.menu().setObjectName("monitorTitleMenu")
-            button.menu().aboutToShow.connect(self._refresh_run_selectors)
-            title_row.addWidget(button)
-        self.method_button = QPushButton()
-        self.method_button.setObjectName("monitorMethodTitle")
-        self.method_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.method_button.setToolTip("Choose a method to monitor")
-        self.method_button.setMenu(QMenu(self.method_button))
-        self.method_button.menu().setObjectName("monitorTitleMenu")
-        self.method_button.hide()
-        title_row.addWidget(self.method_button)
-        self.trial_button = QPushButton()
-        self.trial_button.setObjectName("monitorMethodTitle")
-        self.trial_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.trial_button.setToolTip("Choose the sweep overview or a trial")
-        self.trial_button.setMenu(QMenu(self.trial_button))
-        self.trial_button.menu().setObjectName("monitorTitleMenu")
-        self.trial_button.hide()
-        title_row.addWidget(self.trial_button)
+            setattr(self, f"{level}_title", crumb)
+            setattr(self, f"{level}_button", button)
+            crumb.hide()
+            button.hide()
+            title_row.addWidget(crumb)
         title_row.addStretch()
         title_layout.addLayout(title_row)
-        self.method_legend = QLabel()
-        self.method_legend.setObjectName("muted")
-        self.method_legend.setTextFormat(Qt.TextFormat.RichText)
-        self.method_legend.setWordWrap(True)
-        title_layout.addWidget(self.method_legend)
         title_layout.addWidget(self.run_caption)
         layout.addWidget(title_block)
         self.status_strip.badge.hide()
@@ -343,6 +321,10 @@ class MonitorPanel(QWidget):
         for view in self._views.values():
             self.views.addWidget(view)
         self.views.currentChanged.connect(lambda _: self.refresh_live())
+        self.method_legend = RunLegend()
+        self.method_legend.visibility_changed.connect(self._draw_overview)
+        self.method_legend.hide()
+        layout.addWidget(self.method_legend)
         layout.addWidget(self.views, 1)
         from .tuning import TuningMonitorSlot
         self._tuning_monitors = TuningMonitorSlot(self)
@@ -647,47 +629,57 @@ class MonitorPanel(QWidget):
             self.site_sync.refresh_target()
         selected = self._current_run()
         if not selected:
-            self.group_button.hide()
-            self.experiment_button.hide()
-            self.run_title.show()
+            self.run_title.setText("No live training")
             return
-        self.run_title.hide()
-        self.group_button.show()
-        self.experiment_button.show()
-        group_for = lambda run: (run.get("backend") or {}).get("group") or "Ungrouped"
-        group = group_for(selected)
-        self.group_button.setText(group)
-        self.experiment_button.setText(f" / {short_run_name(run_display_name(selected))}")
-        self.experiment_button.setToolTip(format_run_path(
-            (selected.get("backend") or {}).get("experiment_id") or run_display_name(selected)
-        ))
-        runs = self._monitor_runs()
-        menu = self.group_button.menu()
-        groups = {}
-        for run in runs:
-            groups.setdefault(group_for(run), run["id"])
-        groups[group] = selected["id"]
-        group_key = group, tuple(groups.items())
-        if not menu.isVisible() and group_key != getattr(menu, "_run_key", None):
-            menu._run_key = group_key
-            menu.clear()
-            for name, run_id in groups.items():
-                action = menu.addAction(name)
-                action.setCheckable(True)
-                action.setChecked(name == group)
-                action.triggered.connect(lambda checked=False, key=run_id: self._select_monitor_id(key))
-        menu = self.experiment_button.menu()
-        entries = tuple((run["id"], f"{short_run_name(run_display_name(run))} · {run.get('status', '')}")
-                        for run in runs if group_for(run) == group)
-        experiment_key = selected["id"], entries
-        if not menu.isVisible() and experiment_key != getattr(menu, "_run_key", None):
-            menu._run_key = experiment_key
-            menu.clear()
-            for run_id, title in entries:
-                action = menu.addAction(title)
-                action.setCheckable(True)
-                action.setChecked(run_id == selected["id"])
-                action.triggered.connect(lambda checked=False, key=run_id: self._select_monitor_id(key))
+        path = self._run_path(selected)
+        self.run_title.set_path(self._run_path_labels(path), lambda depth: self._run_choices(path[:depth], selected["id"]))
+
+    @staticmethod
+    def _run_path(run):
+        group = (run.get("backend") or {}).get("group") or "Ungrouped"
+        run_name = run_display_name(run)
+        experiment = result_experiment_id(run_name)
+        path = (run_name if experiment == run_name else f"{experiment}/{saved_run_label(run_name)}")
+        return (group, *path.split("/"))
+
+    @staticmethod
+    def _run_path_labels(path):
+        return [path[0], *short_run_name("/".join(path[1:])).split("/")] if len(path) > 1 else list(path)
+
+    def _run_choices(self, parent, selected_id):
+        children = {}
+        for run in self._monitor_runs():
+            path = self._run_path(run)
+            if path[:len(parent)] == parent and len(path) > len(parent):
+                children.setdefault(path[len(parent)], []).append((path, run))
+        for name, runs in children.items():
+            prefix = (*parent, name)
+            label = self._run_path_labels(prefix)[-1]
+            exact = [(path, run) for path, run in runs if path == prefix]
+            if len(runs) == 1 and exact:
+                run = exact[0][1]
+                yield self._run_choice(label, run, selected_id)
+                continue
+
+            def descendants(prefix=prefix, exact=exact, label=label):
+                for _, run in exact:
+                    yield self._run_choice(label, run, selected_id)
+                yield from self._run_choices(prefix, selected_id)
+
+            yield BreadcrumbChoice(label, children=descendants, current=any(run["id"] == selected_id for _, run in runs))
+
+    def _run_choice(self, label, run, selected_id):
+        run_id = run["id"]
+        if status := run.get("status"):
+            label = f"{label} · {status}"
+        return BreadcrumbChoice(label, lambda: self._select_monitor_id(run_id), current=run_id == selected_id)
+
+    def _set_title_level(self, level, text=""):
+        button = getattr(self, f"{level}_button")
+        button.setText(text)
+        button.setToolTip(text)
+        button.setVisible(bool(text))
+        getattr(self, f"{level}_title").setVisible(bool(text))
 
     def _select_monitor_id(self, run_id):
         run = next((item for item in self._monitor_runs() if item["id"] == run_id), None)
@@ -738,9 +730,6 @@ class MonitorPanel(QWidget):
         self._refresh_run_selectors()
         config = run["config"]
         live = not run["simulated"]
-        title = short_run_name(run_display_name(run))
-        group = (run.get("backend") or {}).get("group")
-        self.run_title.setText(f"{group} / {title}" if group else title)
         if live:
             from src.app.workspace import WorkspacePaths
             results = WorkspacePaths.for_process().results_relative
@@ -750,6 +739,7 @@ class MonitorPanel(QWidget):
             where, stored = "", f"Simulated demo run (in-memory)  ·  {host.jobs.store_path}"
         about = f"{run_setup_label(run, config)}\n{stored}"
         self.run_title.setToolTip(about)
+        self.run_title.buttons[-1].setToolTip(about)
         self.run_caption.setToolTip(about)
 
         note = None  # only what the run is waiting for: where its files are is on the title's tooltip
@@ -827,10 +817,11 @@ class MonitorPanel(QWidget):
             self._deferred_sweep_view = False
             self._refresh_run_selectors()
             self.run_title.setText("No live training")
-            self.method_legend.clear()
+            self._overview_inputs = ({}, {}, False)
+            self.method_legend.set_runs(None, {}, live_legend_labels)
             self.method_legend.hide()
-            self.method_button.hide()
-            self.trial_button.hide()
+            for level in ("method", "trial", "seed"):
+                self._set_title_level(level)
             self.problem_bar.hide()
             self.focused_agent = self.pipeline_strip.focused = None
             self.pipeline_strip.segments = []
@@ -950,15 +941,22 @@ class MonitorPanel(QWidget):
             f"{method} · {study['study']} · trial {trial['id']}": method
             for method, study in studies for trial in study.get("trials", [])
         }
-        selected_method = trial_methods.get(parent_trial_label(self.focused_agent or ""), self.focused_agent or "")
+        def method_for(source):
+            parent = source.split(" · seed ", 1)[0]
+            return trial_methods.get(parent, parent)
+
+        method_sources = {}
+        for source in methods:
+            method_sources.setdefault(method_for(source), []).append(source)
+        focused = self.focused_agent or ""
+        selected_method = method_for(focused)
         selected_study = None
         if self._focused_sweep and view is self.sweep_view:
             for method, study in studies:
                 if f"{method}:{study['study']}" == self._focused_sweep:
                     selected_method, selected_study = method, study
                     break
-        method_names = list(dict.fromkeys(
-            [trial_methods.get(parent_trial_label(name), name) for name in methods] + list(sweep_methods)))
+        method_names = list(dict.fromkeys([*method_sources, *sweep_methods]))
         if selected_method not in method_names:
             selected_method = method_names[0] if method_names else ""
         method_entries = []
@@ -967,38 +965,56 @@ class MonitorPanel(QWidget):
                 study = sweep_methods[name][0]
                 method_entries.append((name, name == selected_method, f"{name}:{study['study']}", True))
             else:
-                method_entries.append((name, name == selected_method, name, False))
+                sources = method_sources[name]
+                source = focused if focused in sources else sources[0]
+                method_entries.append((name, name == selected_method, source, False))
         self._update_selection_menu(menu, method_entries)
         method_studies = sweep_methods.get(selected_method, [])
         trial_entries = []
+        focused_trial = parent_trial_label(focused)
+        trial_label = "Sweep"
+        seed_sources = method_sources.get(selected_method, []) if not method_studies else []
         for study in method_studies:
             key = f"{selected_method}:{study['study']}"
-            trial_entries.append(("Sweep", study is selected_study, key, True))
+            sweep_label = "Sweep" if len(method_studies) == 1 else f"Sweep · {study['study']}"
+            trial_entries.append((sweep_label, study is selected_study, key, True))
+            if study is selected_study:
+                trial_label = sweep_label
             for trial in study.get("trials", []):
                 name = f"{selected_method} · {study['study']} · trial {trial['id']}"
                 if not live or trial.get("state") != "running":
                     continue
-                for source in lives_by_trial.get(name, ()):
-                    if lives[source].finish:
-                        continue
-                    suffix = " / Seed " + source.split(" · seed ", 1)[1] if " · seed " in source else ""
-                    trial_entries.append((f"Trial {trial['id']}" + suffix,
-                                          source == self.focused_agent and selected_study is None, source, False))
+                sources = [source for source in lives_by_trial.get(name, ()) if not lives[source].finish]
+                if not sources:
+                    continue
+                label = f"Trial {trial['id']}"
+                if len(method_studies) > 1:
+                    label += f" · {study['study']}"
+                selected_trial = name == focused_trial and selected_study is None
+                trial_entries.append((label, selected_trial, focused if selected_trial else sources[0], False))
+                if selected_trial:
+                    trial_label = label
+                    seed_sources = sources
+        seed_entries = []
+        seed_label = ""
+        for source in seed_sources:
+            _, _, seed = source.partition(" · seed ")
+            if seed:
+                label = f"Seed {seed}"
+                seed_entries.append((label, source == focused, source, False))
+                if source == focused:
+                    seed_label = label
         self._update_selection_menu(trial_menu, trial_entries)
-        trial_label = "Sweep" if selected_study is not None else (
-            "Trial " + self.focused_agent.split(" · trial ", 1)[1]
-            if self.focused_agent and " · trial " in self.focused_agent else "Sweep")
-        self.method_button.setText(f" / {selected_method}" if selected_method else "")
-        self.method_button.setVisible(bool(method_names))
-        self.trial_button.setText(f" / {trial_label}")
-        self.trial_button.setVisible(bool(method_studies))
+        self._update_selection_menu(self.seed_button.menu(), seed_entries)
+        self._set_title_level("method", selected_method.rsplit("/", 1)[-1])
+        self._set_title_level("trial", trial_label if method_studies else "")
+        self._set_title_level("seed", seed_label)
         shown = self.shown_lives(lives)
         colors = {name: PALETTE[i % len(PALETTE)] for i, name in enumerate(methods)}
-        self.method_legend.setText(" &nbsp; ".join(
-            f'<span style="color:{theme_color(colors[name])}">●</span> {escape(monitor_method_label(name))}'
-            for name in shown
-        ))
-        self.method_legend.setVisible(bool(shown) and view is not self.sweep_view)
+        self._overview_inputs = (shown, colors, live)
+        self.method_legend.set_runs(run["id"], {name: color for name, color in colors.items() if name in shown},
+                                    live_legend_labels)
+        self.method_legend.setVisible(bool(shown) and view is self.overview_page)
         self.pipeline_strip.segments = pipeline_segments(list((run.get("backend") or {}).get("agents") or []), lives)
         # The bottom bar: the newest warning or error (with the log), else what the run is waiting for.
         problem = latest_problem(lives)
@@ -1011,11 +1027,16 @@ class MonitorPanel(QWidget):
         self.open_log.setVisible(problem is not None)
         self.problem_bar.setVisible(problem is not None or bool(self.status_note))
         if view is self.overview_page:
-            self.charts_view.show_lives(shown, colors, live, comparing=False)
-            self.visuals_view.show_lives(shown)
-            self.diagnostics_section.setVisible(bool(self.visuals_view.references))
-            self.system_view.show_lives(shown, colors)
-            self.system_section.setVisible(any(each.system for each in shown.values()))
+            self._draw_overview()
+
+    def _draw_overview(self):
+        lives, colors, live = self._overview_inputs
+        shown = {name: each for name, each in lives.items() if self.method_legend.includes(name)}
+        self.charts_view.show_lives(shown, colors, live, comparing=False)
+        self.visuals_view.show_lives(shown)
+        self.diagnostics_section.setVisible(bool(self.visuals_view.references))
+        self.system_view.show_lives(shown, colors)
+        self.system_section.setVisible(any(each.system for each in shown.values()))
 
     def shown_lives(self, lives):
         """The shown run's agents, with the focused one drawn last.

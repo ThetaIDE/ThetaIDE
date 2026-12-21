@@ -1,30 +1,63 @@
 """A validation does its discovery once, and the validation process reloads providers only when they change."""
 import io
 import json
+import os
 from pathlib import Path
 
-from frontend.model import BASE_EXPERIMENT
+BASE_EXPERIMENT = "thetaide/cartpole_ppo_reference"
 from src.app.workspace import WorkspacePaths
 
 
-def test_provider_fingerprint_follows_provider_sources_not_config_yaml(tmp_path):
-    from src.app.services.config_service import _inputs_fingerprint, provider_fingerprint
+def test_provider_fingerprint_follows_provider_sources_not_config_yaml(tmp_path, monkeypatch):
+    from src.app.services.config_service import inputs_fingerprint, provider_fingerprint
 
     paths = WorkspacePaths(tmp_path, application=tmp_path / "application")
-    source = paths.research / "models/example.py"
+    source = paths.components / "example.py"
     source.parent.mkdir(parents=True)
     source.write_text("value = 1\n")
-    profile = paths.config / "model/example.yaml"
+    profile = paths.profiles / "model/example.yaml"
     profile.parent.mkdir(parents=True)
     profile.write_text("hidden: 8\n")
-    providers, inputs = provider_fingerprint(paths), _inputs_fingerprint(paths)
+    provider_memo, config_memo = {}, {}
+    reads = []
+    read_bytes = Path.read_bytes
 
-    profile.write_text("hidden: 16\n")
-    assert provider_fingerprint(paths) == providers  # a config edit never re-imports providers
-    assert _inputs_fingerprint(paths) != inputs  # but a cached check of it is stale
+    def counted(file):
+        reads.append(file)
+        return read_bytes(file)
 
+    monkeypatch.setattr(Path, "read_bytes", counted)
+    providers = provider_fingerprint(paths, memo=provider_memo)
+    inputs = inputs_fingerprint(paths, providers=providers, memo=config_memo)
+    assert reads == [source, profile]
+    reads.clear()
+    before = profile.stat()
+    profile.write_text("hidden: 9\n")
+    os.utime(profile, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert provider_fingerprint(paths, memo=provider_memo) == providers
+    assert inputs_fingerprint(paths, providers=providers, memo=config_memo) != inputs
+    assert reads == ([source, profile] if os.name == "nt" else [profile])
     source.write_text("value = 2\n")
-    assert provider_fingerprint(paths) != providers
+    assert provider_fingerprint(paths, memo=provider_memo) != providers
+    profile.unlink()
+    inputs_fingerprint(paths, providers=providers, memo=config_memo)
+    assert profile not in config_memo
+
+
+def test_fingerprint_checks_contents_when_stat_cannot_track_changes(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from src.app import file_revisions
+
+    source = tmp_path / "config.yaml"
+    source.write_text("seed: 1\n")
+    before = file_revisions.file_revision([source])
+    source.write_text("seed: 2\n")
+    stat = source.stat()
+    stamp = stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size
+    memo = {source: (stamp, hash(b"seed: 1\n"))}  # Simulate a stat result that cannot distinguish the edit.
+    monkeypatch.setattr(file_revisions, "os", SimpleNamespace(name="nt"))
+    assert file_revisions.file_revision([source], memo) != before
 
 
 def test_one_check_scans_the_workspace_for_components_once(fixture_workspace, monkeypatch):
@@ -61,10 +94,17 @@ def test_worker_reloads_providers_only_when_their_inputs_change(tmp_path, monkey
     events = []
     monkeypatch.setattr(services, "configure_workspace", lambda paths: None)
     monkeypatch.setattr(WorkspacePaths, "for_process", classmethod(lambda cls: WorkspacePaths(tmp_path)))
-    monkeypatch.setattr(config_service, "provider_fingerprint", lambda paths: next(fingerprints))
+    monkeypatch.setattr(config_service, "provider_fingerprint", lambda paths, *, memo: next(fingerprints))
     monkeypatch.setattr(provider_loader, "invalidate", lambda paths: events.append("reload"))
     monkeypatch.setattr(config_service, "clear_compose_cache", lambda: events.append("clear"))
-    monkeypatch.setattr(config_service, "compose_report", lambda *args, workspace: events.append("compose") or {"valid": True})
+    revisions = []
+    def compose(*args, workspace, input_revision):
+        revisions.append(input_revision)
+        events.append("compose")
+        return {"valid": True}
+
+    monkeypatch.setattr(config_service, "inputs_fingerprint", lambda paths, *, providers, memo: providers)
+    monkeypatch.setattr(config_service, "compose_report", compose)
 
     def launch(experiment, overrides, *, overwrite, active_jobs, workspace):
         events.append("launch")
@@ -81,4 +121,5 @@ def test_worker_reloads_providers_only_when_their_inputs_change(tmp_path, monkey
     validation_worker.main()
 
     assert events == ["reload", "clear", "compose", "compose", "launch", "reload", "clear", "compose", "compose"]
+    assert revisions == [1, 1, 2, 2]
     assert json.loads(replies[2].read_text()) == {"data": None, "error": "taken", "launch_conflict": True}

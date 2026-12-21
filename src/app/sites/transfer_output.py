@@ -1,6 +1,4 @@
 """Per-transfer console output, isolated from other workers and process stdout."""
-from contextlib import contextmanager
-from contextvars import ContextVar
 import codecs
 import os
 import shlex
@@ -8,6 +6,8 @@ import signal
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 _sink = ContextVar('site_transfer_output', default=None)
 

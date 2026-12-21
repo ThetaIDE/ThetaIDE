@@ -7,9 +7,9 @@ import re
 from contextlib import contextmanager
 from itertools import count
 
-from PyQt6.QtCore import QByteArray, QMimeData, QPoint, QRect, QSettings, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QActionGroup, QColor, QDrag, QFont, QIcon, QPainter, QPen, QPixmap
-from PyQt6.QtWidgets import (QApplication, QLayout, QMenu, QMessageBox, QStyledItemDelegate, QStyleOptionViewItem,
+from PyQt6.QtCore import QByteArray, QMimeData, QPoint, QRect, QSettings, QSize, Qt, pyqtProperty, pyqtSignal
+from PyQt6.QtGui import QActionGroup, QColor, QDrag, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
+from PyQt6.QtWidgets import (QApplication, QLayout, QMenu, QMessageBox, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
                              QToolButton, QTreeWidget, QTreeWidgetItem, QWidget, QWidgetItem)
 
 from src.app.services.file_activity import NO_ACTIVITY, latest, path_activity
@@ -30,11 +30,48 @@ TOOL_ICON_COLORS = {
 }
 
 
-def group_heading_font(base: QFont) -> QFont:
-    """The bold, larger font of a group heading."""
-    font = QFont(base)
-    font.setPointSize(max(base.pointSize() + 1, 13) if base.pointSize() > 0 else 13)
-    font.setBold(True)
+class ExplorerTree(QTreeWidget):
+    """A side-panel tree whose rows and group headings follow the typography theme.
+
+    The stylesheet sets these properties: ``compactTypography`` (lighter rows, bold only for groups
+    and the selection) and the family, pixel size and weight of group headings. An empty family or
+    a zero size keeps the tree's own.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._typography = {"compactTypography": False, "groupFamily": "", "groupPixelSize": 0,
+                            "groupWeight": int(QFont.Weight.Bold)}
+
+    def _set_typography(self, name, value):
+        if value != self._typography[name]:
+            self._typography[name] = value
+            self.scheduleDelayedItemsLayout()
+            self.viewport().update()
+
+    compactTypography = pyqtProperty(bool, lambda self: self._typography["compactTypography"],
+                                     lambda self, value: self._set_typography("compactTypography", value))
+    groupFamily = pyqtProperty(str, lambda self: self._typography["groupFamily"],
+                               lambda self, value: self._set_typography("groupFamily", value))
+    groupPixelSize = pyqtProperty(int, lambda self: self._typography["groupPixelSize"],
+                                  lambda self, value: self._set_typography("groupPixelSize", value))
+    groupWeight = pyqtProperty(int, lambda self: self._typography["groupWeight"],
+                               lambda self, value: self._set_typography("groupWeight", value))
+
+
+def group_heading_font(tree: QWidget) -> QFont:
+    """The font of a group heading in ``tree``: the typography theme's, else the tree's font larger and bold."""
+    font = QFont(tree.font())
+    family, size = tree.property("groupFamily") or "", tree.property("groupPixelSize") or 0
+    if family:
+        font.setFamilies([family])
+    if size:
+        font.setPixelSize(size)
+    elif tree.property("compactTypography") and font.pixelSize() > 0:
+        font.setPixelSize(round(font.pixelSize() * 7 / 6))
+    else:
+        font.setPointSize(max(font.pointSize() + 2, 14) if font.pointSize() > 0 else 14)
+    font.setWeight(QFont.Weight(tree.property("groupWeight") or int(QFont.Weight.Bold)))
     return font
 
 
@@ -77,14 +114,24 @@ class GroupItemDelegate(QStyledItemDelegate):
 
     def initStyleOption(self, option, index):
         super().initStyleOption(option, index)
+        tree = option.widget
+        if tree is None:
+            return
         if self.is_group(index):
-            option.font = group_heading_font(option.font)
+            option.font = group_heading_font(tree)
+        elif tree.property("compactTypography"):
+            option.font = QFont(tree.font())
+            selected = bool(option.state & QStyle.StateFlag.State_Selected)
+            option.font.setWeight(QFont.Weight.DemiBold if selected else QFont.Weight.Normal)
+        else:
+            return
+        option.fontMetrics = QFontMetrics(option.font)
 
     def paint(self, painter, option, index):
         super().paint(painter, option, index)
         if self.is_group(index):
             painter.save()
-            painter.setPen(QPen(QColor("#504945"), 1))
+            painter.setPen(QPen(QColor(theme_color("border")), 1))
             y = option.rect.bottom() - 1
             painter.drawLine(option.rect.left() + 4, y, option.rect.right() - 4, y)
             painter.restore()
@@ -523,18 +570,18 @@ class FileTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         self._following_folders = False
         self.sort_mode = "default"
         self.btn_sort = style_tool_button(DraggableToolButton("sort"), "sort", "Sort files")
-        menu = QMenu(self.btn_sort)
-        actions = QActionGroup(menu)
+        self.sort_menu = QMenu(self.btn_sort)
+        actions = QActionGroup(self.sort_menu)
         for mode, label in (("default", "Default"), ("name", "Alphabetical"),
                             ("created", "Last created"), ("updated", "Last updated")):
-            action = menu.addAction(label)
+            action = self.sort_menu.addAction(label)
             action.setCheckable(True)
             action.setChecked(mode == self.sort_mode)
             action.triggered.connect(lambda _checked, mode=mode: self._change_sort_mode(mode))
             actions.addAction(action)
-        menu.setAccessibleName("Sort files")
+        self.sort_menu.setAccessibleName("Sort files")
         self.btn_sort.clicked.connect(
-            lambda: menu.popup(self.btn_sort.mapToGlobal(QPoint(0, self.btn_sort.height()))))
+            lambda: self.sort_menu.popup(self.btn_sort.mapToGlobal(QPoint(0, self.btn_sort.height()))))
         self.btn_delete = style_tool_button(DraggableToolButton("trash"), "trash", "Delete selected items")
         self.btn_delete.setEnabled(False)
         self.btn_delete.clicked.connect(self._request_delete)
@@ -555,6 +602,22 @@ class FileTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
 
     def _toolbar_groups(self):
         return {}
+
+    def _tool_button(self, icon_name, tooltip, button_id):
+        return style_tool_button(DraggableToolButton(button_id), icon_name, tooltip)
+
+    def _tree_items(self, parent=None):
+        """Yield descendants in display order, starting below the given parent."""
+        if parent is None:
+            parent = self.tree.invisibleRootItem()
+        for index in range(parent.childCount()):
+            child = parent.child(index)
+            yield child
+            yield from self._tree_items(child)
+
+    def _visit(self, function, parent=None):
+        for item in self._tree_items(parent):
+            function(item)
 
     def _init_tree_toolbar(self, layout):
         self.header_widget = TreeHeaderWidget(self)
@@ -617,6 +680,7 @@ class FileTreeWidget(TreeToolbarPersistence, TreeHeaderActions, QWidget):
         tree.sortItems(0, Qt.SortOrder.AscendingOrder)
 
     def _connect_file_tree(self, tree):
+        tree.setProperty("thetaFileTree", True)
         self._file_views.add(tree)
         if self._active_file_view is None:
             self._active_file_view = tree

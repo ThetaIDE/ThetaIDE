@@ -11,6 +11,7 @@ from src.app.services.test_suite import (
     load_test_suite_manifest,
     parse_test_suite_manifest,
 )
+from src.app.workspace import workspace_layout
 
 
 def _manifest():
@@ -71,17 +72,17 @@ def test_component_contracts_verify_nested_and_list_capabilities(tmp_path):
     manifest["test_suite"]["components"] = [{
         "id": "ppo", "title": "PPO", "description": "Online algorithm.",
         "config_path": "agent/sb3/ppo.yaml",
-        "required": {"entrypoint": "src/usr/algorithms/example/runner.py", "learning_rate": 0.0003},
+        "required": {"entrypoint": workspace_layout("components", "example/runner.py"), "learning_rate": 0.0003},
     }]
     from src.app.workspace import WorkspacePaths
-    target = WorkspacePaths(tmp_path).config / "agent/sb3"
+    target = WorkspacePaths(tmp_path).profiles / "agent/sb3"
     target.mkdir(parents=True)
-    (target / "ppo.yaml").write_text("entrypoint: src/usr/algorithms/example/runner.py\nlearning_rate: 0.0003\n", encoding="utf-8")
+    (target / "ppo.yaml").write_text(f"entrypoint: {workspace_layout('components', 'example/runner.py')}\nlearning_rate: 0.0003\n", encoding="utf-8")
 
     results = evaluate_component_contracts(parse_test_suite_manifest(manifest), tmp_path)
     assert results[0].passed is True
 
-    (target / "ppo.yaml").write_text("entrypoint: src/usr/algorithms/example/runner.py\n", encoding="utf-8")
+    (target / "ppo.yaml").write_text(f"entrypoint: {workspace_layout('components', 'example/runner.py')}\n", encoding="utf-8")
     results = evaluate_component_contracts(parse_test_suite_manifest(manifest), tmp_path)
     assert results[0].passed is False
     assert "learning_rate" in results[0].message

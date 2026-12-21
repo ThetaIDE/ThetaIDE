@@ -225,6 +225,7 @@ class AgentFeed:
             stamp = (snapshot.stat().st_mtime_ns, snapshot.stat().st_size) if snapshot.is_file() else None
             if self._monitor_selection is None or stamp != self._monitor_stamp:
                 import yaml
+
                 from src.app.telemetry.monitors import monitors_from_config
                 try:
                     config = yaml.safe_load(snapshot.read_text(encoding="utf-8")) if stamp else {}

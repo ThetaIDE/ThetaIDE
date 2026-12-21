@@ -19,7 +19,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from src.app.services.plugin_scaffolder import PluginScaffolder, ScaffoldOptions, ScaffoldResult
+from src.app.services.plugin_scaffolder import PACKAGE_KINDS, PluginScaffolder, ScaffoldOptions, ScaffoldResult
+from src.app.workspace import workspace_layout
 from .theme import theme_color
 from .widgets import label
 
@@ -65,14 +66,16 @@ class ScaffoldPluginDialog(QDialog):
         # Kind Selector
         layout.addWidget(label("COMPONENT ARCHETYPE", "eyebrow"))
         self.combo_kind = QComboBox()
-        self.combo_kind.addItem("Execution Site (src/usr/sites/)", "site")
-        self.combo_kind.addItem("Model Architecture (src/usr/models/)", "model")
-        self.combo_kind.addItem("RL Algorithm / Agent (src/usr/algorithms/)", "algorithm")
-        self.combo_kind.addItem("Environment & Grounding (src/usr/environments/)", "env")
-        self.combo_kind.addItem("DataModule & Sampler (src/usr/data/)", "datamodule")
-        self.combo_kind.addItem("Evaluator & Verification Hook (src/usr/eval/)", "evaluator")
-        self.combo_kind.addItem("Experiment Monitor (src/usr/monitors/)", "monitor")
-        self.combo_kind.addItem("Plotter & Visualization (plot/)", "plotter")
+        self.combo_kind.addItem("Execution Site", "site")
+        self.combo_kind.addItem("Model Architecture", "model")
+        self.combo_kind.addItem("RL Algorithm / Agent", "algorithm")
+        self.combo_kind.addItem("Environment & Grounding", "env")
+        self.combo_kind.addItem("DataModule & Sampler", "datamodule")
+        self.combo_kind.addItem("Evaluator & Verification Hook", "evaluator")
+        self.combo_kind.addItem("Experiment Monitor", "monitor")
+        self.combo_kind.addItem("Plotter & Visualization", "plotter")
+        self.combo_kind.addItem("Telemetry Sink", "telemetry_sink")
+        self.combo_kind.addItem("Desktop Panel", "plugin")
         self.combo_kind.currentIndexChanged.connect(self._on_kind_changed)
         layout.addWidget(self.combo_kind)
 
@@ -83,8 +86,9 @@ class ScaffoldPluginDialog(QDialog):
         self.edit_name.textChanged.connect(self._update_preview)
         layout.addWidget(self.edit_name)
 
-        # Paradigms Checkboxes
-        layout.addWidget(label("COMPATIBLE PARADIGMS", "eyebrow"))
+        # Paradigms Checkboxes (sinks and panels serve every paradigm)
+        self.paradigm_label = label("COMPATIBLE PARADIGMS", "eyebrow")
+        layout.addWidget(self.paradigm_label)
         paradigm_row = QHBoxLayout()
         paradigm_row.setSpacing(16)
         for p_id, p_label in [
@@ -112,7 +116,8 @@ class ScaffoldPluginDialog(QDialog):
         author_col = QVBoxLayout()
         author_col.setSpacing(4)
         author_col.addWidget(label("AUTHOR", "eyebrow"))
-        self.edit_author = QLineEdit("Theta Researcher")
+        self.edit_author = QLineEdit()
+        self.edit_author.setPlaceholderText("Optional")
         author_col.addWidget(self.edit_author)
         meta_row.addLayout(author_col)
         layout.addLayout(meta_row)
@@ -169,6 +174,10 @@ class ScaffoldPluginDialog(QDialog):
     def _on_kind_changed(self):
         kind = self.combo_kind.currentData()
         self._set_default_paradigms(kind)
+        packaged = kind in PACKAGE_KINDS
+        self.paradigm_label.setVisible(not packaged)
+        for box in self.paradigm_boxes.values():
+            box.setVisible(not packaged)
         self._update_preview()
 
     def _update_preview(self):
@@ -177,49 +186,61 @@ class ScaffoldPluginDialog(QDialog):
 
         if kind == "model":
             lines = [
-                f"• src/usr/models/{name}/{name}_model.py",
-                f"• src/usr/models/{name}/__init__.py",
-                f"• src/usr/models/{name}/.theta_component.json",
-                f"• src/usr/models/{name}/pyproject.toml",
-                f"• src/usr/config/model/{name}.yaml",
+                f"• {workspace_layout('components', f'{name}/{name}_model.py')}",
+                f"• {workspace_layout('components', f'{name}/__init__.py')}",
+                f"• {workspace_layout('components', f'{name}/.theta_component.json')}",
+                f"• {workspace_layout('components', f'{name}/pyproject.toml')}",
+                f"• {workspace_layout('components', f'{name}/configs/model/{name}.yaml')}",
             ]
         elif kind in ("agent", "algorithm"):
             lines = [
-                f"• src/usr/algorithms/{name}/{name}_agent.py",
-                f"• src/usr/algorithms/{name}/__init__.py",
-                f"• src/usr/algorithms/{name}/.theta_component.json",
-                f"• src/usr/algorithms/{name}/pyproject.toml",
-                f"• src/usr/config/agent/{name}.yaml",
+                f"• {workspace_layout('components', f'{name}/{name}_agent.py')}",
+                f"• {workspace_layout('components', f'{name}/__init__.py')}",
+                f"• {workspace_layout('components', f'{name}/.theta_component.json')}",
+                f"• {workspace_layout('components', f'{name}/pyproject.toml')}",
+                f"• {workspace_layout('components', f'{name}/configs/agent/{name}.yaml')}",
             ]
         elif kind == "env":
             lines = [
-                f"• src/usr/environments/{name}/env.py",
-                f"• src/usr/environments/{name}/__init__.py",
-                f"• src/usr/environments/{name}/.theta_component.json",
-                f"• src/usr/config/env/{name}.yaml",
-                f"• src/usr/rules/{name}/default.rules",
+                f"• {workspace_layout('components', f'{name}/env.py')}",
+                f"• {workspace_layout('components', f'{name}/__init__.py')}",
+                f"• {workspace_layout('components', f'{name}/.theta_component.json')}",
+                f"• {workspace_layout('components', f'{name}/configs/env/{name}.yaml')}",
             ]
         elif kind == "datamodule":
             lines = [
-                f"• src/usr/data/{name}/{name}_data_module.py",
-                f"• src/usr/data/{name}/__init__.py",
-                f"• src/usr/data/{name}/.theta_component.json",
+                f"• {workspace_layout('components', f'{name}/{name}_data_module.py')}",
+                f"• {workspace_layout('components', f'{name}/__init__.py')}",
+                f"• {workspace_layout('components', f'{name}/.theta_component.json')}",
+                f"• {workspace_layout('components', f'{name}/configs/data/{name}.yaml')}",
             ]
         elif kind == "evaluator":
             lines = [
-                f"• src/usr/eval/{name}/{name}_evaluator.py",
-                f"• src/usr/eval/{name}/__init__.py",
-                f"• src/usr/eval/{name}/.theta_component.json",
+                f"• {workspace_layout('components', f'{name}/{name}_evaluator.py')}",
+                f"• {workspace_layout('components', f'{name}/__init__.py')}",
+                f"• {workspace_layout('components', f'{name}/.theta_component.json')}",
+                f"• {workspace_layout('components', f'{name}/configs/eval/{name}.yaml')}",
             ]
         elif kind == "monitor":
-            lines = [f"• src/usr/monitors/{name}/monitor.py", f"• src/usr/monitors/{name}/catalog.py",
-                     f"• src/usr/monitors/{name}/.theta_component.json", f"• src/usr/config/monitor/{name}.yaml"]
+            lines = [f"• {workspace_layout('components', f'{name}/monitor.py')}", f"• {workspace_layout('components', f'{name}/catalog.py')}",
+                     f"• {workspace_layout('components', f'{name}/.theta_component.json')}", f"• {workspace_layout('components', f'{name}/configs/monitor/{name}.yaml')}"]
+        elif kind in PACKAGE_KINDS:
+            source = "sink.py" if kind == "telemetry_sink" else "panel.py"
+            extra = [] if kind == "telemetry_sink" else [f"• {workspace_layout('components', f'{name}/plugin.json')}"]
+            lines = [
+                f"• {workspace_layout('components', f'{name}/{source}')}",
+                f"• {workspace_layout('components', f'{name}/__init__.py')}",
+                f"• {workspace_layout('components', f'{name}/.theta_component.json')}",
+                *extra,
+                "To author it in a repository of its own, run `theta component new` with --path there "
+                "and `theta component link` that folder.",
+            ]
         elif kind in ("plotter", "plot"):
             lines = [
-                f"• src/usr/plotters/{name}/{name}_plotter.py",
-                f"• src/usr/plotters/{name}/__init__.py",
-                f"• src/usr/plotters/{name}/.theta_component.json",
-                f"• src/usr/config/plot/{name}.yaml",
+                f"• {workspace_layout('components', f'{name}/{name}_plotter.py')}",
+                f"• {workspace_layout('components', f'{name}/__init__.py')}",
+                f"• {workspace_layout('components', f'{name}/.theta_component.json')}",
+                f"• {workspace_layout('components', f'{name}/configs/plot/{name}.yaml')}",
             ]
         else:
             lines = []
@@ -233,14 +254,16 @@ class ScaffoldPluginDialog(QDialog):
             return
 
         selected_paradigms = [p for p, cb in self.paradigm_boxes.items() if cb.isChecked()]
-        if not selected_paradigms:
+        if self.combo_kind.currentData() in PACKAGE_KINDS:
+            selected_paradigms = []
+        elif not selected_paradigms:
             QMessageBox.warning(self, "Invalid Selection", "Please select at least one compatible learning paradigm.")
             return
 
         opts = ScaffoldOptions(
             name=name,
             kind=self.combo_kind.currentData(),
-            author=self.edit_author.text().strip() or "Theta Researcher",
+            author=self.edit_author.text().strip(),
             version=self.edit_version.text().strip() or "0.1.0",
             paradigms=selected_paradigms,
         )

@@ -19,6 +19,7 @@ app = QApplication.instance() or QApplication(sys.argv[:1])
 from frontend.results.data import MetricTable, Source, thin  # noqa: E402
 from frontend.results.loader import ResultsLoader  # noqa: E402
 from frontend.results.panel import ResultsPanel  # noqa: E402
+from src.app.workspace import workspace_layout
 
 SOURCE = Source("g", "live_run", "ppo")
 
@@ -260,7 +261,7 @@ def test_prepared_curves_do_not_update_the_hidden_monitors_tab():
 def test_backend_run_summaries_are_cached_until_files_change(tmp_path, monkeypatch):
     from src.app.services import catalog
 
-    logs = tmp_path / "src/usr/results" / "logs"
+    logs = tmp_path / workspace_layout("results") / "logs"
     monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
     version = logs / "g" / "exp" / "ppo" / "version_0"
     version.mkdir(parents=True)

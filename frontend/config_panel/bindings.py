@@ -39,7 +39,7 @@ class ParameterBinding:
         return not self.required and self.explicit is not MISSING and not self.document.read_only
 
     def set(self, value: Any):
-        return self.document.set(self.path, value, schema=self.schema)
+        return self.document.set(self.path, value)
 
     def remove(self):
         return self.document.remove(self.path, required=self.required)
@@ -55,15 +55,10 @@ def component_identity(path, value):
 
 def method_parameter_path(data, method_name, kind, path=()):
     """Resolve where a method parameter lives for scalar, named and component-keyed selections."""
-    from ..config_model import COMPONENT_ID_KEYS, component_selection
+    from src.app.verifier.language import selection_name
 
     root = ("methods", method_name)
     spec = data.get("methods", {}).get(method_name, {}).get(kind)
-    if isinstance(spec, dict):
-        if any(isinstance(spec.get(key), str) for key in COMPONENT_ID_KEYS):
-            root += (kind,)
-        else:
-            name, _ = component_selection(spec)
-            if name:
-                root += (kind, name)
+    if isinstance(spec, dict) and selection_name(spec):
+        root += (kind,)
     return root + tuple(path)

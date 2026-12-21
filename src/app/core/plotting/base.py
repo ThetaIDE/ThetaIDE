@@ -1,7 +1,5 @@
 import os
 import sys
-
-
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -113,9 +111,9 @@ class BasePlotter:
         from src.app.core.provider_catalog import get_catalog
         self.workspace = paths
         selected = get_catalog(paths).resolve("plotter", name)
-        self.plot_dir = selected[0].root if selected else paths.user("plotter")
+        self.plot_dir = selected[0].root if selected else paths.components
         project_root = paths.root
-        plot_cfg_dir = paths.config / "plot"
+        plot_cfg_dir = paths.config_location("plot")
         stem = Path(name).stem
         matching_plot_configs = []
         if plot_cfg_dir.exists():
@@ -253,7 +251,7 @@ class BasePlotter:
                 candidates.append(self.workspace.resolve_config(f"experiment/{group_hint}/{clean_base}.yaml"))
             candidates.extend([self.workspace.resolve_config(selector) for selector in self.workspace.config_resolver().selectors("experiment") if Path(selector).name == f"{clean_base}.yaml"])
 
-        candidates.append(self.workspace.resolve_config(f"experiment") / f"{exp_id}.yaml")
+        candidates.append(self.workspace.resolve_config("experiment") / f"{exp_id}.yaml")
         if group_hint:
             candidates.append(self.workspace.resolve_config(f"experiment/{group_hint}/{clean_exp}.yaml"))
         candidates.extend(

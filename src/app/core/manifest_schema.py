@@ -46,7 +46,6 @@ COMPONENT_MANIFEST_SCHEMA: Dict[str, Any] = {
                            "aliases": {"type": "array", "items": {"type": "string"}},
                            "label": {"type": "string", "minLength": 1},
                            "description": {"type": "string", "minLength": 1},
-                           "activation_plugin": {"type": "string", "minLength": 1},
                            "contribution_api": {"type": "integer", "minimum": 1},
                            "readiness": {"type": "object", "additionalProperties": False, "properties": {
                                "config": {"type": "array", "items": {"type": "string", "minLength": 1}},
@@ -92,12 +91,15 @@ COMPONENT_MANIFEST_SCHEMA: Dict[str, Any] = {
                            "results": {"type": "object", "additionalProperties": False, "required": ["category", "patterns"],
                                "properties": {"category": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
                                               "patterns": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}},
-                               "description": "Run loggers: the results category and file patterns they write."},
+                               "description": "Telemetry sinks: the results category and file patterns they write."},
                            "hooks": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1},
                                      "description": "Monitors: runtime hooks the runner or model must offer."},
                            "monitoring": {"type": "object"},
                            "monitoring_access": {"type": "array", "items": {"type": "string", "minLength": 1}},
                            "monitor_defaults": {"type": "object"},
+                           "experiment_settings": {"type": "object", "additionalProperties": {"type": "object"},
+                               "description": "Experiment-level settings the component reads: name -> JSON Schema. "
+                                              "They are valid only in experiments that select it."},
                            "parameter_schema": {"type": "object"}}}},
         "workspace_resources": {"type": "object", "description": "Workspace resource directories the package reads: "
                                 "name -> {path: package directory with its own entries (optional), depth: entry depth}.",
@@ -268,7 +270,6 @@ COMPONENT_MANIFEST_SCHEMA: Dict[str, Any] = {
                 },
                 "required": {"type": "array", "items": {"type": "string"}},
                 "additionalProperties": {"type": ["boolean", "object"]},
-                "x-theta-validate": {"type": "boolean", "description": "Opt this parameter schema into pipeline validation."},
                 "x-theta-config-schemas": {
                     "type": "object",
                     "additionalProperties": {"type": "object"},

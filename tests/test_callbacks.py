@@ -14,8 +14,8 @@ class RecordingLogger:
 
 
 def test_evaluation_metrics_reach_every_logger(monkeypatch):
-    csv_logger, tensorboard_logger = RecordingLogger(), RecordingLogger()
-    trainer = SimpleNamespace(global_step=40, loggers=[csv_logger, tensorboard_logger], logger=csv_logger,
+    csv_logger, telemetry_logger = RecordingLogger(), RecordingLogger()
+    trainer = SimpleNamespace(global_step=40, loggers=[csv_logger, telemetry_logger], logger=csv_logger,
                               fit_loop=SimpleNamespace(epoch_loop=SimpleNamespace(_batches_that_stepped=5)))
     logged = []
     pl_module = SimpleNamespace(cfg=SimpleNamespace(paradigm="online_rl"),
@@ -26,7 +26,7 @@ def test_evaluation_metrics_reach_every_logger(monkeypatch):
     monkeypatch.setattr(callback, "evaluate", lambda trainer, pl_module: (25.0, 4.0))
     callback.evaluate_and_log(trainer, pl_module, transitions=10240)
 
-    for recorded in (csv_logger, tensorboard_logger):
+    for recorded in (csv_logger, telemetry_logger):
         assert len(recorded.calls) == 1
         metrics, step = recorded.calls[0]
         assert step == 4  # Lightning's own epoch-end step, not global_step (optimizer steps)

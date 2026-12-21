@@ -43,15 +43,34 @@ def config_dir(env: Mapping[str, str] | None = None, platform: str = sys.platfor
     return Path(base) / "thetaide"
 
 
-def default_workspace(env: Mapping[str, str] | None = None, cwd: Path | None = None) -> Path:
-    """The workspace ThetaIDE would open from here, as WorkspacePaths.for_process decides."""
+def is_workspace(folder: Path) -> bool:
+    from src.app.workspace import WorkspacePaths
+    return WorkspacePaths.is_workspace(folder)
+
+
+def last_window_workspace() -> Path | None:
+    """The workspace the ThetaIDE window opened last (its recent-workspaces list), if Qt is installed."""
+    try:
+        from PyQt6.QtCore import QSettings
+    except ImportError:
+        return None
+    settings = QSettings("ThetaIDE", "ThetaIDE")
+    saved = [Path(p) for p in settings.value("workspaces/recent", [], type=list) or [] if isinstance(p, str)]
+    return saved[0] if saved and is_workspace(saved[0]) else None
+
+
+def default_workspace(env: Mapping[str, str] | None = None, cwd: Path | None = None,
+                      last: Callable[[], Path | None] = last_window_workspace) -> Path:
+    """The workspace ThetaIDE would open from here: THETA_WORKSPACE, else the workspace at or above this folder
+    (as WorkspacePaths.for_process decides), else the one the window opened last, else this folder."""
     env = os.environ if env is None else env
-    cwd = cwd or Path.cwd()
+    cwd = (cwd or Path.cwd()).resolve()
     if env.get("THETA_WORKSPACE"):
         return Path(env["THETA_WORKSPACE"]).resolve()
-    if (cwd / "in" / "config").exists() or (cwd / "src" / "usr").exists():
-        return cwd
-    return REPO_ROOT
+    for folder in (cwd, *cwd.parents):
+        if is_workspace(folder):
+            return folder
+    return last() or cwd
 
 
 def is_alive(pid: object) -> bool:

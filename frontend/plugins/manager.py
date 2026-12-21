@@ -63,12 +63,18 @@ class PluginManager(QObject):
                     catalog.resolve("plugin", cap.id)
                     data = cap.metadata
                     pid = cap.id
+                    commands = data.get("commands", [])
+                    if not isinstance(commands, list) or any(
+                        not isinstance(command, str) or not command.strip() for command in commands
+                    ) or len(set(commands)) != len(commands):
+                        raise ValueError("commands must be a list of unique command IDs")
                     self.manifests[pid] = PluginManifest(
                         id=pid, name=data.get("name", pid), version=package.version,
                         description=data.get("description", ""), author=data.get("author", "ThetaIDE Team"),
                         default_enabled=data.get("default_enabled", False), icon=data.get("icon"),
                         entry_point=data.get("entry_point", "Plugin"), plugin_dir=package.root,
-                        is_core=package.origin == "bundled", extra={**data, "package_id":package.id, "origin": package.origin, "writable": package.writable})
+                        is_core=package.origin == "bundled", commands=tuple(commands),
+                        extra={**data, "package_id":package.id, "origin": package.origin, "writable": package.writable})
                     self._provider_packages[pid] = (package, cap)
                 except Exception as exc:
                     self.window.log(f"Cannot discover app plugin {cap.id}: {exc}")
@@ -136,6 +142,13 @@ class PluginManager(QObject):
     def is_plugin_active(self, plugin_id: str) -> bool:
         """Check if a plugin successfully activated and contributed its runtime features."""
         return plugin_id in self.instances
+
+    def command_owner(self, command_id: str) -> str | None:
+        """Find who declares a command without activating any plugins."""
+        owners = sorted(manifest.id for manifest in self.manifests.values() if command_id in manifest.commands)
+        if len(owners) > 1:
+            raise ValueError(f"Multiple plugins declare {command_id!r}: {', '.join(owners)}")
+        return owners[0] if owners else None
 
     def enable_plugin(self, plugin_id: str) -> bool:
         """Dynamically activate and mount a plugin."""

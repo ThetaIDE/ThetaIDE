@@ -32,6 +32,7 @@ from PyQt6.QtWidgets import (
 
 from frontend.config_panel.controls import CONTENT_WIDTH, PAGE_MARGINS, PAGE_SPACING
 from frontend.sidetabs import svg_icon
+from frontend.breadcrumbs import BreadcrumbTitle
 from frontend.widgets import SmoothScrollArea, label
 from src.app.pipeline.workflow.document import NODE_ID, ExperimentNode, PlotNode, WorkflowGraph
 from src.app.pipeline.workflow.executor import run_issues
@@ -111,7 +112,7 @@ class WorkflowsPanel(QWidget):
 
     @property
     def workflow_dir(self) -> Path:
-        return self.paths.config / "workflow"
+        return self.paths.config_location("workflow")
 
     def _init_ui(self, settings_manager):
         root_layout = QVBoxLayout(self)
@@ -140,6 +141,8 @@ class WorkflowsPanel(QWidget):
         params_layout = QVBoxLayout(params_page)
         params_layout.setContentsMargins(*PAGE_MARGINS)
         params_layout.setSpacing(PAGE_SPACING)
+        self.title = BreadcrumbTitle("Untitled")
+        params_layout.addWidget(self.title)
         params_layout.addWidget(self.params_box)
         # One box per connection: what transfers between its nodes.
         self.connection_layout = QVBoxLayout()
@@ -431,10 +434,17 @@ class WorkflowsPanel(QWidget):
         self.source_path = None
         self._show_graph(WorkflowGraph(), "Untitled", "Workflows")
         self.tree.select(None)
+        self._update_title()
+
+    def _update_title(self):
+        tree = self.tree.tree
+        self.title.set_tree_path(tree, tree.currentItem(), self.tree.open_breadcrumb_item,
+                                 openable=self.tree.breadcrumb_openable, fallback="Untitled")
 
     def _workflows_archived(self, paths):
         if self.source_path is not None and any(self.source_path.is_relative_to(path) for path in paths):
             self.source_path = None
+            self._update_title()
 
     def load_file(self, path: Path):
         path = Path(path)
@@ -448,6 +458,7 @@ class WorkflowsPanel(QWidget):
         self.source_path = path
         self._show_graph(graph, name, group)
         self.tree.select(path)
+        self._update_title()
         self.log_fn(f"Loaded workflow {identity}.")
 
     # ── Run ──────────────────────────────────────────────────────────────────
@@ -511,6 +522,7 @@ class WorkflowsPanel(QWidget):
             return
         self.source_path = target
         self.tree.populate(select=target)
+        self._update_title()
         self.log_fn(f"Saved workflow {identity}: {target}")
         self.run_requested.emit(identity)
 

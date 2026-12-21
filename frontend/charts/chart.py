@@ -5,7 +5,7 @@ from PyQt6.QtCore import QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QWidget
 
-from ..theme import theme_color
+from ..theme import paint_font, theme_color
 
 
 class Chart(QWidget):
@@ -265,7 +265,7 @@ class Chart(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.fillRect(self.rect(), QColor(theme_color("panel")))
-        painter.setFont(QFont("Segoe UI", 10))
+        painter.setFont(paint_font(self, 10))
         painter.setPen(QColor(theme_color("text")))
         # Stop short of the corner control (e.g. a Hide button) so a long title never runs under it.
         corner = self.corner.width() + 8 if self.corner is not None and self.corner.isVisible() else 0
@@ -279,7 +279,7 @@ class Chart(QWidget):
         xlo, xhi = self.custom_x_range if self.custom_x_range else (0.0, float(xmax))
 
         if self.custom_x_range:
-            painter.setFont(QFont("Segoe UI", 8))
+            painter.setFont(paint_font(self, 8))
             painter.setPen(QColor(theme_color("comment")))
             painter.drawText(QRectF(16, 28, 220, 16), Qt.AlignmentFlag.AlignLeft, "Zoomed (double-click to reset)")
 
@@ -289,7 +289,7 @@ class Chart(QWidget):
         def x_of(steps):
             return area.left() + area.width() * (steps - xlo) / max(1e-12, xhi - xlo)
 
-        painter.setFont(QFont("Segoe UI", 8))
+        painter.setFont(paint_font(self, 8))
         value = lo
         while value <= hi + step / 2:
             y = y_of(value)
@@ -407,7 +407,7 @@ class Chart(QWidget):
 
                 # Value label next to the marker
                 val_text = f"{m0[self.metric]:.1f}" if abs(m0[self.metric]) >= 1 else f"{m0[self.metric]:.3f}"
-                painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+                painter.setFont(paint_font(self, 8, QFont.Weight.Bold))
                 painter.setPen(pen_color)
                 painter.drawText(QRectF(mx + 10, my - 10, 140, 20), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, f"{val_text} (step {int(m0['step'])})")
             else:
@@ -494,18 +494,18 @@ class Chart(QWidget):
             painter.setPen(QPen(QColor(theme_color("border")), 1))
             painter.drawRoundedRect(card_rect, 5, 5)
 
-            painter.setFont(QFont("Segoe UI", 8))
+            painter.setFont(paint_font(self, 8))
             painter.setPen(QColor(theme_color("muted")))
             painter.drawText(QRectF(cx + 8, cy + 5, card_w - 16, 16), Qt.AlignmentFlag.AlignLeft, f"Step: {int(h_step):,}")
             if len(rows) == 1:
                 painter.setPen(QColor(theme_color("text")))
-                painter.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+                painter.setFont(paint_font(self, 9, QFont.Weight.Bold))
                 painter.drawText(QRectF(cx + 8, cy + 22, card_w - 16, 18), Qt.AlignmentFlag.AlignLeft, f"{self.title}: {h_val:.2f}")
             else:
                 for i, (name, value, color) in enumerate(rows):
                     y = cy + 22 + 17 * i
                     bold = name == (self.primary or h_name)
-                    painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold if bold else QFont.Weight.Normal))
+                    painter.setFont(paint_font(self, 8, QFont.Weight.Bold if bold else QFont.Weight.Normal))
                     painter.setPen(QColor(theme_color(color)))
                     painter.drawText(QRectF(cx + 8, y, card_w - 70, 16), Qt.AlignmentFlag.AlignLeft,
                                      painter.fontMetrics().elidedText(name, Qt.TextElideMode.ElideMiddle, int(card_w - 74)))

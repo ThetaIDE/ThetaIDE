@@ -6,6 +6,7 @@
   "description": "Test scheduler: the host's scheduler contract without any external command.",
   "storage_version": 3,
   "api_version": 1,
+  "compatibility": {"sdk": ">=3.9,<4"},
   "capabilities": [
     {
       "id": "batch",
@@ -14,6 +15,20 @@
       "scheduler_api": 3,
       "contribution_api": 1,
       "readiness": {"config": ["site.connection.host", "site.connection.remote_root"]},
+      "experiment_settings": {
+        "resources": {
+          "type": ["object", "null"], "additionalProperties": false,
+          "properties": {
+            "partition": {"type": ["string", "null"]}, "account": {"type": ["string", "null"]},
+            "qos": {"type": ["string", "null"]}, "cores": {"type": ["integer", "null"], "minimum": 1, "default": 4},
+            "memory": {"type": ["string", "integer", "null"], "default": "8G"},
+            "time": {"type": ["string", "integer", "null"], "default": "01:00:00"},
+            "gpus": {"type": ["integer", "null"], "minimum": 0, "default": 0},
+            "nodes": {"type": ["integer", "null"], "minimum": 1, "default": 1}
+          }
+        },
+        "consolidate": {"type": ["boolean", "null"]}
+      },
       "contributions": [
         {"id": "setup", "slot": "settings.site", "availability": "enabled", "entry_point": "settings.py:create_settings"},
         {"id": "launch", "slot": "commands.site", "availability": "ready"},

@@ -1,0 +1,10 @@
+# @package _global_
+defaults:
+  - _self_
+
+paradigm: supervised
+env: null
+total_timesteps: 100
+methods:
+  classifier:
+    model: mlp_classifier

@@ -1,33 +1,17 @@
-"""Unified settings management for Theta-IDE.
-
-A single ``settings.toml`` file is the canonical source of truth for all user
-preferences (theme, sidebar layout, enabled plugins, backend URL, etc.).
-
-Two locations are merged in priority order:
-  1. User global: ``~/.config/thetaide/settings.toml``
-  2. Workspace:   ``<data_dir>/settings.toml``
-
-Workspace values override user-global values for every key they define.
-
-The file is watched with ``QFileSystemWatcher`` so that editing it in an
-external editor (Neovim, nano, VS Code …) applies changes live without a
-restart.
-
-GUI interactions that mutate a preference call :meth:`SettingsManager.set`,
-which writes the change back into the workspace ``settings.toml`` and emits
-:attr:`changed`, which in turn the rest of the app listens to.
-"""
+"""Shared Theta preferences and workspace-local editor session state."""
 from __future__ import annotations
 
 import copy
 import re
 import time
-import tomllib
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from PyQt6.QtCore import QFileSystemWatcher, QObject, pyqtSignal
+import tomllib
+from PyQt6.QtCore import QFileSystemWatcher, QLockFile, QObject, QTimer, pyqtSignal
 
+from src.app.user_settings import user_settings_path
 
 # ---------------------------------------------------------------------------
 # Default settings — these are written verbatim into a fresh settings.toml
@@ -41,9 +25,7 @@ _DEFAULT_TOML = """\
 # Edit this file directly in your favourite text editor; Theta-IDE will pick up
 # changes automatically without restarting.
 #
-# Priority order (workspace overrides user-global):
-#   ~/.config/thetaide/settings.toml   — user-global defaults
-#   <workspace>/.thetaide/settings.toml — this file (workspace overrides)
+# Shared by every workspace. Editor sessions have their own state.
 
 [appearance]
 # Active color theme.  Built-in choices:
@@ -60,6 +42,9 @@ show_reload_button = false
 
 # Display zoom factor (1.0 = 100%). Use Cmd++ / Cmd+- to resize.
 zoom = 1.0
+
+# Typography theme: "theta", "editorial" or "terminal".
+typography_theme = "theta"
 
 # Show all resolved group defaults in the experiment configuration panel.
 # When disabled (false), only explicit overrides and configured methods are shown.
@@ -78,13 +63,13 @@ show_all_default_params = false
 # Canonical panel IDs, in left-to-right display order.
 order = [
     "components",
+    "component_hub",
     "config",
     "workflows",
     "monitor",
     "results",
     "discussion",
     "knowledge",
-    "tensorboard",
     "terminal",
     "console",
 ]
@@ -93,6 +78,7 @@ order = [
 # via View → <Panel Name>.
 visible = [
     "components",
+    "component_hub",
     "config",
     "results",
     "discussion",
@@ -100,6 +86,12 @@ visible = [
     "terminal",
     "console",
 ]
+
+# Panel shown when Theta opens: "last" returns to the panel you left, or name a
+# panel id from order (e.g. "terminal"). reopen_panel applies when you open Theta;
+# restart_panel when Theta restarts itself (Restart ThetaIDE, the Reload button).
+reopen_panel = "last"
+restart_panel = "last"
 
 [plugins]
 # List of plugin IDs that are currently enabled.
@@ -131,16 +123,19 @@ leader_timeout = 1.5
 # and shell keybindings (e.g. tmux prefix, ctrl/caps shortcuts) work uninterrupted.
 terminal_precedence = true
 
-# Pane navigation shortcuts: pane ID -> "Action + <key>" (a digit or a letter).
+# Repeating the active pane's shortcut returns to the previous pane.
+repeat_returns_to_previous_pane = false
+
+# Pane navigation shortcuts: "Action + <key>" or "Action + Action" for a double tap.
 [hotkeys.bindings]
 settings = "Action + 0"
 components = "Action + 1"
 config = "Action + 2"
 monitor = "Action + 3"
 results = "Action + 4"
-tensorboard = "Action + 6"
 terminal = "Action + 7"
 console = "Action + 8"
+"@previous_pane" = "Action + ;"
 
 [terminal]
 # Shell for the Terminal pane, as a command line. Empty = detect automatically
@@ -148,7 +143,10 @@ console = "Action + 8"
 # Examples: "pwsh -NoLogo", "cmd.exe", "C:/Program Files/Git/bin/bash.exe --login", "/bin/zsh -l"
 shell = ""
 
-# Folder new shells start in. Empty = the folder ThetaIDE was launched from.
+# Shell command run when an interactive terminal session starts.
+startup_command = ""
+
+# Folder new shells start in. Empty = the workspace root.
 cwd = ""
 
 # Put the backend venv (venv/) first on PATH, so python, pytest and run_pipeline.py
@@ -181,15 +179,25 @@ restart_app = ""
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _deep_merge(base: dict, override: dict) -> dict:
-    """Return a new dict that is *override* merged on top of *base* (deep)."""
-    result = dict(base)
-    for key, value in override.items():
-        if key in result and isinstance(result[key], dict) and isinstance(value, dict):
-            result[key] = _deep_merge(result[key], value)
-        else:
-            result[key] = value
-    return result
+def file_revision(path):
+    try:
+        state = path.stat()
+        return state.st_ino, state.st_mtime_ns, state.st_size
+    except OSError:
+        return None
+
+
+@contextmanager
+def settings_lock(path: Path):
+    """Serialize preference reads and writes across desktop and runner processes."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = QLockFile(str(path) + ".lock")
+    if not lock.tryLock(5000):
+        raise OSError(f"Could not lock {path}")
+    try:
+        yield
+    finally:
+        lock.unlock()
 
 
 def _parse_toml_file(path: Path) -> dict:
@@ -223,7 +231,7 @@ def _write_toml_file(path: Path, data: dict) -> None:
             for sub, subval in subdicts.items():
                 lines.append(f"\n[{section}.{sub}]")
                 for k, v in subval.items():
-                    lines.append(f"{k} = {_toml_value(v)}")
+                    lines.append(f"{_toml_key(k)} = {_toml_value(v)}")
     content = "\n".join(lines).lstrip("\n") + "\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".toml.tmp")
@@ -273,11 +281,13 @@ def _toml_key(key: Any) -> str:
 # ---------------------------------------------------------------------------
 
 # Action + <digit> pane shortcuts before the user edits them.
-DEFAULT_HOTKEY_PANES = tuple(tomllib.loads(_DEFAULT_TOML)["hotkeys"]["bindings"])
+PREVIOUS_PANE_BINDING = "@previous_pane"
+_DEFAULT_HOTKEY_BINDINGS = tomllib.loads(_DEFAULT_TOML)["hotkeys"]["bindings"]
+DEFAULT_HOTKEY_PANES = tuple(key for key in _DEFAULT_HOTKEY_BINDINGS if key != PREVIOUS_PANE_BINDING)
 
 
 def default_hotkey_bindings() -> dict[str, str]:
-    return dict(tomllib.loads(_DEFAULT_TOML)["hotkeys"]["bindings"])
+    return dict(_DEFAULT_HOTKEY_BINDINGS)
 
 
 class SettingsManager(QObject):
@@ -292,31 +302,31 @@ class SettingsManager(QObject):
 
     changed = pyqtSignal()
 
-    def __init__(self, data_dir: Path, parent: QObject | None = None) -> None:
+    def __init__(self, data_dir: Path | None, parent: QObject | None = None) -> None:
         super().__init__(parent)
 
-        # Canonical workspace settings file sits one level above data_dir
-        # (e.g. data_dir=.thetaide/runs  →  .thetaide/settings.toml),
-        # but stays inside data_dir for custom or temporary directories.
-        p = Path(data_dir)
-        if p.name == "runs" or p.parent.name == ".thetaide":
-            self._workspace_path = p.parent / "settings.toml"
-        else:
-            self._workspace_path = p / "settings.toml"
-        # User-global settings file (lower priority)
-        self._user_path = Path.home() / ".config" / "thetaide" / "settings.toml"
-
-        # Merged, in-memory view of all settings
+        self.session_path = None
+        if data_dir is not None:
+            p = Path(data_dir)
+            state = p.parent if p.name == "runs" or p.parent.name == ".thetaide" else p
+            self.session_path = state / "settings.toml"
+        self.settings_path = user_settings_path()
         self._data: dict = {}
 
-        # Initialise defaults then load from disk
-        self._bootstrap_workspace_file()
+        with settings_lock(self.settings_path):
+            if not self.settings_path.exists():
+                self.settings_path.write_text(_DEFAULT_TOML, encoding="utf-8")
         self._reload()
-
-        # Watch both files for live edits
         self._watcher = QFileSystemWatcher(self)
         self._watcher.fileChanged.connect(self._on_file_changed)
+        self._watcher.directoryChanged.connect(self._on_file_changed)
+        self._watcher.addPath(str(self.settings_path.parent))
         self._watch_files()
+        # Some filesystems miss watcher notifications for another process's atomic replace.
+        self._poll = QTimer(self)
+        self._poll.setInterval(500)
+        self._poll.timeout.connect(self._poll_shared_settings)
+        self._poll.start()
 
     # ------------------------------------------------------------------
     # Public read API
@@ -347,7 +357,7 @@ class SettingsManager(QObject):
     # ------------------------------------------------------------------
 
     def set(self, *keys_and_value: Any) -> None:
-        """Set a (possibly nested) preference and persist to the workspace file.
+        """Set a (possibly nested) preference and persist to the owning settings file.
 
         The last positional argument is the value; all preceding arguments are
         the key path.
@@ -379,58 +389,47 @@ class SettingsManager(QObject):
         if not pending:
             return
 
-        on_disk = _parse_toml_file(self._workspace_path)
-        for keys, value in pending.items():
-            node = on_disk
-            for key in keys[:-1]:
-                if not isinstance(node.get(key), dict):
-                    node[key] = {}
-                node = node[key]
-            node[keys[-1]] = value
-
-        self._watcher.removePath(str(self._workspace_path))
-        try:
-            _write_toml_file(self._workspace_path, on_disk)
-            self._reload()
-        finally:
-            self._watch_files()
+        self._commit(pending)
         self.changed.emit()
 
+    def _commit(self, updates):
+        locations = {}
+        for keys, value in updates.items():
+            path = self.session_path if keys[0] == "session" else self.settings_path
+            if path is None:
+                raise ValueError("Workspace session settings require an open workspace")
+            locations.setdefault(path, {})[keys] = value
+        for path, values in locations.items():
+            with settings_lock(path):
+                original = _parse_toml_file(path)
+                on_disk = copy.deepcopy(original)
+                for keys, value in values.items():
+                    node = on_disk
+                    for key in keys[:-1]:
+                        if not isinstance(node.get(key), dict):
+                            node[key] = {}
+                        node = node[key]
+                    node[keys[-1]] = value
+                if on_disk != original:
+                    self._watcher.removePath(str(path))
+                    try:
+                        _write_toml_file(path, on_disk)
+                    finally:
+                        self._watch_files()
+        self._reload()
+
     def persist_key(self, section: str, key: str, value: Any) -> None:
-        """Persist a single preference to disk without emitting the ``changed`` signal.
-
-        Useful for debounced settings (like live display scaling) where the UI has
-        already applied the change and re-evaluating the full settings cascade is unnecessary.
-        """
-        node = self._data.setdefault(section, {})
-        node[key] = value
-
-        on_disk = _parse_toml_file(self._workspace_path)
-        disk_node = on_disk.setdefault(section, {})
-        if disk_node.get(key) != value:
-            disk_node[key] = value
-            self._watcher.removePath(str(self._workspace_path))
-            try:
-                _write_toml_file(self._workspace_path, on_disk)
-            finally:
-                self._watcher.addPath(str(self._workspace_path))
+        """Persist a value without notifying the window that already applied it."""
+        self.persist_many(section, {key: value})
 
     def persist_many(self, section: str, values: dict[str, Any]) -> None:
-        """Persist internal state values together without emitting ``changed``."""
-        if not values:
-            return
-        self._data.setdefault(section, {}).update(values)
-        on_disk = _parse_toml_file(self._workspace_path)
-        disk_section = on_disk.setdefault(section, {})
-        changed = any(disk_section.get(key) != value for key, value in values.items())
-        if not changed:
-            return
-        disk_section.update(values)
-        self._watcher.removePath(str(self._workspace_path))
-        try:
-            _write_toml_file(self._workspace_path, on_disk)
-        finally:
-            self._watcher.addPath(str(self._workspace_path))
+        """Persist values the UI already applied and notify it of concurrent edits."""
+        if values:
+            expected = copy.deepcopy(self._data)
+            expected.setdefault(section, {}).update(values)
+            self._commit({(section, key): value for key, value in values.items()})
+            if self._data != expected:
+                self.changed.emit()
 
     # ------------------------------------------------------------------
     # Convenience helpers for the most-touched sections
@@ -447,6 +446,17 @@ class SettingsManager(QObject):
     @property
     def show_reload_button(self) -> bool:
         return bool(self.get("appearance", "show_reload_button", default=False))
+
+    @property
+    def typography_theme(self) -> str:
+        value = self.get("appearance", "typography_theme", default="theta")
+        return value if isinstance(value, str) else "theta"
+
+    @property
+    def typography(self) -> dict:
+        """Font family and size choices, by typography theme and then text role."""
+        value = self.get("appearance", "typography", default={})
+        return value if isinstance(value, dict) else {}
 
     @property
     def zoom(self) -> float:
@@ -509,6 +519,11 @@ class SettingsManager(QObject):
         v = self.get("sidebar", "visible", default=[])
         return list(v) if isinstance(v, list) else []
 
+    def start_panel(self, restart: bool) -> str:
+        """The panel id to show when Theta opens or restarts, or "last" for the panel left open."""
+        value = self.get("sidebar", "restart_panel" if restart else "reopen_panel", default="last")
+        return value if isinstance(value, str) and value else "last"
+
     @property
     def plugins_enabled(self) -> list[str]:
         v = self.get("plugins", "enabled", default=[])
@@ -551,8 +566,17 @@ class SettingsManager(QObject):
         return bool(self.get("hotkeys", "terminal_precedence", default=True))
 
     @property
+    def hotkeys_repeat_returns_to_previous_pane(self) -> bool:
+        return bool(self.get("hotkeys", "repeat_returns_to_previous_pane", default=False))
+
+    @property
     def terminal_shell(self) -> str:
         return str(self.get("terminal", "shell", default="") or "").strip()
+
+    @property
+    def terminal_startup_command(self) -> str:
+        value = self.get("terminal", "startup_command", default="")
+        return value.strip() if isinstance(value, str) else ""
 
     @property
     def terminal_cwd(self) -> str:
@@ -569,46 +593,37 @@ class SettingsManager(QObject):
     @property
     def hotkey_bindings(self) -> dict[str, str]:
         v = self.get("hotkeys", "bindings", default=None)
-        return dict(v) if isinstance(v, dict) else default_hotkey_bindings()
+        if not isinstance(v, dict):
+            return default_hotkey_bindings()
+        bindings = dict(v)
+        bindings.setdefault(PREVIOUS_PANE_BINDING, _DEFAULT_HOTKEY_BINDINGS[PREVIOUS_PANE_BINDING])
+        return bindings
 
     @property
     def shortcuts(self) -> dict[str, str]:
         v = self.get("shortcuts", default=None)
         return dict(v) if isinstance(v, dict) else {}
 
-    @property
-    def workspace_settings_path(self) -> Path:
-        """Absolute path to the workspace ``settings.toml``."""
-        return self._workspace_path
-
-
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
-
-    def _bootstrap_workspace_file(self) -> None:
-        """Write the default settings.toml if it doesn't exist yet."""
-        if not self._workspace_path.exists():
-            self._workspace_path.parent.mkdir(parents=True, exist_ok=True)
-            self._workspace_path.write_text(_DEFAULT_TOML, encoding="utf-8")
-
     def _reload(self) -> None:
-        """Merge user-global and workspace files into the in-memory view."""
-        user_data = _parse_toml_file(self._user_path)
-        workspace_data = _parse_toml_file(self._workspace_path)
-        self._data = _deep_merge(user_data, workspace_data)
+        self._shared_revision = file_revision(self.settings_path)
+        self._data = _parse_toml_file(self.settings_path)
+        self._data["session"] = _parse_toml_file(self.session_path).get("session", {}) if self.session_path else {}
 
     def _watch_files(self) -> None:
-        for p in (self._user_path, self._workspace_path):
-            if p.exists():
-                self._watcher.addPath(str(p))
+        watched = self._watcher.files()
+        for path in (self.settings_path, self.session_path):
+            if path is not None and path.exists() and str(path) not in watched:
+                self._watcher.addPath(str(path))
 
-    def _on_file_changed(self, _path: str) -> None:
-        """Called by QFileSystemWatcher when any watched settings file changes."""
-        # Some editors (Vim, Neovim) replace the file via rename; re-watch.
-        self._watcher.removePath(str(self._workspace_path))
-        self._watcher.removePath(str(self._user_path))
-        old_data = copy.deepcopy(self._data)
+    def _poll_shared_settings(self):
+        if file_revision(self.settings_path) != self._shared_revision:
+            self._on_file_changed(str(self.settings_path))
+
+    def _on_file_changed(self, path: str) -> None:
+        # Atomic replacement detaches the watch on some platforms.
+        if path in self._watcher.files():
+            self._watcher.removePath(path)
+        old_data = self._data
         self._reload()
         self._watch_files()
         if old_data != self._data:

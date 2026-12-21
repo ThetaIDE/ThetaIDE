@@ -348,7 +348,7 @@ class ArtifactBrowser(FileTreeWidget):
         """List the matching files of these runs, keeping the current file selected if it is still there."""
         keep = (self.current[0], self.current[1]["path"]) if self.current else None
         had_items = self.tree.topLevelItemCount() > 0
-        expanded = {item.data(0, _FOLDER) for item in self._items() if item.isExpanded() and item.data(0, _FOLDER)}
+        expanded = {item.data(0, _FOLDER) for item in self._tree_items() if item.isExpanded() and item.data(0, _FOLDER)}
         self.tree.blockSignals(True)
         self.tree.clear()
         restore = None
@@ -398,18 +398,10 @@ class ArtifactBrowser(FileTreeWidget):
         self._update_delete_action()
 
     def artifacts(self) -> list[tuple[str, dict]]:
-        return [data for item in self._items() if (data := item.data(0, _ARTIFACT))]
-
-    def _items(self):
-        def walk(item):
-            yield item
-            for i in range(item.childCount()):
-                yield from walk(item.child(i))
-        for i in range(self.tree.topLevelItemCount()):
-            yield from walk(self.tree.topLevelItem(i))
+        return [data for item in self._tree_items() if (data := item.data(0, _ARTIFACT))]
 
     def select(self, run_key: str, path: str) -> bool:
-        for item in self._items():
+        for item in self._tree_items():
             data = item.data(0, _ARTIFACT)
             if data and data[0] == run_key and data[1]["path"] == path:
                 parent = item.parent()

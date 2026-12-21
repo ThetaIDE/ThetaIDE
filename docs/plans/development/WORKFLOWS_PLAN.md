@@ -1,6 +1,6 @@
 # Workflows plan
 
-Status: in progress (2026-11-29). Steps 0–2 and 4–7 are implemented, and step 3 except skip-unchanged, resume and pairing several upstream runs: `run_pipeline.py workflow "Workflows Dev/Online vs Offline"` (or Run in the Workflows panel) trains DQN online, trains CQL offline on that run's dataset, and writes a combined Discussion figure from the one workflow run. The reference is [Workflows](../../reference/WORKFLOWS.md). d3rlpy 2.2's `accepts` declaration and SB3 2.4 are installed locally, not published.
+Status: in progress (2026-11-29). Steps 0–2 and 4–7 are implemented, and step 3 except skip-unchanged, resume and pairing several upstream runs: `run_pipeline.py workflow "Examples/Online vs Offline"` (or Run in the Workflows panel) trains DQN online, trains CQL offline on that run's dataset, and writes a combined Discussion figure from the one workflow run. The reference is [Workflows](../../reference/WORKFLOWS.md). d3rlpy 2.2's `accepts` declaration and SB3 2.4 are installed locally, not published.
 
 A workflow composes experiments from the Experiments panel and passes information between them automatically. Nodes are experiments. Connections carry artifacts (datasets, checkpoints, metrics, recorded parameters) from one experiment's runs into another experiment's configuration, optionally through middleware (selection, transforms, cluster sync). The workflow layer is agnostic to components: it never names a component, algorithm or paradigm.
 
@@ -30,7 +30,7 @@ Gaps found on the way:
 
 ### Nodes are experiments
 
-A node references an experiment selector (`Workflows Dev/Online`). Its outputs and inputs are derived, not authored:
+A node references an experiment selector (`Examples/Online`). Its outputs and inputs are derived, not authored:
 
 - **Outputs**: the artifacts the experiment's runs record (`kind`, `format`/contract), plus their metrics and recorded parameters. Before a run exists, they are predicted from the selected components' manifests (for example `execution_features.checkpoint_formats`).
 - **Inputs**: configuration keys whose acceptance the selected components declare through compatibility requirements (`dataset_path`, and later a checkpoint-initialization key).
@@ -43,8 +43,8 @@ A connection reads `from` an upstream node's outputs and writes `to` one downstr
 
 ```yaml
 nodes:
-  online:  {experiment: Workflows Dev/Online}
-  offline: {experiment: Workflows Dev/Offline}
+  online:  {experiment: Examples/Online}
+  offline: {experiment: Examples/Offline}
   compare: {plot: Online vs Offline}
 connections:
   - from: online.dataset
@@ -78,9 +78,9 @@ A format conversion is allowed only when an installed component declares the con
 
 ### Execution
 
-`run_pipeline.py workflow "Workflows Dev/Online vs Offline"` (and the GUI queue) starts one job. One snapshot and one seed plan cover every node. Nodes run as nested launches in dependency order. After a node finishes, the engine reads its runs' `execution.json` artifacts and binds the next node's keys as launch overrides. A workflow run record lists each node's runs and the artifacts that fed them (lineage). Rerunning skips a node whose experiment, inputs and snapshot digests are unchanged and whose outputs exist. A failed node stops its dependents; independent branches continue.
+`run_pipeline.py workflow "Examples/Online vs Offline"` (and the GUI queue) starts one job. One snapshot and one seed plan cover every node. Nodes run as nested launches in dependency order. After a node finishes, the engine reads its runs' `execution.json` artifacts and binds the next node's keys as launch overrides. A workflow run record lists each node's runs and the artifacts that fed them (lineage). Rerunning skips a node whose experiment, inputs and snapshot digests are unchanged and whose outputs exist. A failed node stops its dependents; independent branches continue.
 
-One click of Run is one folder. Results save below the workflow, not below each experiment: a run of `Workflows Dev/Online vs Offline` saves its nodes to `Workflows Dev/Online vs Offline/<stamp>/online` and `…/<stamp>/offline`. The workflow's `timestamp` (default true) decides stamping, and the experiments' own `timestamp_experiment` does not apply. A node of a stamped workflow run owns its folder as a saved experiment run does (`owns_run_folder` in `result_paths.py`), so its seeds save inside it and nothing stamps it again. Without a stamp, a rerun reuses `<workflow>/<node>`, as an unstamped experiment does. Results shows a node run as `Online vs Offline › <stamp> › online`; a workflow-run row that opens the whole run is panel work (step 7).
+One click of Run is one folder. Results save below the workflow, not below each experiment: a run of `Examples/Online vs Offline` saves its nodes to `Examples/Online vs Offline/<stamp>/online` and `…/<stamp>/offline`. The workflow's `timestamp` (default true) decides stamping, and the experiments' own `timestamp_experiment` does not apply. A node of a stamped workflow run owns its folder as a saved experiment run does (`owns_run_folder` in `result_paths.py`), so its seeds save inside it and nothing stamps it again. Without a stamp, a rerun reuses `<workflow>/<node>`, as an unstamped experiment does. Results shows a node run as `Online vs Offline › <stamp> › online`; a workflow-run row that opens the whole run is panel work (step 7).
 
 Configuration precedence, highest first:
 
@@ -114,7 +114,7 @@ The engine is component-agnostic. Producing and consuming artifacts cannot be: o
 
 ## Steps
 
-0. **Done.** Group `Workflows Dev` with `Online` (sb3/dqn on CartPole, 50k transitions, evaluated every 2k) and `Offline` (d3rlpy/cql, d3rlpy/vector). `Online` passes `component validate-experiment`. `Offline` is refused for lack of a dataset, which is the input the workflow will bind.
+0. **Done.** Group `Examples` with `Online` (sb3/dqn on CartPole, 50k transitions, evaluated every 2k) and `Offline` (d3rlpy/cql, d3rlpy/vector). `Online` passes `component validate-experiment`. `Offline` is refused for lack of a dataset, which is the input the workflow will bind.
 1. **Done. Artifact query (core).** Read run artifacts from execution records: `(method, trial, seed, kind, contract, path)` per run of an experiment launch.
 2. **Done. Workflow document and preflight (core).** New schema (nodes, connections, selection, middleware), derived ports, contract checks, and removal of the enum, templates, presets, the `workflow=` host-experiment group and the `cfg.workflow` special cases.
 3. **Local engine (core).** Done: nested node launches in dependency order, the result layout and stamp, params precedence, preflight, binding, the lineage record and stopping at a failed node. Still to do: pairing several upstream runs, skip-unchanged and resume.

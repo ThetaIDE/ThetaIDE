@@ -1,8 +1,7 @@
 """Packages reach the host only through the Theta SDK, other packages only through declared exports,
 and libraries only through declared requirements; core and the desktop name no package.
 
-Covered: optional components, bundled component packages and app plugins, the tracked authored
-packages under src/usr and the fixture packages. Installed packages are checked when installed
+Covered: optional components, bundled component packages and app plugins, and the fixture packages. Installed packages are checked when installed
 (the installer refuses private imports) and when built (the package builder runs these checks).
 """
 import ast
@@ -27,10 +26,10 @@ def guarded_files():
 
 
 def package_roots():
-    """Every package this repository tracks: bundled, authored (src/usr) and fixtures."""
-    listed = subprocess.run(["git", "ls-files", "*.theta_component.json"], cwd=ROOT, capture_output=True,
-                            text=True, check=True).stdout.split()
-    return sorted((ROOT / name).parent for name in listed)
+    """Every package in this checkout's working tree that Git does not ignore: bundled and fixtures."""
+    listed = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "*.theta_component.json"],
+                            cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+    return sorted({(ROOT / name).parent for name in listed if (ROOT / name).is_file()})
 
 
 def application_requirements():
@@ -53,9 +52,7 @@ def test_imports_only_the_supported_sdk(path):
 
 
 def test_tracked_packages_cover_every_origin():
-    roots = {root.relative_to(ROOT).parts[0] if root.parts[-3:-1] != ("src", "usr") else "" for root in package_roots()}
-    assert {"src", "tests"} <= roots
-    assert any(root.is_relative_to(ROOT / "src/usr") for root in package_roots())
+    assert {"src", "tests"} <= {root.relative_to(ROOT).parts[0] for root in package_roots()}
 
 
 @pytest.mark.parametrize("root", package_roots(), ids=lambda p: str(p.relative_to(ROOT)))
@@ -90,6 +87,51 @@ def test_core_and_desktop_name_no_optional_or_authored_package():
                     and (relative, node.value) not in allowed):
                 found.append(f"{relative}:{node.lineno}: {node.value!r}")
     assert found == []
+
+
+def package_dispatch_literals(tree):
+    """Literal package IDs used in comparisons and keyed dispatch."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare):
+            operands = [node.left, *node.comparators]
+        elif isinstance(node, ast.Subscript):
+            operands = [node.slice]
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in {
+            "get", "pop", "setdefault", "package", "resolve", "enable_plugin", "disable_plugin",
+            "is_plugin_active", "is_plugin_enabled", "switch_to_pane",
+        }:
+            operands = node.args[:2] if node.func.attr == "resolve" else node.args[:1]
+        else:
+            continue
+        for operand in operands:
+            items = operand.elts if isinstance(operand, (ast.Tuple, ast.List, ast.Set)) else [operand]
+            for item in items:
+                if isinstance(item, ast.Constant) and isinstance(item.value, str):
+                    yield item.lineno, item.value
+
+
+def test_host_dispatch_uses_no_bundled_package_ids():
+    manifests = [*(ROOT / "src/plugins/components/bundled").glob("*/.theta_component.json"),
+                 *(ROOT / "src/plugins/app/bundled").glob("*/plugin.json")]
+    names = {json.loads(path.read_text())["id"] for path in manifests}
+    found = set()
+    for path in host_files():
+        relative = path.relative_to(ROOT).as_posix()
+        for line, name in package_dispatch_literals(ast.parse(path.read_text())):
+            if name in names:
+                found.add(f"{relative}:{line}: {name!r}")
+    assert not found, sorted(found)
+
+
+def test_bundled_dispatch_check_distinguishes_lookups_from_presentation():
+    tree = ast.parse(
+        'caption = "documentation"\n'
+        'if plugin.id in {"documentation"}:\n    pass\n'
+        'instance = instances["documentation"]\n'
+        'instance = instances.get("documentation")\n'
+        'package = catalog.resolve("plugin", "documentation")\n'
+    )
+    assert [line for line, name in package_dispatch_literals(tree) if name == "documentation"] == [2, 4, 5, 6]
 
 
 CORE_TREES = [ROOT / "src/app", ROOT / "hydra_plugins", ROOT / "run_pipeline.py", ROOT / "frontend/results",
@@ -197,7 +239,7 @@ def test_sdk_exports_are_canonical_host_objects():
     from src.app.api import config as sdk_config, packages
     from src.app.core import requirements, provider_loader
     from src.app.api import SDK_VERSION
-    assert SDK_VERSION == "3.7"
+    assert SDK_VERSION == "3.11"
     assert sdk_config.compatibility is requirements.compatibility
     assert packages.load_selected is requirements.load_selected
     assert packages.resource_entries is provider_loader.resource_entries

@@ -40,6 +40,25 @@ def install_fixture(paths, package_id, output):
     HubInstaller(paths.root, paths.data_dir).install(component, install_dependencies=False)
 
 
+def install_privately(paths, package_id, output, store):
+    """Install into ``store`` instead of the test's own store, for fixtures shared by a session."""
+    import os
+    previous = os.environ.get('THETA_STORE')
+    os.environ['THETA_STORE'] = str(store)
+    try:
+        install_fixture(WorkspacePaths(Path(paths.root if isinstance(paths, WorkspacePaths) else paths)), package_id, output)
+    finally:
+        os.environ['THETA_STORE'] = previous
+    return store
+
+
+def share_store(store):
+    """Copy a session fixture's installed packages into the current test's store."""
+    import os
+    import shutil
+    shutil.copytree(store, os.environ['THETA_STORE'], dirs_exist_ok=True, symlinks=True)
+
+
 def cluster_site(root, *, execution=None):
     """Author a two-partition batch site, `cluster`, in the workspace at `root`.
 
@@ -74,11 +93,14 @@ def fixture_workspace_with(package_id):
     """A private workspace with one fixture package installed once per test session. Do not change it."""
     if package_id not in _SESSION_WORKSPACES:
         import tempfile
+        from src.app.workspace import create_identity
         root = Path(tempfile.mkdtemp(prefix=f'theta-{package_id}-'))
-        paths = WorkspacePaths(root / 'workspace')
-        install_fixture(paths, package_id, root / 'archives')
-        _SESSION_WORKSPACES[package_id] = paths
-    return _SESSION_WORKSPACES[package_id]
+        create_identity(root / 'workspace')
+        store = install_privately(root / 'workspace', package_id, root / 'archives', root / 'store')
+        _SESSION_WORKSPACES[package_id] = (root / 'workspace', store)
+    workspace, store = _SESSION_WORKSPACES[package_id]
+    share_store(store)
+    return WorkspacePaths(workspace)
 
 
 def search_plan(execution_id):

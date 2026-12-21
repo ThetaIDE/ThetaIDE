@@ -14,6 +14,8 @@ from src.app.components.configuration import ConfigurationFiles
 from src.app.components.development import ComponentDevelopment
 from src.app.components.installer import HubInstaller
 from src.app.workspace import WorkspacePaths
+from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 HEADLESS = '''import importlib.abc, runpy, sys
@@ -43,8 +45,8 @@ def cli(root, *arguments):
 
 @pytest.fixture
 def installed_model(tmp_path):
-    root = tmp_path / "research checkout with spaces"
-    source = root / "src/plugins/components/installed/original"
+    root = workspace(tmp_path / "research checkout with spaces")
+    source = WorkspacePaths(root).installed_components / "original"
     source.mkdir(parents=True)
     (source / "__init__.py").write_text("from .model import Example\n")
     (source / "model.py").write_text('''from src.app.api.models import register_model
@@ -62,7 +64,7 @@ class Example:
             "payload":{"implementations":["__init__.py","model.py"],"resources":[],"configs":{"model/original/default.yaml":"configs/model/original/default.yaml"}},
             "config_path": "model/original/default.yaml",
             "config_paths": ["model/original/default.yaml"],
-            "parameter_schema": {"x-theta-validate": True, "type": "object",
+            "parameter_schema": {"type": "object",
                                  "properties": {"width": {"type": "integer", "minimum": 1}}}}
     (source / ".theta_component.json").write_text(json.dumps(meta))
     HubInstaller(root, root / ".thetaide").protect_installed_components()
@@ -82,7 +84,7 @@ def test_terminal_copy_edit_configure_validate_and_fresh_execution(installed_mod
     assert info["origin"] == "hub" and info["read_only"]
     process, result = cli(root, "copy", "original", "my_model", "--name", "My model")
     assert process.returncode == 0, result
-    implementation = root / "src/usr/models/my_model/model.py"
+    implementation = root / workspace_layout("components", "my_model/model.py")
     implementation.write_text(implementation.read_text().replace("return 11", "return 29"))
     process, result = cli(root, "config", "set", "model/my_model/default", "width=32")
     assert process.returncode == 0, result
@@ -113,10 +115,10 @@ def test_shared_config_copy_protection_conflicts_and_schema(installed_model):
     assert yaml.safe_load(copy.read_text())["architecture"] == "original"
     with pytest.raises(FileExistsError):
         configs.copy(profile, copy)
-    with pytest.raises(ValueError, match="inside src/usr/config"):
+    with pytest.raises(ValueError, match="must be YAML files inside"):
         configs.copy(profile, "../../outside")
-    (root / "src/usr/config/escape").symlink_to(root.parent, target_is_directory=True)
-    with pytest.raises(ValueError, match="inside src/usr/config"):
+    (root / workspace_layout("profiles", "escape")).symlink_to(root.parent, target_is_directory=True)
+    with pytest.raises(ValueError, match="must be YAML files inside"):
         configs.copy(profile, "escape/outside")
     configs.configure(copy, ["width=0"])
     process, error = cli(root, "config", "validate", "model/custom/default")
@@ -126,7 +128,7 @@ def test_shared_config_copy_protection_conflicts_and_schema(installed_model):
 
 def test_ambiguous_native_identity_fails_without_writes(installed_model):
     root,source,_=installed_model
-    other=root/'src/usr/environments/other';other.mkdir(parents=True)
+    other=root/workspace_layout('components', 'other');other.mkdir(parents=True)
     (other/'env.py').write_text('class Env: pass\n')
     manifest=other/'.theta_component.json'
     meta={'id':'original','name':'Collision','kind':'env','version':'1.0.0','storage_version':3,'api_version':1,
@@ -134,10 +136,10 @@ def test_ambiguous_native_identity_fails_without_writes(installed_model):
           'payload':{'implementations':['env.py'],'resources':[],'configs':{}}}
     manifest.write_text(json.dumps(meta))
     with pytest.raises(ValueError,match='Ambiguous'):ComponentDevelopment(root).copy('original','fork')
-    assert not (root/'src/usr/models/fork').exists()
+    assert not (root/workspace_layout('components', 'fork')).exists()
     meta['id']='other';manifest.write_text(json.dumps(meta))
     result=ComponentDevelopment(root).copy('other','fork')
-    assert result==root/'src/usr/environments/fork/.theta_component.json'
+    assert result==root/workspace_layout('components', 'fork/.theta_component.json')
     assert result.is_file()
 
 
@@ -154,7 +156,7 @@ def test_context_does_not_write_into_hub_payload(installed_model):
 def test_config_copy_failure_leaves_no_partial_file(installed_model, monkeypatch):
     root, _, profile = installed_model
     configs = ConfigurationFiles(WorkspacePaths(root))
-    target = root / "src/usr/config/model/broken/default.yaml"
+    target = root / workspace_layout("profiles", "model/broken/default.yaml")
     def failed_publish(*args):
         raise OSError("simulated disk failure")
     monkeypatch.setattr(os, "link", failed_publish)
@@ -166,9 +168,9 @@ def test_config_copy_failure_leaves_no_partial_file(installed_model, monkeypatch
 
 def test_nonmodel_profile_uses_its_declared_validation_schema(installed_model):
     root, _, _ = installed_model
-    source = root / "src/usr/data/example"
+    source = root / workspace_layout("components", "example")
     source.mkdir(parents=True)
-    profile = root / "src/usr/config/data/example/default.yaml"
+    profile = root / workspace_layout("profiles", "data/example/default.yaml")
     profile.parent.mkdir(parents=True)
     profile.write_text("batch_size: 0\n")
     (source / ".theta_component.json").write_text(json.dumps({
@@ -176,7 +178,7 @@ def test_nonmodel_profile_uses_its_declared_validation_schema(installed_model):
         "storage_version":3,"api_version":1,"capabilities":[],
         "payload":{"implementations":[],"resources":[],"configs":{"data/example/default.yaml":"default.yaml"}},
         "config_path": "data/example/default.yaml",
-        "parameter_schema": {"x-theta-validate": True, "type": "object",
+        "parameter_schema": {"type": "object",
                              "properties": {"batch_size": {"type": "integer", "minimum": 1}}},
     }))
     (source/"default.yaml").write_bytes(profile.read_bytes())
@@ -186,16 +188,17 @@ def test_nonmodel_profile_uses_its_declared_validation_schema(installed_model):
 
 def test_path_policy(tmp_path):
     paths = WorkspacePaths(tmp_path)
-    assert paths.config == tmp_path / "src/usr/config"
-    assert paths.research == tmp_path / "src/usr"
-    assert paths.config_file("src/usr/config/model/a.yaml") == paths.config_file("model/a")
+    assert paths.profiles == tmp_path / workspace_layout("profiles")
+    assert paths.experiments == tmp_path / workspace_layout("experiments")
+    assert paths.config_file("experiment/g/run") == tmp_path / workspace_layout("experiments", "g/run.yaml")
+    assert paths.config_file(workspace_layout("profiles", "model/a.yaml")) == paths.config_file("model/a")
 
 
 def test_experiment_preflight_reports_effective_method_source(installed_model, fixture_workspace):
     root, _, _ = installed_model
     # The fixture workspace's tracked sb3-dev and gym_classic_control_dev packages provide the
     # recipe's algorithm and environment.
-    shutil.copytree(fixture_workspace / "src/usr", root / "src/usr", dirs_exist_ok=True)
+    shutil.copytree(fixture_workspace, root, dirs_exist_ok=True)
     process, copied = cli(root, "copy", "original", "my_model")
     assert process.returncode == 0, copied
     arguments = ("validate-experiment", "thetaide/cartpole_ppo_reference", "++methods.ppo.model=my_model/default")
@@ -208,8 +211,6 @@ def test_experiment_preflight_reports_effective_method_source(installed_model, f
     process, error = cli(root, *arguments, "++methods.ppo.model_params.width=0")
     assert process.returncode == 2, error
     assert "minimum" in error["error"]
-    # A runtime architecture override must be reported, never hidden by the profile path.
-    process, result = cli(root, *arguments, "++model.architecture=original")
-    assert process.returncode == 0, result
-    model = next(c for c in result["resolved_components"] if c["kind"] == "model")
-    assert model["components"][0]["id"] == "original"
+    # A second component name would be ignored, so it is an error.
+    process, error = cli(root, *arguments, "++methods.ppo.model_params.architecture=original")
+    assert process.returncode == 2 and "names more than one component" in error["error"]

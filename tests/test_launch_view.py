@@ -4,6 +4,7 @@ import json
 from frontend.model import disk_run, remote_run_is_active
 from src.app.services import catalog
 from src.app.sites.result_state import launch_view, results_available, results_complete
+from src.app.workspace import workspace_layout
 
 STAMP = 'c' * 32
 
@@ -31,15 +32,14 @@ def test_a_launch_is_active_until_every_job_ends_and_complete_once_all_are():
 
 def test_the_jobs_of_a_launch_list_as_one_run(tmp_path, monkeypatch):
     monkeypatch.setenv('THETA_WORKSPACE', str(tmp_path))
-    folder = tmp_path / 'src/usr/results/logs/group/exp' / STAMP
+    folder = tmp_path / workspace_layout('results', 'logs/group/exp') / STAMP
     for method in ('first', 'second'):
         (folder / method / 'version_0').mkdir(parents=True)
         (folder / method / 'version_0/metrics.csv').write_text('step,reward\n1,2\n')
     (folder / 'config.yaml').write_text('methods: {first: {model: dnn}, second: {model: dnn}}\n')
     for execution_id in ('1' * 32, '2' * 32):
-        (tmp_path / 'src/usr/results/sites' / execution_id).mkdir(parents=True)
+        (tmp_path / workspace_layout('results', 'sites') / execution_id).mkdir(parents=True)
     state = tmp_path / '.thetaide/site_sync.json'
-    state.parent.mkdir()
     state.write_text(json.dumps({'cluster': {'last_sync': 'now', 'executions': [
         job('1' * 32, 'first', 'running'), job('2' * 32, 'second', 'running')]}}))
     entries = [entry for entry in catalog.list_runs() if entry['group'] == 'group']
@@ -54,15 +54,15 @@ def test_the_jobs_of_a_launch_list_as_one_run(tmp_path, monkeypatch):
 
 def test_the_monitor_title_shows_three_characters_of_a_stamp():
     from frontend.monitor.panel import short_run_name
-    assert short_run_name('LunarLander/Ruleset/Gate Fixes Sweep/' + '415f3895' * 4) == 'LunarLander/Ruleset/Gate Fixes Sweep/415…'
+    assert short_run_name('LunarLander/Ruleset/Demo Sweep/' + '415f3895' * 4) == 'LunarLander/Ruleset/Demo Sweep/415…'
     assert short_run_name('exp/20261120-082337_1a2b3c4d') == 'exp/202…'
-    assert short_run_name('Gate Fixes Sweep') == 'Gate Fixes Sweep'
+    assert short_run_name('Demo Sweep') == 'Demo Sweep'
     assert short_run_name('stamp') == 'stamp'
 
 
 def test_monitor_sources_cover_every_job_of_a_launch(tmp_path):
     from src.app.pipeline.execution_data import synced_execution_sources
-    executions = tmp_path / 'src/usr/results/executions/group/exp' / STAMP
+    executions = tmp_path / workspace_layout('results', 'executions/group/exp') / STAMP
     for index, method in enumerate(('first', 'second')):
         (executions / f'e{index}').mkdir(parents=True)
         (executions / f'e{index}/manifest.json').write_text(json.dumps({'runs': [

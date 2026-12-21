@@ -22,6 +22,8 @@ import torch
 import torch.nn as nn
 from omegaconf import DictConfig, OmegaConf
 
+from src.app.verifier.language import profile_identity, selection_name, settings_of
+
 logger = logging.getLogger(__name__)
 
 MODEL_REGISTRY: dict[str, Any] = {}
@@ -49,7 +51,7 @@ def register_model(*names: str):
 
 
 def auto_discover_models():
-    """Discover and import all model modules in src/usr/models to trigger @register_model."""
+    """Discover and import all model modules in the workspace's models/ to trigger @register_model."""
     from src.app.core.provider_loader import discover_kind
     discover_kind("model")
 
@@ -100,7 +102,8 @@ def build_model(
         cfg_dict = (
             OmegaConf.to_container(model_spec, resolve=True) if isinstance(model_spec, DictConfig) else dict(model_spec)
         )
-        if "model" in cfg_dict and isinstance(cfg_dict["model"], (dict, str)) and not any(key in cfg_dict for key in ("name", "architecture", "type")):
+        model_name = selection_name(cfg_dict) or profile_identity("model", cfg_dict) or None
+        if model_name is None and isinstance(cfg_dict.get("model"), (dict, str)):
             return build_model(
                 cfg_dict["model"],
                 env=env,
@@ -109,23 +112,7 @@ def build_model(
                 obs_dim=obs_dim,
                 **kwargs,
             )
-
-        # Check standard config naming conventions
-        model_name = (
-            cfg_dict.get("name")
-            or cfg_dict.get("architecture")
-            or cfg_dict.get("type")
-            or (
-                list(cfg_dict.keys())[0]
-                if len(cfg_dict) == 1 and isinstance(list(cfg_dict.values())[0], dict)
-                else None
-            )
-        )
-        # If wrapped under model name (e.g. {my_model: {...}})
-        if model_name in cfg_dict and isinstance(cfg_dict[model_name], dict):
-            model_params = cfg_dict[model_name]
-        else:
-            model_params = {k: v for k, v in cfg_dict.items() if k not in ("name", "architecture", "type")}
+        model_params = settings_of(cfg_dict)
 
     # Infer n_actions and obs_dim from env if needed
     env_name = getattr(env, "name", str(env)) if env is not None else "unknown"
@@ -150,7 +137,7 @@ def build_model(
 
     merged_kwargs = {**model_params, **kwargs}
     if not isinstance(model_name, str) or not model_name.strip():
-        raise ValueError("Model configuration must declare a model name, architecture, or type.")
+        raise ValueError("Model configuration must declare a model name or architecture.")
     clean_name = model_name.lower().strip()
 
     # Resolve architecture from MODEL_REGISTRY

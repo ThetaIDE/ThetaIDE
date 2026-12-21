@@ -1,0 +1,6 @@
+# @package _global_
+
+methods:
+  smoke:
+    agent: sb3-dev/ppo
+    model: dnn

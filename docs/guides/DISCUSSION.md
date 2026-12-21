@@ -6,7 +6,7 @@ The picker shows a card for each installed plot component that satisfies the sel
 
 The Discussion tree shows only branches that contain figures or documents. Experiment-level figures appear directly under the experiment, and run-level figures appear under the saved run. Select a figure to reopen its chart and discussion. [LaTeX reports and presentations](#reports-and-presentations) appear beside figures, under a group or folder, or at the top level.
 
-The page is laid out like the Experiment tab: a title naming the selected experiment or run, the figure's parameter box (titled with the figure's name) on the left, and the **Figure** and **Discussion** cards on the right. Select a figure to open its parameters, chart, and plain-text discussion.
+The page is laid out like the Experiment tab, with a title naming the selected experiment or run, the figure's parameter box on the left, and the **Figure** and **Discussion** cards on the right. Single-click a figure or LaTeX document in the tree to show it in the current tab. Double-click to open it in a new tab. The strip appears when two or more tabs are open. Drag tabs to reorder them and click **×** to close one. Theta saves pending text when you switch tabs.
 
 ## Figure types
 
@@ -60,12 +60,12 @@ Right-click a document to **Rename…**, **Duplicate** or **Delete…** it, as f
 
 ### Editing and compiling
 
-Selecting a document replaces the figure columns: the **Source** box on the left, and the **Preview** and **Log** boxes on the right.
+Selecting a document shows its **Source** and PDF **Preview** side by side for writing. Use the layout button in the Preview toolbar to put the full-width PDF above the source for reading. Click again to return to the side-by-side layout. Drag the divider to resize either pane.
 
 - The source saves after about half a second without typing, and immediately when switching selection or closing the app.
 - **Recompile** (the play button), **⌘S** or **⌘↵** saves and compiles. While a compile runs, the button stops it. Nothing compiles on its own; opening a document shows its last PDF.
 - The Preview header shows when the PDF was compiled, its page count and the engine. Its tools zoom out, zoom in, fit the page width, open the PDF fullscreen and **Save the PDF as…**. Press Esc or click **Exit fullscreen** to return to the editor. Reloading keeps your zoom and scroll position.
-- The Log lists errors and warnings. Click one to jump to its line. A problem in a file the document inputs opens that file. The gutter and line background mark problem lines. The console button shows the raw log. If a compile fails but an earlier PDF exists, the preview keeps it.
+- **Show build diagnostics** in the Preview toolbar opens the build's problems and raw log. Click an error or warning to jump to its line, including in another LaTeX source file. The gutter and line background mark problem lines. If a compile fails but an earlier PDF exists, the preview keeps it.
 
 ### Including figures
 
@@ -79,7 +79,7 @@ A Discussion figure is available to LaTeX as a PDF with the figure's name, relat
 
 The **+** beside the Source title lists every figure as the document names it, its own folder's first, and inserts an `\includegraphics` line at the cursor.
 
-On Recompile, Theta exports each figure the document (or a file it `\input`s or `\include`s) names in `\includegraphics` as a vector PDF. It uses the figure's current parameters, live values included, and Vega's light print colors rather than the app theme. A single-view figure gets a 480 × 270 px plot area, and its axes, titles and legend are added around it rather than squeezed in, so nothing is cut off. Legends above or below the plot wrap into columns, and category labels on the x axis are slanted when they would overlap. Faceted figures keep their own panel sizes. A figure is exported again only when its parameters, plot component version or data change. Figure errors appear in the Log at the `\includegraphics` line, and the stale export is removed so LaTeX cannot use an outdated figure. Figures named only inside your own macros are not detected; name them in `\includegraphics` directly.
+On Recompile, Theta exports each figure the document (or a file it `\input`s or `\include`s) names in `\includegraphics` as a vector PDF. It uses the figure's current parameters, live values included, and Vega's light print colors rather than the app theme. A single-view figure gets a 480 × 270 px plot area, and its axes, titles and legend are added around it rather than squeezed in, so nothing is cut off. Legends above or below the plot wrap into columns, and category labels on the x axis are slanted when they would overlap. Faceted figures keep their own panel sizes. A figure is exported again only when its parameters, plot component version or data change. Figure errors appear in build diagnostics at the `\includegraphics` line, and the stale export is removed so LaTeX cannot use an outdated figure. Figures named only inside your own macros are not detected; name them in `\includegraphics` directly.
 
 ### Engines and requirements
 
@@ -95,7 +95,7 @@ The engine is pdflatex. Choose another with a magic comment in the first lines:
 
 ### Build files
 
-Documents compile in `.thetaide/cache/discussion/`, a mirror of `src/usr/discussion` made of symlinks. Exported figures and build products (`.aux`, `.log`, the PDF) stay there, so the discussion tree holds only your sources. Other files you keep in the discussion tree, such as images, `.bib` files, style files and `\input` sections, are available to LaTeX at their usual relative paths. A file named like a figure's export (`convergence.pdf` beside `convergence.yaml`) is replaced by the export.
+Documents compile in `.thetaide/cache/discussion/`, a mirror of `discussion` made of symlinks. Exported figures and build products (`.aux`, `.log`, the PDF) stay there, so the discussion tree holds only your sources. Other files you keep in the discussion tree, such as images, `.bib` files, style files and `\input` sections, are available to LaTeX at their usual relative paths. A file named like a figure's export (`convergence.pdf` beside `convergence.yaml`) is replaced by the export.
 
 ## Discussion text
 
@@ -106,15 +106,15 @@ Discussion text saves after about half a second without typing, and immediately 
 For experiment `group/subdir/example`, files live in:
 
 ```text
-src/usr/discussion/group/subdir/example/convergence.yaml
-src/usr/discussion/group/subdir/example/convergence.md
+discussion/group/subdir/example/convergence.yaml
+discussion/group/subdir/example/convergence.md
 ```
 
 A stamped run adds its identity below the experiment, for example:
 
 ```text
-src/usr/discussion/group/subdir/example/20261116-120000/convergence.yaml
-src/usr/discussion/group/subdir/example/20261116-120000/convergence.md
+discussion/group/subdir/example/20261116-120000/convergence.yaml
+discussion/group/subdir/example/20261116-120000/convergence.md
 ```
 
 Selecting this run before adding a figure scopes the chart to that run. Selecting another run and adding the same plotter creates a separate figure and discussion.
@@ -130,11 +130,11 @@ params:
 
 Only explicit parameter values are stored. Figure specs are generated when opened and never saved. Discussion text uses the matching `.md` file, created on the first nonempty edit. Adding the same plotter again produces names such as `convergence_2`.
 
-Documents are plain `.tex` files in the same folders, or directly in `src/usr/discussion/` for top-level documents:
+Documents are plain `.tex` files in the same folders, or directly in `discussion/` for top-level documents:
 
 ```text
-src/usr/discussion/summary.tex
-src/usr/discussion/group/subdir/example/report.tex
+discussion/summary.tex
+discussion/group/subdir/example/report.tex
 ```
 
 A document cannot share a name with a figure in the same folder.

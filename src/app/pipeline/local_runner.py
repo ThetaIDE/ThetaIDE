@@ -4,20 +4,20 @@ Exposes composable phase functions driven by the structured methods: dict.
 Each method in cfg.methods is dispatched individually with proper overrides.
 """
 
-import sys
 import os
+import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from src.app.workspace import WorkspacePaths
 
 from src.app.pipeline.commands import build_method_overrides
 from src.app.pipeline.config import normalize_agent_name
 from src.app.pipeline.datasets import fast_purge_dir, resolve_dataset_for_method, run_experiment
 from src.app.pipeline.engine import resolve_engine
 from src.app.pipeline.experiment_snapshot import save_experiment_snapshot, save_run_config
-from src.app.pipeline.tuners import get_tuner, tuner_name
-from src.app.pipeline.validation import paradigm_uses_static_dataset
 from src.app.pipeline.plot_config import should_run_plotting
+from src.app.pipeline.tuners import get_tuner, tuner_name
 from src.app.pipeline.tuning_config import require_runnable_tuning, tuning_enabled
+from src.app.pipeline.validation import paradigm_uses_static_dataset
+from src.app.workspace import WorkspacePaths
 
 # ---------------------------------------------------------------------------
 # Shared setup
@@ -27,26 +27,24 @@ from src.app.pipeline.tuning_config import require_runnable_tuning, tuning_enabl
 def _setup_output_dirs(cfg, *, paths=None) -> None:
     """Purge and recreate checkpoint, log, and plot directories unless recovering."""
     paths = paths or WorkspacePaths.for_process()
+    from src.app.pipeline.config import site_method_dir
+
+    # Replicates and site jobs own only a subtree of the shared experiment.
     if cfg.get("variability_run_id"):
-        # A replicate owns only its method/version subtree. Its parent prepares
-        # the shared experiment roots once before launching any workers.
         agent_cfg = cfg.get("agent", {})
         agent_name = agent_cfg.get("name") if hasattr(agent_cfg, "get") else None
         agent_name = str(agent_name or cfg.get("variability_method", "agent")).replace("/", "_")
         version = str(cfg.get("variability_version", "version_0"))
-        for base in ((paths.results / "checkpoints"), (paths.results / "logs")):
-            run_dir = base / str(cfg.group) / str(cfg.experiment_id) / agent_name / version
-            fast_purge_dir(run_dir)
-            run_dir.mkdir(parents=True, exist_ok=True)
+        subtree: tuple[str, ...] = (agent_name, version)
+    elif cfg.get("recover", False) or tuning_enabled(cfg):
         return
-    if cfg.get("recover", False) or tuning_enabled(cfg):
-        return
-    from src.app.pipeline.config import site_method_dir
-    method = site_method_dir(cfg, paths=paths)
-    if method is not None:
-        # One job of a shared launch folder prepares only its own method folder.
-        for base in ((paths.results / "checkpoints"), (paths.results / "logs")):
-            run_dir = base / str(cfg.group) / str(cfg.experiment_id) / method
+    else:
+        method = site_method_dir(cfg, paths=paths)
+        subtree = () if method is None else (method,)
+
+    if subtree:
+        for root in ("checkpoints", "logs"):
+            run_dir = (paths.results / root / str(cfg.group) / str(cfg.experiment_id)).joinpath(*subtree)
             fast_purge_dir(run_dir)
             run_dir.mkdir(parents=True, exist_ok=True)
         return
@@ -170,7 +168,7 @@ def _run_methods_sequential(cfg, context) -> None:
             workspace=paths,
         )
 
-        if method_is_sweep:
+        if tuner is not None and study_name is not None:
             tuner.prepare(cfg, storage_url, study_name)
 
         engine_script, engine_python = resolve_engine(method_cfg, cfg, paths=paths)
@@ -181,7 +179,9 @@ def _run_methods_sequential(cfg, context) -> None:
             repeated = True
         if repeated:
             import json
+
             from omegaconf import OmegaConf
+
             from src.app.pipeline.commands import _format_hydra_val
             def objective_override(value):
                 if isinstance(value, str):
@@ -222,6 +222,7 @@ def _run_methods_sequential(cfg, context) -> None:
                 raise
             if repeated:
                 import os
+
                 from src.app.pipeline.variability import finish_trial_runs
                 finish_trial_runs(cfg.group, cfg.experiment_id, None, "cancelled",
                                   owner_pid=int(os.environ.get("THETA_PIPELINE_PID", os.getpid())), method=agent_name,
@@ -231,7 +232,7 @@ def _run_methods_sequential(cfg, context) -> None:
                 cancel(cfg, agent_name, storage_url, study_name)
             print(f"Cancelled {method_name}", flush=True)
             continue
-        if method_is_sweep:
+        if tuner is not None and study_name is not None:
             tuner.finalize(cfg.group, cfg.experiment_id, agent_name, storage_url, study_name)
 
 

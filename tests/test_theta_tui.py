@@ -838,3 +838,18 @@ def test_the_plot_lists_the_metrics_beside_it_and_p_plots_the_one_under_the_curs
             assert app.focused is runs.table
 
     asyncio.run(go())
+
+
+def test_the_default_workspace_is_the_one_at_or_above_here_else_the_windows_last(tmp_path, monkeypatch):
+    from frontend.tui.discovery import default_workspace
+    from src.app.workspace import create_identity
+    inside = tmp_path / "experiments" / "g"
+    inside.mkdir(parents=True)  # tmp_path is a workspace (tests/conftest.py)
+    assert default_workspace(env={}, cwd=inside, last=lambda: None) == tmp_path.resolve()
+    assert default_workspace(env={"THETA_WORKSPACE": str(inside)}, cwd=inside) == inside.resolve()
+    elsewhere = tmp_path.parent / f"{tmp_path.name}-plain"
+    elsewhere.mkdir()
+    last = tmp_path.parent / f"{tmp_path.name}-last"
+    create_identity(last)
+    assert default_workspace(env={}, cwd=elsewhere, last=lambda: last) == last
+    assert default_workspace(env={}, cwd=elsewhere, last=lambda: None) == elsewhere.resolve()

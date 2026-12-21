@@ -25,7 +25,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from src.app.api.desktop import current_theme, refresh_tool_icons, style_tool_button, svg_icon
+from src.app.api.desktop import BreadcrumbTitle, current_theme, refresh_tool_icons, style_tool_button, svg_icon
 
 from .documents import Document, FileConflictError
 from .explorer import FileExplorer
@@ -94,8 +94,8 @@ class TextEditorPanel(QWidget):
 
         self.file_explorer = FileExplorer(settings_manager=context.tree_toolbar_store(), is_managed=context.is_managed_file)
         workspace = context.workspace_paths()
-        if workspace.research.is_dir():
-            self.file_explorer.open_root(workspace.research)
+        if workspace.root.is_dir():
+            self.file_explorer.open_root(workspace.root)
         self.component_tree = self.file_explorer.source_tree
         self.file_explorer.fileActivated.connect(self.open_file)
         self.file_explorer.pathTrashed.connect(lambda _path: context.notify_config_files_changed())
@@ -128,6 +128,10 @@ class TextEditorPanel(QWidget):
         self.tab_bar.tabCloseRequested.connect(self.close_document)
         self.tab_header_layout.addWidget(self.tab_bar, 1)
         editor_layout.addWidget(self.tab_header)
+        self.title = BreadcrumbTitle()
+        self.title.hide()
+        editor_layout.addWidget(self.title)
+        self.file_explorer.rootChanged.connect(lambda: self._update_title(self.current_document))
 
         self.banner = QFrame()
         banner_layout = QHBoxLayout(self.banner)
@@ -320,12 +324,24 @@ class TextEditorPanel(QWidget):
             self._ensure_renderer()
         self.stack.setCurrentIndex(1 if doc else 0)
         self.file_explorer.reveal(doc.path if doc else None)
+        self._update_title(doc)
         self.banner.hide()
         if doc:
             if self._ready:
                 line, column = self._locations.pop(doc.id, (None, None))
                 self._js("show", self._payload(doc), line, column)
             self.check_external_changes()
+
+    def _update_title(self, doc):
+        self.title.setVisible(doc is not None)
+        if doc is None:
+            return
+        if doc.path:
+            path, choices = self.file_explorer.breadcrumb_path(doc.path)
+            self.title.set_path(path, choices)
+            self.title.buttons[-1].setToolTip(str(doc.path))
+        else:
+            self.title.setText(doc.title)
 
     def _update_tab(self, index):
         doc = self.documents[index]

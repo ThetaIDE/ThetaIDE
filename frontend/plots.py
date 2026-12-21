@@ -5,13 +5,13 @@ import math
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QRectF, QPointF
-from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
+from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QPushButton, QFileDialog,
     QMessageBox, QStackedWidget, QGraphicsView, QGraphicsScene, QSplitter,
 )
 from .widgets import label
-from .theme import theme_color
+from .theme import paint_font, theme_color
 
 
 def read_metrics_csv(path):
@@ -154,7 +154,7 @@ class PlotCanvas(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.fillRect(self.rect(), QColor(theme_color("base")))
-        p.setFont(QFont("Segoe UI", 9))
+        p.setFont(paint_font(self, 9))
         a = self.area()
         x0, x1, y0, y1 = self.bounds
         p.setPen(QColor(theme_color("text")))

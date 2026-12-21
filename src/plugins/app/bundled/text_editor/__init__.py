@@ -29,7 +29,7 @@ class TextEditorPlugin(Plugin):
         # Explicit enabling selects the editor; restoring an enabled plugin at startup
         # preserves a user's subsequent choice of another default provider.
         context.register_editor("Theta Text Editor", open_file, open_folder, self.panel.can_close,
-                                make_default=context.activated_explicitly)
+                                make_default=context.activated_explicitly, actions=(self.panel, self.panel.perform_action))
         for command_id, title, callback in (
             ("text_editor.open", "View: Text Editor", lambda: context.select_sidebar_tab("text_editor")),
             ("text_editor.new", "Editor: New document", lambda: self._action("new")),

@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from src.app.workspace import EXPERIMENT_GROUP, workspace_layout
+
 from .storage import digest, read_json, safe_path, workspace_id, write_json
 
 SCHEMA = 'theta.bundle/v1'
@@ -26,7 +28,7 @@ APPLICATION_FILES = ('run_pipeline.py', 'pyproject.toml', 'README.md', 'LICENSE.
                      'src/__init__.py', 'src/plugins/__init__.py', 'src/plugins/components/__init__.py',
                      'src/plugins/inventory.json')
 APPLICATION_TREES = ('src/app', 'hydra_plugins', 'src/plugins/components/bundled')
-WORKSPACE_STATE = ('provider_overrides.json', 'workspace.json', 'extensions.json')
+WORKSPACE_STATE = ('provider_overrides.json', 'extensions.json')
 EXCLUDED = {'__pycache__', '.git', 'node_modules', '.venv', 'venv', '.pytest_cache',
             '.DS_Store', '.env', '.aws', '.ssh'}
 
@@ -57,6 +59,7 @@ def _strings(value, found):
 def _selected_packages(cfg, paths, configs):
     """Packages the composed configuration names, owns profiles it read, or depends on."""
     from omegaconf import OmegaConf
+
     from src.app.core.provider_catalog import DuplicateProvider, get_catalog
     from src.app.core.provider_loader import _declared_dependencies, find_provider
     catalog = get_catalog(paths)
@@ -151,6 +154,24 @@ def _contracts(capability):
             if key == 'execution_contract' or key.endswith('_api')}
 
 
+def tree_paths(directory):
+    """The paths of a bundle or remote tree: application, workspace and store in one folder."""
+    from src.app.workspace import APPLICATION_STORE, WorkspacePaths
+    directory = Path(directory)
+    return WorkspacePaths(directory, application=directory, store=directory / APPLICATION_STORE)
+
+
+def remote_package_path(paths, package):
+    """Where a package goes in the remote tree, which is application and workspace at once:
+    installed packages into the remote application's store, authored ones as in the workspace."""
+    from src.app.workspace import APPLICATION_STORE
+    for managed in paths.managed_roots:
+        if package.root.resolve().is_relative_to(managed.resolve()):
+            store = paths.store.resolve()
+            return APPLICATION_STORE + '/' + _within(package.root, store, f'Package {package.id}')
+    return _within(package.root, paths.root, f'Package {package.id}')
+
+
 def build(selection, destination):
     """Copy the selection into ``destination`` and write its manifest."""
     from src.app.core.provider_catalog import provider_hash
@@ -176,14 +197,15 @@ def build(selection, destination):
         if package.origin == 'bundled':
             root = _within(package.root, paths.application, f'Package {package.id}')
         else:
-            root = _within(package.root, paths.root, f'Package {package.id}')
+            root = remote_package_path(paths, package)
             _walk(package.root, root, files)
         requirements.update((package.manifest.get('dependencies') or {}).get('pip') or [])
         providers.append({**entry, 'digest': provider_hash(package), 'path': root})
     configs = []
-    experiments = paths.config / 'experiment'
-    if paths.config.is_dir():
-        for current, children, names in os.walk(paths.config):
+    # Every profile goes; of the experiments, only the files the selected one reads (below).
+    experiments = paths.profiles / EXPERIMENT_GROUP
+    if paths.profiles.is_dir():
+        for current, children, names in os.walk(paths.profiles):
             children[:] = [c for c in children if c not in EXCLUDED and Path(current, c) != experiments]
             for name in names:
                 path = Path(current) / name
@@ -203,6 +225,7 @@ def build(selection, destination):
         if directory.is_dir(): _walk(directory, _within(directory, paths.root, 'Workspace resource'), files)
     for name in WORKSPACE_STATE:
         if (paths.data_dir / name).is_file(): _add(files, '.thetaide/' + name, paths.data_dir / name)
+    _add(files, workspace_layout('identity'), paths.root / workspace_layout('identity'))
     hashes = {}
     for relative, source in sorted(files.items()):
         target = safe_path(destination, relative)
@@ -263,8 +286,7 @@ def _staged(entry, inputs, directory):
 def check(directory, manifest):
     """The experiment composes inside the bundle and every provider it names is there."""
     from src.app.pipeline.validation import find_unavailable_components
-    from src.app.workspace import WorkspacePaths
-    paths = WorkspacePaths(directory, application=directory)
+    paths = tree_paths(directory)
     experiment = manifest['experiment']
     try:
         selection = select(directory, experiment['selector'], experiment['overrides'], paths=paths)
@@ -284,10 +306,10 @@ def check(directory, manifest):
 
 
 def _allowed(relative):
-    from src.app.workspace import WorkspacePaths
+    from src.app.workspace import workspace_layout
     if relative.startswith('.thetaide/'):
-        return relative in (REQUIREMENTS, *('.thetaide/' + name for name in WORKSPACE_STATE))
-    excluded = (WorkspacePaths(Path('/')).results_relative, 'src/usr/datasets')
+        return relative in (REQUIREMENTS, workspace_layout('identity'), *('.thetaide/' + name for name in WORKSPACE_STATE))
+    excluded = (workspace_layout('results'), workspace_layout('datasets'))
     return not any(relative == prefix or relative.startswith(prefix + '/') for prefix in excluded)
 
 

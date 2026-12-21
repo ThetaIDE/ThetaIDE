@@ -1,0 +1,6 @@
+# @package _global_
+
+methods:
+  invalid_algorithm:
+    agent: d3rlpy-dev/cql
+    model: dnn

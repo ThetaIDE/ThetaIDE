@@ -12,6 +12,7 @@ from src.app.sites.storage import read_json
 from src.app.workspace import WorkspacePaths
 from conftest import build_fixture_workspace
 from component_fixtures import install_fixture
+from src.app.workspace import workspace_layout
 
 
 def test_snapshot_batch_receipts_and_incremental_upload(tmp_path, monkeypatch):
@@ -24,7 +25,7 @@ def test_snapshot_batch_receipts_and_incremental_upload(tmp_path, monkeypatch):
     with defaults_path(root, 'cluster').open('a') as profile:
         profile.write('auto_submit: true\nsubmission_shell: [sbatch, --wait]\n')
     paths = WorkspacePaths(root)
-    recipe = paths.config / 'experiment/thetaide/detached.yaml'
+    recipe = paths.experiments / 'thetaide/detached.yaml'
     base = '# @package _global_\ndefaults:\n- /experiment/thetaide/cartpole_ppo_reference\n- override /site: cluster/default\n- _self_\n'
     directories = []
     for value in ('first', 'second'):
@@ -137,7 +138,8 @@ def test_explicit_status_recovers_partial_ids_after_outer_timeout(tmp_path, monk
     batch = tmp_path / 'batch'
     ticket = uuid.uuid4().hex
     write_json(batch / 'admission.json', dict(state='accepted', submission_job_id='81'))
-    write_json(tmp_path / 'src/usr/results/sites/child/submission.json',
+    write_json(batch / 'layout.json', {'site_records': workspace_layout('results', 'sites')})
+    write_json(tmp_path / workspace_layout('results', 'sites/child/submission.json'),
                dict(launch={'id': ticket}, job_id='83'))
     monkeypatch.chdir(tmp_path)
     calls = []

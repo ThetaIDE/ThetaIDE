@@ -13,10 +13,12 @@ from src.app.pipeline.tuning_features import TuningFeatures, validate_tuning_com
 from src.app.pipeline.validation import _validate_tuning
 from src.app.pipeline.exceptions import ConfigurationError
 from src.app.workspace import WorkspacePaths
+from src.app.workspace import workspace_layout
+from workspace_helpers import workspace_paths
 
 
 def provider(tmp_path, *, features=None, intermediate=True, query="return cfg.get('stop_early', False)"):
-    root = tmp_path / 'src/usr/packages/grid'
+    root = tmp_path / workspace_layout('components', 'grid')
     shutil.copytree(Path(__file__).parent / 'fixtures/portable_tuner', root)
     source = root / 'component.py'
     if query is not None:
@@ -26,7 +28,7 @@ def provider(tmp_path, *, features=None, intermediate=True, query="return cfg.ge
     data['capabilities'][0]['tuning_features'] = features if features is not None else {
         'objective_modes': ['metric', 'component'], 'pruning': True}
     manifest.write_text(json.dumps(data))
-    runner = tmp_path / 'src/usr/packages/runner'
+    runner = tmp_path / workspace_layout('components', 'runner')
     runner.mkdir()
     data = {'id': 'runner', 'name': 'Runner', 'kind': 'algorithm', 'version': '1.0.0',
             'storage_version': 3, 'api_version': 1,
@@ -37,7 +39,7 @@ def provider(tmp_path, *, features=None, intermediate=True, query="return cfg.ge
             'payload': {'implementations': ['run.py'], 'resources': [], 'configs': {}}}
     (runner / '.theta_component.json').write_text(json.dumps(data))
     (runner / 'run.py').write_text('raise AssertionError("metadata must not execute runner")')
-    return WorkspacePaths(tmp_path, application=tmp_path / 'empty-app')
+    return workspace_paths(tmp_path, application=tmp_path / 'empty-app')
 
 
 def config(**extra):
@@ -102,7 +104,7 @@ def test_objective_validation_uses_selected_workspace_before_loading_source(tmp_
 def test_independent_objective_pruning_validation_from_unrelated_cwd(tmp_path, monkeypatch):
     paths = provider(tmp_path, features={'objective_modes': ['component'], 'pruning': True,
                                         'pruning_objectives': True})
-    root = tmp_path / 'src/usr/packages/objective'
+    root = tmp_path / workspace_layout('components', 'objective')
     root.mkdir()
     (root / 'score.py').write_text('raise AssertionError("validation executed objective")')
     (root / 'score.json').write_text(json.dumps({'api_version': 1, 'source': 'score.py',
@@ -148,7 +150,7 @@ def test_invalid_features_fail_runtime_and_manifest_validation(tmp_path, feature
     with pytest.raises(ValueError):
         TuningFeatures.from_metadata({'tuning_features': features})
     paths = provider(tmp_path, features=features)
-    data = json.loads((paths.root / 'src/usr/packages/grid/.theta_component.json').read_text())
+    data = json.loads((paths.root / workspace_layout('components', 'grid/.theta_component.json')).read_text())
     assert not validate_manifest_data(data)[0]
 
 

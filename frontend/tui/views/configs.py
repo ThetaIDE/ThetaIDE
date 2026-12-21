@@ -22,17 +22,14 @@ from ..look import LOOK
 from ..widgets import LegibleHighlight
 from .keys import DetailScroll
 
-# list_configs names the workspace's configs relative to its config folder, and read_file takes those names as
-# they are (a path that starts with a config group is inside the config folder).
+# list_configs names the workspace's configs by selector (experiment/<name>.yaml, <group>/<name>.yaml), and
+# read_file takes those names as they are.
 
 
-def config_dir(workspace: Path) -> Path:
-    """The workspace's config folder on this machine, as ThetaIDE resolves it."""
-    try:
-        from src.app.workspace import WorkspacePaths
-        return Path(WorkspacePaths(workspace).config)
-    except Exception:  # the TUI running outside a ThetaIDE checkout
-        return workspace / "src/usr/config"
+def config_file(workspace: Path, selector: str) -> Path:
+    """The file of config `selector` on this machine, as ThetaIDE's WorkspacePaths resolves it."""
+    from src.app.workspace import WorkspacePaths
+    return Path(WorkspacePaths(workspace).config_location(selector))
 
 
 def is_experiment(path: str) -> bool:
@@ -230,10 +227,9 @@ class ConfigsView(Vertical):
         path = self.current
         if not path:
             return
-        folder = config_dir(self.workspace)
-        file = folder / path
+        file = config_file(self.workspace, path)
         if not file.exists():
-            self.app.say(f"Cannot find {path} on this machine under {folder}.", "red")
+            self.app.say(f"Cannot find {path} on this machine (looked for {file}).", "red")
             return
         editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
         # The editor takes the terminal until it exits; Textual redraws after.

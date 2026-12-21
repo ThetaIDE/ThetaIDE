@@ -23,4 +23,4 @@ Install **HPO Pendulum examples** from a refreshed Components → Hub. See the [
 
 - The Hub already has BlendRL 1.4.1 and Slurm 3.0.1. Public IDE `c3da49b` uses scheduler API 2. Slurm 3.0.1 requires API 3. For the API 2 host, the [scheduler instructions](../reference/SCHEDULER_CONTRACT.md#installing-a-scheduler) cover building Slurm 3.0.0 from source. Cluster execution was outside this release verification.
 - The working copies contain SB3 2.4.0 and d3rlpy 2.2.0 for the SDK 3.6 transition dataset work. Those releases need a published compatible IDE and committed component sources. MNIST 1.3.0 and the MIMIC updates also remain in the component working copy. The MIMIC family was held back from the [v3 release](V3_HUB_RELEASE_20261116.md).
-- Workspace research components such as `blendrl_bets` and `gym_box2d` were outside this batch. The five releases came from maintained sources already on theta-plugins `main`.
+- The five releases came from maintained sources already on theta-plugins `main`.

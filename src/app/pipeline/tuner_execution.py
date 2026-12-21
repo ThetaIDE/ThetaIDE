@@ -1,9 +1,9 @@
 """Portable tuner execution v1: core transports bytes; providers own state formats."""
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
-import re
 
 from src.app.pipeline.exceptions import ConfigurationError
 
@@ -176,8 +176,8 @@ def apply_overrides(overrides, bindings):
 
 def read_remote_snapshots(root, record, *, paths=None):
     """Read closed, downloaded artifacts through their selected tuner; never live state."""
-    from src.app.workspace import WorkspacePaths
     from src.app.sites.storage import safe_path
+    from src.app.workspace import WorkspacePaths
     paths = paths or WorkspacePaths(root)
     plan = record_plan(record, paths=paths)
     if plan is None:

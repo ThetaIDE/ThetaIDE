@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import QApplication
 
 from frontend.config_viewer import ConfigViewer
 from frontend.config_panel.catalogs import config_tree, invalidate_config_tree
+from src.app.workspace import workspace_layout
 
 
 @pytest.fixture(scope="session")
@@ -33,7 +34,7 @@ def test_invalidate_config_tree_reloads():
 
 def test_dynamic_model_dropdown_population(qapp, tmp_path, fixture_workspace, monkeypatch):
     """Verify that adding/removing a model YAML dynamically reflects in experiment method dropdowns."""
-    model_cfg_dir = fixture_workspace / "src/usr/config" / "model"
+    model_cfg_dir = fixture_workspace / workspace_layout("profiles") / "model"
     model_cfg_dir.mkdir(parents=True, exist_ok=True)
     test_model_yaml = model_cfg_dir / "testtempmodel.yaml"
 

@@ -3,6 +3,28 @@
 This guide sets up the training pipeline and the desktop IDE in one virtual environment, then checks that
 both work. For a tour of the IDE once it is running, press **F1** inside it.
 
+## Quick start
+
+You need **Python 3.11–3.13** and **Git**.
+
+1. **Install.**
+
+   ```bash
+   git clone https://github.com/ThetaIDE/ThetaIDE.git Theta-IDE
+   cd Theta-IDE
+   python3.11 -m venv venv
+   source venv/bin/activate            # Windows: .\venv\Scripts\Activate.ps1
+   pip install -e ".[gui]"
+   ```
+
+2. **Launch** with `theta-ide`. Choose **File → Open Workspace…** and pick an empty folder for your
+   research; Theta turns it into a workspace for your experiments, results and notes.
+3. **Add components.** Click the globe in the sidebar to open the **Component Hub** and install
+   **ThetaIDE Basics**: Stable-Baselines3, d3rlpy, Gymnasium environments and standard networks.
+4. **Run your first experiment.** Press **F1** and follow *Run your first experiment*.
+
+The sections below cover each step in detail, other platforms, CPU-only PyTorch and troubleshooting.
+
 ---
 
 ## 1. Requirements
@@ -64,11 +86,10 @@ uv pip install -e ".[dev,gui]"
 
 | Extra | Adds |
 |---|---|
-| `gui` | The desktop IDE: PyQt6, PyQt6-WebEngine, psutil, pywinpty (Windows), and `arxiv` and `truststore` for the arXiv panel |
+| `gui` | The desktop IDE: PyQt6, PyQt6-WebEngine, PyQt6-Pdf, psutil and pywinpty (Windows) |
 | `dev` | pytest (with coverage and timeouts), ruff, mypy, pre-commit, and the Optuna test dependencies |
 | `optuna` | Optuna hyperparameter tuning and the Hydra Optuna adapter |
 | `video` | pygame, vidmaker and OpenCV for rendering and recording |
-| `tensorboard` | TensorBoard for the optional built-in viewer plugin |
 | `all` | All of the above |
 
 The IDE composes and validates configurations in-process, then launches training in child processes.
@@ -90,29 +111,55 @@ With uv, also pass `--index-strategy unsafe-best-match`.
 
 ## 3. Launch the IDE
 
-From the repository root, with the environment active:
+Run `theta-ide` from the active environment. ThetaIDE reopens the last workspace when it is available. From an empty IDE window, use **File → Open Workspace…** or press **Command‑O** on macOS or **Ctrl‑O** on Windows and Linux. Pick a Theta workspace to open it, or pick an empty folder and confirm creation.
 
 ```bash
-# macOS: automatically creates and opens the local app bundle
-venv/bin/python -m frontend
-
-# Windows/Linux:
-python -m frontend
+theta-ide
 ```
+
+To open another workspace while working, use **File → New Workspace…**, **Open Workspace…**, or **Open Recent**. Each workspace opens in its own desktop process. The embedded terminal starts at the workspace root by default.
+
+Press **Action + ;** to return to the last active pane. The default Action key is **Ctrl+B**.
+In **Settings → Hotkeys → Pane shortcuts**, you can rebind **Previous pane** and turn on
+**Repeat shortcut to return to previous pane**. With the option on, pressing the active pane's
+shortcut again returns to the pane you last used. The repeat option is off by default.
 
 Installing the package also adds two commands: `theta-ide` opens the desktop, and `theta` is
 `run_pipeline.py` (experiments, `theta component …` and `theta site …`). Neither needs the repository as its
 working directory.
 
+On macOS and Linux, **Theta → Install 'theta' Command…** links the app's command into `~/.local/bin`. Add
+that folder to your shell's `PATH` if needed. The embedded terminal uses the app's virtual environment by
+default. Use `theta python`, `theta test` and `theta pip` to run Python, pytest and pip in that environment.
+
+Theta writes `THETA.md` when it creates a workspace and refreshes the guide on the first use of a newer
+version. Put your own agent instructions in `AGENTS.md` or `CLAUDE.md`. Use `theta docs path` to find the
+guides and reference files included with the app.
+
 ### Installed, with a separate workspace
 
-A workspace is the directory that holds your research (`src/usr`: configuration, authored packages, datasets
-and results) and its `.thetaide/` state. In a source checkout the checkout is its own workspace. An installed
-application (`pip install "theta-ide[gui]"` from a built wheel) is never a workspace; the commands use the
-working directory, or the directory `THETA_WORKSPACE` names:
+A workspace is any folder that holds your research (configuration, authored packages, datasets and results)
+at its top level, plus its `.thetaide/` state; `.thetaide/workspace.json` marks it. Create one with
+`theta workspace init PATH`. Neither a source checkout nor an installed application (`pip install
+"theta-ide[gui]"` from a built wheel) is a workspace. The command uses `THETA_WORKSPACE` if set and otherwise
+finds a workspace by walking up from the working directory.
+
+A workspace separates the two kinds of authoring work:
+
+| Folder | Holds |
+| --- | --- |
+| `experiments/` | Experiment recipes and their folders' `_base.yaml` group defaults |
+| `components/` | Authored packages, one folder each whatever their kind, with their `configs/` profiles and assets |
+| `shared/profiles/` | Profiles kept apart from any package: site variants, paradigms, workflows, overrides of package profiles |
+| `shared/resources/` | Entries of resources packages declare, such as `rules/` |
+| `datasets/`, `results/`, `discussion/`, `docs/`, `scripts/` | Inputs, run output, notes and research scripts |
+
+`theta workspace init` creates `experiments/` and `components/`. Theta creates the other folders when
+you first save something there.
 
 ```bash
-mkdir ~/research && cd ~/research
+theta workspace init ~/research
+cd ~/research
 theta component install sb3-suite-2.0.0.zip   # Hub archives, dependencies first
 theta mygroup/myexperiment
 theta-ide --workspace ~/research
@@ -121,8 +168,9 @@ theta-ide --workspace ~/research
 `scripts/verify_installed_distribution.py` builds this case end to end; see its docstring.
 
 There is no server to start first. The status bar shows **Pipeline ready** once the training pipeline has
-loaded. On macOS, the command automatically launches the local app bundle so the Dock and Mission Control
-associate the window with ThetaIDE instead of the Python interpreter.
+loaded. On macOS, a source checkout builds and opens its local app bundle with the Xcode Command Line
+Tools (`xcode-select --install`). Allow notifications when macOS asks so the app can post under
+**ThetaIDE** in Notification Center.
 
 Startup restores the active experiment first. Other saved config tabs load their
 forms when selected. You can edit while the active experiment validates; Run stays
@@ -130,15 +178,36 @@ disabled until that experiment passes validation and the local runner connects.
 Saved run summaries load in the background. Settings categories and the terminal
 and text editor web views initialize when opened.
 
-ThetaIDE stores local IDE state under `.thetaide/` by default: settings in `.thetaide/settings.toml`,
+ThetaIDE stores local IDE state under `.thetaide/` by default: the editor session in `.thetaide/settings.toml`,
 run records and the job queue under `.thetaide/runs/`, Hub cache in `.thetaide/cache/hub/`, and retained
-component packages/context under `.thetaide/components/`. Active component source, YAMLs, datasets, and
-experiment results also live elsewhere in the checkout; `.thetaide/` alone is not a complete research backup.
+component packages/context under `.thetaide/components/`. Active component source, experiments, profiles, datasets and
+results live in the workspace. A full backup includes those folders and `.thetaide/`.
 See [Component development](COMPONENT_DEVELOPMENT.md) for the storage map.
 
 The existing `--data-dir` option selects application data paths; it does not migrate existing research files
-or establish an independent research-workspace lifecycle. User-global preferences live in
-`~/.config/thetaide/settings.toml`.
+or establish an independent research-workspace lifecycle. IDE preferences and the selected theme are shared in `~/.config/thetaide/settings.toml`. Custom themes are also stored in `~/.config/thetaide/`.
+
+In **Settings → Appearance → Typography**, choose a typography theme. It sets the
+fonts, sizes and weights of all text in the app, and is saved as
+`appearance.typography_theme`:
+
+- **Theta** (`theta`) uses the platform's own fonts at Theta's standard sizes.
+- **Editorial** (`editorial`) sets light [Source Serif 4](https://github.com/adobe-fonts/source-serif)
+  headlines, tree group headings, documentation and metric values over
+  [DM Sans](https://github.com/googlefonts/dm-fonts) interface text. Parameter names are readable
+  and set in a quieter color; hover a renamed parameter to see its YAML key. Parameter values are set
+  in [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) on underlined fields.
+- **Terminal** (`terminal`) sets everything in [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono),
+  with [VT323](https://github.com/phoikoi/VT323) for titles, headings, tree group headings and metric
+  values, and shows parameters by their YAML keys.
+
+Every explorer tree follows the typography theme: the **Explorer trees** text style sets its rows,
+and **Tree group headings** its group folders.
+
+Under **Customize theme**, select a **Text style** to change its **Font family**
+and **Font size**. Sizes are relative to 100% display scale. Each typography theme
+keeps its own changes, under `[appearance.typography.<theme>]`. **Reset theme**
+restores the theme's choices for every text style.
 
 For frontend development, enable **Settings → Appearance → Developer → Show Reload
 button in footer** (`appearance.show_reload_button = true`). The **Reload** button
@@ -156,12 +225,16 @@ launch/reload timings and the deferred-service lifecycle.
 A fresh clone supplies the framework and built-in app support. Install research algorithms, models and
 environments from the Theta Hub:
 
-1. Open the **Components** tab and click the globe button at the top to open the Hub.
+1. Open **Component Hub** with the globe in the sidebar or the globe button in **Components**.
 2. Install **ThetaIDE Basics**. It brings Stable-Baselines3, d3rlpy, Gymnasium classic control, Atari and the
    basic network models.
 
-Managed components install into `src/plugins/components/installed` and app extensions into `src/plugins/app/installed`; their profiles stay in the package. `src/usr` holds authored implementations, your configurations and profile overrides (`src/usr/config`) and datasets (`src/usr/datasets`). See [provider storage](../reference/PLUGIN_STORAGE.md). The
-README's [Run your first experiment](../../README.md#run-your-first-experiment) section continues from here.
+Click the magnifying glass to search or use the kind tabs to narrow the results. The layout icon switches between
+one column and a grid of up to three columns. To manage packages you already installed, turn on **Show installed components**
+in the filter menu.
+
+Managed components install into the application's `src/plugins/components/installed` and app extensions into `src/plugins/app/installed`, shared by every workspace; their profiles stay in the package. The workspace holds authored implementations, your experiments (`experiments/`), profiles and profile overrides (`shared/profiles/`) and datasets (`datasets/`). See [provider storage](../reference/PLUGIN_STORAGE.md). The
+[Run your first experiment](FIRST_EXPERIMENT.md) guide continues from here.
 
 Hub-installed files are read-only; make an independent model copy to change its implementation, or copy
 its YAML profile to configure shared code. Both GUI and terminal workflows are described in

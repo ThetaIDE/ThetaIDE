@@ -1,7 +1,5 @@
 """Unit tests for standard benchmark suites, gym_classic_control, and suite meta-packages."""
-import json
 from pathlib import Path
-import shutil
 import tempfile
 from zipfile import ZipFile
 
@@ -13,13 +11,15 @@ from src.app.core.env_vectorized import VectorizedBaseEnv
 from src.app.components.installer import HubInstaller
 from src.app.components.models import AuthorInfo, HubComponent, ReleaseInfo
 from component_fixtures import LocalHub
+from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 
 def test_benchmark_engine_resolution():
     """Runner selection is data driven by each method profile's entrypoint."""
     for path in (
-        "src/usr/algorithms/sb3-suite/sb3_runner.py",
-        "src/usr/algorithms/d3rlpy-suite/d3rlpy_runner.py",
+        workspace_layout("components", "sb3-suite/sb3_runner.py"),
+        workspace_layout("components", "d3rlpy-suite/d3rlpy_runner.py"),
     ):
         from src.app.pipeline.exceptions import ConfigurationError
         with pytest.raises(ConfigurationError, match="Removed execution fields"):
@@ -30,7 +30,7 @@ def test_gym_classic_control_environments(tmp_path):
     """The released gym_classic_control environments instantiate and step cleanly."""
     from src.app.core.provider_catalog import get_catalog
     from src.app.core.provider_loader import load_module
-    installer = HubInstaller(workspace_dir=tmp_path / "workspace", data_dir=tmp_path / "data")
+    installer = HubInstaller(workspace_dir=workspace(tmp_path / "workspace"), data_dir=tmp_path / "data")
     LocalHub().install(installer, "gym_classic_control")
     package = get_catalog(installer.paths).package("gym_classic_control")
     VectorizedEnv = load_module(package, "env_vectorized.py", paths=installer.paths).VectorizedEnv
@@ -55,7 +55,7 @@ def test_gym_classic_control_environments(tmp_path):
 def test_suite_installation_and_modular_uninstallation(tmp_path):
     """A suite installs independently owned packages whose profiles resolve from the packages."""
     from src.app.core.provider_catalog import get_catalog
-    installer = HubInstaller(workspace_dir=tmp_path / "workspace", data_dir=tmp_path / "data")
+    installer = HubInstaller(workspace_dir=workspace(tmp_path / "workspace"), data_dir=tmp_path / "data")
     hub = LocalHub()
     suite = hub.install(installer, "basic_suite")
     paths = installer.paths
@@ -72,7 +72,7 @@ def test_suite_installation_and_modular_uninstallation(tmp_path):
                             ("agent/sb3/ppo.yaml", "sb3-suite"), ("agent/d3rlpy/cql.yaml", "d3rlpy-suite"),
                             ("env/gym_classic_control/cartpole.yaml", "gym_classic_control")):
         assert resolver.resolve(selector).package.id == owner, selector
-    assert not paths.config.exists() or not any(paths.config.rglob("*.yaml"))
+    assert not paths.profiles.exists() or not any(paths.profiles.rglob("*.yaml"))
 
     # A package another installed package requires cannot be removed first.
     with pytest.raises(ValueError, match="dnn is required by basic_suite"):
@@ -85,132 +85,57 @@ def test_suite_installation_and_modular_uninstallation(tmp_path):
     assert all(catalog.package(package_id) is not None for package_id in children)
 
 
-def test_missing_component_run_guard(tmp_path):
-    """Verify that an experiment with missing/uninstalled components cannot be run and displays a clear missing component indicator."""
+@pytest.mark.parametrize("draft", [False, True])
+def test_missing_component_run_guard(tmp_path, draft):
+    """The desktop presents the verifier's finding without inspecting the recipe again."""
     from unittest.mock import MagicMock
     from frontend.app import Window
-
-    # Mock Window minimally without launching a full Qt event loop
-    win = MagicMock()
-    win.config_tree = MagicMock()
-    win.active = None
-    win.compose_valid = True
-    win.current_experiment = "test_group/test_exp"
-    win.compose_error = ""
-
-    mock_btn = MagicMock()
-    win.start_button = mock_btn
-    win.queue_button = MagicMock()
-    win.stop_button = MagicMock()
-    win.builder_status = MagicMock()
-    win.state_label = None
-
-    # Simulate an experiment referencing an uninstalled agent and model
-    mock_viewer = MagicMock()
-    mock_viewer._get_explicit_env.return_value = "cartpole"
-    mock_viewer._get_base_env.return_value = None
-    mock_viewer.raw_data = {
-        "paradigm": "online_rl",
-        "env": "cartpole",
-        "methods": {
-            "my_ppo": {
-                "agent": "sb3/ppo",
-                "model": "basics/dnn",
-            }
-        }
-    }
-    win.config_viewer = mock_viewer
-
-    # Tree with missing sb3/ppo and basics/dnn
-    mock_tree = MagicMock()
-    mock_tree.environments = {"cartpole": MagicMock()}
-    mock_tree.agents = {}
-    mock_tree.models = {}
+    from src.app.services.config_service import compose_report
     from src.app.workspace import WorkspacePaths
-    mock_tree.workspace = WorkspacePaths(tmp_path)
-    mock_tree.config_root = mock_tree.workspace.config
-    win.config_tree.tree_model = mock_tree
-    win.workspace_paths = mock_tree.workspace
 
-    # Test check_missing_components
-    missing = Window.check_missing_components(win)
-    assert any("algorithm: sb3/ppo" in m or "agent: sb3/ppo" in m for m in missing)
-    assert any("model: basics/dnn" in m for m in missing)
+    paths = WorkspacePaths(tmp_path)
+    folder = paths.experiments / "group"
+    folder.mkdir(parents=True)
+    (folder / "_base.yaml").write_text("# @package _global_\nparadigm: online_rl\nenv: absent/fixture\n")
+    recipe = "# @package _global_\nmethods: {test: {agent: absent/agent, model: {name: absent/model}}}\n"
+    (folder / "run.yaml").write_text(recipe if not draft else "# @package _global_\nseed: 1\n")
+    result = compose_report("group/run", draft_yaml=recipe if draft else None, workspace=paths)
+    missing = [error for error in result["errors"] if error.get("code") == "missing_component"]
+    assert [(error["path"], error["component"]["selector"]) for error in missing] == [
+        (["env"], "absent/fixture"),
+        (["methods", "test", "agent"], "absent/agent"),
+        (["methods", "test", "model"], "absent/model"),
+    ]
+    assert missing[0]["source"].endswith("group/_base.yaml")
 
-    # Test update_launch_state disables button and sets missing component tooltip & text
-    Window.update_launch_state(win)
-    mock_btn.setEnabled.assert_called_with(False)
-    assert "Missing component" in mock_btn.setToolTip.call_args[0][0]
-    assert "Missing component" in mock_btn.setText.call_args[0][0]
+    window = MagicMock(compose_serial=1, current_experiment="group/run", active_runs=[], active=None)
+    window.update_launch_state.side_effect = lambda: Window.update_launch_state(window)
+    Window.compose_finished(window, 1, None, result, None)
 
-    # Named model mappings must be checked by their value, not the key "name". A package
-    # declaring basics/dnn makes the model available; a profile alone would not.
-    shutil.copytree(Path(__file__).parent / "fixtures/workspace_usr/models/test-models",
-                    mock_tree.workspace.user("model") / "test-models")
-    mock_viewer.raw_data["methods"]["my_ppo"]["model"] = {
-        "name": "basics/dnn", "hidden_sizes": [64, 64]
-    }
-    assert not any(m.startswith("model:") for m in Window.check_missing_components(win))
+    window.config_viewer.set_problems.assert_called_once_with(result["errors"])
+    window.start_button.setEnabled.assert_called_with(False)
+    window.start_button.setText.assert_called_with("Missing component: absent/fixture")
 
 
-def test_component_run_guard_uses_composed_inherited_environment(tmp_path, monkeypatch):
-    """A child recipe must be checked after its _base.yaml is composed."""
-    from unittest.mock import MagicMock
-    from frontend.app import Window
+def test_missing_profile_uses_hydra_diagnostic(tmp_path):
+    from src.app.services.config_service import compose_report
+    from src.app.workspace import WorkspacePaths
 
-    win = MagicMock()
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
-    monkeypatch.delenv("THETA_DATA_DIR", raising=False)
-    config_root = tmp_path / "src/usr/config"
-    for group in ("agent", "model", "env"):
-        (config_root / group).mkdir(parents=True)
-    (config_root / "agent" / "fixture_agent.yaml").write_text("algorithm: fixture_agent\n", encoding="utf-8")
-    (config_root / "model" / "fixture_model.yaml").write_text("architecture: fixture_model\n", encoding="utf-8")
-    (config_root / "env" / "fixture_env.yaml").write_text("env_id: CartPole-v1\n", encoding="utf-8")
-    # Profiles alone do not establish provider availability. Declare native
-    # providers without relying on imports or the developer's installed Hub.
-    provider = tmp_path / "src/usr/models/fixture"
-    provider.mkdir(parents=True)
-    (provider / "provider.py").write_text("raise AssertionError('UI executed provider')\n")
-    (provider / ".theta_component.json").write_text(json.dumps({
-        "id": "fixture", "name": "Fixture", "version": "1.0.0", "kind": "model",
-        "storage_version": 3, "api_version": 1,
-        "capabilities": [{"id": name, "kind": kind, "entry_point": "provider.py:Provider"}
-                         for kind, name in [("env", "fixture_env"), ("algorithm", "fixture_agent"),
-                                            ("model", "fixture_model")]],
-        "payload": {"implementations": ["provider.py"], "resources": [], "configs": {}},
-    }))
-
-    win.current_experiment = "fixtures/online_smoke"
-    win.compose_error = ""
-    viewer = MagicMock()
-    viewer._get_explicit_env.return_value = None
-    viewer._get_base_env.return_value = "fixture_env"
-    viewer.raw_data = {
-        "methods": {"smoke": {"agent": "fixture_agent", "model": "fixture_model"}},
-    }
-    win.config_viewer = viewer
-
-    tree = MagicMock()
-    tree.config_root = tmp_path
-    tree.environments = {"fixture_env": MagicMock()}
-    tree.agents = {"fixture_agent": MagicMock()}
-    tree.models = {"fixture_model": MagicMock()}
-    win.config_tree = MagicMock(tree_model=tree)
-    win.composed_config = {
-        "paradigm": "online_rl",
-        "env": {"name": "fixture_env", "env_id": "CartPole-v1"},
-        "methods": {"smoke": {"agent": "fixture_agent", "model": "fixture_model"}},
-    }
-
-    assert Window.check_missing_components(win) == []
+    paths = WorkspacePaths(tmp_path)
+    file = paths.experiments / "recipe.yaml"
+    file.parent.mkdir(parents=True)
+    file.write_text("# @package _global_\ndefaults:\n  - /env: absent/profile\n")
+    result = compose_report("recipe", workspace=paths)
+    [error] = result["errors"]
+    assert error["stage"] == "compose"
+    assert error["code"] == "missing_component"
+    assert error["component"] == {"kind": "env", "selector": "absent/profile"}
 
 
 def test_dl_basics_suite_and_mnist_package_install_and_uninstall(tmp_path):
     """dl_basics_suite installs mlp, transformer, lstm and autoencoder; mnist installs and uninstalls on its own."""
     from src.app.core.provider_catalog import get_catalog
-    installer = HubInstaller(workspace_dir=tmp_path / "workspace", data_dir=tmp_path / "data")
+    installer = HubInstaller(workspace_dir=workspace(tmp_path / "workspace"), data_dir=tmp_path / "data")
     hub = LocalHub()
     suite = hub.install(installer, "dl_basics_suite")
     resolver = installer.paths.config_resolver()
@@ -232,7 +157,7 @@ def test_nsfr_and_neumann_packages(tmp_path):
     """nsfr and neumann install as independent packages; neumann loads NSFR helpers through declared exports."""
     from src.app.core.provider_catalog import get_catalog
     from src.app.core.provider_loader import provider_export
-    installer = HubInstaller(workspace_dir=tmp_path / "workspace", data_dir=tmp_path / "data")
+    installer = HubInstaller(workspace_dir=workspace(tmp_path / "workspace"), data_dir=tmp_path / "data")
     hub = LocalHub()
     for package_id in ("nsfr", "neumann"):
         hub.install(installer, package_id)

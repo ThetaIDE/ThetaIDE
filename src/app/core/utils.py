@@ -7,8 +7,9 @@ from pathlib import Path
 
 def load_module(path: str):
     """Dynamically load a Python module from a file path without polluting sys.modules."""
-    from src.app.core.provider_loader import resolve_resource, load_module as load_provider_module
     from src.app.core.provider_catalog import get_catalog
+    from src.app.core.provider_loader import load_module as load_provider_module
+    from src.app.core.provider_loader import resolve_resource
     p = resolve_resource(path)
     for package in get_catalog().packages:
         if package.origin != "python_distribution" and p.resolve().is_relative_to(package.root.resolve()):

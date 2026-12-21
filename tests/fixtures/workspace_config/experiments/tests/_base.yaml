@@ -1,0 +1,13 @@
+# @package _global_
+defaults:
+  - /env: cartpole
+  - _self_
+
+paradigm: online_rl
+env: cartpole
+eval_episodes: 10
+total_timesteps: 10000
+methods:
+  ppo:
+    agent: sb3-dev/ppo
+    model: dnn

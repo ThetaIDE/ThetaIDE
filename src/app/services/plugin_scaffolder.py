@@ -7,6 +7,7 @@ base configuration profiles, and .theta_component.json manifests for:
   - Environments, Groundings & Simulators
   - DataModules & Trajectory Samplers
   - Evaluators, Safety & Verification Hooks
+  - Telemetry sinks and desktop panels, in a package folder of their own (``new_package``)
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from src.app.workspace import WorkspacePaths
+from src.app.workspace import WorkspacePaths, workspace_layout
 
 log = logging.getLogger(__name__)
 
@@ -29,7 +30,7 @@ class ScaffoldOptions:
 
     name: str
     kind: str  # "model", "agent", "env", "datamodule", "evaluator"
-    author: str = "Theta Researcher"
+    author: str = ""
     version: str = "0.1.0"
     description: str = ""
     paradigms: list[str] = field(default_factory=list)  # Supported paradigms (e.g. ['online_rl'])
@@ -45,6 +46,69 @@ class ScaffoldResult:
     target_dir: Path
     created_files: list[Path] = field(default_factory=list)
     error: str | None = None
+
+
+# Kinds whose code lives only in a package folder, which may sit outside the workspace (see
+# `theta component link`). Scaffolding one into an existing package adds its capability there.
+PACKAGE_KINDS = ("telemetry_sink", "plugin")
+SCAFFOLD_SDK = ">=3.8,<4"
+
+
+def _class_name(name):
+    return "".join(part.capitalize() for part in name.split("_")) or "Component"
+
+
+SINK_TEMPLATE = '''"""{title}: a Theta telemetry sink.
+
+Theta calls ``create_sink`` once per run for each ``telemetry.sinks`` instance that names this sink,
+and passes the instance's settings (every key but ``component`` and ``enabled``) unchanged.
+"""
+from __future__ import annotations
+
+from src.app.api.telemetry import SinkContext
+
+
+def create_sink(settings: dict, context: SinkContext):
+    return {cls}Sink(dict(settings), context)
+
+
+class {cls}Sink:
+    def __init__(self, settings: dict, context: SinkContext):
+        self.settings = settings
+        self.context = context  # group, experiment_id, method, seed, trial, config, version_dir
+
+    def start(self, rec: dict) -> None:
+        """The run's start record. Open connections and files here."""
+
+    def write(self, rec: dict) -> None:
+        """Every record after start. ``rec["type"]`` is metrics, system, event, artifact or config."""
+        if rec.get("type") == "metrics":
+            step, values = rec.get("step"), rec.get("data") or {{}}
+            # Send ``values`` (metric name -> number) at ``step``.
+
+    def finish(self, rec: dict) -> None:
+        """The finish record: ``status`` and ``summary``. Flush and close here."""
+'''
+
+PANEL_TEMPLATE = '''"""{title}: a Theta desktop panel."""
+from __future__ import annotations
+
+from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
+
+from src.app.api.desktop import Plugin, PluginContext
+
+
+class {cls}Plugin(Plugin):
+    def activate(self, context: PluginContext) -> None:
+        self.panel = QWidget()
+        layout = QVBoxLayout(self.panel)
+        layout.addWidget(QLabel("{title}"))
+        layout.addStretch(1)
+        context.add_sidebar_tab(tab_id="{id}", widget=self.panel, title="{title}")
+
+    def deactivate(self) -> None:
+        """Theta removes the tab; release anything else the panel holds."""
+'''
 
 
 class PluginScaffolder:
@@ -66,39 +130,30 @@ class PluginScaffolder:
                 error="Component name cannot be empty.",
             )
 
-        valid_kinds = {"site", "model", "agent", "algorithm", "env", "datamodule", "evaluator", "plotter", "plot", "monitor"}
-        if options.kind not in valid_kinds:
+        builders = {
+            "site": self._scaffold_site,
+            "model": self._scaffold_model,
+            "agent": self._scaffold_agent,
+            "algorithm": self._scaffold_agent,
+            "env": self._scaffold_env,
+            "datamodule": self._scaffold_datamodule,
+            "evaluator": self._scaffold_evaluator,
+            "plotter": self._scaffold_plotter,
+            "plot": self._scaffold_plotter,
+            "monitor": self._scaffold_monitor,
+            **dict.fromkeys(PACKAGE_KINDS, self._scaffold_into_package),
+        }
+        builder = builders.get(options.kind)
+        if builder is None:
             return ScaffoldResult(
                 success=False,
                 component_id=clean_name,
                 target_dir=Path("."),
-                error=f"Invalid component kind '{options.kind}'. Must be one of {valid_kinds}",
+                error=f"Invalid component kind '{options.kind}'. Must be one of {set(builders)}",
             )
 
         try:
-            if options.kind == "site":
-                return self._scaffold_site(clean_name, options)
-            if options.kind == "monitor":
-                return self._scaffold_monitor(clean_name, options)
-            if options.kind == "model":
-                return self._scaffold_model(clean_name, options)
-            elif options.kind in ("agent", "algorithm"):
-                return self._scaffold_agent(clean_name, options)
-            elif options.kind == "env":
-                return self._scaffold_env(clean_name, options)
-            elif options.kind == "datamodule":
-                return self._scaffold_datamodule(clean_name, options)
-            elif options.kind == "evaluator":
-                return self._scaffold_evaluator(clean_name, options)
-            elif options.kind in ("plotter", "plot"):
-                return self._scaffold_plotter(clean_name, options)
-            else:
-                return ScaffoldResult(
-                    success=False,
-                    component_id=clean_name,
-                    target_dir=Path("."),
-                    error=f"Unsupported kind {options.kind}",
-                )
+            return builder(clean_name, options)
         except Exception as exc:
             log.exception("Failed to scaffold component %s", clean_name)
             return ScaffoldResult(
@@ -109,12 +164,9 @@ class PluginScaffolder:
             )
 
     def _native_metadata(self, meta, target_dir, code_file, class_name, cfg_file):
-        import shutil
         from src.app.core.provider_catalog import kind_name
-        relative = 'configs/' + cfg_file.relative_to(self.paths.config).as_posix()
-        packaged = target_dir / relative
-        packaged.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(cfg_file, packaged)
+        # The component's profile is written into its own `configs/`, so it travels with the package.
+        relative = cfg_file.relative_to(target_dir).as_posix()
         kind = kind_name(meta['kind'])
         meta.pop('target_path', None)
         meta.update(storage_version=3, api_version=1,
@@ -128,8 +180,20 @@ class PluginScaffolder:
         if paradigms:
             meta['capabilities'][0]['requires'] = [{'level': 'block', 'config': 'paradigm', 'in': list(paradigms)}]
 
+    def _write_native_manifest(self, meta, target_dir, code_file, class_name, cfg_file):
+        self._native_metadata(meta, target_dir, code_file, class_name, cfg_file)
+        manifest = target_dir / ".theta_component.json"
+        manifest.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+        return manifest
+
+    @staticmethod
+    def _write_native_pyproject(target_dir):
+        pyproject = target_dir / "pyproject.toml"
+        pyproject.write_text('[tool.theta]\nformat = "native-archive"\nmanifest = ".theta_component.json"\n', encoding="utf-8")
+        return pyproject
+
     def _scaffold_model(self, name: str, opts: ScaffoldOptions) -> ScaffoldResult:
-        target_dir = opts.output_dir or (self.workspace_root / "src" / "usr" / "models" / name)
+        target_dir = opts.output_dir or (self.paths.components / name)
         target_dir.mkdir(parents=True, exist_ok=True)
         created: list[Path] = []
 
@@ -188,9 +252,9 @@ from . import {name}_model  # noqa: F401
         init_file.write_text(init_content, encoding="utf-8")
         created.append(init_file)
 
-        # 3. Editable base config in src/usr/config/model/<name>.yaml
+        # 3. Base config in the package, configs/model/<name>.yaml
         paradigms = opts.paradigms or ["online_rl", "offline_rl", "supervised"]
-        cfg_file = self.paths.config / "model" / f"{name}.yaml"
+        cfg_file = target_dir / "configs" / "model" / f"{name}.yaml"
         cfg_file.parent.mkdir(parents=True, exist_ok=True)
         cfg_yaml = f"""# Default configuration for {name}
 type: {name}
@@ -206,9 +270,9 @@ hidden_sizes: [64, 64]
             "kind": "model",
             "version": opts.version,
             "description": desc,
-            "author": {"name": opts.author},
+            **({"author": {"name": opts.author}} if opts.author else {}),
             "created_at": datetime.now(timezone.utc).isoformat(),
-            "target_path": f"src/usr/models/{name}",
+            "target_path": workspace_layout("components", name),
             "config_path": f"model/{name}.yaml",
             "compatibility": {"theta": ">=2.0.0"},
             "paradigms": paradigms,
@@ -219,22 +283,13 @@ hidden_sizes: [64, 64]
                 "hidden_sizes": {"type": "array", "items": {"type": "integer"}, "default": [64, 64]},
             },
         }
-        meta_file = target_dir / ".theta_component.json"
-        self._native_metadata(meta, target_dir, code_file, class_name, cfg_file)
-        meta_file.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-        created.append(meta_file)
-
-
-        # 5. pyproject.toml for standard entry points
-        pyproject_file = target_dir / "pyproject.toml"
-        pyproject_content = '[tool.theta]\nformat = "native-archive"\nmanifest = ".theta_component.json"\n'
-        pyproject_file.write_text(pyproject_content, encoding="utf-8")
-        created.append(pyproject_file)
+        created.append(self._write_native_manifest(meta, target_dir, code_file, class_name, cfg_file))
+        created.append(self._write_native_pyproject(target_dir))
 
         return ScaffoldResult(success=True, component_id=name, target_dir=target_dir, created_files=created)
 
     def _scaffold_agent(self, name: str, opts: ScaffoldOptions) -> ScaffoldResult:
-        target_dir = opts.output_dir or (self.workspace_root / "src" / "usr" / "algorithms" / name)
+        target_dir = opts.output_dir or (self.paths.components / name)
         target_dir.mkdir(parents=True, exist_ok=True)
         created: list[Path] = []
 
@@ -303,8 +358,8 @@ class {class_name}(L.LightningModule):
         init_file.write_text(f"from . import {name}_agent  # noqa: F401\n", encoding="utf-8")
         created.append(init_file)
 
-        # 3. Editable base config in src/usr/config/agent/<name>.yaml
-        cfg_file = self.paths.config / "agent" / f"{name}.yaml"
+        # 3. Base config in the package, configs/agent/<name>.yaml
+        cfg_file = target_dir / "configs" / "agent" / f"{name}.yaml"
         cfg_file.parent.mkdir(parents=True, exist_ok=True)
         cfg_yaml = f"""# Default algorithm hyperparameters for {name}
 algorithm: {name}
@@ -324,29 +379,20 @@ epochs: 10
             "kind": "algorithm",
             "version": opts.version,
             "description": desc,
-            "author": {"name": opts.author},
+            **({"author": {"name": opts.author}} if opts.author else {}),
             "created_at": datetime.now(timezone.utc).isoformat(),
-            "target_path": f"src/usr/algorithms/{name}",
+            "target_path": workspace_layout("components", name),
             "config_path": f"agent/{name}.yaml",
             "compatibility": {"theta": ">=2.0.0"},
             "paradigms": paradigms,
         }
-        meta_file = target_dir / ".theta_component.json"
-        self._native_metadata(meta, target_dir, code_file, class_name, cfg_file)
-        meta_file.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-        created.append(meta_file)
-
-
-        # 5. pyproject.toml
-        pyproject_file = target_dir / "pyproject.toml"
-        pyproject_content = '[tool.theta]\nformat = "native-archive"\nmanifest = ".theta_component.json"\n'
-        pyproject_file.write_text(pyproject_content, encoding="utf-8")
-        created.append(pyproject_file)
+        created.append(self._write_native_manifest(meta, target_dir, code_file, class_name, cfg_file))
+        created.append(self._write_native_pyproject(target_dir))
 
         return ScaffoldResult(success=True, component_id=name, target_dir=target_dir, created_files=created)
 
     def _scaffold_env(self, name: str, opts: ScaffoldOptions) -> ScaffoldResult:
-        target_dir = opts.output_dir or (self.paths.user("env") / name)
+        target_dir = opts.output_dir or (self.paths.components / name)
         target_dir.mkdir(parents=True, exist_ok=True)
         created: list[Path] = []
 
@@ -434,8 +480,8 @@ class VectorizedEnv(VectorizedBaseEnv):
         )
         created.append(init_file)
 
-        # 3. Editable base config in src/usr/config/env/<name>.yaml
-        cfg_file = self.paths.config / "env" / f"{name}.yaml"
+        # 3. Base config in the package, configs/env/<name>.yaml
+        cfg_file = target_dir / "configs" / "env" / f"{name}.yaml"
         cfg_file.parent.mkdir(parents=True, exist_ok=True)
         cfg_yaml = f"""# @package _global_
 env:
@@ -451,29 +497,26 @@ env:
         created.append(cfg_file)
 
         # 4. Manifest
-        meta_file = target_dir / ".theta_component.json"
         meta = {
             "id": name,
             "name": class_name,
             "kind": "env",
             "version": opts.version,
             "description": desc,
-            "author": {"name": opts.author},
+            **({"author": {"name": opts.author}} if opts.author else {}),
             "created_at": datetime.now(timezone.utc).isoformat(),
-            "target_path": f"src/usr/environments/{name}",
+            "target_path": workspace_layout("components", name),
             "config_path": f"env/{name}.yaml",
             "compatibility": {"theta": ">=2.0.0"},
             "paradigms": paradigms,
         }
-        self._native_metadata(meta, target_dir, env_file, "VectorizedEnv", cfg_file)
-        meta_file.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-        created.append(meta_file)
+        created.append(self._write_native_manifest(meta, target_dir, env_file, "VectorizedEnv", cfg_file))
 
 
         return ScaffoldResult(success=True, component_id=name, target_dir=target_dir, created_files=created)
 
     def _scaffold_datamodule(self, name: str, opts: ScaffoldOptions) -> ScaffoldResult:
-        target_dir = opts.output_dir or (self.workspace_root / "src" / "usr" / "data" / name)
+        target_dir = opts.output_dir or (self.paths.components / name)
         target_dir.mkdir(parents=True, exist_ok=True)
         created: list[Path] = []
 
@@ -533,8 +576,8 @@ class {class_name}(L.LightningDataModule):
         init_file.write_text(f"from . import {name}_data_module  # noqa: F401\n", encoding="utf-8")
         created.append(init_file)
 
-        # 3. Editable base config in src/usr/config/data/<name>.yaml
-        cfg_file = self.paths.config / "data" / f"{name}.yaml"
+        # 3. Base config in the package, configs/data/<name>.yaml
+        cfg_file = target_dir / "configs" / "data" / f"{name}.yaml"
         cfg_file.parent.mkdir(parents=True, exist_ok=True)
         cfg_yaml = f"""# Default configuration for {name}
 data_module: {name}
@@ -544,29 +587,26 @@ num_workers: 0
         cfg_file.write_text(cfg_yaml, encoding="utf-8")
         created.append(cfg_file)
 
-        meta_file = target_dir / ".theta_component.json"
         meta = {
             "id": name,
             "name": class_name,
             "kind": "datamodule",
             "version": opts.version,
             "description": desc,
-            "author": {"name": opts.author},
+            **({"author": {"name": opts.author}} if opts.author else {}),
             "created_at": datetime.now(timezone.utc).isoformat(),
-            "target_path": f"src/usr/data/{name}",
+            "target_path": workspace_layout("components", name),
             "config_path": f"data/{name}.yaml",
             "compatibility": {"theta": ">=2.0.0"},
             "paradigms": paradigms,
         }
-        self._native_metadata(meta, target_dir, code_file, class_name, cfg_file)
-        meta_file.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-        created.append(meta_file)
+        created.append(self._write_native_manifest(meta, target_dir, code_file, class_name, cfg_file))
 
 
         return ScaffoldResult(success=True, component_id=name, target_dir=target_dir, created_files=created)
 
     def _scaffold_evaluator(self, name: str, opts: ScaffoldOptions) -> ScaffoldResult:
-        target_dir = opts.output_dir or (self.workspace_root / "src" / "usr" / "eval" / name)
+        target_dir = opts.output_dir or (self.paths.components / name)
         target_dir.mkdir(parents=True, exist_ok=True)
         created: list[Path] = []
 
@@ -607,8 +647,8 @@ class {class_name}:
         init_file.write_text(f"from . import {name}_evaluator  # noqa: F401\n", encoding="utf-8")
         created.append(init_file)
 
-        # 3. Editable base config in src/usr/config/eval/<name>.yaml
-        cfg_file = self.paths.config / "eval" / f"{name}.yaml"
+        # 3. Base config in the package, configs/eval/<name>.yaml
+        cfg_file = target_dir / "configs" / "eval" / f"{name}.yaml"
         cfg_file.parent.mkdir(parents=True, exist_ok=True)
         cfg_yaml = f"""# Default configuration for {name}
 evaluator: {name}
@@ -618,29 +658,26 @@ frequency: 1
         cfg_file.write_text(cfg_yaml, encoding="utf-8")
         created.append(cfg_file)
 
-        meta_file = target_dir / ".theta_component.json"
         meta = {
             "id": name,
             "name": class_name,
             "kind": "evaluator",
             "version": opts.version,
             "description": desc,
-            "author": {"name": opts.author},
+            **({"author": {"name": opts.author}} if opts.author else {}),
             "created_at": datetime.now(timezone.utc).isoformat(),
-            "target_path": f"src/usr/eval/{name}",
+            "target_path": workspace_layout("components", name),
             "config_path": f"eval/{name}.yaml",
             "compatibility": {"theta": ">=2.0.0"},
             "paradigms": paradigms,
         }
-        self._native_metadata(meta, target_dir, code_file, class_name, cfg_file)
-        meta_file.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-        created.append(meta_file)
+        created.append(self._write_native_manifest(meta, target_dir, code_file, class_name, cfg_file))
 
 
         return ScaffoldResult(success=True, component_id=name, target_dir=target_dir, created_files=created)
 
     def _scaffold_plotter(self, name: str, opts: ScaffoldOptions) -> ScaffoldResult:
-        target_dir = opts.output_dir or (self.paths.user("plotter") / name)
+        target_dir = opts.output_dir or (self.paths.components / name)
         target_dir.mkdir(parents=True, exist_ok=True)
         created: list[Path] = []
 
@@ -679,8 +716,8 @@ class {class_name}(BasePlotter):
         init_file.write_text(f"from . import {name}_plotter  # noqa: F401\n", encoding="utf-8")
         created.append(init_file)
 
-        # Editable default configuration in src/usr/config/plot/<name>.yaml
-        config_dir = self.paths.config / "plot"
+        # Default configuration profile in the package, configs/plot/<name>.yaml
+        config_dir = target_dir / "configs" / "plot"
         config_dir.mkdir(parents=True, exist_ok=True)
         config_file = config_dir / f"{name}.yaml"
         config_content = f"""# Default configuration profile for {name} plotter component
@@ -696,39 +733,36 @@ output_dir: null
         config_file.write_text(config_content, encoding="utf-8")
         created.append(config_file)
 
-        meta_file = target_dir / ".theta_component.json"
         meta = {
             "id": name,
             "name": class_name,
             "kind": "plotter",
             "version": opts.version,
             "description": desc,
-            "author": {"name": opts.author},
+            **({"author": {"name": opts.author}} if opts.author else {}),
             "created_at": datetime.now(timezone.utc).isoformat(),
-            "target_path": f"src/usr/plotters/{name}",
+            "target_path": workspace_layout("components", name),
             "config_path": f"plot/{name}.yaml",
             "compatibility": {"theta": ">=2.0.0"},
             "paradigms": paradigms,
         }
-        self._native_metadata(meta, target_dir, code_file, class_name, config_file)
-        meta_file.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-        created.append(meta_file)
+        created.append(self._write_native_manifest(meta, target_dir, code_file, class_name, config_file))
 
 
         return ScaffoldResult(success=True, component_id=name, target_dir=target_dir, created_files=created)
 
 
     def _scaffold_monitor(self, name, opts):
-        target = opts.output_dir or self.paths.user("monitor") / name
+        target = opts.output_dir or self.paths.components / name
         target.mkdir(parents=True, exist_ok=True)
         source = target / "monitor.py"
         source.write_text('from src.app.api.monitoring import Result\n\nclass Monitor:\n    def collect(self, context):\n        return Result({"samples": float(len(context.probes.observations))})\n')
         (target / "__init__.py").write_text("")
-        profile = self.paths.config / "monitor" / (name + ".yaml")
+        profile = target / "configs" / "monitor" / (name + ".yaml")
         profile.parent.mkdir(parents=True, exist_ok=True)
         profile.write_text("component: " + name + "\nparams: {}\n")
         meta = {"id": name, "name": opts.name, "kind": "monitor", "version": opts.version,
-                "description": opts.description or "Custom experiment diagnostic monitor", "author": opts.author,
+                "description": opts.description or "Custom experiment diagnostic monitor", **({"author": {"name": opts.author}} if opts.author else {}),
                 "config_path": "monitor/" + name + ".yaml"}
         self._native_metadata(meta, target, source, "Monitor", profile)
         cap = meta["capabilities"][0]
@@ -742,10 +776,62 @@ output_dir: null
         return ScaffoldResult(True, name, target, [source, catalog, manifest, profile])
 
 
+    def _scaffold_into_package(self, name, opts):
+        """Create ``<packages>/<name>`` (or ``opts.output_dir``), or add the capability to the package there."""
+        target = Path(opts.output_dir).expanduser().resolve() if opts.output_dir else self.paths.components / name
+        manifest_path = target / ".theta_component.json"
+        title = opts.name.strip() if opts.name.strip() and opts.name.strip() != name else name.replace("_", " ").title()
+        if manifest_path.is_file():
+            meta = json.loads(manifest_path.read_text())
+        else:
+            if target.exists() and any(target.iterdir()):
+                raise ValueError(f"{target} exists and holds no package manifest")
+            meta = {"id": name, "name": title, "kind": "package", "version": opts.version,
+                    "description": opts.description or f"{title} for Theta", **({"author": {"name": opts.author}} if opts.author else {}),
+                    "storage_version": 3, "api_version": 1, "compatibility": {"sdk": SCAFFOLD_SDK},
+                    "capabilities": [], "payload": {"implementations": [], "resources": [], "configs": {}},
+                    "config_paths": []}
+        capability_id = name
+        if any(c.get("kind") == opts.kind and c.get("id") == capability_id for c in meta["capabilities"]):
+            raise ValueError(f"{meta['id']} already declares a {opts.kind} capability {capability_id!r}")
+        cls = _class_name(capability_id)
+        if opts.kind == "telemetry_sink":
+            source, code = target / "sink.py", SINK_TEMPLATE.format(title=title, cls=cls)
+            capability = {"id": capability_id, "kind": "telemetry_sink", "entry_point": "sink.py:create_sink",
+                          "label": f"Log to {title}"}
+        else:
+            source, code = target / "panel.py", PANEL_TEMPLATE.format(title=title, cls=cls, id=capability_id)
+            capability = {"id": capability_id, "kind": "plugin", "entry_point": f"panel.py:{cls}Plugin"}
+        if source.exists():
+            raise ValueError(f"{source} exists; scaffold into another package or remove it")
+        target.mkdir(parents=True, exist_ok=True)
+        created = []
+        init = target / "__init__.py"
+        if not init.exists():
+            init.write_text(f'"""{meta["name"]}."""\n')
+            created.append(init)
+        source.write_text(code)
+        created.append(source)
+        meta["capabilities"].append(capability)
+        implementations = meta["payload"]["implementations"]
+        implementations.extend(f for f in ("__init__.py", source.name) if f not in implementations)
+        if opts.kind == "plugin":
+            # The panel's desktop metadata; its SDK range repeats the manifest's.
+            panel = target / "plugin.json"
+            if panel.exists():
+                raise ValueError(f"{panel} exists: a package holds one panel")
+            panel.write_text(json.dumps({"id": capability_id, "name": title, "description": meta["description"],
+                                         **({"author": opts.author} if opts.author else {}), "default_enabled": True,
+                                         "sdk": meta.get("compatibility", {}).get("sdk", SCAFFOLD_SDK)}, indent=2) + "\n")
+            created.append(panel)
+        manifest_path.write_text(json.dumps(meta, indent=2) + "\n")
+        created.append(manifest_path)
+        return ScaffoldResult(True, meta["id"], target, created)
+
     def _scaffold_site(self, name, opts):
         from src.app.sites.catalog import create
-        target = opts.output_dir or self.workspace_root / 'src/usr/sites' / name
+        target = opts.output_dir or self.paths.components / name
         if target.exists(): raise ValueError(f'Site component already exists: {target}')
-        if opts.output_dir: raise ValueError('Site components must live in src/usr/sites')
+        if opts.output_dir: raise ValueError(f'Site components must live in {workspace_layout("components")}')
         component = create(self.workspace_root, name)
         return ScaffoldResult(True, name, component, [p for p in component.rglob('*') if p.is_file()])

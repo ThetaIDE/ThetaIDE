@@ -11,12 +11,13 @@ from src.app.core.provider_loader import load_capability
 from src.app.core.provider_catalog import get_catalog
 from src.app.pipeline.exceptions import ConfigurationError
 from src.app.workspace import WorkspacePaths
+from src.app.workspace import workspace_layout
 
 FIXTURE = Path(__file__).parent / 'fixtures/contribution_provider'
 
 
 def fixture(tmp_path, *, origin='user', executable=False):
-    root = tmp_path / ('src/usr/packages/tools' if origin == 'user' else 'src/plugins/components/installed/tools')
+    root = tmp_path / workspace_layout('components', 'tools') if origin == 'user' else WorkspacePaths(tmp_path).installed_components / 'tools'
     shutil.copytree(FIXTURE, root)
     if not executable:
         (root / 'provider.py').write_text('raise AssertionError("discovery executed provider code")')
@@ -126,12 +127,12 @@ def test_factory_payload_and_duplicate_identity_are_validated(tmp_path):
 
 def test_cli_enablement_and_preview_fingerprints_use_workspace_state(tmp_path, capsys):
     from src.app.components.__main__ import main
-    from src.app.services.config_service import _inputs_fingerprint
+    from src.app.services.config_service import inputs_fingerprint
     paths, _ = fixture(tmp_path)
-    before = _inputs_fingerprint(paths)
+    before = inputs_fingerprint(paths)
     assert main(['--root', str(tmp_path), 'extension', 'disable', 'site', 'fixture-site']) == 0
     assert json.loads(capsys.readouterr().out)['state'] == 'disabled'
-    assert _inputs_fingerprint(paths) != before
+    assert inputs_fingerprint(paths) != before
     assert main(['--root', str(tmp_path), 'extension', 'enable', 'site', 'fixture-site']) == 0
     assert json.loads(capsys.readouterr().out)['state'] == 'setup'
 
@@ -164,7 +165,7 @@ def test_tuner_runtime_requires_readiness_but_setup_fields_remain_available(tmp_
     from src.app.pipeline.tuners import get_tuner, available_tuners
     from src.app.pipeline.tuner_execution import prepare_plan
     paths = WorkspacePaths(tmp_path, application=tmp_path / 'empty-application')
-    shutil.copytree(Path(__file__).parent / 'fixtures/contribution_tuner', tmp_path / 'src/usr/tuners/lattice')
+    shutil.copytree(Path(__file__).parent / 'fixtures/contribution_tuner', tmp_path / workspace_layout('components', 'lattice'))
     assert get_tuner(name='lattice', paths=paths).settings()
     assert 'lattice' in available_tuners(paths=paths)
     cfg = {'tuning': {'component': 'lattice'}}

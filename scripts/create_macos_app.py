@@ -2,41 +2,41 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
 import plistlib
+import subprocess
+import sys
+import sysconfig
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 APP_PATH = PROJECT_ROOT / ".thetaide" / "ThetaIDE.app"
 CONTENTS = APP_PATH / "Contents"
-EXECUTABLE = CONTENTS / "MacOS" / "ThetaIDE"
+LAUNCHER_SOURCE = Path(__file__).with_name("macos_launcher.m")
 
-LAUNCHER = """#!/bin/sh
-set -eu
-export THETAIDE_APP_BUNDLE=1
-APP_EXEC_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-PROJECT_ROOT="$(CDPATH= cd -- "$APP_EXEC_DIR/../../../.." && pwd)"
-PYTHON="$PROJECT_ROOT/venv/bin/python"
-ENTRYPOINT="$PROJECT_ROOT/frontend/__main__.py"
-if [ ! -x "$PYTHON" ]; then
-    echo "ThetaIDE: virtualenv not found at $PYTHON; create it and install .[gui] first." >&2
-    exit 127
-fi
-case "${1-}" in
-    -psn_*) shift ;;
-esac
-exec "$PYTHON" "$ENTRYPOINT" "$@"
-"""
+
+def build_icon(destination: Path) -> None:
+    sys.path.insert(0, str(PROJECT_ROOT))
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    from PyQt6.QtGui import QGuiApplication, QImageWriter
+    from frontend.app_icon import macos_icon_image
+
+    app = QGuiApplication([])
+    destination.parent.mkdir(parents=True)
+    writer = QImageWriter(str(destination), b"icns")
+    if not writer.write(macos_icon_image()):
+        raise RuntimeError(f"Could not render the ThetaIDE icon: {writer.errorString()}")
+    app.quit()
 
 
 def main() -> None:
-    (CONTENTS / "MacOS").mkdir(parents=True, exist_ok=True)
-    (CONTENTS / "Resources").mkdir(parents=True, exist_ok=True)
-    EXECUTABLE.write_text(LAUNCHER, encoding="utf-8")
-    EXECUTABLE.chmod(EXECUTABLE.stat().st_mode | 0o111)
-
+    checkout_id = hashlib.sha256(os.fsencode(PROJECT_ROOT)).hexdigest()[:24]
     plist = {
         "CFBundleExecutable": "ThetaIDE",
-        "CFBundleIdentifier": "org.thetaide.ide.local",
+        "CFBundleIdentifier": f"org.thetaide.ide.local.{checkout_id}",
+        "CFBundleIconFile": "ThetaIDE.icns",
         "CFBundleURLTypes": [{
             "CFBundleURLName": "org.thetaide.ide.local.viewer",
             "CFBundleURLSchemes": ["thetaide"],
@@ -45,14 +45,42 @@ def main() -> None:
         "CFBundleDisplayName": "ThetaIDE",
         "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": "0.1.0",
-        "CFBundleVersion": "1",
+        "CFBundleVersion": "3",
         "LSUIElement": False,
         "LSBackgroundOnly": False,
         "NSPrincipalClass": "NSApplication",
         "NSHighResolutionCapable": True,
     }
-    with (CONTENTS / "Info.plist").open("wb") as stream:
-        plistlib.dump(plist, stream, sort_keys=True)
+    APP_PATH.parent.mkdir(parents=True, exist_ok=True)
+    # Compile and sign a complete bundle before publishing its executable and metadata.
+    with TemporaryDirectory(dir=APP_PATH.parent) as tmp:
+        bundle = Path(tmp) / APP_PATH.name
+        contents = bundle / "Contents"
+        executable = contents / "MacOS" / plist["CFBundleExecutable"]
+        executable.parent.mkdir(parents=True)
+        framework = sysconfig.get_config_var("PYTHONFRAMEWORK")
+        library = (Path(sys.base_prefix) / framework if framework else
+                   Path(sysconfig.get_config_var("LIBDIR")) / sysconfig.get_config_var("LDLIBRARY"))
+        subprocess.run(
+            ["/usr/bin/clang", "-fobjc-arc", "-framework", "Cocoa", "-framework", "UserNotifications",
+             "-I", sysconfig.get_path("include"), "-Wl,-export_dynamic",
+             str(LAUNCHER_SOURCE), str(library), "-o", str(executable)],
+            check=True,
+        )
+        icon = contents / "Resources" / plist["CFBundleIconFile"]
+        build_icon(icon)
+        (contents / "Info.plist").write_bytes(plistlib.dumps(plist))
+        subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(bundle)], check=True)
+        if APP_PATH.is_dir():
+            (CONTENTS / "MacOS").mkdir(parents=True, exist_ok=True)
+            (contents / "Info.plist").replace(CONTENTS / "Info.plist")
+            executable.replace(CONTENTS / "MacOS" / executable.name)
+            (CONTENTS / "Resources").mkdir(exist_ok=True)
+            icon.replace(CONTENTS / "Resources" / icon.name)
+            (CONTENTS / "_CodeSignature").mkdir(exist_ok=True)
+            (contents / "_CodeSignature" / "CodeResources").replace(CONTENTS / "_CodeSignature" / "CodeResources")
+        else:
+            bundle.rename(APP_PATH)
 
     print(f"Created {APP_PATH}")
     print(f"Launch with: open -n {APP_PATH}")

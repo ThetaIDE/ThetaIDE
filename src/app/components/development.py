@@ -39,7 +39,7 @@ class ComponentDevelopment:
                 configs = [*data.get("config_paths", []), *data.get("user_config_paths", [])]
                 if data.get("config_path"):
                     configs.append(data["config_path"])
-                files = {(self.paths.config / p).resolve() for p in configs}
+                files = {self.paths.config_location(p).resolve() for p in configs}
                 files |= {(self.paths.root / p).resolve() for p in data.get("installed_files", [])}
                 if path == manifest.parent or manifest.parent in path.parents or path in files:
                     candidates.append((manifest, data))
@@ -47,6 +47,94 @@ class ComponentDevelopment:
             detail = ", ".join(str(manifest) for manifest, _ in candidates)
             raise ValueError(f"{'Ambiguous' if candidates else 'Unknown'} component {reference!r}" + (f": {detail}" if detail else ""))
         return candidates[0]
+
+    # ── authoring a package in a folder of its own ──────────────────────────
+
+    @staticmethod
+    def _package_folder(folder):
+        root = Path(folder).expanduser().resolve()
+        manifest = root / ".theta_component.json"
+        if not manifest.is_file():
+            raise ValueError(f"{root} has no .theta_component.json; create one with `theta component new`")
+        return root, json.loads(manifest.read_text())
+
+    def new(self, kind, name, folder=None, *, author="", description=""):
+        """Scaffold a component; a package kind (telemetry_sink, plugin) may go in any folder."""
+        from src.app.services.plugin_scaffolder import PluginScaffolder, ScaffoldOptions
+        options = ScaffoldOptions(name=name, kind=kind, author=author, description=description,
+                                  output_dir=Path(folder) if folder else None)
+        result = PluginScaffolder(self.paths).scaffold(options)
+        if not result.success:
+            raise ValueError(result.error)
+        return {"id": result.component_id, "folder": str(result.target_dir),
+                "files": [str(path) for path in result.created_files]}
+
+    def _write_links(self, folders):
+        from src.app.workspace import WORKSPACE_LAYOUT
+        path = self.paths.root / WORKSPACE_LAYOUT["links"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"packages": [str(folder) for folder in folders]}, indent=2) + "\n")
+
+    def link(self, folder):
+        """Use a package folder outside the workspace as an authored package, read live from where it is."""
+        from src.app.components.archive import validate_native_package
+        from src.app.core.provider_catalog import get_catalog
+        root, meta = self._package_folder(folder)
+        if root.is_relative_to(self.paths.root):
+            raise ValueError(f"{root} is inside the workspace, which finds its packages without a link")
+        validate_native_package(meta, root)
+        linked = list(self.paths.linked_packages)
+        if root in linked:
+            return {"id": meta["id"], "linked": str(root)}
+        existing = get_catalog(self.paths).package(meta["id"])
+        if existing is not None:
+            raise ValueError(f"Package {meta['id']!r} already comes from {existing.root} ({existing.origin}); "
+                             "uninstall it or give this package another ID")
+        self._write_links([*linked, root])
+        return {"id": meta["id"], "linked": str(root)}
+
+    def unlink(self, reference):
+        """Stop using a linked folder, named by its path or its package ID. The folder is left as it is."""
+        from src.app.core.provider_catalog import get_catalog
+        linked = list(self.paths.linked_packages)
+        path = Path(reference).expanduser().resolve()
+        package = get_catalog(self.paths).package(str(reference))
+        matches = [folder for folder in linked if folder == path or (package is not None and folder == package.root)]
+        if not matches:
+            raise ValueError(f"No linked package {reference!r}; linked: {', '.join(map(str, linked)) or 'none'}")
+        self._write_links([folder for folder in linked if folder not in matches])
+        return {"unlinked": [str(folder) for folder in matches]}
+
+    @classmethod
+    def check(cls, folder):
+        """The installer's checks on a package folder or archive, without installing it. Needs no workspace."""
+        import tempfile
+
+        from src.app.components.archive import extract
+        source = Path(folder).expanduser()
+        if source.is_file():
+            with tempfile.TemporaryDirectory(prefix="theta-check-") as temporary:
+                result = cls.check(extract(source, Path(temporary)))
+            return {**result, "folder": str(source.resolve())}
+        return cls._check_folder(source)
+
+    @classmethod
+    def _check_folder(cls, folder):
+        from src.app.components.archive import validate_native_package
+        from src.app.components.sdk_boundary import package_errors, undeclared_imports
+        from src.app.distribution import application_project
+        root, meta = cls._package_folder(folder)
+        problems = []
+        try:
+            validate_native_package(meta, root)
+        except (ValueError, TypeError, OSError) as exc:
+            problems.append(str(exc))
+        else:
+            problems += package_errors(meta, root)
+            problems += undeclared_imports(meta, root, application_project(extras=("gui",))[1])
+        return {"id": meta.get("id"), "version": meta.get("version"), "folder": str(root),
+                "capabilities": [f"{c.get('kind')}:{c.get('id')}" for c in meta.get("capabilities", [])],
+                "problems": problems}
 
     def list(self):
         ids = sorted({data["id"] for _, data in self._records()})
@@ -118,21 +206,18 @@ class ComponentDevelopment:
             if not schema:
                 declared = meta.get("parameter_schema") or {}
                 schema = declared.get("x-theta-config-schemas", {}).get(selector_key, declared)
-            if schema.get("x-theta-validate", (meta.get("parameter_schema") or {}).get("x-theta-validate")) is True:
-                from jsonschema import Draft202012Validator
-                Draft202012Validator.check_schema(schema)
-                Draft202012Validator(schema).validate(data)
+            from jsonschema import Draft202012Validator
+            Draft202012Validator.check_schema(schema)
+            Draft202012Validator(schema).validate(data)
             result["components"].append({**info, "selector": selector})
         else:
             # The selector's owner validates both its own file and a user override of it.
             resolved = self.paths.config_resolver().resolve(selector_key, required=True)
             if resolved.package is not None:
-                declared = resolved.package.manifest.get("parameter_schema") or {}
-                schema = resolved.schema
-                if schema.get("x-theta-validate", declared.get("x-theta-validate")) is True:
-                    from jsonschema import Draft202012Validator
-                    Draft202012Validator.check_schema(schema)
-                    Draft202012Validator(schema).validate(data)
+                from jsonschema import Draft202012Validator
+                schema = resolved.schema or {}
+                Draft202012Validator.check_schema(schema)
+                Draft202012Validator(schema).validate(data)
                 result["components"].append(self.inspect(resolved.package.id))
         return result
 

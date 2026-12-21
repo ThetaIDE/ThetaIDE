@@ -7,10 +7,13 @@ import json
 
 import pytest
 
-from frontend.model import BASE_EXPERIMENT, METRIC_COLUMNS, Config, metric_points
+from frontend.model import METRIC_COLUMNS, Config, metric_points
+
+BASE_EXPERIMENT = "thetaide/cartpole_ppo_reference"
 from src.app.pipeline.compose import comparable_config, compose_experiment
 from src.app.services import catalog, config_service
 from src.app.services.metrics import MetricsTail, latest_metrics_csv, read_metrics_rows
+from src.app.workspace import workspace_layout
 
 
 @pytest.fixture(autouse=True)
@@ -72,7 +75,7 @@ def write_run(root, group, experiment_id, *, env="cartpole", seed=7, versions=No
 
 @pytest.fixture
 def logs(tmp_path, monkeypatch):
-    root = tmp_path / "src/usr/results" / "logs"
+    root = tmp_path / workspace_layout("results") / "logs"
     root.mkdir(parents=True)
     monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
     return root
@@ -83,8 +86,7 @@ def test_list_runs_summarizes_each_run(logs):
     (data,) = catalog.list_runs()
     assert (data["group"], data["experiment_id"], data["metadata"]) == ("sweeps", "cli_run", {})
     assert data["config"]["env"] == "cartpole" and data["config"]["seed"] == 7
-    assert data["config"]["methods"] == {"ppo": {"agent": "ppo", "model": "dnn", "lr": 0.0003, "batch_size": 64,
-                                                 "gamma": 0.99}}
+    assert data["config"]["methods"] == {"ppo": {"agent": "ppo", "model": "dnn"}}
     (agent,) = data["agents"]
     assert agent["name"] == "ppo" and agent["training_time_seconds"] == 75.0
     # Rows without a step count (Lightning's duplicate epoch rows) are ignored, as in the GUI's charts.
@@ -99,8 +101,10 @@ def test_list_runs_unfinished_and_unreadable(logs):
     (empty / "config.yaml").write_text(": not yaml : [", encoding="utf-8")
     runs = {r["experiment_id"]: r for r in catalog.list_runs()}
     assert runs["unfinished"]["finished"] is False and runs["unfinished"]["agents"][0]["finished"] is None
-    assert runs["empty"] == {"group": "g", "experiment_id": "empty", "metadata": {}, "config": {}, "agents": [],
-                             "finished": False}
+    empty_run = dict(runs["empty"])
+    assert empty_run.pop("result_revision")
+    assert empty_run == {"group": "g", "experiment_id": "empty", "metadata": {}, "config": {}, "agents": [],
+                         "finished": False}
 
 
 def test_newest_version_is_chosen_by_number(logs):
@@ -129,7 +133,7 @@ def gui_compose(config):
 
 
 def test_compose_report_matches_direct_composition(fixture_workspace):
-    config = Config(name="seed_study-7", method_name="ppo", seed=7, total_timesteps=25000, lr=1e-6, batch_size=256, gamma=0.9)
+    config = Config(name="seed_study-7", method_name="ppo", seed=7, total_timesteps=25000)
     body = config_service.compose_report(BASE_EXPERIMENT, config.overrides())
     assert body["valid"], body["errors"]
     assert body["argv"] == ["python", "run_pipeline.py", BASE_EXPERIMENT, *config.overrides()]
@@ -138,9 +142,7 @@ def test_compose_report_matches_direct_composition(fixture_workspace):
     # The report names the selected site for the panel; composition leaves that to the selector.
     assert body["config"]["site"].pop("name") == "local/default"
     assert body["config"] == expected
-    train_overrides = body["methods"]["ppo"]["train_overrides"]
-    assert f"++agent.lr={config.lr}" in train_overrides
-    assert f"++agent.batch_size={config.batch_size}" in train_overrides
+    assert "seed=7" in body["methods"]["ppo"]["train_overrides"]
 
 
 def test_compose_report_flags_an_invalid_override():
@@ -434,7 +436,7 @@ def test_an_unusable_cache_file_never_breaks_listing(logs, monkeypatch, tmp_path
 
 
 def _write_artifacts(logs):
-    """A run with plots, checkpoints and TensorBoard files next to its logs, plus another run's file."""
+    """A run with plots and checkpoints next to its logs, plus another run's file."""
     results = logs.parent
     run = write_run(logs, "g", "exp")
     plots = results / "plots" / "g" / "exp"
@@ -445,9 +447,6 @@ def _write_artifacts(logs):
     ckpt = results / "checkpoints" / "g" / "exp" / "ppo" / "0"
     ckpt.mkdir(parents=True)
     (ckpt / "best_model.ckpt").write_bytes(b"weights")
-    tb = results / "tensorboard" / "g" / "exp" / "ppo" / "version_0"
-    tb.mkdir(parents=True)
-    (tb / "events.out.tfevents.1.host.0").write_bytes(b"tb")
     other = results / "plots" / "g" / "other"
     other.mkdir(parents=True)
     (other / "secret.csv").write_text("x\n1\n", encoding="utf-8")
@@ -466,7 +465,6 @@ def test_manifest_lists_every_artifact_of_a_run(logs):
         "plots/g/exp/losses/ppo/losses_value_loss.png": "figure",  # nested plots are found too
         "plots/g/exp/time_report.csv": "table",
         "checkpoints/g/exp/ppo/0/best_model.ckpt": "checkpoint",
-        "tensorboard/g/exp/ppo/version_0/events.out.tfevents.1.host.0": "tensorboard",
     }
     assert data["agents"] == {"ppo": ["version_0"]} and data["truncated"] is False
     metrics = next(a for a in data["artifacts"] if a["kind"] == "metrics")

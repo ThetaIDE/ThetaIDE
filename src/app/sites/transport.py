@@ -1,12 +1,13 @@
 """Shared SSH/rsync transport, independent of scheduler implementations."""
-from pathlib import Path
-from contextlib import contextmanager
-from contextvars import ContextVar
 import os
 import shlex
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
+from contextvars import ContextVar
+from pathlib import Path
+
 from .storage import safe_path
 
 _session = ContextVar('site_ssh_session', default=None)

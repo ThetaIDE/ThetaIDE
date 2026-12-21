@@ -4,17 +4,18 @@ from pathlib import Path
 import pytest
 
 from src.app.workspace import WorkspacePaths
+from workspace_helpers import workspace_paths
 
 
 def test_results_do_not_change_source_inventory_or_compose_key(tmp_path, monkeypatch):
-    from src.app.services.config_service import _inputs_fingerprint
+    from src.app.services.config_service import inputs_fingerprint
     from src.app.workspace_inventory import inventory
 
     paths = WorkspacePaths(tmp_path, application=tmp_path / "application")
-    source = paths.research / "example.py"
+    source = paths.components / "example.py"
     source.parent.mkdir(parents=True)
     source.write_text("value = 1\n")
-    fingerprint = _inputs_fingerprint(paths)
+    fingerprint = inputs_fingerprint(paths)
     files = inventory(paths)["files"]
     output = paths.results / "logs/g/run/source.py"
     output.parent.mkdir(parents=True)
@@ -32,10 +33,10 @@ def test_results_do_not_change_source_inventory_or_compose_key(tmp_path, monkeyp
         return scandir(path)
 
     monkeypatch.setattr(os, "scandir", scan)
-    assert _inputs_fingerprint(paths) == fingerprint
+    assert inputs_fingerprint(paths) == fingerprint
     assert inventory(paths)["files"] == files
     source.write_text("value = 3\n")
-    assert _inputs_fingerprint(paths) != fingerprint
+    assert inputs_fingerprint(paths) != fingerprint
 
 
 def test_result_edits_do_not_acquire_the_implementation_lock(tmp_path, monkeypatch):
@@ -50,15 +51,15 @@ def test_result_edits_do_not_acquire_the_implementation_lock(tmp_path, monkeypat
     with transactions.implementation_edit(paths, paths.results / "logs/g/run/notes.md"):
         pass
     with pytest.raises(RuntimeError, match="workspace busy"):
-        with transactions.implementation_edit(paths, paths.research / "example.py"):
+        with transactions.implementation_edit(paths, paths.components / "example/example.py"):
             pass
 
 
 def test_results_sdk_uses_explicit_workspace_and_confines_artifact_reads(tmp_path, monkeypatch):
     from src.app.api import results
 
-    selected = WorkspacePaths(tmp_path / "selected")
-    other = WorkspacePaths(tmp_path / "other")
+    selected = workspace_paths(tmp_path / "selected")
+    other = workspace_paths(tmp_path / "other")
     monkeypatch.setenv("THETA_WORKSPACE", str(other.root))
     version = selected.results / "logs/g/run/method/version_0"
     version.mkdir(parents=True)

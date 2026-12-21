@@ -1,8 +1,8 @@
 """LaTeX documents of the Discussion tab: files, templates, figure references, builds and logs. No Qt.
 
-    src/usr/discussion/<name>.tex                       a document for the whole workspace
-    src/usr/discussion/<group>/<subdirs>/<name>.tex     a document beside a group, folder,
-                                                        experiment or saved run's figures
+    discussion/<name>.tex                       a document for the whole workspace
+    discussion/<group>/<subdirs>/<name>.tex     a document beside a group, folder,
+                                                experiment or saved run's figures
 
 Documents compile in a build overlay, ``<data_dir>/cache/discussion/``, that mirrors the
 discussion tree with symlinks (copies where symlinks are unavailable). Each figure a document

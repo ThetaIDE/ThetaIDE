@@ -1,4 +1,4 @@
-"""Theta Community Hub package."""
+"""Theta Hub: the shared registry client, the Component Hub panel and the plugin Hub."""
 from .client import DEFAULT_REGISTRY_URL, HubClient
 from .dialog import HubComponentCard, HubDialog, HubView
 from src.app.components.installer import HubInstaller

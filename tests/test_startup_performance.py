@@ -14,6 +14,8 @@ from frontend.config_viewer import ConfigViewer
 from src.app.pipeline.exceptions import ConfigurationError
 from src.app.pipeline.validation import find_missing_components, find_unavailable_components
 from src.app.workspace import WorkspacePaths
+from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 
 @pytest.mark.parametrize("hide_before_activation", [False, True])
@@ -24,7 +26,7 @@ def test_components_first_open_waits_for_page_visibility(tmp_path, monkeypatch, 
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
-    config = tmp_path / "src/usr/config/model/demo.yaml"
+    config = tmp_path / workspace_layout("profiles", "model/demo.yaml")
     config.parent.mkdir(parents=True)
     config.write_text("hidden_sizes: [64, 32]\nactivation: relu\n")
     host = QWidget()
@@ -83,7 +85,7 @@ def test_components_first_open_waits_for_page_visibility(tmp_path, monkeypatch, 
 @pytest.fixture
 def declared_workspace(tmp_path, monkeypatch):
     paths = WorkspacePaths(tmp_path)
-    root = paths.user("model") / "declared"
+    root = paths.components / "declared"
     root.mkdir(parents=True)
     (root / "provider.py").write_text("import missing_startup_dependency_123\nclass Provider: pass\n")
     manifest = {
@@ -138,8 +140,8 @@ def _saved_layout(rels, current):
 
 def test_restore_loads_only_active_and_reads_latest_inactive_file(tmp_path):
     app = QApplication.instance() or QApplication([])
-    config = tmp_path / "src/usr/config"
-    folder = config / "experiment/g"
+    paths = WorkspacePaths(workspace(tmp_path))
+    folder = paths.experiments / "g"
     folder.mkdir(parents=True)
     for name in ("one", "two", "three"):
         (folder / f"{name}.yaml").write_text(f"experiment_id: {name}\nseed: 1\n")
@@ -153,16 +155,13 @@ def test_restore_loads_only_active_and_reads_latest_inactive_file(tmp_path):
         loaded.append(rel)
         return original(self, path, rel)
     with patch.object(ConfigViewer, "load_file", load):
-        assert manager.restore_layout(config, _saved_layout(rels + [rels[0]], 1))
+        assert manager.restore_layout(paths.config_location, _saved_layout(rels + [rels[0]], 1))
         assert loaded == [rels[1]]
         assert events == [rels[1]]
         assert [viewer.current_rel_path for viewer in manager.viewers()] == rels
         assert not any(manager.is_pinned(viewer) for viewer in manager.viewers())
         inactive = manager.viewers()[0]
         assert inactive.raw_data == {}
-        with patch.object(inactive, "_build_boxes") as build:
-            inactive._on_plugin_state_changed("tensorboard", True)
-            build.assert_not_called()
         replacement = folder / "one.tmp"
         replacement.write_text("experiment_id: one\nseed: 123\n")
         replacement.replace(folder / "one.yaml")
@@ -189,12 +188,13 @@ def test_restore_loads_only_active_and_reads_latest_inactive_file(tmp_path):
 
 def test_missing_saved_active_falls_back_to_first_tab(tmp_path):
     app = QApplication.instance() or QApplication([])
-    root = tmp_path / "src/usr/config"
+    paths = WorkspacePaths(workspace(tmp_path))
+    root = paths.profiles
     root.mkdir(parents=True)
     (root / "one.yaml").write_text("seed: 7\n")
     manager = ConfigWorkspace()
     state = {"root": {"tabs": [{"path": "one.yaml"}, {"path": "gone.yaml"}], "current": 1}, "active": 3}
-    assert manager.restore_layout(root, state)
+    assert manager.restore_layout(paths.config_location, state)
     assert manager.current_viewer().raw_data["seed"] == 7
     manager.close()
 
@@ -223,6 +223,7 @@ class Terminal(QWidget):
         super().__init__(parent)
         self.terminals = []
     def apply_theme(self, *args): pass
+    def configure(self, **kwargs): pass
     def set_font_size(self, *args): pass
 class Jobs(JobManager):
     def __init__(self, **kwargs):
@@ -231,19 +232,21 @@ class Jobs(JobManager):
         self._queue = {'running': False, 'active': [], 'queued': [], 'finished': []}
     def shutdown(self): pass
 class Backend:
-    def __init__(self, *args, **kwargs): self.compositions = []; self.schemas = []
+    def __init__(self, *args, **kwargs): self.compositions = []; self.schemas = []; self.revisions = []
     def compose(self, *args, **kwargs): self.compositions.append((args, kwargs))
     def config_schema(self, *args): self.schemas.append(args)
+    def config_revision(self, root, done): self.revisions.append((root, done))
     def list_runs(self, *args, **kwargs): pass
 module.TerminalPanel = Terminal
 module.JobManager = Jobs
 module.LocalBackend = Backend
 root = Path(sys.argv[1])
-folder = root / 'src/usr/config/experiment/g'
+from src.app.workspace import workspace_layout
+folder = root / workspace_layout('experiments', 'g')
 folder.mkdir(parents=True)
 for name in ('one', 'two'):
     (folder / (name + '.yaml')).write_text('experiment_id: ' + name + '\nmethods: {m: {agent: startup/agent, model: startup/model}}\n')
-provider = root / 'src/usr/models/startup'
+provider = root / workspace_layout('components', 'startup')
 provider.mkdir(parents=True)
 (provider / 'provider.py').write_text('import torch\nraise AssertionError("provider executed")\n')
 (provider / '.theta_component.json').write_text(json.dumps({
@@ -253,7 +256,7 @@ provider.mkdir(parents=True)
                      for k, n in [('algorithm', 'agent'), ('model', 'model'), ('env', 'env')]],
     'payload': {'implementations': ['provider.py'], 'resources': [], 'configs': {}}}))
 data = root / '.thetaide'
-data.mkdir()
+data.mkdir(exist_ok=True)
 (data / 'settings.toml').write_text('[plugins]\nenabled = []\ndisabled = ["documentation", "text_editor", "arxiv_papers", "tensorboard", "model_builder"]\n'
     '[session]\nactive_pane = "config"\n'
     '[session.config_layout]\nroot = { tabs = [{ path = "experiment/g/one.yaml" }, { path = "experiment/g/two.yaml" }], current = 1 }\nactive = 0\n')
@@ -275,26 +278,29 @@ assert not attempted, attempted
 assert not window.settings_view.page_widgets
 assert window.components_panel.active_path is None
 assert window.backend.compositions == [] and window.backend.schemas == []
+assert not window.backend.revisions
 assert loads.count(expected) == 1, loads
 assert bool(fallbacks) is not saved_session
 assert window.config_workspace.count() == (2 if saved_session else 1)
 if saved_session:
     assert 'experiment/g/one.yaml' not in loads
 assert not window.start_button.isEnabled()
+compose_delay = window.compose_timer.interval()
+window.compose_timer.setInterval(60_000)  # This section tests navigation, then requests validation explicitly.
 window.show()
 app.processEvents()
 # First pane selection must not reload the already loaded form.
 assert loads.count(expected) == 1, loads
-original_fingerprint = module.config_fingerprint
-def reject_navigation_scan(*_args, **_kwargs):
-    raise AssertionError("sidebar switch scanned the workspace")
-module.config_fingerprint = reject_navigation_scan
+assert len(window.backend.revisions) == 1
+window.backend.revisions[0][1](123, None)
 for _ in range(50):
     window.tabs.setCurrentWidget(window.console_panel)
     window.tabs.setCurrentWidget(window.config_panel)
 app.processEvents()
-module.config_fingerprint = original_fingerprint
+assert len(window.backend.revisions) == 1
 assert loads.count(expected) == 1, loads
+assert not window.backend.compositions
+window.compose_timer.setInterval(compose_delay)
 window.request_compose()
 assert len(window.backend.compositions) == 1
 assert window.backend.compositions[0][0][0] == expected.removeprefix('experiment/').removesuffix('.yaml')
@@ -305,7 +311,7 @@ if saved_session:
     assert 'experiment/g/one.yaml' not in loads
 # A successful result enables Run without searching unrelated recipes.
 callback = window.backend.compositions[0][0][2]
-report = {'valid': True, 'config_yaml': 'seed: 1',
+report = {'valid': True, 'errors': [], 'config_yaml': 'seed: 1',
           'config': {'env': 'startup/env', 'methods': {'m': {'agent': 'startup/agent', 'model': 'startup/model'}}}}
 callback(report, None)
 assert window.start_button.isEnabled(), window.start_button.toolTip()
@@ -323,7 +329,7 @@ if saved_session:
     assert not window.start_button.isEnabled()
     assert window.compose_error == 'provider dependency unavailable'
 # Lazily built settings remain usable in any navigation order.
-for category in ('hotkeys', 'appearance', 'terminal', 'storage', 'backend', 'core_plugins', 'community_plugins', 'editor'):
+for category in ('hotkeys', 'appearance', 'terminal', 'storage', 'backend', 'plugins', 'editor'):
     window.settings_view.show_tab(category)
     assert category in window.settings_view.page_widgets
 window.close()

@@ -6,6 +6,7 @@ import time
 import tomllib
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
@@ -74,7 +75,8 @@ class TestShellHelpers(unittest.TestCase):
 @unittest.skipIf(not HAS_PYQT6, "PyQt6 not installed in current environment")
 class TestTerminalSettings(unittest.TestCase):
     def setUp(self):
-        self.temp_dir = tempfile.TemporaryDirectory()
+        # The window's job watcher can still be writing under jobs/ as it closes.
+        self.temp_dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.window = Window(Path(self.temp_dir.name))
         self.sm = self.window.settings_manager
         self.view = self.window.settings_view
@@ -84,10 +86,10 @@ class TestTerminalSettings(unittest.TestCase):
         self.window.close()
         self.temp_dir.cleanup()
 
-    def test_defaults_auto_detect_launch_folder_and_venv(self):
+    def test_defaults_auto_detect_shell_and_use_workspace_folder(self):
         command, cwd, env = self.window.terminal_config()
         self.assertIsNone(command)
-        self.assertEqual(cwd, str(Path.cwd()))
+        self.assertEqual(cwd, str(self.window.workspace_paths.root))
         self.assertTrue(self.sm.terminal_activate_venv)
 
     def test_settings_reach_the_terminal_config(self):
@@ -100,9 +102,9 @@ class TestTerminalSettings(unittest.TestCase):
         self.assertEqual(Path(cwd), folder)
         self.assertEqual(env, {})
 
-    def test_missing_start_folder_falls_back_to_launch_folder(self):
+    def test_missing_start_folder_falls_back_to_workspace_folder(self):
         self.sm.set("terminal", "cwd", str(Path(self.temp_dir.name) / "gone"))
-        self.assertEqual(self.window.terminal_config()[1], str(Path.cwd()))
+        self.assertEqual(self.window.terminal_config()[1], str(self.window.workspace_paths.root))
 
     def test_terminal_page_is_registered(self):
         self.assertIn("terminal", self.view.tab_buttons)
@@ -123,7 +125,7 @@ class TestTerminalSettings(unittest.TestCase):
         slider.click()
         app.processEvents()
 
-        saved = tomllib.loads(self.sm.workspace_settings_path.read_text())
+        saved = tomllib.loads(self.sm.settings_path.read_text())
         self.assertFalse(saved["terminal"]["show_frame"])
         self.assertTrue(panel.shell_list.isHidden())
         self.assertEqual(panel.stack.width(), panel.width())
@@ -157,6 +159,51 @@ class TestTerminalSettings(unittest.TestCase):
         combo = self.view.terminal_shell_combo
         self.assertEqual(combo.currentIndex(), combo.count() - 1)
         self.assertEqual(self.view.terminal_shell_edit.text(), "no-such-shell-xyz -x")
+
+    def test_startup_command_saves_and_syncs_from_settings(self):
+        edit = self.view.terminal_startup_command_edit
+        self.assertEqual(edit.text(), "")
+        edit.setText("  echo ready  ")
+        edit.editingFinished.emit()
+        saved = tomllib.loads(self.sm.settings_path.read_text())
+        self.assertEqual(saved["terminal"]["startup_command"], "echo ready")
+        self.assertEqual(edit.text(), "echo ready")
+
+        self.sm.set("terminal", "startup_command", "")
+        self.assertEqual(edit.text(), "")
+
+    @unittest.skipIf(not HAS_PTY, "PTY not supported on current platform")
+    def test_startup_command_runs_on_open_and_restart(self):
+        self.sm.set("terminal", "shell", f"{quoted_executable()} -i")
+        self.sm.set("terminal", "startup_command", "print('startup-' + 'ready')")
+        panel = self.window.terminal_panel
+        term = panel.terminal
+        received = []
+        term.pty.data_ready.connect(received.append)
+
+        def wait_for(text):
+            deadline = time.monotonic() + 10
+            while text not in "".join(received) and time.monotonic() < deadline:
+                app.processEvents()
+                time.sleep(0.01)
+            self.assertIn(text, "".join(received))
+
+        term._on_terminal_ready()
+        wait_for("startup-ready")
+        self.assertEqual("".join(received).count("startup-ready"), 1)
+
+        received.clear()
+        self.sm.set("terminal", "startup_command", "print('restart-' + 'ready')")
+        with patch.object(term.pty, "write", wraps=term.pty.write) as write:
+            self.view._restart_terminal()
+            write.assert_called_once_with("print('restart-' + 'ready')\r")
+        wait_for("restart-ready")
+        self.assertNotIn("startup-ready", "".join(received))
+
+        task = panel.new_shell(command=[sys.executable, "-i"], one_shot=True)
+        with patch.object(task.pty, "write") as write:
+            task._on_terminal_ready()
+            write.assert_not_called()
 
     @unittest.skipIf(not HAS_PTY, "PTY not supported on current platform")
     def test_restart_uses_the_configured_shell_and_venv(self):

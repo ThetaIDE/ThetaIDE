@@ -80,12 +80,59 @@ check `keeps_section("eval")` run no evaluation episodes, and no `eval/` metric
 is recorded or streamed. A sweep or objective that needs an `eval/` metric is
 refused while evaluation is off.
 
-Built-in stream sinks declare `live = True`; custom live sinks must do the
-same. Archival sinks receive the original records. CSV declares
-`records_system = False`; custom sinks default to consuming resource records.
+The stream sink declares `live = True`; a package sink that wants the
+live-monitor selection must do the same. Archival sinks receive the original
+records. CSV declares `records_system = False`; other sinks default to
+consuming resource records.
 When no destination consumes system samples, the sampler is never started.
 The IDE also stops its legacy external resource probe once a telemetry run
 starts, including runs that deliberately omit system samples.
+
+## Telemetry sinks
+
+Every run writes the host's records, `metrics.csv` and `events.jsonl`. Any
+other destination (an experiment tracker, TensorBoard event files, a database)
+is a package's `telemetry_sink` capability. Every runner that records through
+`telemetry.Run`, Lightning included, delivers to it, so a sink never depends on
+the training engine.
+
+```json
+{"id": "wandb", "kind": "telemetry_sink", "entry_point": "sink.py:create_sink",
+ "label": "Log to Weights & Biases"}
+```
+
+An experiment turns sinks on as named instances under `telemetry.sinks`:
+
+```yaml
+telemetry:
+  sinks:
+    wandb:                 # the instance name; it names the sink too
+      project: offline-rl
+    shared:
+      component: wandb     # a second instance of the same sink
+      enabled: false       # kept, but off
+```
+
+The host reads `component` (default: the instance name) and `enabled`
+(default: true). Every other key is the sink's own setting: the verifier passes
+them through unchecked, and the sink decides what they mean. The verifier
+reports an enabled instance whose sink no installed package provides.
+
+In the desktop, **Add Overrides → Destinations** adds the box that edits
+`telemetry.sinks`. A sink may declare a `parameter_schema` on its capability;
+the box then offers its settings with their types and defaults. The schema
+only shapes the form.
+
+The entry point is `create_sink(settings, context)` and returns an object with
+`start(record)`, `write(record)` and `finish(record)` (`src.app.api.telemetry.Sink`).
+`context` is a `SinkContext`: the instance name, the run's `version_dir`, the
+workspace's `results_dir`, `group`, `experiment_id`, `method`, `seed`, `trial`
+(`{"study", "number"}` for a sweep trial, else `None`) and the resolved
+`config`. Records are described in `src/app/telemetry/records.py`. A sink that
+raises while starting or writing is reported once on stderr and left out; it
+never stops training. A sink that writes files of its own can declare them as
+[a results category](COMPATIBILITY_REQUIREMENTS.md#telemetry-sink-results).
+Packages that declare a sink need `"sdk": ">=3.8,<4"`.
 
 ## Component and runner declarations
 
@@ -220,7 +267,7 @@ controlled by `monitoring_interval` and `monitoring_max_samples`.
 runner hooks, outputs and optional model-collection gating. `blendrl` declares its
 routing, phase and agreement monitors and the model-owned `blendrl/reliance`. The
 test suite exercises the same declarations through fixture copies in
-`tests/fixtures/base_usr`.
+`tests/fixtures/base_workspace`.
 
 Run targeted checks with:
 

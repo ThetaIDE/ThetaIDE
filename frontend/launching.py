@@ -37,12 +37,8 @@ def config_from_experiment(data: dict | None, fallback_name: str = "default_expe
     methods = data.get("methods", {})
     method_name, method = next(iter(methods.items()), ("method", {})) if isinstance(methods, dict) else ("method", {})
     method = method if isinstance(method, dict) else {}
-    lr = float(method.get("lr") or 0.0003)
-    batch = int(method.get("batch_size") or 64)
-    gamma = float(method.get("gamma") or 0.99)
     return Config(name=str(exp_id), method_name=str(method_name), agent=str(method.get("agent") or ""),
-                  model=str(method.get("model") or ""), seed=seed, total_timesteps=steps, lr=lr,
-                  batch_size=batch, gamma=gamma)
+                  model=str(method.get("model") or ""), seed=seed, total_timesteps=steps)
 
 
 def composed_facts(composed: dict | None) -> dict:
@@ -69,12 +65,6 @@ def launch_group(composed: dict | None, experiment: str | None) -> str | None:
     return (composed or {}).get("group") or (experiment or "").split("/")[0] or None
 
 
-def stamp_format(composed: dict | None) -> str:
-    """The strftime format of a timestamped launch's folder (the experiment may choose its own)."""
-    from src.app.pipeline.result_paths import EXPERIMENT_STAMP_FORMAT
-    return (composed or {}).get("experiment_stamp_format", EXPERIMENT_STAMP_FORMAT)
-
-
 def resumes_study(composed: dict | None) -> bool:
     """True when the experiment's tuner resumes its study, which must keep writing to the same folder."""
     tuning = (composed or {}).get("tuning") or {}
@@ -83,12 +73,12 @@ def resumes_study(composed: dict | None) -> bool:
 
 
 def next_experiment_id(name: str, *, group: str | None, issued: set, logs_dir: Path,
-                       is_recover: bool = False, now: datetime | None = None, stamp_format: str | None = None) -> str:
+                       is_recover: bool = False, now: datetime | None = None) -> str:
     """<name>/<stamp>, with a counter for launches that share a stamp. Recovery keeps `name` as it is."""
     if is_recover:
         return name
     from src.app.pipeline.result_paths import EXPERIMENT_STAMP_FORMAT, saved_run_id
-    base = saved_run_id(name, (now or datetime.now()).strftime(stamp_format or EXPERIMENT_STAMP_FORMAT))
+    base = saved_run_id(name, (now or datetime.now()).strftime(EXPERIMENT_STAMP_FORMAT))
     experiment_id, n = base, 2
     while experiment_id in issued or (group and (Path(logs_dir) / group / experiment_id).exists()):
         experiment_id, n = f"{base}-{n}", n + 1

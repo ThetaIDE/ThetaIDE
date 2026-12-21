@@ -6,7 +6,7 @@ import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import List, Optional
 
 from PyQt6.QtCore import QObject, QThread, Qt, pyqtSignal, pyqtSlot
 
@@ -24,6 +24,7 @@ class HubClient(QObject):
     installFinished = pyqtSignal(str, bool, str)  # (component_id, success, message)
     uninstallFinished = pyqtSignal(str, bool, str)  # (component_id, success, message)
     componentChanged = pyqtSignal(str, str)  # (component_id, action: "install" | "uninstall")
+    _cachedIndexLoaded = pyqtSignal(list)
     _indexFetched = pyqtSignal(object, str)
     _operationDone = pyqtSignal(str, str, bool, str, object)
     _installerChanged = pyqtSignal(str, str)
@@ -42,6 +43,9 @@ class HubClient(QObject):
         self._busy = set()
         self._fetching = False
         self._refresh_pending = False
+        self._index_loaded = False
+        self.registry_notice = ""  # set when the last fetch fell back to the cached registry
+        self._cachedIndexLoaded.connect(self._publish_index, Qt.ConnectionType.QueuedConnection)
         self._indexFetched.connect(self._accept_index, Qt.ConnectionType.QueuedConnection)
         self._operationDone.connect(self._finish_operation, Qt.ConnectionType.QueuedConnection)
         self._installerChanged.connect(self._handle_installer_change, Qt.ConnectionType.QueuedConnection)
@@ -106,16 +110,24 @@ class HubClient(QObject):
         if error:
             self.fetchFailed.emit(error)
         else:
-            self.components = components
-            try:
-                self.refresh_local_components()
-            except Exception as exc:
-                self.fetchFailed.emit(str(exc))
-            else:
-                self.indexLoaded.emit(self.components)
+            self._publish_index(components)
         if self._refresh_pending:
             self._refresh_pending = False
             self.fetch_index_async(force=True)
+
+    @pyqtSlot(list)
+    def _publish_index(self, components):
+        try:
+            self._replace_index(components)
+        except Exception as exc:
+            self.fetchFailed.emit(str(exc))
+        else:
+            self.indexLoaded.emit(self.components)
+
+    def _replace_index(self, components):
+        self.components = components
+        self.refresh_local_components()
+        self._index_loaded = True
 
     @pyqtSlot(str, str, bool, str, object)
     def _finish_operation(self, component_id, action, success, message, events):
@@ -133,10 +145,12 @@ class HubClient(QObject):
 
     def refresh_installed_status(self) -> None:
         """Update each loaded component with its local installation state."""
-        for comp in self.components:
-            is_installed, ver = self.installer.check_installed(comp)
-            comp.is_installed = is_installed
-            comp.installed_version = ver
+        from src.app.core.provider_discovery import provider_discovery_snapshot
+        with provider_discovery_snapshot():  # one manifest scan for the whole list
+            for comp in self.components:
+                is_installed, ver = self.installer.check_installed(comp)
+                comp.is_installed = is_installed
+                comp.installed_version = ver
 
     def refresh_local_components(self):
         """Merge private and retained records without replacing remote listings."""
@@ -157,102 +171,83 @@ class HubClient(QObject):
         self.refresh_installed_status()
 
     def fetch_index_sync(self, force: bool = False, *, _publish=True) -> List[HubComponent]:
-        """Fetch index synchronously using HTTP conditional caching (ETag)."""
+        """Fetch the registry, revalidating the cached copy by ETag unless forced.
+
+        When the registry cannot be reached the cached copy is used, and
+        ``registry_notice`` says so. A forced refresh never discards the cache first.
+        """
         headers = {"User-Agent": "ThetaIDE-HubClient/1.0"}
-        
         if force:
             headers["Cache-Control"] = "no-cache"
-            if self.cache_file.exists():
-                self.cache_file.unlink()
-            if self.meta_file.exists():
-                self.meta_file.unlink()
-
-        etag = None
-
-        if not force and self.meta_file.exists():
+        elif self.meta_file.exists() and self.cache_file.exists():
             try:
-                meta = json.loads(self.meta_file.read_text(encoding="utf-8"))
-                etag = meta.get("etag")
-                if etag:
-                    headers["If-None-Match"] = etag
-            except Exception:
-                pass
+                etag = json.loads(self.meta_file.read_text(encoding="utf-8")).get("etag")
+            except (OSError, ValueError):
+                etag = None
+            if etag:
+                headers["If-None-Match"] = etag
 
-        data = None
+        data, error = None, ""
+        try:
+            if self.registry_url.startswith("file://"):
+                raw_body = Path(self.registry_url[7:]).read_text(encoding="utf-8")
+                data = json.loads(raw_body)
+                self.cache_file.write_text(raw_body, encoding="utf-8")
+            else:
+                request = urllib.request.Request(self.registry_url, headers=headers)
+                with urllib.request.urlopen(request, timeout=8) as response:
+                    raw_body = response.read().decode("utf-8")
+                    data = json.loads(raw_body)
+                    self.cache_file.write_text(raw_body, encoding="utf-8")
+                    new_etag = response.headers.get("ETag")
+                    if new_etag:
+                        self.meta_file.write_text(json.dumps({"etag": new_etag}, indent=2) + "\n", encoding="utf-8")
+        except urllib.error.HTTPError as exc:
+            if exc.code != 304:  # 304: the cached copy is current
+                error = f"HTTP {exc.code}"
+        except Exception as exc:
+            error = str(getattr(exc, "reason", None) or exc)
 
-        if self.registry_url.startswith("file://"):
-            local_file = Path(self.registry_url[7:])
-            if local_file.exists():
-                data = json.loads(local_file.read_text(encoding="utf-8"))
-        else:
-            candidates = [self.registry_url]
-            for alt in [
-                "https://thetaide.github.io/ThetaHub/index.json",
-                "https://raw.githubusercontent.com/CameronEgb/theta-hub/main/dist/index.json",
-                "https://cameronegb.github.io/theta-hub/index.json",
-                "https://cdn.jsdelivr.net/gh/CameronEgb/theta-hub@main/dist/index.json",
-            ]:
-                if alt not in candidates:
-                    candidates.append(alt)
-
-            for target_url in candidates:
-                try:
-                    if target_url.startswith("file://"):
-                        local_p = Path(target_url[7:])
-                        if local_p.exists():
-                            raw_body = local_p.read_text(encoding="utf-8")
-                            data = json.loads(raw_body)
-                            self.cache_file.write_text(raw_body, encoding="utf-8")
-                            break
-                        continue
-
-                    req = urllib.request.Request(target_url, headers=headers)
-                    with urllib.request.urlopen(req, timeout=8) as response:
-                        raw_body = response.read().decode("utf-8")
-                        data = json.loads(raw_body)
-
-                        # Update local cache and etag
-                        self.cache_file.write_text(raw_body, encoding="utf-8")
-                        new_etag = response.headers.get("ETag")
-                        if new_etag:
-                            self.meta_file.write_text(
-                                json.dumps({"etag": new_etag}, indent=2) + "\n",
-                                encoding="utf-8",
-                            )
-                        break
-                except urllib.error.HTTPError as http_err:
-                    if http_err.code == 304 and self.cache_file.exists():
-                        # Cache is fresh
-                        data = json.loads(self.cache_file.read_text(encoding="utf-8"))
-                        break
-                except Exception:
-                    continue
-
-        # Fallback to cached copy if network request failed
         if data is None and self.cache_file.exists():
             try:
                 data = json.loads(self.cache_file.read_text(encoding="utf-8"))
-            except Exception:
+            except (OSError, ValueError):
                 data = None
-
+        if error:
+            self.registry_notice = (f"Offline ({error}): showing the cached registry" if data is not None
+                                    else f"Could not load the registry ({error})")
+        else:
+            self.registry_notice = ""
         if data is None:
             data = {"components": []}
 
-        raw_list = data if isinstance(data, list) else data.get("components", [])
-        components = [HubComponent.from_dict(item) for item in raw_list]
+        components = self._parse_index(data)
         if _publish:
-            self.components = components
-            self.refresh_local_components()
+            self._replace_index(components)
             return self.components
         return components
 
+    @staticmethod
+    def _parse_index(data):
+        raw_list = data if isinstance(data, list) else data.get("components", [])
+        return [HubComponent.from_dict(item) for item in raw_list]
+
     def fetch_index_async(self, force: bool = False) -> None:
-        """Fetch registry asynchronously in a background thread."""
+        """Show an available cached index on first open while revalidating it in the background."""
         if self._fetching:
             self._refresh_pending |= force
             return
         self._fetching = True
+        show_cache = not force and not self._index_loaded
+
         def worker():
+            if show_cache:
+                try:
+                    cached = self._parse_index(json.loads(self.cache_file.read_text(encoding="utf-8")))
+                except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                    pass  # A missing or invalid cache must not prevent the remote fetch.
+                else:
+                    self._safe_emit(self._cachedIndexLoaded, cached)
             try:
                 comps = self.fetch_index_sync(force=force, _publish=False)
                 self._safe_emit(self._indexFetched, comps, "")
@@ -262,45 +257,21 @@ class HubClient(QObject):
         thread = threading.Thread(target=worker, daemon=True)
         thread.start()
 
-    @property
-    def registry(self) -> Dict[str, HubComponent]:
-        """Dictionary lookup of components by ID."""
-        return {comp.id: comp for comp in self.components}
-
-    @registry.setter
-    def registry(self, mapping: Dict[str, HubComponent]) -> None:
-        self.components = list(mapping.values())
-
     def get_component(self, component_id: str) -> Optional[HubComponent]:
-        """Find a component by its unique ID, target path, or alias."""
-        cid = component_id.lower()
-        cid_norm = cid.replace("-", "_")
+        """Find a component by exact ID, then by an ID its package provides or aliases.
 
-        # Resolve an exact identifier across the full registry before allowing
-        # prefix matches. Otherwise `robotics` can incorrectly resolve to the
-        # earlier `robotics-mujoco` entry and its experiment configs never install.
+        Matching ignores case and treats ``-`` and ``_`` alike. There is no prefix
+        matching: an unknown ID is missing, never a similarly named package.
+        """
+        def norm(value):
+            return value.lower().replace("-", "_")
+        wanted = norm(component_id)
         for comp in self.components:
-            comp_id = comp.id.lower()
-            if comp_id == cid or comp_id.replace("-", "_") == cid_norm:
+            if norm(comp.id) == wanted:
                 return comp
-
         for comp in self.components:
-            comp_id = comp.id.lower()
-            if comp.target_path:
-                tname = Path(comp.target_path).name.lower()
-                if tname == cid or tname.replace("-", "_") == cid_norm:
-                    return comp
-            if comp.id.startswith(cid) or cid.startswith(comp.id):
+            if any(norm(name) == wanted for name in (*comp.provides, *comp.aliases)):
                 return comp
-
-        # Packages may provide several component identifiers from one archive.
-        # This also gives older dependency declarations a metadata-backed upgrade
-        # path without teaching the client about package names.
-        for comp in self.components:
-            package_names = [comp.id, *comp.provides, *comp.aliases]
-            if any(name.lower().replace("-", "_") == cid_norm for name in package_names):
-                return comp
-
         return None
 
     def search(
@@ -309,7 +280,6 @@ class HubClient(QObject):
         kind: Optional[str] = None,
         tag: Optional[str] = None,
         include_internal: bool = False,
-        show_hidden: bool = False,
         local_only: bool = False,
     ) -> List[HubComponent]:
         """Filter components by search query, component kind, or tag."""
@@ -319,28 +289,12 @@ class HubClient(QObject):
         for comp in self.components:
             if local_only and comp.extra.get("local_source") != "local":
                 continue
-            if not show_hidden and self.local_components.hidden(comp.id):
-                continue
             # Skip hidden and package-internal subcomponents from browser search.
             if not include_internal and (comp.is_grouped_component or comp.hidden):
                 continue
 
-            # Kind filter
-            if kind and kind.lower() != "all":
-                k = kind.lower()
-                ck = comp.kind.lower()
-                if k in ("suite", "suites", "package") and ck in ("suite", "package"):
-                    pass
-                elif k in ("method", "methods", "agent", "algorithm", "algorithms") and ck in ("method", "agent", "algorithm"):
-                    pass
-                elif k in ("data", "datamodule", "datamodules") and ck in ("data", "datamodule"):
-                    pass
-                elif k in ("eval", "evaluator", "evaluators") and ck in ("eval", "evaluator"):
-                    pass
-                elif k in ("plot", "plotter", "plotters") and ck in ("plot", "plotter"):
-                    pass
-                elif ck != k:
-                    continue
+            if kind and kind.lower() != "all" and comp.kind.lower() != kind.lower():
+                continue
 
             # Tag filter
             if tag and tag.lower() not in [t.lower() for t in comp.tags]:

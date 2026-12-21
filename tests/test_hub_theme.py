@@ -60,7 +60,8 @@ class TestHubCardFollowsTheme(unittest.TestCase):
             card = HubComponentCard(component, None)
             self.addCleanup(card.deleteLater)
             card.update_action_state()
-            self.assertEqual(card.btn_action.text(), "Install")
+            self.assertEqual(card.btn_action.toolTip(), "Install")
+            self.assertFalse(card.btn_action.icon().isNull())
             self.assertEqual(card.child_rows, {})
 
 
@@ -133,6 +134,48 @@ class TestHubRestylesOnThemeSwitch(unittest.TestCase):
         for name in ("Gruvbox Light", "Nord", "Paper"):
             self.switch_to(name)
             self.assertIn("#cc241d", card.btn_action.styleSheet())
+
+
+@unittest.skipIf(not HAS_PYQT6, "PyQt6 not installed in current environment")
+class TestHubFollowsTypography(unittest.TestCase):
+    """Hub text takes its fonts from the window's stylesheet, so typography themes reach it."""
+
+    def test_card_fonts_follow_the_typography_theme(self):
+        import tempfile
+        from pathlib import Path
+
+        from PyQt6.QtGui import QFontInfo
+        from PyQt6.QtWidgets import QWidget
+
+        from frontend.theme import ThemeManager
+
+        previous, palette = getattr(app, "theta_theme", None), app.palette()
+        self.addCleanup(app.setPalette, palette)
+        self.addCleanup(lambda: setattr(app, "theta_theme", previous) if previous is not None
+                        else hasattr(app, "theta_theme") and delattr(app, "theta_theme"))
+        host = QWidget()
+        self.addCleanup(host.deleteLater)
+        manager = ThemeManager(Path(tempfile.mkdtemp()) / "appearance.json", parent=host)
+        manager.set_typography("theta", {})
+        component = HubComponent(id="cql", name="CQL", kind="method", version="1.0", description=DESCRIPTION,
+                                 author=AuthorInfo(name="Team"))
+        card = HubComponentCard(component, None, parent=host)
+        host.show()
+        app.processEvents()
+        for label in card.findChildren(QLabel):
+            self.assertNotIn("font", label.styleSheet(), label.objectName())
+        self.assertEqual(card.title_label.font().pixelSize(), 17)
+
+        manager.set_typography("editorial", {})
+        app.processEvents()
+        self.assertEqual(QFontInfo(card.title_label.font()).family(), "Source Serif 4")
+        self.assertEqual(card.title_label.font().weight(), 500)
+        self.assertEqual(QFontInfo(card.desc_label.font()).family(), "DM Sans")
+
+        manager.set_typography("terminal", {})
+        app.processEvents()
+        self.assertEqual(QFontInfo(card.title_label.font()).family(), "VT323")
+        self.assertEqual(QFontInfo(card.meta_label.font()).family(), "JetBrains Mono")
 
 
 if __name__ == "__main__":

@@ -9,31 +9,18 @@ editor for its current value; × removes one.
 from __future__ import annotations
 
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtWidgets import QLayout, QLineEdit
+from PyQt6.QtWidgets import QLineEdit
 
 from src.app.pipeline.workflow.document import WorkflowGraph
 
 from ..config_panel.controls import (ConfigBox, IndentedHierarchyBlock, ParameterForm, _make_param_adder_button,
                                      _make_subtle_tool_button, _parameter_header, _parameter_row)
 from ..config_panel.editors import value_editor
-from ..widgets import ExpandingTextEdit, ToggleSlider
+from ..widgets import ExpandingTextEdit, ToggleSlider, clear_layout
 
 # Optional workflow-level parameters: caption -> attribute. Name, Group and Timestamp are always shown.
 OPTIONAL = {"Description": "description"}
 NAME_CHARACTERS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-.")
-
-
-def _clear(layout: QLayout):
-    while layout.count():
-        item = layout.takeAt(0)
-        widget, child = item.widget(), item.layout()
-        if widget is not None:
-            widget.hide()  # first, so a show queued by the layout cannot open it as a window
-            widget.setParent(None)
-            widget.deleteLater()
-        elif child is not None:
-            _clear(child)
-            child.deleteLater()
 
 
 def flat_params(params: dict) -> dict:
@@ -96,7 +83,7 @@ class WorkflowParametersBox(ConfigBox):
         return bool(getattr(self.graph, attribute)) or attribute in self._added
 
     def render(self):
-        _clear(self.layout)
+        clear_layout(self.layout)
         self.editors = {}
         addable = [caption for caption, attribute in OPTIONAL.items() if not self._shown(attribute)]
         add = _make_param_adder_button("Add parameter", addable, self.add_param, parent_widget=self,

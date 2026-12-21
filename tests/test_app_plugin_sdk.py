@@ -4,6 +4,7 @@ The fixture plugin imports only ``src.app.api``; it never touches the host
 window. Its module records every import in a marker file so tests can prove
 that refused activation and headless discovery execute no plugin code.
 """
+from workspace_helpers import workspace
 import json
 import subprocess
 import sys
@@ -41,11 +42,13 @@ class LatticeNotes(Plugin):
         assert isinstance(self.paths, WorkspacePaths)
         self.restyled = 0
         self.opened = []
+        self.actions = []
         self.widget = label("Lattice notes")
         context.add_sidebar_tab("lattice_notes", self.widget, "Lattice notes")
         context.register_command("lattice_notes.activations", "Lattice: activations", self.activations)
         context.add_appearance_listener(self.restyle)
-        context.register_editor("Lattice notes", self.open_file, make_default=context.activated_explicitly)
+        context.register_editor("Lattice notes", self.open_file, make_default=context.activated_explicitly,
+                                actions=(self.widget, self.actions.append))
         context.set_setting("activations", context.get_setting("activations", 0) + 1)
         context.set_editor_preference("wrap_lines", True)
 
@@ -71,8 +74,8 @@ class Tabs:
         self.tabs = {}
         self.current = None
 
-    def addTab(self, widget, text, icon=None, short=None, tab_id=None):
-        self.tabs[tab_id] = {"widget": widget, "text": text}
+    def addTab(self, widget, text, icon=None, short=None, tab_id=None, visible=True, knowledge=None):
+        self.tabs[tab_id] = {"widget": widget, "text": text, "visible": visible, "knowledge": knowledge}
 
     def removeTab(self, tab_id):
         self.tabs.pop(tab_id, None)
@@ -95,11 +98,12 @@ def install_fixture(tmp_path, *, sdk=">=3.0,<4", plugin_id="lattice_notes"):
     with ZipFile(archive, "w") as bundle:
         bundle.writestr(".theta_component.json", json.dumps(meta))
         bundle.writestr("plugin.json", json.dumps({"id": plugin_id, "name": "Lattice notes",
-                                                   "entry_point": "LatticeNotes", "sdk": sdk}))
+                                                   "entry_point": "LatticeNotes", "sdk": sdk,
+                                                   "commands": ["lattice_notes.activations"]}))
         bundle.writestr("__init__.py", PLUGIN_SOURCE)
     component = HubComponent.from_dict(meta)
     component.releases = {"0.3.0": ReleaseInfo("0.3.0", archive.as_uri(), "")}
-    installer = HubInstaller(tmp_path / "workspace", tmp_path / "state")
+    installer = HubInstaller(workspace(tmp_path / "workspace"), tmp_path / "state")
     installer.install(component, install_dependencies=False)
     return installer.paths, installer.resolve_target_dir(component)
 
@@ -120,6 +124,7 @@ def host(paths, tmp_path):
         settings_manager=settings, theme_manager=ThemeManager(tmp_path / ".appearance.json"),
         editor_service=EditorService(settings))
     manager = PluginManager(window, paths=paths, settings_manager=settings)
+    window.plugin_manager = manager
     manager.discover()
     return window, manager, logs
 
@@ -137,11 +142,16 @@ def test_fixture_source_uses_only_the_sdk(tmp_path):
 
 
 def test_independent_plugin_lifecycle_through_the_facade(qapp, tmp_path, monkeypatch):
+    from frontend.launcher import invoke_plugin_command
+
     paths, package_root = install_fixture(tmp_path)
     monkeypatch.chdir(tmp_path)  # an unrelated CWD; the plugin must use the selected workspace
     window, manager, logs = host(paths, tmp_path)
 
-    assert manager.enable_plugin("lattice_notes"), logs
+    assert manager.command_owner("lattice_notes.activations") == "lattice_notes"
+    assert imports(package_root) == 0
+    assert invoke_plugin_command(window, "lattice_notes.activations"), logs
+    assert imports(package_root) == 1
     plugin = manager.instances["lattice_notes"]
     assert plugin.paths.root == paths.root != Path.cwd()
     assert "lattice_notes" in window.tabs.tabs
@@ -150,16 +160,22 @@ def test_independent_plugin_lifecycle_through_the_facade(qapp, tmp_path, monkeyp
     assert window.settings_manager.default_text_editor == "lattice_notes"
     assert window.editor_service.open_file(paths.root / "notes.md", line=3)
     assert plugin.opened == [((paths.root / "notes.md").resolve(), 3)]
+    window.settings_manager.default_text_editor = "system"
+    assert window.editor_service.perform_action(plugin.widget, "save")
+    assert plugin.actions == ["save"]  # the active pane owns menu actions
     assert window.settings_manager.get("editor", "wrap_lines") is True
     before = plugin.restyled
     window.theme_manager.changed.emit()
     window.settings_manager.changed.emit()
     assert plugin.restyled == before + 2
+    window.theme_manager.set_zoom(1.2)
+    assert plugin.restyled == before + 3
 
     assert manager.disable_plugin("lattice_notes")
     assert "lattice_notes" not in window.tabs.tabs
     assert window.command_registry.get_command("lattice_notes.activations") is None
     assert "lattice_notes" not in dict(window.editor_service.providers())
+    assert not window.editor_service.perform_action(plugin.widget, "save")
     released = plugin.restyled
     window.theme_manager.changed.emit()
     window.settings_manager.changed.emit()
@@ -202,11 +218,28 @@ def test_headless_catalog_lists_the_plugin_without_qt_or_its_code(tmp_path):
     assert imports(package_root) == 0
 
 
+def test_declared_command_rejects_multiple_providers_before_activation(qapp, tmp_path):
+    from dataclasses import replace
+
+    from frontend.launcher import invoke_plugin_command
+
+    paths, package_root = install_fixture(tmp_path)
+    window, manager, _ = host(paths, tmp_path)
+    manager.manifests["second_notes"] = replace(manager.manifests["lattice_notes"], id="second_notes")
+    with pytest.raises(ValueError, match="lattice_notes, second_notes"):
+        invoke_plugin_command(window, "lattice_notes.activations")
+    assert imports(package_root) == 0
+
+
 def test_bundled_plugins_declare_the_sdk_range_they_use():
     manifests = sorted((ROOT / "src/plugins/app/bundled").glob("*/plugin.json"))
     inventory = json.loads((ROOT / "src/plugins/inventory.json").read_text())
+    def provides_a_panel(root):
+        manifest = json.loads((ROOT / root / ".theta_component.json").read_text())
+        return any(capability["kind"] == "plugin" for capability in manifest["capabilities"])
+
     assert {manifest.parent.relative_to(ROOT).as_posix() for manifest in manifests} == {
-        package["root"] for package in inventory["packages"] if package["kind"] == "plugin"
+        package["root"] for package in inventory["packages"] if provides_a_panel(package["root"])
     }
     from src.app.api import sdk_requirement_error
     for manifest in manifests:
@@ -264,13 +297,13 @@ def test_dock_and_hotkey_services_follow_settings_and_cleanup(qapp, tmp_path):
 
 def test_sdk_3_requirements_are_satisfied():
     from src.app.api import SDK_VERSION, sdk_requirement_error
-    assert SDK_VERSION == "3.7"
+    assert SDK_VERSION == "3.11"
     assert sdk_requirement_error(">=3.0,<4") is None
     assert sdk_requirement_error(">=3.1,<4") is None
     assert "requires Theta SDK" in sdk_requirement_error(">=2.4,<3")  # 3.0 removed the source snapshot exports
 
 
-def test_sdk_3_7_exports_launch_errors_toasts_and_the_ide_session():
+def test_sdk_3_11_exports_launch_errors_toasts_and_the_ide_session():
     from src.app.api import desktop, errors
     from src.app.services.config_service import LaunchError
     from frontend.toast import Toast

@@ -41,8 +41,7 @@ def get_python_executable(site_cfg=None, *, paths=None) -> str:
 def get_pythonpath_entries(site_cfg=None, *, paths=None) -> list:
     """Build PYTHONPATH entries list.
 
-    Always includes PROJECT_ROOT and src directories (app, usr, models, environments, eval).
-    Adds site_cfg.extra_pythonpath entries (relative to PROJECT_ROOT).
+    Always includes the application; adds site_cfg.extra_pythonpath entries (relative to the workspace).
     """
     from src.app.workspace import WorkspacePaths
     paths = paths or WorkspacePaths.for_process()

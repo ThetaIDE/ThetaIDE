@@ -13,7 +13,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from src.app.workspace import PROJECT_ROOT
+from src.app.workspace import PROJECT_ROOT, WorkspacePaths
+from src.app.verifier.language import COMPONENT_KEYS, PARAMS
 
 from ...widgets import (
     label,
@@ -38,17 +39,19 @@ from ..controls import (
 def _render_sweep_objective(self, form, data, resolved):
     """The sweep's objective selector owns code actions and parameter children."""
     from src.app.objectives.api import available_objectives, load_objective
+    from src.app.pipeline.objective import reported_metric
 
     spec = self._effective_objective_spec(data, resolved)
-    reported_metric = not isinstance(spec, dict)
-    tuning = data.get("tuning") or resolved.get("tuning") or {}
-    metric = str(tuning.get("metric") or "")
-    spec = spec if not reported_metric else {"component": "final_metric", "params": {"metric": metric}}
+    uses_reported_metric = not isinstance(spec, dict)
+    spec = {} if uses_reported_metric else spec
+    inherited_tuning, own_tuning = resolved.get("tuning"), data.get("tuning")
+    tuning = {**(inherited_tuning if isinstance(inherited_tuning, dict) else {}),
+              **(own_tuning if isinstance(own_tuning, dict) else {})}
+    metric = reported_metric({"tuning": tuning, "paradigm": data.get("paradigm", resolved.get("paradigm"))})
     tree = self.tree
-    workspace = tree.workspace.root if tree else PROJECT_ROOT
+    workspace = tree.workspace.root if tree else WorkspacePaths.for_process().root
     params = spec.get("params") or {}
-    selected = "Reported metric" if reported_metric else str(spec.get("component") or "final_metric")
-    template = "final_metric" if reported_metric else selected
+    selected = "Reported metric" if uses_reported_metric else str(spec.get("component") or "")
 
     def select(name):
         if not name:
@@ -59,34 +62,48 @@ def _render_sweep_objective(self, form, data, resolved):
             if isinstance(resolved.get("objective"), dict):
                 self.document.set(("objective",), None)
         else:
-            defaults = {"metric": metric} if name == "final_metric" else {}
+            defaults = {}
+            try:
+                objective = load_objective(name, workspace)
+                metric_parameter = (objective.metadata.get("requires") or {}).get("metric_parameter")
+                if metric_parameter:
+                    defaults[metric_parameter] = metric
+            except (ValueError, OSError):
+                pass  # The verifier reports an unavailable objective.
             self.document.set(("objective",), {"component": name, "params": defaults})
         self._mark_dirty()
         self._render_boxes()
 
-    schema = {"type": "string", "enum": ["Reported metric", *sorted(set(available_objectives(workspace)) | {template})]}
+    names = set(available_objectives(workspace))
+    if not uses_reported_metric and selected:
+        names.add(selected)
+    schema = {"type": "string", "enum": ["Reported metric", *sorted(names)]}
+    component = None
     try:
-        component = load_objective(template, workspace)
-        source = PROJECT_ROOT / "src/app/pipeline/objective.py" if reported_metric else component.source
+        if uses_reported_metric:
+            source = PROJECT_ROOT / "src/app/objectives/api.py"
+        else:
+            component = load_objective(selected, workspace)
+            source = component.source
         schema["x-theta-actions"] = [{"type": "open-in-editor", "path": str(source), "label": "Open objective code"}]
     except (ValueError, OSError) as exc:
-        component = None
         form.addRow(label(str(exc), "muted"))
     selector = self._schema_widget(selected, schema, select, action_path=("objective", "component"))
     selector.setObjectName("objectiveComponent")
     choice = selector if isinstance(selector, QComboBox) else selector.findChild(QComboBox)
     if choice is not None:
         choice.setObjectName("sweepObjective")
-    add_params = self._dict_parameter_adder(("objective", "params"), params) if not reported_metric else None
+    add_params = self._dict_parameter_adder(("objective", "params"), params) if not uses_reported_metric else None
     details = IndentedHierarchyBlock()
     details.setProperty("parameterPath", "objective.params")
     form.add_parameter(("objective",), "Objective", _parameter_row(selector, add=add_params), children=details)
-    if reported_metric:
-        field = QLineEdit(metric)
+    if uses_reported_metric:
+        field = QLineEdit(str(tuning.get("metric") or ""))
+        field.setPlaceholderText(metric)
         field.setObjectName("sweepMetric")
         field.textChanged.connect(lambda value: self._on_nested_edited("tuning", "metric", value.strip()))
         details.form_layout.add_parameter(("tuning", "metric"), "Metric", _parameter_row(field))
-    if component and not reported_metric:
+    if component is not None:
         # Render defaults without converting them into explicit overrides.
         def merge(defaults, overrides):
             values = copy.deepcopy(defaults)
@@ -264,7 +281,7 @@ def _render_component_overrides(self, data: dict, resolved: dict) -> None:
                 component_form.add_children((kind,), block)
             if isinstance(explicit, dict):
                 extra = {
-                    key: value for key, value in explicit.items() if key not in ("name", "class", "type", "params")
+                    key: value for key, value in explicit.items() if key not in COMPONENT_KEYS and key != PARAMS
                 }
                 if extra:
                     extra_form = ParameterForm()

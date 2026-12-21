@@ -165,7 +165,7 @@ def test_live_checkpoints_append_recover_and_keep_final_exports(tmp_path):
 def test_runner_heartbeat_leaves_an_unchanged_snapshot_unwritten(app, tmp_path, monkeypatch):
     from frontend.job_runner import StatePublisher
 
-    monkeypatch.setattr("frontend.job_manager.subprocess.Popen", Mock())
+    monkeypatch.setattr("frontend.runner_client.subprocess.Popen", Mock())
     manager = JobManager(store_path=tmp_path / "jobs.db", async_snapshots=True)
     manager.timer.stop()
     publisher = StatePublisher(manager.ipc_dir)
@@ -196,7 +196,7 @@ def test_runner_heartbeat_leaves_an_unchanged_snapshot_unwritten(app, tmp_path, 
 def test_runner_applies_only_delta_jobs_and_recovers_after_the_history_expires(app, tmp_path, monkeypatch):
     from frontend.job_runner import StatePublisher, write_json
 
-    monkeypatch.setattr("frontend.job_manager.subprocess.Popen", Mock())
+    monkeypatch.setattr("frontend.runner_client.subprocess.Popen", Mock())
     manager = JobManager(store_path=tmp_path / "jobs.db", async_snapshots=True)
     manager.timer.stop()
     publisher = StatePublisher(manager.ipc_dir)
@@ -332,7 +332,7 @@ def snapshot(jobs=None):
 
 
 def test_runner_readiness_timeout_recovery_and_shutdown_never_sleep(app, tmp_path, monkeypatch):
-    monkeypatch.setattr('frontend.job_manager.subprocess.Popen', Mock())
+    monkeypatch.setattr('frontend.runner_client.subprocess.Popen', Mock())
     with patch('frontend.job_manager.time.sleep', side_effect=AssertionError('GUI slept')):
         manager = JobManager(store_path=tmp_path / 'jobs.db', project_root=tmp_path)
         manager.timer.stop()
@@ -367,7 +367,7 @@ def test_runner_readiness_timeout_recovery_and_shutdown_never_sleep(app, tmp_pat
 
 
 def test_failed_runner_spawn_does_not_prevent_opening_desktop(app, tmp_path, monkeypatch):
-    monkeypatch.setattr('frontend.job_manager.subprocess.Popen', Mock(side_effect=OSError('unavailable')))
+    monkeypatch.setattr('frontend.runner_client.subprocess.Popen', Mock(side_effect=OSError('unavailable')))
     manager = JobManager(store_path=tmp_path / 'jobs.db')
     assert not manager.ready and 'unavailable' in manager.readiness_error
     manager.shutdown()
@@ -392,7 +392,7 @@ def test_not_ready_runner_does_not_interrupt_saved_jobs():
 
 
 def test_replaying_late_loaded_records_resets_only_their_feeds(app, tmp_path, monkeypatch):
-    monkeypatch.setattr('frontend.job_manager.subprocess.Popen', Mock())
+    monkeypatch.setattr('frontend.runner_client.subprocess.Popen', Mock())
     manager = JobManager(store_path=tmp_path / 'jobs.db')
     manager._feeds = {('restore', 'agent'): object(), ('new', 'agent'): object()}
     manager._finished_scanned = {'restore', 'new'}
@@ -442,7 +442,7 @@ def test_lazy_editor_can_theme_and_close_without_a_renderer(app, tmp_path, monke
 
 
 def test_corrupt_snapshot_does_not_replace_live_runner_state(app, tmp_path, monkeypatch):
-    monkeypatch.setattr('frontend.job_manager.subprocess.Popen', Mock())
+    monkeypatch.setattr('frontend.runner_client.subprocess.Popen', Mock())
     manager = JobManager(store_path=tmp_path / 'jobs.db')
     manager.timer.stop()
     manager._apply_snapshot(snapshot([{'job_id': 'live', 'status': 'running'}]))
@@ -563,10 +563,11 @@ def test_terminal_initial_shell_is_not_created_twice_during_reentrant_show(app, 
         session_started = pyqtSignal()
         session_exited = pyqtSignal(int)
         close_requested = pyqtSignal()
+        notification_requested = pyqtSignal(str, str)
         def __init__(self, *, parent=None, **kwargs):
             super().__init__(parent)
             creations.append(self)
-            self.pty = SimpleNamespace(command=['test'], is_tmux_active=lambda: False)
+            self.pty = SimpleNamespace(command=['test'], process=None)
             parent._ensure_initial_shell()  # WebEngine may process Qt events while constructing.
         def fit_terminal(self): pass
         def focus_terminal(self): pass
@@ -592,7 +593,7 @@ def test_closing_a_lazy_terminal_cancels_its_scheduled_initial_shell(app, monkey
 
 
 def test_telemetry_error_does_not_disconnect_a_healthy_runner(app, tmp_path, monkeypatch):
-    monkeypatch.setattr('frontend.job_manager.subprocess.Popen', Mock())
+    monkeypatch.setattr('frontend.runner_client.subprocess.Popen', Mock())
     manager = JobManager(store_path=tmp_path / 'jobs.db')
     manager.timer.stop()
     job = {'job_id': 'live', 'status': 'running', 'started': time.time()}
@@ -608,7 +609,7 @@ def test_telemetry_error_does_not_disconnect_a_healthy_runner(app, tmp_path, mon
 
 
 def test_startup_never_replays_finished_job_archives(app, tmp_path, monkeypatch):
-    monkeypatch.setattr('frontend.job_manager.subprocess.Popen', Mock())
+    monkeypatch.setattr('frontend.runner_client.subprocess.Popen', Mock())
     manager = JobManager(store_path=tmp_path / 'jobs.db', defer_telemetry=True)
     manager.timer.stop()
     jobs = [{'job_id': str(i), 'status': 'completed', 'started': 1} for i in range(128)]
@@ -629,7 +630,7 @@ def test_startup_never_replays_finished_job_archives(app, tmp_path, monkeypatch)
 
 
 def test_final_live_tail_drains_across_bounded_batches(app, tmp_path, monkeypatch):
-    monkeypatch.setattr('frontend.job_manager.subprocess.Popen', Mock())
+    monkeypatch.setattr('frontend.runner_client.subprocess.Popen', Mock())
     manager = JobManager(store_path=tmp_path / 'jobs.db')
     manager.timer.stop()
     manager._apply_snapshot(snapshot([{'job_id': 'live', 'status': 'running', 'started': 1}]))
@@ -657,7 +658,7 @@ def test_final_live_tail_drains_across_bounded_batches(app, tmp_path, monkeypatc
 def test_budgeted_source_reads_finish_initial_resets_before_delivering_metrics(app, tmp_path, monkeypatch):
     from frontend.runner_manager import JobManager as RunnerManager
 
-    monkeypatch.setattr("frontend.job_manager.subprocess.Popen", Mock())
+    monkeypatch.setattr("frontend.runner_client.subprocess.Popen", Mock())
     manager = JobManager(store_path=tmp_path / "jobs.db")
     manager.timer.stop()
     manager.jobs["live"] = {"job_id": "live"}

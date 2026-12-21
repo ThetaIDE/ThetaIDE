@@ -6,9 +6,13 @@ offers Show / Stop all training / Quit.
 """
 from __future__ import annotations
 
-from PyQt6.QtCore import QObject, QRect, QRectF, Qt
+import logging
+import sys
+from uuid import uuid4
+
+from PyQt6.QtCore import QEvent, QObject, QRect, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
-from PyQt6.QtWidgets import QMenu, QSystemTrayIcon
+from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from .app_icon import app_icon
 
@@ -16,6 +20,31 @@ from .app_icon import app_icon
 # the next job. No badge when idle.
 BADGE_COLORS = {"training": "#2ea043", "queued": "#3b82f6"}
 ICON_SIZES = (16, 20, 24, 32, 40, 48, 64)
+logger = logging.getLogger(__name__)
+
+
+class _MacNotifications:
+    """Notification Center bindings exported by the bundled macOS executable."""
+
+    def __init__(self, open_notification):
+        import ctypes
+
+        native = ctypes.CDLL(None)
+        callback_type = ctypes.CFUNCTYPE(None, ctypes.c_char_p)
+        native.theta_notifications_set_callback.argtypes = [callback_type]
+        native.theta_notifications_set_callback.restype = None
+        self._send = native.theta_notifications_send
+        self._send.argtypes = [ctypes.c_char_p] * 3
+        self._send.restype = None
+        self.close = native.theta_notifications_clear
+        self.close.argtypes = []
+        self.close.restype = None
+        self._callback = callback_type(lambda key: open_notification(int(key.rsplit(b"-", 1)[1]) or None))
+        native.theta_notifications_set_callback(self._callback)
+
+    def send(self, title: str, body: str, shell_number: int | None):
+        key = f"{uuid4().hex}-{shell_number or 0}"
+        self._send(key.encode(), title.encode(), body.encode())
 
 
 def badged_icon(base: QIcon, color: str) -> QIcon:
@@ -48,6 +77,8 @@ def badged_icon(base: QIcon, color: str) -> QIcon:
 
 
 class TrayController(QObject):
+    _native_notification_clicked = pyqtSignal(object)
+
     def __init__(self, window, parent=None):
         super().__init__(parent or window)
         self.window = window
@@ -56,6 +87,18 @@ class TrayController(QObject):
         self.indicator = "idle"
         self.icon = QSystemTrayIcon(base, self)
         self.icon.activated.connect(self._on_activated)
+        self.icon.messageClicked.connect(self._on_message_clicked)
+        self._message_shell = None
+        self._notification_terminal = None
+        self._mac_notifications = None
+        window.installEventFilter(self)
+        if sys.platform == "darwin" and QApplication.platformName() == "cocoa":
+            try:
+                # Let Qt process the AppKit callback and activation as separate events.
+                self._native_notification_clicked.connect(self._open_notification, Qt.ConnectionType.QueuedConnection)
+                self._mac_notifications = _MacNotifications(self._native_notification_clicked.emit)
+            except AttributeError:
+                logger.debug("Native notifications require the ThetaIDE app bundle")
 
         self.menu = QMenu()
         self.show_action = QAction("Show ThetaIDE", self.menu)
@@ -76,6 +119,7 @@ class TrayController(QObject):
 
         window.jobs.job_changed.connect(self._on_job_changed)
         window.jobs.queue_changed.connect(lambda _state: self.refresh())
+        window.terminal_panel.notification_requested.connect(self._notify_terminal)
         self.refresh()
         if self.available():
             self.icon.show()
@@ -95,22 +139,59 @@ class TrayController(QObject):
         self.window.hide()
         running = self._running_names()
         what = ", ".join(running) if running else "the job queue"
-        self.icon.showMessage("ThetaIDE is still training",
-                              f"{what} keeps running in the background. Click the tray icon to reopen ThetaIDE.",
-                              QSystemTrayIcon.MessageIcon.Information, 6000)
+        self.notify("ThetaIDE is still training",
+                    f"{what} keeps running in the background. Click the notification to reopen ThetaIDE.")
 
     def show_window(self):
-        self.window.showNormal()
-        self.window.raise_()
-        self.window.activateWindow()
+        self.window.show_window()
 
-    def notify(self, title: str, body: str, warning: bool = False):
-        """Show one run-completion notification through the system tray."""
+    def _notify_terminal(self, shell_number: int, title: str, body: str):
+        self.notify(title, body, shell_number=shell_number)
+
+    def notify(self, title: str, body: str, warning: bool = False, *, shell_number: int | None = None):
+        """Show a desktop notification linked to this window and, when given, its shell."""
+        if self._mac_notifications is not None:
+            self._mac_notifications.send(title, body, shell_number)
+            return
         if not self.available():
             return
+        self._message_shell = shell_number
         icon = (QSystemTrayIcon.MessageIcon.Warning if warning
                 else QSystemTrayIcon.MessageIcon.Information)
+        if shell_number is not None:
+            icon = self._icons["idle"]
         self.icon.showMessage(title, body, icon, 8000)
+
+    def _on_message_clicked(self):
+        shell_number = self._message_shell
+        self._message_shell = None
+        self._open_notification(shell_number)
+
+    def _open_notification(self, shell_number: int | None):
+        self.window.show_window(reopen=shell_number is None)
+        panel = self.window.terminal_panel
+        if shell_number is not None and self.window.switch_to_pane("terminal"):
+            for index, shell in enumerate(panel.terminals):
+                if shell.shell_number == shell_number:
+                    panel.set_current_shell(index)
+                    break
+        self._notification_terminal = panel.terminal if panel.isVisible() else None
+        if self._notification_terminal is not None:
+            QTimer.singleShot(0, self._restore_notification_focus)
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.WindowActivate and self._notification_terminal is not None:
+            QTimer.singleShot(0, self._restore_notification_focus)
+        return super().eventFilter(watched, event)
+
+    def _restore_notification_focus(self):
+        terminal = self._notification_terminal
+        if terminal is None or not self.window.isActiveWindow():
+            return
+        self._notification_terminal = None
+        panel = self.window.terminal_panel
+        if panel.isVisible() and panel.terminal is terminal:
+            terminal.focus_terminal()
 
     def _on_activated(self, reason):
         if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
@@ -175,4 +256,6 @@ class TrayController(QObject):
 
     def remove(self):
         """Take the icon out of the tray (the app is quitting)."""
+        if self._mac_notifications is not None:
+            self._mac_notifications.close()
         self.icon.hide()

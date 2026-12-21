@@ -29,8 +29,11 @@ class ComponentExportOptions:
 
     export_format: str = "zip"  # "zip" or "folder"
     output_path: Path | None = None
-    version: str = "1.0.0"
-    author: str = "Theta Researcher"
+    version: str | None = None
+    """None keeps the declared version. Another version is a release: it is also written back to
+    the source manifest of an authored package (in the workspace or linked)."""
+    author: str | None = None
+    """None keeps the declared author."""
     description: str | None = None
     include_configs: bool = True
     include_rules: bool = True
@@ -49,41 +52,40 @@ class ComponentExportResult:
 
 
 def find_workspace_root(start_path: Path | None = None) -> Path:
-    """Find the nearest enclosing workspace (``src/usr`` or ``.thetaide/workspace.json``)."""
+    """Find the nearest enclosing workspace (``WorkspacePaths.is_workspace``)."""
     curr = (start_path or Path.cwd()).resolve()
     if curr.is_file():
         curr = curr.parent
 
     for p in [curr, *curr.parents]:
-        if (p / "src/usr").is_dir() or (p / ".thetaide/workspace.json").is_file():
+        if WorkspacePaths.is_workspace(p):
             return p
     return Path.cwd().resolve()
 
 
 def find_component_assets(config_path, rel_path=None, workspace_dir=None):
     """Resolve declared ownership; a loose config never implies an implementation."""
-    from src.app.core.provider_catalog import get_catalog
     paths = workspace_dir if isinstance(workspace_dir, WorkspacePaths) else WorkspacePaths(workspace_dir) if workspace_dir else WorkspacePaths.for_process()
     cfg = Path(config_path).resolve()
-    resolved = next((paths.config_resolver().resolve(key) for key in paths.config_resolver().selectors()
-                     if paths.resolve_config(key) == cfg), None)
+    resolver = paths.config_resolver()
+    resolved = resolver.resolve_file(cfg)
     profile_owner = resolved.package if resolved else None
-    owners = [p for p in get_catalog(paths).packages if p.origin != 'python_distribution' and
+    owners = [p for p in resolver.catalog.packages if p.origin != 'python_distribution' and
               (p == profile_owner or cfg == p.root or cfg.is_relative_to(p.root))]
     if len(owners) > 1: raise ValueError(f"Ambiguous config ownership: {cfg}: {[p.id for p in owners]}")
     owner = owners[0] if owners else None
     meta = {**owner.manifest, 'origin':owner.origin, 'writable':owner.writable, 'target_dir':str(owner.root)} if owner else {}
     primary = next((owner.resource(c.entry_point.split(':')[0]) for c in owner.capabilities), owner.root) if owner else cfg
-    managed = owner is not None and owner.origin in ('bundled','hub','local_archive')
+    managed = owner is not None and owner.origin in ('hub', 'local_archive')
     owned = [owner.root] if owner else [cfg]
-    if owner is not None and not managed:
-        # Deleting an authored component also removes the editable profiles it created.
-        owned += [paths.config / s for s in owner.manifest.get('payload', {}).get('configs', {}) if (paths.config / s).is_file()]
+    if owner is not None and owner.writable:
+        # Include the editable profiles that an authored package created.
+        owned += [paths.config_location(s) for s in owner.manifest.get('payload', {}).get('configs', {}) if paths.config_location(s).is_file()]
     return {'comp_id':owner.id if owner else cfg.stem, 'comp_name':meta.get('name',cfg.stem), 'kind':meta.get('kind','component'),
             'config_path':cfg, 'code_dir':owner.root if owner else None, 'primary_code_file':primary,
-            'files_to_delete':owned,
+            'owned_paths':owned,
             'is_component':owner is not None, 'is_hub_installed':managed,
-            'action_type':'uninstall' if managed else 'delete_component' if owner else 'delete_config',
+            'action_type':'uninstall' if managed else None if owner else 'delete_config',
             'meta':meta, 'origin':meta.get('origin','user'), 'writable':meta.get('writable',True)}
 
 
@@ -111,13 +113,19 @@ class ComponentExporter:
         """
         import copy
         import tempfile
+
         from src.app.components.archive import validate_native_package
-        from src.app.core.provider_catalog import get_catalog
+        from src.app.core.provider_catalog import ProviderCatalog, get_catalog
         opts = options or ComponentExportOptions()
         try:
             catalog = get_catalog(self.paths)
             reference = str(config_path_or_id)
             owner = catalog.package(reference)
+            folder = Path(reference).expanduser().resolve()
+            if owner is None and (folder / '.theta_component.json').is_file():
+                # A package folder: discovered (authored, linked, installed) or not (any folder at all).
+                owner = (next((p for p in catalog.packages if p.root == folder), None)
+                         or ProviderCatalog(self.paths, manifests=[folder / '.theta_component.json']).packages[0])
             if owner is None:
                 cfg_path, rel_path = self._resolve_config_path(config_path_or_id)
                 if not cfg_path.is_file(): raise FileNotFoundError(f"Component configuration file not found: {cfg_path}")
@@ -129,7 +137,9 @@ class ComponentExporter:
             for key in ('source_hashes','asset_hashes','installed_from','installed_files',
                         'sha256','target_dir','origin','source_manifest','retained_edits','authoring_hash'):
                 manifest.pop(key, None)
-            manifest.update(version=opts.version, author={'name':opts.author})
+            bump = opts.version is not None and opts.version != manifest['version']
+            if bump: manifest['version'] = opts.version
+            if opts.author: manifest['author'] = {'name': opts.author}
             if opts.description: manifest['description'] = opts.description
             manifest['config_paths']=list(manifest['payload']['configs'])
             files = {}
@@ -164,7 +174,13 @@ class ComponentExporter:
                     raise ValueError('Package code must use the Theta SDK and declared exports: ' + '; '.join(errors[:5]))
             readme = f"# {manifest['name']}\n\nInstall this native archive through Theta's component installer.\n"
             writer = self._export_to_folder if opts.export_format == 'folder' else self._export_to_zip
-            return writer(files, manifest, readme, owner.id, opts)
+            result = writer(files, manifest, readme, owner.id, opts)
+            if bump and owner.writable:
+                source = owner.root / '.theta_component.json'
+                declared = json.loads(source.read_text())
+                declared['version'] = manifest['version']
+                source.write_text(json.dumps(declared, indent=2) + '\n')
+            return result
         except Exception as exc:
             log.exception('Component export failed')
             return ComponentExportResult(success=False, error=f'Export failed: {exc}')
@@ -193,7 +209,7 @@ class ComponentExporter:
         else:
             exports_dir = self.paths.results / "exports"
             exports_dir.mkdir(parents=True, exist_ok=True)
-            out_zip = exports_dir / f"{comp_id}_v{options.version}.zip"
+            out_zip = exports_dir / f"{comp_id}_v{manifest['version']}.zip"
 
         out_zip.parent.mkdir(parents=True, exist_ok=True)
 
@@ -276,7 +292,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "theta-component-{comp_id}"
-version = "{options.version}"
+version = "{manifest['version']}"
 description = {json.dumps(manifest.get("description", ""))}
 readme = "README.md"
 requires-python = ">=3.10"

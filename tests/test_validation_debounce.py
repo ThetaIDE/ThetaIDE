@@ -30,8 +30,7 @@ def test_preview_submits_yaml_draft_instead_of_reconstructed_overrides():
     class Backend:
         def compose(self, experiment, overrides, callback, draft_yaml=None):
             captured.update(experiment=experiment, overrides=overrides, draft=draft_yaml)
-    viewer = SimpleNamespace(is_dirty=True, _preamble="# @package _global_\n",
-                             raw_data={"methods": {"m": {"model": "example", "hidden_sizes": [17, 29]}}})
+    viewer = SimpleNamespace(is_dirty=True, config_text=lambda: "methods: {m: {model: example, hidden_sizes: [17, 29]}}\n")
     window = SimpleNamespace(compose_serial=0, config=lambda: None, current_experiment="g/e",
                              config_viewer=viewer, update_launch_state=lambda: None, backend=Backend(),
                              compose_timer=Mock())
@@ -69,9 +68,11 @@ def test_component_change_revalidates_selected_experiment(action, previously_val
     assert not window.compose_valid
 
 
+CHECKED = "# @package _global_\nseed: 3\n"
+
+
 def _saving_window(serial, draft):
-    viewer = SimpleNamespace(current_rel_path="experiment/g/e.yaml", _preamble="# @package _global_\n",
-                             raw_data={"seed": 3})
+    viewer = SimpleNamespace(current_path=None, current_rel_path="experiment/g/e.yaml", config_text=lambda: CHECKED)
     timer = Mock()
     window = SimpleNamespace(config_viewer=viewer, compose_serial=serial, _compose_request=(4, draft),
                              compose_timer=timer, statusBar=lambda: SimpleNamespace(showMessage=Mock()))
@@ -79,19 +80,16 @@ def _saving_window(serial, draft):
 
 
 def test_saving_the_checked_draft_does_not_check_it_again():
-    import yaml
-    window, viewer, timer = _saving_window(4, "# @package _global_\n" + yaml.safe_dump({"seed": 3}, sort_keys=False))
+    window, viewer, timer = _saving_window(4, CHECKED)
     Window.on_config_saved(window, viewer)
     timer.start.assert_not_called()
 
 
-@pytest.mark.parametrize("case", ["edited since", "normalized differently", "another file saved", "never checked"])
+@pytest.mark.parametrize("case", ["edited since", "saved differently", "another file saved", "never checked"])
 def test_saving_new_content_checks_it(case):
-    import yaml
-    checked = "# @package _global_\n" + yaml.safe_dump({"seed": 3}, sort_keys=False)
-    window, viewer, timer = _saving_window(5 if case == "edited since" else 4, None if case == "never checked" else checked)
-    if case == "normalized differently":
-        viewer.raw_data = {"seed": 4}
-    saved = SimpleNamespace() if case == "another file saved" else viewer  # e.g. an inherited _base.yaml
+    window, viewer, timer = _saving_window(5 if case == "edited since" else 4, None if case == "never checked" else CHECKED)
+    if case == "saved differently":
+        viewer.config_text = lambda: CHECKED.replace("3", "4")
+    saved = SimpleNamespace(current_path=None) if case == "another file saved" else viewer  # e.g. an inherited _base.yaml
     Window.on_config_saved(window, saved)
     timer.start.assert_called_once_with()

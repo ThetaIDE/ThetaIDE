@@ -13,14 +13,16 @@ from src.app.sites.continuation import compatibility
 from src.app.sites.publication import Publisher
 from src.app.sites.policy import DEFAULTS
 from src.app.workspace import WorkspacePaths
+from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 FIXTURE = Path(__file__).parent / 'fixtures/portable_tuner'
 
 
 def install(root):
-    target = root / 'src/usr/tuners/fixture-grid'
+    target = root / workspace_layout('components', 'fixture-grid')
     shutil.copytree(FIXTURE, target)
-    return WorkspacePaths(root)
+    return WorkspacePaths(workspace(root))
 
 
 def test_remote_contract_is_explicit(tmp_path, monkeypatch):
@@ -71,7 +73,7 @@ def test_final_publication_drains_multiple_artifacts_with_one_queue_slot(tmp_pat
     plan = TunerExecutionPlan('fixture-grid', identity, artifacts=artifacts)
     record = {'execution_id': identity, 'project_id': 'fixture', 'group': 'g',
               'result_experiment_id': 'e', 'tuner_execution': plan.record()}
-    (runtime / 'src/usr/results/sites' / identity).mkdir(parents=True)
+    (runtime / workspace_layout('results', 'sites') / identity).mkdir(parents=True)
     for artifact in artifacts:
         path = WorkspacePaths(runtime).results / artifact.path; path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('{"trials": []}')  # Complete snapshot bytes need no trailing newline.
@@ -89,7 +91,7 @@ def test_snapshot_hook_must_publish_a_closed_file(tmp_path, monkeypatch):
     plan = prepare_plan({'tuning': {'component': 'fixture-grid'}}, 'a'*32, paths=WorkspacePaths(runtime))
     record = {'execution_id': 'a'*32, 'project_id': 'fixture', 'group': 'g',
               'result_experiment_id': 'e', 'tuner_execution': plan.record()}
-    (runtime / 'src/usr/results/sites' / ('a'*32)).mkdir(parents=True)
+    (runtime / workspace_layout('results', 'sites') / ('a'*32)).mkdir(parents=True)
     state = WorkspacePaths(runtime).results / plan.artifact('search').path; state.parent.mkdir(parents=True)
     state.write_text('{}')
     publisher = Publisher(runtime, tmp_path / 'work', record, DEFAULTS)

@@ -1,7 +1,0 @@
-# @package _global_
-defaults:
-  - /experiment/theta_validation/_base@_global_
-
-methods:
-  incomplete:
-    agent: sb3-dev/ppo

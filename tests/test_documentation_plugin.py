@@ -6,15 +6,19 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from workspace_helpers import workspace
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 try:
-    from PyQt6.QtCore import Qt
+    from PyQt6.QtCore import QPoint, QPointF, Qt
+    from PyQt6.QtGui import QTextCursor, QTextDocument, QWheelEvent
+    from PyQt6.QtTest import QTest
     from PyQt6.QtWidgets import QApplication, QWidget
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
     app = QApplication.instance() or QApplication(sys.argv[:1])
     from frontend.app import Window
+    from src.app.api.desktop import FileTreeItem, FileTreeWidget
     from src.plugins.app.bundled.documentation import DocumentationPlugin
     from src.plugins.app.bundled.documentation.content import get_all_articles, get_article_by_id, search_articles
     from src.plugins.app.bundled.documentation.panel import DocumentationPanel
@@ -46,7 +50,7 @@ class TestDocumentationPlugin(unittest.TestCase):
             patch("frontend.app.TerminalPanel", self.HeadlessTerminalPanel),
             patch.object(Window, "init_default_experiment", lambda _self: None),
         ):
-            return Window(data_dir=data_dir, workspace=Path(data_dir) / "workspace")
+            return Window(data_dir=data_dir, workspace=workspace(Path(data_dir) / "workspace"))
 
     def setUp(self):
         self.temp_dir = tempfile.mkdtemp(prefix="theta_test_docs_")
@@ -93,6 +97,12 @@ class TestDocumentationPlugin(unittest.TestCase):
         self.assertIn("documentation", self.window.tabs.tabs)
         self.assertIn("documentation", self.window.tabs.tab_order)
 
+        self.window.tabs.setCurrentWidget(instance.panel)
+        instance.panel.select_article("hotkeys", new_tab=True)
+        self.window.menu_actions["close_tab"].trigger()
+        self.assertEqual(instance.panel.document_tabs.keys(), ["first_experiment"])
+        self.assertEqual(instance.panel.current_article_id, "first_experiment")
+
         # 2. Disable plugin
         success = manager.disable_plugin("documentation")
         self.assertTrue(success)
@@ -118,11 +128,11 @@ class TestDocumentationPlugin(unittest.TestCase):
         self.assertTrue(plugin_dir.exists())
         self.assertIn("documentation", manager.manifests)
 
-    def test_settings_core_plugins_page_display(self):
-        """Settings UI displays Documentation under Core Plugins without an uninstall button."""
+    def test_settings_plugins_page_display(self):
+        """Settings UI displays Documentation in Plugins without an uninstall button."""
         self.window.settings_view.build_pages()  # settings pages are built on first open
         self.window.refresh_plugins_ui()
-        self.assertTrue(hasattr(self.window, "core_plugins_grid"))
+        self.assertTrue(hasattr(self.window, "plugin_cards"))
         self.assertIn("documentation", self.window.plugin_sliders)
 
         slider = self.window.plugin_sliders["documentation"]
@@ -166,77 +176,88 @@ class TestDocumentationPlugin(unittest.TestCase):
         context = self.window.plugin_manager.contexts.get("documentation")
         panel = DocumentationPanel(context=context)
 
-        # Default article is overview
-        self.assertEqual(panel.current_article_id, "overview")
-        self.assertIn("Welcome & Architecture Overview", panel.title_lbl.text())
-        self.assertIn("Theta-IDE", panel.browser.toPlainText())
+        # The first-run guide is the default article
+        self.assertEqual(panel.current_article_id, "first_experiment")
+        self.assertEqual(panel.browser.document().begin().text(), "Run your first experiment")
+        self.assertIn("theta_validation/success/online_smoke", panel.browser.toPlainText())
+        self.assertIn('href="ide://component_hub"', panel.browser.toHtml())
+        self.assertIn('href="ide://results"', panel.browser.toHtml())
 
-        # Select a different article
-        panel.select_article("hotkeys")
+        # Double-click a different article, keeping the first-run guide available.
+        panel.resize(1000, 720)
+        panel.show()
+        app.processEvents()
+        tree = panel.outline.tree
+        article = next(item for item in panel.article_items() if item.data(0, Qt.ItemDataRole.UserRole)[1] == "hotkeys")
+        tree.scrollToItem(article)
+        pos = tree.visualItemRect(article).center()
+        self.assertTrue(panel.document_tabs.isHidden())
+        QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        self.assertEqual(panel.document_tabs.keys(), ["hotkeys"])
+        QTest.mouseDClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=pos)
         self.assertEqual(panel.current_article_id, "hotkeys")
-        self.assertIn("Keyboard Shortcuts", panel.title_lbl.text())
+        self.assertEqual(panel.browser.document().begin().text(), get_article_by_id("hotkeys").title)
         self.assertIn("Ctrl+B", panel.browser.toPlainText())
+        self.assertEqual(panel.document_tabs.keys(), ["first_experiment", "hotkeys"])
+        self.assertFalse(panel.document_tabs.isHidden())
+        panel.document_tabs.bar.setCurrentIndex(0)
+        self.assertEqual(panel.current_article_id, "first_experiment")
+        self.assertTrue(panel.close_current_tab())
+        self.assertEqual(panel.current_article_id, "hotkeys")
+        self.assertTrue(panel.document_tabs.isHidden())
 
-        # Search filter
-        panel.search_input.setText("paradigms")
+        outline = panel.outline
+        self.assertTrue(outline.search.isHidden())
+        outline.btn_search.click()
+        self.assertFalse(outline.search.isHidden())
+        outline.search.setText("paradigms")
         self.assertGreater(len(panel.article_items()), 0)
+        self.assertLess(len(panel.article_items()), len(get_all_articles()))
+        QTest.keyClick(outline.search, Qt.Key.Key_Escape)
+        self.assertTrue(outline.search.isHidden())
+        self.assertEqual(outline.search.text(), "")
+        self.assertEqual(len(panel.article_items()), len(get_all_articles()))
 
         panel.cleanup()
 
-    def test_toolbar_has_no_emoji(self):
-        import unicodedata
-
-        source = Path(DocumentationPanel.__module__.replace(".", "/") + ".py").read_text(encoding="utf-8")
-        emoji = [ch for ch in source if unicodedata.category(ch) == "So" and ord(ch) >= 0x2600]
-        self.assertEqual(emoji, [])
-
-    def enabled_panel(self):
-        """The panel of the enabled plugin, wired to its real PluginContext, as in the app."""
-        manager = self.window.plugin_manager
-        self.assertTrue(manager.enable_plugin("documentation"))
-        self.addCleanup(manager.disable_plugin, "documentation")
-        return manager.instances["documentation"].panel
-
-    def test_hotkeys_button_opens_the_hotkeys_settings_page(self):
-        panel = self.enabled_panel()
-        panel.btn_hotkeys.click()
-        self.assertIs(self.window.tabs.currentWidget(), self.window.settings_panel)
-        self.assertEqual(self.window.settings_view.active_tab_id, "hotkeys")
-
-    def test_hub_button_opens_the_component_hub(self):
-        from unittest import mock
-
-        from frontend.hub.client import HubClient
-
-        panel = self.enabled_panel()
-        with mock.patch.object(HubClient, "fetch_index_async"):  # no network
-            panel.btn_hub.click()
-        self.assertIs(self.window.tabs.currentWidget(), self.window.components_panel)
-        self.assertTrue(self.window.components_panel.is_hub_active)
+    def test_panel_uses_a_read_only_shared_file_tree(self):
+        panel = DocumentationPanel()
+        self.addCleanup(panel.deleteLater)
+        self.assertEqual(panel.layout().count(), 1)
+        self.assertIs(panel.layout().itemAt(0).widget(), panel.splitter)
+        outline = panel.splitter.widget(0)
+        self.assertIsInstance(outline, FileTreeWidget)
+        tools = {button.button_id for group in outline.header_layout.groups.values() for button in group}
+        self.assertEqual(tools, {"collapse_all", "expand_all", "search"})
+        self.assertTrue(all(isinstance(item, FileTreeItem) for item in panel.article_items()))
 
     def test_code_blocks_render_as_one_box(self):
         """Qt paints a <pre> background per line (stripes); each block becomes a one-cell table."""
         from src.plugins.app.bundled.documentation.panel import _boxed_code_blocks
 
         article = get_article_by_id("cli_workflows")
-        blocks = article.html_content.count("<pre><code>")
+        blocks = article.html_content.count("<pre><code")
         self.assertGreater(blocks, 0)
         boxed = _boxed_code_blocks(article.html_content)
-        self.assertNotIn("<pre><code>", boxed)
+        self.assertNotIn("<pre><code", boxed)
         self.assertEqual(boxed.count('<table class="code"'), blocks)
+        doc = QTextDocument()
+        doc.setHtml(boxed)
+        self.assertIn("theta launch <group>/<experiment> plot_only=true", doc.toPlainText())
 
     def test_open_article_follows_a_theme_switch(self):
         from frontend.theme import BUILTINS
 
         panel = DocumentationPanel(context=None)
         self.addCleanup(panel.deleteLater)
+        self.addCleanup(self.window.theme_manager.apply, BUILTINS["Gruvbox Dark"])
         panel.show()
         self.window.theme_manager.apply(BUILTINS["Gruvbox Light"])
         app.processEvents()
         light = BUILTINS["Gruvbox Light"]["colors"]
         self.assertIn(light["text"], panel.browser.document().defaultStyleSheet())
-        self.assertIn(light["raised"], panel.toc.styleSheet())
-        self.window.theme_manager.apply(BUILTINS["Gruvbox Dark"])
+        category = panel.outline.tree.topLevelItem(0)
+        self.assertEqual(category.foreground(0).color().name(), light["muted"])
 
     def test_architecture_article_shows_both_diagrams(self):
         from PyQt6.QtCore import QUrl
@@ -304,13 +325,15 @@ class TestDocumentationPlugin(unittest.TestCase):
         panel = DocumentationPanel(context=None)
         self.addCleanup(panel.deleteLater)
         role = Qt.ItemDataRole.UserRole
-        categories = [panel.toc.topLevelItem(i) for i in range(panel.toc.topLevelItemCount())]
+        categories = [panel.outline.tree.topLevelItem(i) for i in range(panel.outline.tree.topLevelItemCount())]
         self.assertEqual([c.text(0) for c in categories], list(dict.fromkeys(a.category for a in ARTICLES)))
         self.assertTrue(all(c.data(0, role)[0] == CATEGORY and c.isExpanded() for c in categories))
         self.assertEqual(len(panel.article_items()), len(ARTICLES))
+        self.assertEqual(panel.outline.tree.currentItem().data(0, role), (ARTICLE, "first_experiment", None))
         for item in panel.article_items():
             kind, article_id, _ = item.data(0, role)
             self.assertEqual(kind, ARTICLE)
+            self.assertTrue(item.icon(0).isNull())
             article = get_article_by_id(article_id)
             sections = [item.child(i) for i in range(item.childCount())]
             self.assertEqual([s.text(0) for s in sections], article_sections(article))
@@ -325,38 +348,44 @@ class TestDocumentationPlugin(unittest.TestCase):
     def test_category_headers_collapse_with_one_click(self):
         panel = DocumentationPanel(context=None)
         self.addCleanup(panel.deleteLater)
-        header = panel.toc.topLevelItem(0)
+        header = panel.outline.tree.topLevelItem(0)
         panel._on_outline_clicked(header)
         self.assertFalse(header.isExpanded())
         panel._on_outline_clicked(header)
         self.assertTrue(header.isExpanded())
 
-    def test_opening_an_article_unfolds_it_without_folding_others(self):
+    def test_only_the_current_article_shows_sections(self):
         panel = DocumentationPanel(context=None)
         self.addCleanup(panel.deleteLater)
         panel._on_outline_clicked(self.article_item(panel, "launching"))
-        panel._on_outline_clicked(self.article_item(panel, "cli_workflows"))
-        self.assertEqual(self.expanded_articles(panel), ["cli_workflows", "launching", "overview"])
-        self.assertEqual(panel.toc.currentItem().data(0, Qt.ItemDataRole.UserRole)[1], "cli_workflows")
+        self.assertEqual(self.expanded_articles(panel), ["launching"])
+        tree = panel.outline.tree
+        tree.setCurrentItem(self.article_item(panel, "cli_workflows"))
+        self.assertEqual(panel.current_article_id, "cli_workflows")
+        active = self.article_item(panel, "cli_workflows")
+        panel._on_outline_clicked(active)
+        active.setExpanded(False)
+        self.article_item(panel, "launching").setExpanded(True)
+        self.assertEqual(self.expanded_articles(panel), ["cli_workflows"])
 
     def test_expand_all_and_collapse_all(self):
         panel = DocumentationPanel(context=None)
         self.addCleanup(panel.deleteLater)
-        categories = [panel.toc.topLevelItem(i) for i in range(panel.toc.topLevelItemCount())]
-        panel.btn_collapse_all.click()
+        categories = [panel.outline.tree.topLevelItem(i) for i in range(panel.outline.tree.topLevelItemCount())]
+        panel.outline.btn_collapse.click()
         self.assertFalse(any(c.isExpanded() for c in categories))
-        self.assertEqual(self.expanded_articles(panel), [])
-        panel.btn_expand_all.click()
+        self.assertEqual(self.expanded_articles(panel), ["first_experiment"])
+        panel.outline.btn_expand.click()
         self.assertTrue(all(c.isExpanded() for c in categories))
-        self.assertEqual(len(self.expanded_articles(panel)), len(panel.article_items()))
+        self.assertEqual(self.expanded_articles(panel), ["first_experiment"])
 
     def test_expansion_survives_rebuilding_the_outline(self):
         panel = DocumentationPanel(context=None)
         self.addCleanup(panel.deleteLater)
-        panel.btn_collapse_all.click()
+        panel.outline.btn_collapse.click()
         panel._on_outline_clicked(self.article_item(panel, "launching"))
-        panel.search_input.setText("install")  # still matches the open article, so it stays open
-        panel.search_input.setText("")
+        panel.outline.search.setText("install")  # still matches the open article, so it stays open
+        panel.outline.search.setText("")
         self.assertEqual(panel.current_article_id, "launching")
         self.assertEqual(self.expanded_articles(panel), ["launching"])
 
@@ -377,7 +406,7 @@ class TestDocumentationPlugin(unittest.TestCase):
         selected = []
         for value in range(0, bar.maximum() + 1, 10):
             bar.setValue(value)
-            current = panel.toc.currentItem().data(0, Qt.ItemDataRole.UserRole)
+            current = panel.outline.tree.currentItem().data(0, Qt.ItemDataRole.UserRole)
             if not selected or selected[-1] != current:
                 selected.append(current)
         sections = self.article_item(panel, "launching").childCount()
@@ -398,7 +427,7 @@ class TestDocumentationPlugin(unittest.TestCase):
                     heading_y = dict((name, y) for y, name in panel._section_tops())[anchor]
                     offset = heading_y - panel.browser.verticalScrollBar().value()
                     self.assertTrue(-40 <= offset <= 2, (article_id, anchor, offset))
-                    self.assertEqual(panel.toc.currentItem().data(0, Qt.ItemDataRole.UserRole)[2], anchor)
+                    self.assertEqual(panel.outline.tree.currentItem().data(0, Qt.ItemDataRole.UserRole)[2], anchor)
                 # The room after the last line is just enough: nothing left to scroll past the last section
                 bar = panel.browser.verticalScrollBar()
                 if panel.browser.document().rootFrame().frameFormat().bottomMargin() > 0:
@@ -417,18 +446,115 @@ class TestDocumentationPlugin(unittest.TestCase):
         self.assertEqual(panel.current_article_id, "launching")
         self.assertGreater(panel.browser.verticalScrollBar().value(), 0)
 
-    def test_page_header_replaces_the_articles_own_title(self):
-        from src.plugins.app.bundled.documentation.panel import TEXT_WIDTH, article_body
+    def test_page_title_and_top_padding_scroll_with_the_article(self):
+        from src.plugins.app.bundled.documentation.panel import ARTICLE_TOP_MARGIN, article_body
 
         article = get_article_by_id("overview")
         body = article_body(article)
-        self.assertNotIn("<h2>", body.split("<h3>")[0])  # the header titles the page; no second headline
-        self.assertIn('<h3><a name="sec-0"></a>', body)
-        panel = DocumentationPanel(context=None)
-        self.addCleanup(panel.deleteLater)
-        self.assertEqual(panel.title_lbl.text(), article.title)
-        self.assertIn(article.category, panel.badge_cat.text())
-        self.assertEqual(panel.browser.lineWrapColumnOrWidth(), TEXT_WIDTH)
+        self.assertNotIn("Welcome to Theta-IDE</p>", body)
+        self.assertIn('<p class="doc-heading"><a name="sec-0"></a>', body)
+        panel = self.shown_panel()
+        panel.select_article(article.id)
+        document = panel.browser.document()
+        self.assertEqual(document.begin().text(), article.title)
+        self.assertEqual(document.begin().next().text(), article.summary)
+        title = QTextCursor(document)
+        self.assertEqual(panel.browser.cursorRect(title).top(), ARTICLE_TOP_MARGIN)
+        panel.reader_scroll_bar.setValue(ARTICLE_TOP_MARGIN)
+        self.assertEqual(panel.browser.cursorRect(title).top(), 0)
+        panel.reader_scroll_bar.setValue(0)
+        self.assertEqual(panel.browser.cursorRect(title).top(), ARTICLE_TOP_MARGIN)
+
+    def test_article_column_stays_centered_as_the_pane_resizes(self):
+        from src.plugins.app.bundled.documentation.panel import TEXT_WIDTH
+
+        panel = self.shown_panel(width=1500)
+        column = panel.browser.parentWidget()
+        self.assertEqual(column.width(), TEXT_WIDTH)
+        left_margins = []
+        for width in (1500, 900):
+            panel.resize(width, 800)
+            app.processEvents()
+            left = column.x()
+            right = panel.page.width() - left - column.width()
+            self.assertLessEqual(abs(left - right), 1)
+            left_margins.append(left)
+        self.assertLess(column.width(), TEXT_WIDTH)
+        self.assertLess(left_margins[1], left_margins[0])
+
+    def test_scroll_bar_stays_at_the_right_edge_of_the_reader(self):
+        panel = self.shown_panel(width=1500)
+        bar = panel.reader_scroll_bar
+        browser_bar = panel.browser.verticalScrollBar()
+        self.assertTrue(bar.isVisible())
+        self.assertFalse(browser_bar.isVisible())
+        for width in (1500, 900):
+            panel.resize(width, 700)
+            app.processEvents()
+            self.assertLess(panel.page.width() - bar.geometry().right(), 8)
+            self.assertGreater(bar.x(), panel.browser.parentWidget().geometry().right())
+            self.assertGreater(bar.maximum(), 0)
+            self.assertEqual(bar.maximum(), browser_bar.maximum())
+            self.assertEqual(bar.pageStep(), browser_bar.pageStep())
+
+        bar.setValue(bar.maximum())
+        self.assertEqual(browser_bar.value(), bar.value())
+        browser_bar.setValue(browser_bar.maximum() // 2)
+        self.assertEqual(bar.value(), browser_bar.value())
+        panel.select_article("launching")
+        self.assertEqual(bar.value(), 0)
+        self.assertEqual(bar.maximum(), browser_bar.maximum())
+
+    def test_article_scrolls_from_both_margins(self):
+        panel = self.shown_panel(width=1500)
+        page = panel.page
+        column = panel.browser.parentWidget()
+        y = page.height() // 2
+        left = QPoint(column.x() // 2, y)
+        right = QPoint((column.geometry().right() + panel.reader_scroll_bar.x()) // 2, y)
+        for pos in (left, right):
+            self.assertIsNone(page.childAt(pos))
+            for pixels, angle in ((0, -120), (-30, 0)):
+                with self.subTest(pos=pos, pixels=pixels, angle=angle):
+                    panel.reader_scroll_bar.setValue(0)
+                    event = QWheelEvent(
+                        QPointF(pos), QPointF(page.mapToGlobal(pos)), QPoint(0, pixels), QPoint(0, angle),
+                        Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                        Qt.ScrollPhase.NoScrollPhase, False,
+                    )
+                    app.sendEvent(page, event)
+                    self.assertTrue(event.isAccepted())
+                    self.assertGreater(panel.browser.verticalScrollBar().value(), 0)
+                    self.assertEqual(panel.reader_scroll_bar.value(), panel.browser.verticalScrollBar().value())
+
+    def test_reader_typography_follows_appearance_settings(self):
+        manager = self.window.plugin_manager
+        self.assertTrue(manager.enable_plugin("documentation"))
+        panel = manager.instances["documentation"].panel
+        panel.select_article("cli_workflows")
+        settings = self.window.settings_manager
+        for role, size in (("doc_title", 33), ("doc_heading", 24), ("doc_body", 18), ("code", 16)):
+            settings.set("appearance", "typography", "editorial", role, {"family": "JetBrains Mono", "size": size})
+        settings.set("appearance", "typography_theme", "editorial")
+        app.processEvents()
+
+        doc = panel.browser.document()
+        title = get_article_by_id("cli_workflows").title
+        title_font = doc.find(title).charFormat().font()
+        self.assertEqual(title_font.family(), "JetBrains Mono")
+        self.assertEqual(title_font.pixelSize(), 33)
+        heading = doc.find("Running Experiments", 0, QTextDocument.FindFlag.FindCaseSensitively)
+        self.assertEqual(heading.charFormat().font().pixelSize(), 24)
+        self.assertEqual(doc.begin().next().begin().fragment().charFormat().font().pixelSize(), 18)
+        command = doc.find("theta launch theta_validation/success/online_smoke")
+        self.assertFalse(command.isNull())
+        self.assertEqual(command.charFormat().font().pixelSize(), 16)
+
+        settings.set("appearance", "zoom", 1.5)
+        self.assertEqual(doc.find(title).charFormat().font().pixelSize(), round(33 * 1.5))
+        settings.set("appearance", "typography_theme", "theta")
+        self.assertEqual(doc.find(title).charFormat().font().pixelSize(), 45)
+        self.assertEqual(panel.current_article_id, "cli_workflows")
 
     def test_state_persistence_in_settings(self):
         """Enabled and disabled states persist across sessions in settings.toml."""

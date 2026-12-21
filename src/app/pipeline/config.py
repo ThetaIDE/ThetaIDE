@@ -2,6 +2,8 @@ from pathlib import Path
 from typing import Any, cast
 
 import yaml
+
+from src.app.verifier.language import COMPONENT_KEYS, selection_name
 from src.app.workspace import WorkspacePaths
 
 
@@ -62,11 +64,7 @@ _RESERVED_METHOD_KEYS = {
 }
 
 
-_KNOWN_ALGORITHMS: set[str] = set()
-_KNOWN_MODELS: set[str] = set()
-
-
-def _declared_selectors(kind, group, paths=None):
+def _declared_selectors(kind, group, paths=None) -> set[str]:
     from src.app.core.provider_catalog import get_catalog
     catalog = get_catalog(paths)
     values = {selector for p in catalog.packages for c in p.capabilities if c.kind==kind for selector in (c.id,*c.aliases)}
@@ -115,7 +113,7 @@ def recorded_best_params(reference: str, method_name: str, group: str | None = N
                      f"(looked for best_params.yaml under {root})")
 
 
-def deep_merge(base: dict, override: dict) -> dict:
+def deep_merge(base: dict, override: dict | None) -> dict:
     """Deep merge two dictionaries, with override taking precedence."""
     if not isinstance(base, dict):
         base = {}
@@ -164,54 +162,16 @@ def find_group_method_config(method_name: str, group: str | None = None, *, path
     return {}
 
 
-def _extract_name_and_subparams(
-    val,
-    name_keys=("name", "algorithm", "type", "algo", "architecture", "base"),
-    known_names=None,
-    paths=None,
-):
-    """Extract string identifier and subparameters from a string or dict value.
+def split_selection(val):
+    """The component a method's agent or model selection names, and the settings it gives it.
 
-    Supports:
-      1. String value: 'package/algorithm' -> ('package/algorithm', {})
-      2. Dict with explicit name key: {'name': 'package/algorithm', 'lr': 3e-4} -> ('package/algorithm', {'lr': 3e-4})
-      3. Dict with algorithm/model as key: {'my_model': {...}} -> ('my_model', {...})
-      4. Nested module dict: {'custom_module': {'setting': 0.03}} -> ('custom_module', {...})
+    A selection is a name ('package/algorithm') or a mapping whose `name` is the component
+    and whose other keys are its settings. A mapping without a name gives settings only.
     """
-    if isinstance(val, dict):
-        for nk in name_keys:
-            if nk in val and val[nk] is not None:
-                ident = str(val[nk])
-                subparams = {k: v for k, v in val.items() if k not in name_keys}
-                return ident, subparams
-
-        all_known = get_known_algorithms(paths) | get_known_models(paths)
-        if known_names:
-            all_known.update(known_names)
-
-        matching_keys = [k for k in val if k in all_known]
-        if len(matching_keys) == 1:
-            k = matching_keys[0]
-            sub = val[k]
-            subparams = dict(sub) if isinstance(sub, dict) else ({} if sub is None else {"value": sub})
-            for sib_k, sib_v in val.items():
-                if sib_k != k:
-                    subparams[sib_k] = sib_v
-            return k, subparams
-
-        if len(val) == 1:
-            k = next(iter(val))
-            sub = val[k]
-            if isinstance(sub, dict):
-                return k, dict(sub)
-            elif sub is None:
-                return k, {}
-
-        return None, dict(val)
-
-    elif isinstance(val, str):
+    if isinstance(val, str):
         return val, {}
-
+    if isinstance(val, dict):
+        return selection_name(val) or None, {k: v for k, v in val.items() if k not in COMPONENT_KEYS}
     return None, {}
 
 
@@ -237,7 +197,7 @@ def load_model_base_config(model_name: str, config_dir=None, *, paths=None) -> d
             raise ValueError(f"Ambiguous model profile {model_name}: {matches}")
         if matches:
             resolved = resolver.resolve(matches[0])
-    target = resolved.file if resolved else paths.config / "model" / f"{model_name}.yaml"
+    target = resolved.file if resolved else paths.config_location(f"model/{model_name}.yaml")
 
     if target.exists():
         try:
@@ -278,6 +238,7 @@ def method_is_enabled(method_cfg: Any) -> bool:
 def select_site_method(cfg, name: str) -> None:
     """Keep shared settings and limit a scheduler child configuration to one method."""
     from omegaconf import open_dict
+
     from src.app.pipeline.exceptions import ConfigurationError
 
     methods = cfg.get("methods")
@@ -287,6 +248,15 @@ def select_site_method(cfg, name: str) -> None:
         for key in list(methods):
             if key != name and key not in _RESERVED_METHOD_KEYS:
                 del methods[key]
+
+
+def _method_component_params(name, default_name, default_params, shared, shared_params, explicit):
+    params = dict(default_params) if name == default_name else {}
+    if name:
+        if isinstance(shared, dict):
+            params = deep_merge(params, shared.get(name))
+        params = deep_merge(params, shared_params.get(name))
+    return deep_merge(params, explicit)
 
 
 def parse_methods_dict(cfg, *, paths=None) -> dict[str, dict]:
@@ -307,7 +277,7 @@ def parse_methods_dict(cfg, *, paths=None) -> dict[str, dict]:
     Returns:
         dict[str, dict]: Normalized method_name -> method_config mapping.
     """
-    from omegaconf import DictConfig, OmegaConf
+    from omegaconf import DictConfig
 
     raw_methods = getattr(cfg, "methods", None) if not isinstance(cfg, dict) else cfg.get("methods")
     if raw_methods is None and hasattr(cfg, "get"):
@@ -341,15 +311,11 @@ def parse_methods_dict(cfg, *, paths=None) -> dict[str, dict]:
     # 2. Extract shared params from within methods dict (e.g. methods.params)
     method_level_params: dict[str, Any] = {}
     for res_key in _RESERVED_METHOD_KEYS:
-        if res_key in raw_methods_dict:
-            res_val = raw_methods_dict[res_key]
-            if isinstance(res_val, DictConfig):
-                res_dict = _config_to_dict(res_val)
-            elif isinstance(res_val, dict):
-                res_dict = dict(res_val)
-            else:
-                res_dict = {}
-            method_level_params = deep_merge(method_level_params, res_dict)
+        res_val = raw_methods_dict.get(res_key)
+        if isinstance(res_val, DictConfig):
+            res_val = _config_to_dict(res_val)
+        if isinstance(res_val, dict):
+            method_level_params = deep_merge(method_level_params, res_val)
 
     shared_params = deep_merge(top_params, method_level_params)
 
@@ -358,39 +324,25 @@ def parse_methods_dict(cfg, *, paths=None) -> dict[str, dict]:
     shared_model = shared_params.get("model", {})
 
     # Extract shared tuning search space
-    shared_tune: dict[str, Any] = {}
-    if isinstance(shared_params.get("tune"), dict):
-        shared_tune = deep_merge(shared_tune, shared_params["tune"])
+    shared_tune = deep_merge({}, shared_params.get("tune"))
 
     # Extract universal global parameters (excluding agent, model, tune, and standalone algo/arch blocks)
-    universal_global = {}
     known_algos = get_known_algorithms(paths) if paths is not None else get_known_algorithms()
     known_models = get_known_models(paths) if paths is not None else get_known_models()
-    for k, v in shared_params.items():
-        if k in ("agent", "model", "tune"):
-            continue
-        if k in known_algos or k in known_models:
-            continue
-        universal_global[k] = v
+    scoped_keys = {"agent", "model", "tune", *known_algos, *known_models}
+    universal_global = {k: v for k, v in shared_params.items() if k not in scoped_keys}
 
     # Extract default agent and model from shared params if present
-    default_agent_algo, default_agent_sub = None, {}
-    if isinstance(shared_agent, str):
-        default_agent_algo = shared_agent
-    elif isinstance(shared_agent, dict):
-        if any(nk in shared_agent for nk in ("name", "algorithm", "type", "algo")):
-            default_agent_algo, default_agent_sub = _extract_name_and_subparams(shared_agent, paths=paths)
-        else:
-            known_in_agent = [k for k in shared_agent if k in known_algos]
-            if len(known_in_agent) == 1:
-                default_agent_algo = known_in_agent[0]
+    default_agent_algo, default_agent_sub = split_selection(shared_agent)
+    if default_agent_algo is None and isinstance(shared_agent, dict):
+        default_agent_sub = {}
+        known_in_agent = [k for k in shared_agent if k in known_algos]
+        if len(known_in_agent) == 1:
+            default_agent_algo = known_in_agent[0]
 
-    default_model_arch, default_model_sub = None, {}
-    if isinstance(shared_model, str):
-        default_model_arch = shared_model
-    elif isinstance(shared_model, dict):
-        if any(nk in shared_model for nk in ("name", "architecture", "type", "base")):
-            default_model_arch, default_model_sub = _extract_name_and_subparams(shared_model, paths=paths)
+    default_model_arch, default_model_sub = split_selection(shared_model)
+    if default_model_arch is None:
+        default_model_sub = {}
 
     # Infer group for group-level method loading
     group = getattr(cfg, "group", None) if not isinstance(cfg, dict) else cfg.get("group")
@@ -436,13 +388,13 @@ def parse_methods_dict(cfg, *, paths=None) -> dict[str, dict]:
 
         # Resolve method's agent algo and subparams
         raw_m_agent = m_dict.get("agent", default_agent_algo)
-        m_agent_algo, m_agent_sub = _extract_name_and_subparams(raw_m_agent, paths=paths)
+        m_agent_algo, m_agent_sub = split_selection(raw_m_agent)
         if not m_agent_algo and default_agent_algo:
             m_agent_algo = default_agent_algo
 
         # Resolve method's model arch and subparams
         raw_m_model = m_dict.get("model", default_model_arch)
-        m_model_arch, m_model_sub = _extract_name_and_subparams(raw_m_model, paths=paths)
+        m_model_arch, m_model_sub = split_selection(raw_m_model)
         if not m_model_arch and default_model_arch:
             m_model_arch = default_model_arch
 
@@ -452,33 +404,12 @@ def parse_methods_dict(cfg, *, paths=None) -> dict[str, dict]:
             for key in ("lr", "learning_rate"):
                 resolved_mcfg.pop(key, None)
 
-        # Tier 2: Algorithm-specific overrides from params.agent.<algo> or params.<algo>
-        agent_params = dict(default_agent_sub) if m_agent_algo == default_agent_algo else {}
-        if m_agent_algo:
-            if (
-                isinstance(shared_agent, dict)
-                and m_agent_algo in shared_agent
-                and isinstance(shared_agent[m_agent_algo], dict)
-            ):
-                agent_params = deep_merge(agent_params, shared_agent[m_agent_algo])
-            if m_agent_algo in shared_params and isinstance(shared_params[m_agent_algo], dict):
-                agent_params = deep_merge(agent_params, shared_params[m_agent_algo])
-
-        # Tier 2: Model-specific overrides from params.model.<arch> or params.<arch>
-        model_params = dict(default_model_sub) if m_model_arch == default_model_arch else {}
-        if m_model_arch:
-            if (
-                isinstance(shared_model, dict)
-                and m_model_arch in shared_model
-                and isinstance(shared_model[m_model_arch], dict)
-            ):
-                model_params = deep_merge(model_params, shared_model[m_model_arch])
-            if m_model_arch in shared_params and isinstance(shared_params[m_model_arch], dict):
-                model_params = deep_merge(model_params, shared_params[m_model_arch])
-
-        # Tier 3: Apply method-level overrides
-        agent_params = deep_merge(agent_params, m_agent_sub)
-        model_params = deep_merge(model_params, m_model_sub)
+        agent_params = _method_component_params(
+            m_agent_algo, default_agent_algo, default_agent_sub, shared_agent, shared_params, m_agent_sub
+        )
+        model_params = _method_component_params(
+            m_model_arch, default_model_arch, default_model_sub, shared_model, shared_params, m_model_sub
+        )
 
         # Inherit the parameters an earlier experiment recorded in the results.
         study_ref = m_dict.get("from_study")
@@ -531,16 +462,12 @@ def parse_methods_dict(cfg, *, paths=None) -> dict[str, dict]:
                 continue
             inherited_tune[target] = dimension
 
-        raw_tune = m_dict.get("tune") or {}
-        combined_tune = dict(inherited_tune)
+        raw_tune = m_dict.get("tune")
         if isinstance(raw_tune, dict):
             # A method's range replaces the shared dimension as a whole.
-            combined_tune.update(raw_tune)
-        if combined_tune:
-            resolved_mcfg["tune"] = combined_tune
-
-        if not isinstance(m_dict, dict):
-            m_dict = {}
+            inherited_tune.update(raw_tune)
+        if inherited_tune:
+            resolved_mcfg["tune"] = inherited_tune
 
         # Copy non-agent, non-model keys from m_dict (deep-merging if both are dicts)
         for k, v in m_dict.items():
@@ -562,22 +489,17 @@ def parse_methods_dict(cfg, *, paths=None) -> dict[str, dict]:
 
         # Set resolved agent
         if isinstance(raw_m_agent, dict):
-            resolved_agent_dict = dict(agent_params)
-            resolved_agent_dict["name"] = m_agent_algo
-            resolved_mcfg["agent"] = resolved_agent_dict
+            resolved_mcfg["agent"] = dict(agent_params, name=m_agent_algo)
         else:
             resolved_mcfg["agent"] = m_agent_algo
-            for ak, av in agent_params.items():
-                if ak not in resolved_mcfg:
-                    resolved_mcfg[ak] = av
+            for key, value in agent_params.items():
+                resolved_mcfg.setdefault(key, value)
         if agent_params:
             resolved_mcfg["agent_params"] = agent_params
 
         # Set resolved model
         if isinstance(raw_m_model, dict):
-            resolved_model_dict = dict(model_params)
-            resolved_model_dict["name"] = m_model_arch
-            resolved_mcfg["model"] = resolved_model_dict
+            resolved_mcfg["model"] = dict(model_params, name=m_model_arch)
         else:
             resolved_mcfg["model"] = m_model_arch
             for mk, mv in model_params.items():

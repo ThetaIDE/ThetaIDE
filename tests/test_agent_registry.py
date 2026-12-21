@@ -11,11 +11,12 @@ from src.app.core.agent_registry import (
     register_agent,
     register_algorithm,
 )
+from src.app.workspace import workspace_layout
 
 
 def declare_agent(root,name,class_name):
     import json
-    package=root/'src/usr/algorithms'/name;package.mkdir(parents=True)
+    package=root/workspace_layout('components')/name;package.mkdir(parents=True)
     (package/'agent.py').write_text(f'class {class_name}: pass\n')
     (package/'.theta_component.json').write_text(json.dumps({'id':name,'name':name,'kind':'algorithm','version':'1.0.0','storage_version':3,'api_version':1,
         'capabilities':[{'id':name,'kind':'algorithm','entry_point':'agent.py:'+class_name}],

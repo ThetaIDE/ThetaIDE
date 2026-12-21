@@ -1,0 +1,26 @@
+{
+  "id": "side_panel",
+  "name": "Side Panel",
+  "kind": "package",
+  "version": "1.0.0",
+  "storage_version": 3,
+  "api_version": 1,
+  "compatibility": {
+    "sdk": ">=3.8,<4"
+  },
+  "capabilities": [
+    {
+      "id": "side_panel",
+      "kind": "plugin",
+      "entry_point": "panel.py:SidePanelPlugin"
+    }
+  ],
+  "payload": {
+    "implementations": [
+      "panel.py"
+    ],
+    "resources": [],
+    "configs": {}
+  },
+  "config_paths": []
+}

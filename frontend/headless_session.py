@@ -29,7 +29,6 @@ from .launching import (
     plan_queue,
     queued_run,
     record_variant,
-    stamp_format,
 )
 from .model import Store
 
@@ -201,8 +200,9 @@ class HeadlessSession(QObject):
 
     # ── The selected experiment and its validation ──────────────────────────
 
-    def on_config_file_opened(self, file_path: Path, rel_path: str) -> None:
-        """Select an experiment (the bridge's select_experiment) and validate it."""
+    def on_config_file_selected(self, file_path: Path, rel_path: str) -> None:
+        """Select an experiment (the bridge's select_experiment) and validate it, as the window does when a config
+        file is selected in its tree."""
         rel = Path(rel_path).as_posix()
         if not rel.startswith("experiment/") or Path(rel).name.startswith("_"):
             self.current_experiment = None
@@ -253,7 +253,7 @@ class HeadlessSession(QObject):
     def unique_experiment_id(self, name: str, is_recover: bool = False) -> str:
         return next_experiment_id(name, group=launch_group(self.composed_config, self.current_experiment),
                                   issued=self.issued_ids, logs_dir=Path(self.jobs.logs_dir),
-                                  is_recover=is_recover, stamp_format=stamp_format(self.composed_config))
+                                  is_recover=is_recover)
 
     def queue_current(self, *, start: bool = False, extra_overrides=(), label: str = "", strict: bool = False,
                       done=None):

@@ -100,12 +100,12 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="theta link", description="Print a local Theta viewer link.")
     parser.add_argument("kind", choices=[*_FILE_SUFFIXES, "artifact"])
     parser.add_argument("path", help="Workspace-relative file path, or the manifest path for a run artifact")
-    parser.add_argument("--workspace", type=Path, default=WorkspacePaths.for_process().root)
+    parser.add_argument("--workspace", type=Path, help="Workspace containing the link target")
     parser.add_argument("--run", help="Group/run ID for a run artifact")
     parser.add_argument("--label", help="Emit a Markdown link with this label")
     args = parser.parse_args(argv)
-    paths = WorkspacePaths(args.workspace)
     try:
+        paths = WorkspacePaths.for_process() if args.workspace is None else WorkspacePaths(args.workspace)
         if args.kind == "artifact":
             link = ViewerLink(args.kind, paths.identity, args.path, args.run)
         else:

@@ -17,6 +17,7 @@ import copy
 from dataclasses import dataclass, field
 from typing import Any
 
+from src.app.verifier.language import IDENTITY, SELECTOR, selection_name, settings_of
 from src.app.workspace import WorkspacePaths
 
 LEVELS = ("block", "warn")
@@ -110,16 +111,6 @@ def _plain(value):
     return copy.deepcopy(value)
 
 
-def selection_name(value) -> str:
-    if isinstance(value, str):
-        return value
-    if hasattr(value, "get"):
-        for key in ("name", "algorithm", "architecture", "type", "class"):
-            if isinstance(value.get(key), str) and value.get(key):
-                return value[key]
-    return ""
-
-
 def _profile(kind, name, paths):
     from src.app.config_resolution import GROUP_KINDS
     from src.app.core.data_loaders import _profile
@@ -132,14 +123,13 @@ def _profile(kind, name, paths):
 
 def resolve(kind, name, profile, paths):
     """The (package, capability) a selector names: its capability ID, else its profile's owner."""
+    from src.app.config_resolution import GROUP_KINDS
     from src.app.core.provider_catalog import DuplicateProvider, get_catalog
     from src.app.core.provider_loader import find_provider
-    from src.app.config_resolution import GROUP_KINDS
     if not name:
         return None
-    declared = {"algorithm": profile.get("algorithm"), "model": profile.get("architecture"),
-                "datamodule": profile.get("data_module")}.get(kind)
-    for selector in dict.fromkeys(s for s in (declared, profile.get("name"), name) if isinstance(s, str) and s):
+    declared = profile.get(IDENTITY[kind]) if kind in IDENTITY else None
+    for selector in dict.fromkeys(s for s in (declared, profile.get(SELECTOR), name) if isinstance(s, str) and s):
         try:
             found = find_provider(kind, selector, paths)
         except DuplicateProvider:
@@ -197,8 +187,8 @@ def reference_parameters(package, capability, name=None, paths=None) -> dict[str
 
 def method_selections(cfg, method=None, *, paths=None) -> dict[str, Selection]:
     """The method's top-level selections by config key (agent, model, env, data_module, evaluator)."""
-    from src.app.pipeline.config import deep_merge
     from src.app.core.data_loaders import loader_selection
+    from src.app.pipeline.config import deep_merge
     paths = paths or WorkspacePaths.for_process()
     method = method or {}
     result = {}
@@ -339,6 +329,7 @@ def contract_findings(selection, method_name):
 def preflight_findings(selection, cfg, method_name, *, paths):
     """Run a selected capability's declared preflight hook."""
     from dataclasses import replace
+
     from src.app.core.provider_loader import load_capability
     reference = selection.capability.metadata.get("preflight")
     if reference is None:
@@ -390,8 +381,8 @@ def _unique(findings):
 
 def compatibility(cfg, *, paths=None, preflight=True) -> list[Finding]:
     """Every finding of every enabled method's selected capabilities."""
-    from src.app.pipeline.config import parse_methods_dict
     from src.app.core.provider_discovery import provider_discovery_snapshot
+    from src.app.pipeline.config import parse_methods_dict
     paths = paths or WorkspacePaths.for_process()
     with provider_discovery_snapshot():
         methods = parse_methods_dict(cfg, paths=paths) or {None: None}
@@ -503,9 +494,6 @@ def warnings_record(cfg, *, paths=None) -> list[dict]:
     return [f.as_dict() for f in compatibility(cfg, paths=paths) if f.level == "warn"]
 
 
-IDENTITY_KEYS = frozenset({"name", "class", "type", "algorithm", "architecture", "data_module"})
-
-
 def load_selected(kind, selection, *, paths=None):
     """Load the component a configuration selects and call it with its parameters.
 
@@ -514,6 +502,7 @@ def load_selected(kind, selection, *, paths=None):
     the mapping's values override them. Returns what the capability's entry point returns.
     """
     import sys
+
     from src.app.core.provider_loader import _caller_paths, load_capability
     from src.app.pipeline.config import deep_merge
     if paths is None:
@@ -527,6 +516,4 @@ def load_selected(kind, selection, *, paths=None):
     if found is None:
         raise ValueError(f"No installed {kind} provides {name!r}")
     config = deep_merge(copy.deepcopy(profile), _plain(selection) if hasattr(selection, "items") else {})
-    params = {k: v for k, v in config.items() if k not in IDENTITY_KEYS and k != "params"}
-    params = deep_merge(params, config.get("params") or {})
-    return load_capability(*found, paths=paths)(**params)
+    return load_capability(*found, paths=paths)(**settings_of(config))

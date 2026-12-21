@@ -7,18 +7,19 @@ config as hand-written recipes, and that the builder's exported recipe round-tri
 
 import pytest
 
-from frontend.model import BASE_EXPERIMENT, Config
+from frontend.model import Config
+
+BASE_EXPERIMENT = "thetaide/cartpole_ppo_reference"
 from src.app.pipeline.compose import comparable_config, compose_experiment, validate_composed
+from src.app.workspace import workspace_layout
 
 REFERENCE = "thetaide/cartpole_ppo_reference"
 
 TEST_COMPONENT_CONFIG = {"method_name": "ppo", "agent": "sb3-dev/ppo", "model": "dnn"}
 CASES = [
     Config(name="cartpole_ppo_baseline", **TEST_COMPONENT_CONFIG),
-    Config(name="seed_study-7", seed=7, total_timesteps=25000, lr=1e-6, batch_size=256, gamma=0.9,
-           **TEST_COMPONENT_CONFIG),
-    Config(name="123", seed=0, total_timesteps=1000, lr=0.5, batch_size=32, gamma=1.0,
-           **TEST_COMPONENT_CONFIG),
+    Config(name="seed_study-7", seed=7, total_timesteps=25000, **TEST_COMPONENT_CONFIG),
+    Config(name="123", seed=0, total_timesteps=1000, **TEST_COMPONENT_CONFIG),
 ]
 
 
@@ -36,7 +37,7 @@ def export_recipe(fixture_workspace):
     written = []
 
     def write(config):
-        path = fixture_workspace / "src/usr/config/experiment" / "thetaide" / f"_pytest_export_{len(written)}.yaml"
+        path = fixture_workspace / workspace_layout("experiments") / "thetaide" / f"pytest_export_{len(written)}.yaml"
         path.write_text(config.recipe_yaml(), encoding="utf-8")
         written.append(path)
         return f"thetaide/{path.stem}"
@@ -48,7 +49,7 @@ def export_recipe(fixture_workspace):
 
 def test_builder_command_is_a_valid_pipeline_invocation():
     config = CASES[0]
-    command = config.command()
+    command = config.command(BASE_EXPERIMENT)
     assert command.startswith(f"python run_pipeline.py {BASE_EXPERIMENT} ")
     assert f"++methods.{config.method_name}.model={config.model}" in command
     # Validate through the same in-process pipeline service used by the IDE.
@@ -66,16 +67,16 @@ def test_absent_tuning_does_not_compile_as_a_sweep():
 
 
 def test_composed_tuning_inherits_group_defaults_and_null_masks_them(fixture_workspace):
-    group = fixture_workspace / "src/usr/config/experiment/implicit_tuning"
+    group = fixture_workspace / workspace_layout("experiments", "implicit_tuning")
     group.mkdir()
     (group / "_base.yaml").write_text("# @package _global_\ntuning: {component: search}\n")
     (group / "inherited.yaml").write_text(
-        "# @package _global_\ndefaults: [/experiment/implicit_tuning/_base, _self_]\n")
+        "# @package _global_\ndefaults: [_self_]\n")
     composed = compose_experiment("implicit_tuning/inherited")
     assert composed.is_sweep
     assert composed.cfg.tuning.component == "search"
     (group / "ordinary.yaml").write_text(
-        "# @package _global_\ndefaults: [/experiment/implicit_tuning/_base, _self_]\ntuning: null\n")
+        "# @package _global_\ndefaults: [_self_]\ntuning: null\n")
     composed = compose_experiment("implicit_tuning/ordinary")
     assert not composed.is_sweep
     assert composed.cfg.tuning is None
@@ -110,14 +111,14 @@ def test_builder_values_reach_the_method_config(config):
     assert (cfg.seed, cfg.total_timesteps) == (config.seed, config.total_timesteps)
     method = cfg.methods.ppo
     assert (method.agent, method.model) == ("sb3-dev/ppo", "dnn")
-    assert (method.lr, method.batch_size, method.gamma) == (config.lr, config.batch_size, config.gamma)
-    assert isinstance(method.lr, float) and isinstance(method.gamma, float)
+    # The builder records only what it selects; the method's other settings stay the base recipe's.
+    assert (method.batch_size, method.gamma) == (64, 0.99)
 
 
 def test_sweep_preflight_checks_actual_trial_hydra_paths(fixture_workspace, tmp_path_factory, monkeypatch):
     import src.app.pipeline.compose as pipeline
     from component_fixtures import install_fixture
-    from src.app.pipeline.exceptions import ConfigurationError
+    from src.app.pipeline.validation import _method_composition_errors
     install_fixture(fixture_workspace, "search-tuner", tmp_path_factory.mktemp("archives"))
 
     composed = compose_experiment(REFERENCE, [
@@ -129,20 +130,28 @@ def test_sweep_preflight_checks_actual_trial_hydra_paths(fixture_workspace, tmp_
         "ppo": {"settings": {"tune": {"model.missing": {"type": "choice", "values": [1, 2]}}},
                 "train_overrides": ["model=dnn", "model.missing=choice(1,2)"]},
     })
-    with pytest.raises(ConfigurationError, match="model.missing"):
-        pipeline._validate_method_composition(composed)
+    problems = _method_composition_errors(composed, composed.workspace)
+    assert len(problems) == 1 and "model.missing" in problems[0].message
     monkeypatch.setattr(pipeline, "method_plans", lambda _: {
         "ppo": {"settings": {"tune": {"model.hidden_sizes.0": {"type": "choice", "values": [32, 64]}}},
                 "train_overrides": ["model=dnn", "model.hidden_sizes.0=choice(32,64)"]},
     })
-    pipeline._validate_method_composition(composed)
+    assert _method_composition_errors(composed, composed.workspace) == []
 
 
 def test_draft_preview_composes_the_yaml_without_writing_it(fixture_workspace, monkeypatch):
     from src.app.services import config_service
-    path = fixture_workspace / "src/usr/config/experiment/thetaide/cartpole_ppo_reference.yaml"
+    path = fixture_workspace / workspace_layout("experiments", "thetaide/cartpole_ppo_reference.yaml")
     before = path.read_text()
     draft = before + "\nseed: 123\nmethods:\n  ppo:\n    agent: ppo\n    model: dnn\n    hidden_sizes: [17, 29]\n"
+    original = config_service._compose_report
+
+    def check_overlay(experiment, overrides, config_dir, *, workspace):
+        files = [file.relative_to(config_dir).as_posix() for file in config_dir.rglob("*.yaml")]
+        assert files == ["experiment/thetaide/cartpole_ppo_reference.yaml"]
+        return original(experiment, overrides, config_dir, workspace=workspace)
+
+    monkeypatch.setattr(config_service, "_compose_report", check_overlay)
     report = config_service.compose_report.uncached(REFERENCE, [], draft)
     assert report["config"]["seed"] == 123
     assert report["methods"]["ppo"]["settings"]["hidden_sizes"] == [17, 29]
@@ -152,9 +161,9 @@ def test_draft_preview_composes_the_yaml_without_writing_it(fixture_workspace, m
 def test_component_schema_applies_to_the_actual_method_config(fixture_workspace):
     import json
     from src.app.pipeline.exceptions import ConfigurationError
-    manifest = fixture_workspace / "src/usr/models/test-models/.theta_component.json"
+    manifest = fixture_workspace / workspace_layout("components", "test-models/.theta_component.json")
     data = json.loads(manifest.read_text())
-    data["parameter_schema"] = {"x-theta-validate": True, "type": "object", "properties": {
+    data["parameter_schema"] = {"type": "object", "properties": {
         "hidden_sizes": {"type": "array", "items": {"type": "integer", "minimum": 1}}
     }}
     manifest.write_text(json.dumps(data))

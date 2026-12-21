@@ -69,7 +69,8 @@ def machine_id():
     the network changes, which would make every lease written before look like another machine's."""
     try:
         if sys.platform == "darwin":
-            import ctypes, ctypes.util
+            import ctypes
+            import ctypes.util
             libc = ctypes.CDLL(ctypes.util.find_library("c"))
             value = ctypes.create_string_buffer(16)
             wait = (ctypes.c_long * 2)(1, 0)  # struct timespec: give up after one second
@@ -171,7 +172,7 @@ def recover(paths):
 def implementation_edit(paths, target):
     """Serialize editor saves to authored implementation/resource files with job launch."""
     target = Path(target).resolve()
-    roots = (paths.research, *paths.managed_roots, *paths.bundled_roots)
+    roots = (paths.root, *paths.managed_roots, *paths.bundled_roots)
     if any(target.is_relative_to(root) for root in roots) and not target.is_relative_to(paths.results.resolve()):
         with workspace_lock(paths):
             assert_idle(paths)

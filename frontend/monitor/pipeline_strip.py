@@ -12,11 +12,11 @@ import time
 from dataclasses import dataclass, field
 
 from PyQt6.QtCore import QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QPainter, QPen
+from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import QWidget
 
 from ..live_run import LiveRun, format_duration
-from ..theme import theme_color
+from ..theme import paint_font, theme_color
 
 BAR_HEIGHT = 26
 MARK_ROW = 16
@@ -160,13 +160,13 @@ class PipelineStrip(QWidget):
                 painter.setBrush(done)
                 painter.drawRoundedRect(QRectF(rect.left() + 1, rect.top() + 1, (rect.width() - 2) * s.fraction,
                                                rect.height() - 2), 3, 3)
-            painter.setFont(QFont("Segoe UI", 8))
+            painter.setFont(paint_font(self, 8))
             painter.setPen(QColor(theme_color("text" if s.state != "pending" else "muted")))
             text_rect = rect.adjusted(8, 0, -6, 0)
             text = painter.fontMetrics().elidedText(self.segment_text(s), Qt.TextElideMode.ElideRight,
                                                     int(text_rect.width()))
             painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
-            painter.setFont(QFont("Segoe UI", 8))
+            painter.setFont(paint_font(self, 8))
             last_x: dict[str, float] = {}  # early on a new best comes every evaluation: merge marks that touch
             for position, kind in s.marks:
                 x = rect.left() + rect.width() * position

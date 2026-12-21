@@ -312,8 +312,11 @@ def test_monitor_header_and_legend_follow_run_and_method_colors(monkeypatch):
     monitor.refresh_live()
     app.processEvents()
     assert monitor.run_title.text() == "sb3 / cartpole_sb3_ppo"
-    assert "ppo" not in monitor.method_legend.text() and "dqn" in monitor.method_legend.text()
-    assert theme_color(PALETTE[0]) in monitor.method_legend.text()
+    legend = monitor.method_legend
+    assert legend.topLevelItemCount() == 1
+    assert legend.topLevelItem(0).text(0) == "dqn"
+    swatch = legend.topLevelItem(0).icon(0).pixmap(10, 10).toImage()
+    assert swatch.pixelColor(0, 0).name() == theme_color(PALETTE[0])
     assert monitor.charts_view._series_colors["dqn"] == PALETTE[0]
     reward = monitor.charts_view.grid.cards["eval/reward"].chart
     assert reward.series[0][0] == "dqn"
@@ -324,12 +327,91 @@ def test_monitor_header_and_legend_follow_run_and_method_colors(monkeypatch):
     lives["ppo · study · trial 1"] = dqn
     lives["ppo · study · trial 2"] = other
     monitor.focus_agent("ppo · study · trial 2")
-    assert "Trial 2" in monitor.method_legend.text()
-    assert "Trial 1" not in monitor.method_legend.text()
-    assert "dqn" not in monitor.method_legend.text()
+    assert legend.topLevelItemCount() == 1
+    assert legend.topLevelItem(0).text(0) == "Trial 2"
     assert list(monitor.shown_lives(lives)) == ["ppo · study · trial 2"]
     monitor.focus_agent("dqn")
     assert monitor.charts_view._series_colors["dqn"] == PALETTE[0]
+    monitor.close()
+
+
+def test_seed_legend_groups_and_filters_overview_without_reloading(monkeypatch):
+    from unittest.mock import Mock
+    from frontend.live_run import LiveRun
+    from src.app.pipeline import tuning_monitor
+
+    monkeypatch.setattr(tuning_monitor, "study_summaries", lambda *a, **kw: [])
+    run = sb3_run()
+    run["status"] = "running"
+    ppo = [f"group/experiment/ppo · seed {i}" for i in range(20)]
+    dqn = "group/experiment/dqn · seed 0"
+    lives = {name: LiveRun() for name in [ppo[0], *ppo[10:], *ppo[1:10], dqn]}
+    for live in lives.values():
+        live.rows = [{"step": 1, "eval/reward": 42.0}]
+        live.system = [(10, {"cpu_percent": 20})]
+    load = Mock(side_effect=lambda *a, **kw: lives)
+    host = SimpleNamespace(selected=run, live_for_run=load)
+    monitor = MonitorPanel(host)
+    monitor.resize(960, 700)
+    monitor.show()
+    monitor.refresh_live()
+    app.processEvents()
+    assert monitor.method_button.text() == "ppo"
+    assert monitor.seed_button.text() == "Seed 0"
+    seed_action = next(action for action in monitor.seed_button.menu().actions() if action.text() == "Seed 1")
+    seed_action.trigger()
+    assert monitor.focused_agent == ppo[1]
+    assert monitor.seed_button.text() == "Seed 1"
+    monitor.focus_agent(ppo[0])
+    legend = monitor.method_legend
+    assert [legend.topLevelItem(i).text(0) for i in range(2)] == ["ppo", "dqn"]
+    method = legend.topLevelItem(0)
+    assert not method.isExpanded()
+    method.setExpanded(True)
+    app.processEvents()
+    assert legend.height() == legend.MAX_HEIGHT
+    assert legend.verticalScrollBar().maximum() > 0
+    seed = method.child(0)
+    assert seed.text(0) == "Seed 0"
+    assert seed.toolTip(0) == ppo[0]
+    assert set(monitor.charts_view.points) == set(ppo[:5]) | {dqn}
+    higher_seed = next(method.child(i) for i in range(method.childCount()) if method.child(i).text(0) == "Seed 10")
+    assert not legend.itemWidget(higher_seed, 1).isChecked()
+
+    load.reset_mock()
+    QTest.mouseClick(legend.itemWidget(seed, 1), Qt.MouseButton.LeftButton)
+    app.processEvents()
+    assert ppo[0] not in monitor.charts_view.points
+    assert set(monitor.charts_view.points) == set(ppo[1:5]) | {dqn}
+    system = monitor.system_view.grid.cards["system/cpu_percent"].chart
+    assert {name for name, _, _ in system.series} == set(ppo[1:5]) | {dqn}
+    legend.itemWidget(higher_seed, 1).click()
+    load.assert_not_called()
+    late = "group/experiment/ppo · seed 21"
+    lives[late] = lives[ppo[0]]
+    monitor.refresh_live()
+    assert set(monitor.charts_view.points) == set(ppo[1:5]) | {ppo[10], dqn}
+    method = legend.topLevelItem(0)
+    seed = method.child(0)
+    load.reset_mock()
+    legend.itemWidget(method, 1).click()
+    assert list(monitor.charts_view.points) == [dqn]
+    load.assert_not_called()
+    monitor.refresh_live()
+    assert legend.topLevelItem(0) is method and method.isExpanded()
+    assert not legend.itemWidget(seed, 1).isChecked()
+    legend.itemWidget(method, 1).click()
+    assert set(monitor.charts_view.points) == set(lives)
+
+    lives.pop(dqn)
+    monitor.refresh_live()
+    assert legend.topLevelItemCount() == len(ppo) + 1
+    assert legend.topLevelItem(0).text(0) == "Seed 0"
+    legend.itemWidget(legend.topLevelItem(0), 1).click()
+    assert ppo[0] not in monitor.charts_view.points
+    host.selected = dict(run, id="different-experiment")
+    monitor.refresh_live()
+    assert set(monitor.charts_view.points) == set(ppo[:5])
     monitor.close()
 
 
@@ -362,18 +444,19 @@ def test_method_and_trial_dropdowns_route_multiple_sweeps(tmp_path, monkeypatch,
     assert method_menu.actions() == list(actions.values())
     method_menu.hide()
     assert set(actions) == {"ppo", "dqn"}
-    assert monitor.method_button.text() == " / ppo"
-    assert monitor.trial_button.text() == " / Trial 1"
+    assert monitor.method_button.text() == "ppo"
+    assert monitor.trial_button.text() == "Trial 1"
     assert [a.text() for a in monitor.trial_button.menu().actions()] == ["Sweep", "Trial 1"]
-    assert "ppo / Trial 1" in monitor.method_legend.text()
-    assert "Trial 2" not in monitor.method_legend.text()
+    legend = monitor.method_legend
+    assert legend.topLevelItemCount() == 1
+    assert legend.topLevelItem(0).text(0) == "Trial 1"
     actions["dqn"].trigger()
     assert monitor.views.currentWidget() is monitor.sweep_view
     assert monitor.sweep_view.selector.currentData() == ("dqn", "other")
     actions = {action.text(): action for action in monitor.method_button.menu().actions()}
     actions["ppo"].trigger()
-    assert monitor.method_button.text() == " / ppo"
-    assert monitor.trial_button.text() == " / Sweep"
+    assert monitor.method_button.text() == "ppo"
+    assert monitor.trial_button.text() == "Sweep"
     trials = {a.text(): a for a in monitor.trial_button.menu().actions()}
     assert "Trial 2" not in trials
     trials["Trial 1"].trigger()
@@ -382,21 +465,21 @@ def test_method_and_trial_dropdowns_route_multiple_sweeps(tmp_path, monkeypatch,
     study["trials"][0]["state"] = "pruned"
     monitor.refresh_live()
     assert "Trial 1" not in [action.text() for action in monitor.trial_button.menu().actions()]
-    assert monitor.method_legend.text() == ""
-    assert monitor.method_legend.isHidden()
+    assert legend.topLevelItemCount() == 0
+    assert legend.isHidden()
     study["trials"][0]["state"] = "running"
     lives[active].finish = {"status": "failed"}
     monitor.refresh_live()
     assert "Trial 1" not in [action.text() for action in monitor.trial_button.menu().actions()]
-    assert "ppo / Trial 1" not in monitor.method_legend.text()
+    assert legend.topLevelItemCount() == 0
     assert active in lives  # history remains available from the sweep dashboard
     lives[active].finish = None
     monitor.refresh_live()
-    assert "ppo / Trial 1" in monitor.method_legend.text()
+    assert legend.topLevelItem(0).text(0) == "Trial 1"
     host.selected["status"] = "cancelled"
     monitor.refresh_live()
-    assert monitor.method_legend.text() == ""  # parent can stop before trial telemetry finishes
-    assert monitor.method_legend.isHidden()
+    assert legend.topLevelItemCount() == 0  # parent can stop before trial telemetry finishes
+    assert legend.isHidden()
     monitor.close()
 
 
@@ -479,28 +562,40 @@ def test_monitor_title_selects_groups_and_running_or_queued_experiments():
 
     host.select_run = select
     monitor.show_selected(first)
-    assert monitor.group_button.text() == "sb3"
-    menu = monitor.experiment_button.menu()
-    assert len(menu.actions()) == 2
-    menu.popup(monitor.mapToGlobal(monitor.rect().center()))
-    app.processEvents()
+    def open_menu(button):
+        menu = button.menu()
+        menu.popup(monitor.mapToGlobal(monitor.rect().center()))
+        app.processEvents()
+        return menu
+
+    assert monitor.run_title.buttons[0].text() == "sb3"
+    menu = open_menu(monitor.run_title.buttons[-1])
     actions = menu.actions()
+    assert len(actions) == 2
     monitor.set_runs(host.runs)
     assert menu.isVisible()
     assert menu.actions() == actions
     menu.hide()
     actions[1].trigger()
     assert host.selected is second
-    assert monitor.experiment_button.text() == " / second"
-    monitor.group_button.menu().actions()[1].trigger()
+    assert monitor.run_title.buttons[-1].text() == "second"
+    menu = open_menu(monitor.run_title.buttons[0])
+    other_group = menu.actions()[1].menu()
+    assert other_group is not None
+    other_group.aboutToShow.emit()
+    other_group.actions()[0].trigger()
+    menu.hide()
     assert host.selected is third
-    assert monitor.group_button.text() == "other"
-    assert len(monitor.experiment_button.menu().actions()) == 1
+    assert monitor.run_title.buttons[0].text() == "other"
     second["status"] = "completed"
     monitor.set_runs(host.runs)
-    monitor.group_button.menu().actions()[0].trigger()
+    menu = open_menu(monitor.run_title.buttons[0])
+    sb3_group = menu.actions()[0].menu()
+    sb3_group.aboutToShow.emit()
+    assert len(sb3_group.actions()) == 1
+    sb3_group.actions()[0].trigger()
+    menu.hide()
     assert host.selected is first
-    assert len(monitor.experiment_button.menu().actions()) == 1
     monitor.close()
 
 
@@ -510,7 +605,7 @@ def test_a_split_launch_is_one_title_with_a_short_stamp_and_its_methods_to_pick(
     stamp = "415f3895" * 4
     run = sb3_run()
     run.update(id="launch", status="running")
-    run["backend"].update(group="BlendRL", experiment_id=f"LunarLander/Gate Fixes Sweep/{stamp}",
+    run["backend"].update(group="BlendRL", experiment_id=f"LunarLander/Demo Sweep/{stamp}",
                           agents=["Defer", "GateLR"])
     lives = {}
     for name in ("Defer", "GateLR"):
@@ -521,12 +616,14 @@ def test_a_split_launch_is_one_title_with_a_short_stamp_and_its_methods_to_pick(
     monitor = MonitorPanel(host)
     monitor.render()
     monitor.refresh_live()
-    assert monitor.experiment_button.text() == " / LunarLander/Gate Fixes Sweep/415…"
-    assert monitor.experiment_button.toolTip().endswith(stamp)
+    assert [button.text() for button in monitor.run_title.buttons] == [
+        "BlendRL", "LunarLander", "Demo Sweep", "415…",
+    ]
+    assert stamp in monitor.run_title.buttons[-1].toolTip()
     assert [action.text() for action in monitor.method_button.menu().actions()] == ["Defer", "GateLR"]
     monitor.method_button.menu().actions()[1].trigger()
     assert monitor.focused_agent == "GateLR"
-    assert monitor.method_button.text() == " / GateLR"
+    assert monitor.method_button.text() == "GateLR"
     monitor.close()
 
 
@@ -542,7 +639,7 @@ def test_play_queues_before_starting_and_opens_the_queued_monitor():
         callback(plan, None)
 
     host = SimpleNamespace(
-        check_missing_components=lambda: [], compose_valid=True,
+        compose_valid=True,
         config=lambda: SimpleNamespace(name="new", overrides=lambda: []), current_experiment="g/new",
         unique_experiment_id=lambda name, is_recover=False: name + "/20261120-120000",
         backend=SimpleNamespace(prepare_launch=prepare_launch),
@@ -568,7 +665,7 @@ def test_a_refused_launch_check_is_reported_and_nothing_is_queued():
     reported, outcomes = [], []
     launch = Mock()
     host = SimpleNamespace(
-        check_missing_components=lambda: [], compose_valid=True,
+        compose_valid=True,
         config=lambda: SimpleNamespace(name="new", overrides=lambda: []), current_experiment="g/new",
         backend=SimpleNamespace(prepare_launch=lambda *a: a[-1](None, "Results already exist for g/new")),
         jobs=SimpleNamespace(launch=launch, launch_claims=lambda: []),
@@ -590,7 +687,7 @@ def test_agents_queue_labelled_variants_with_extra_overrides(monkeypatch):
     launches, persisted, outcomes = [], [], []
     def host(valid=True):
         return SimpleNamespace(
-            check_missing_components=lambda: [], compose_valid=valid, compose_error=None if valid else "[compose] bad key",
+            compose_valid=valid, compose_error=None if valid else "[compose] bad key",
             config=lambda: SimpleNamespace(name="default_exp", overrides=lambda: []), current_experiment="g/cartpole",
             backend=SimpleNamespace(prepare_launch=lambda *a: a[-1]({"plan": True}, None)),
             jobs=SimpleNamespace(launch=Mock(side_effect=lambda *a, **kw: launches.append((a, kw)) or {"job_id": "j"}),
@@ -616,11 +713,10 @@ def test_agents_queue_labelled_variants_with_extra_overrides(monkeypatch):
     assert len(launches) == 1
 
 
-def test_play_stays_enabled_when_training_capacity_is_full(monkeypatch):
+def test_play_stays_enabled_when_training_capacity_is_full():
     from unittest.mock import Mock
     from PyQt6.QtWidgets import QPushButton
 
-    monkeypatch.setattr(Window, "check_missing_components", lambda _: [])
     run = {"status": "running", "backend": {"experiment_id": "first"}}
     button = QPushButton()
     host = SimpleNamespace(active_runs=[run], active=run, compose_valid=True,

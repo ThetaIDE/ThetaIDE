@@ -8,7 +8,8 @@ from dataclasses import asdict
 from pathlib import Path
 
 from omegaconf import OmegaConf
-from src.app.objectives.api import RunResult, TrialResults, validate_objective
+
+from src.app.objectives.api import RunResult, TrialResults, validate_objective, validate_objective_metrics
 
 
 def _records(path):
@@ -74,7 +75,7 @@ class ProgressScorer:
 
     def __init__(self, component, params, config, root):
         self.component, self.params, self.config, self.root = component, params, config, Path(root)
-        self.module = component.load_source()
+        self.module = component.load_source() if component is not None else None
         self._fingerprint = None
 
     def _state(self, execution):
@@ -98,17 +99,29 @@ class ProgressScorer:
             return None
         self._fingerprint = fingerprint
         results = TrialResults(read_runs(execution, self.root), self.config)
+        if self.component is None:
+            return results.metric_progress(self.params["metric"])
         return self.component.intermediate(results, self.params, module=self.module)
 
 
-def score_execution(cfg, manifest_path, output, artifact_root, *, paths=None):
-    from src.app.workspace import WorkspacePaths
-    root = (paths or WorkspacePaths.for_process()).root
-    component, params = validate_objective(cfg)
+def scoring_parameters(cfg, *, paths):
+    """Resolve an explicit objective or validate the pipeline's reported metric."""
+    if cfg.get("objective") is not None:
+        return validate_objective(cfg, paths=paths)
+    from src.app.pipeline.objective import reported_metric
+    if cfg.get("recover"):
+        raise ValueError("Objective sampling does not yet support recovery")
+    metric = reported_metric(cfg)
+    validate_objective_metrics(cfg, (metric,))
+    return None, {"metric": metric}
+
+
+def score_execution(cfg, manifest_path, output, artifact_root, *, scoring, paths):
+    component, params = scoring
     execution = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
     config = OmegaConf.to_container(cfg, resolve=True)
-    runs = read_runs(execution, root)
-    record = {"schema_version": 1, "objective": config["objective"], "params": params,
+    runs = read_runs(execution, paths.root)
+    record = {"schema_version": 1, "objective": config.get("objective"), "params": params,
               "config": config, "plan": execution["plan"], "execution_manifest": str(manifest_path),
               # Each run's events stay in its own log folder (artifacts.logs); copying them here
               # multiplied every seed's event stream into each trial record.
@@ -118,7 +131,8 @@ def score_execution(cfg, manifest_path, output, artifact_root, *, paths=None):
         path.write_text(json.dumps(record, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         (Path(artifact_root) / "objective.json").write_text(path.read_text(), encoding="utf-8")
     try:
-        result = component.evaluate(TrialResults(runs, config), params)
+        results = TrialResults(runs, config)
+        result = component.evaluate(results, params) if component is not None else results.final_metric(params["metric"])
         record["result"] = asdict(result)
     except Exception as exc:
         record["error"] = f"{type(exc).__name__}: {exc}"

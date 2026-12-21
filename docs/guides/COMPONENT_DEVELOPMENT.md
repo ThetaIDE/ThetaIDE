@@ -1,10 +1,19 @@
 # Component development from the GUI or terminal
 
-Theta keeps authored research code in `src/usr/`, managed packages in `src/plugins/components/installed/<package-id>`, bundled providers in `src/plugins/components/bundled`, and your configurations and profile overrides in `src/usr/config/`. Package profiles are read from their package and are not copied into the workspace. See [the native storage contract](../reference/PLUGIN_STORAGE.md) for ownership, explicit manifests and package-relative exports.
+Theta keeps authored research code in the workspace's `components/` folder, one folder per package, managed packages in the application's `src/plugins/components/installed/<package-id>`, bundled providers in `src/plugins/components/bundled`, your experiments in the workspace's `experiments/`, and other profiles and profile overrides in its `shared/profiles/`. Package profiles are read from their package and are not copied into the workspace. See [the native storage contract](../reference/PLUGIN_STORAGE.md) for ownership, explicit manifests and package-relative exports.
 
-Author component changes in the `../theta-plugins` source repository. Installed Hub payloads in this workspace are read-only runtime copies, not the component authoring source. Build and install a package to validate a component update; use an isolated workspace first.
+## Where to make a change
 
-The desktop and terminal share headless component services in `src/app/components/`, the path policy in `src/app/workspace.py`, and existing services in `src/app/services/`. Installer/model imports under `frontend.hub` remain compatibility aliases to the same classes.
+| You want to | Edit |
+| --- | --- |
+| Try an idea or build research code for this workspace | A package in the workspace: a scaffold, or a copy made with `component copy` |
+| Build a package to share, in a repository of its own | A linked package folder: see [Build a package in your own repository](#build-a-package-in-your-own-repository) |
+| Change a package published on the Hub | Its source in the sibling `theta-plugins` repository, then [release it](../development/THETA_HUB_RELEASE_WORKFLOW.md) |
+| Change only settings | A profile override under the workspace's `shared/profiles/` |
+
+Never edit `src/plugins/components/installed`. Those are read-only runtime copies that updates replace.
+
+The desktop and terminal share headless component services in `src/app/components/`, the path policy in `src/app/workspace.py`, and existing services in `src/app/services/`.
 
 ## Inspect and copy
 
@@ -22,7 +31,7 @@ Successful operations emit JSON on stdout. Handled operation failures end with a
 
 Independent copying assigns a new runtime identity, remaps supported imports/selectors/schema paths, preserves owned profiles/assets, and leaves shared dependencies as references. The copy is immediately editable in the existing active research directories. The GUI's Deep Copy calls the same operation. Copying currently supports directory-based models with safely transformable registrations/imports. Other kinds and unsupported layouts fail clearly; arbitrary Python refactoring is not attempted.
 
-Edit the active files under `src/usr/models/my_blendrl/` with an editor or coding agent. Fresh experiment processes load saved changes. Packages retained under `.thetaide/components/packages/` are snapshots, not synchronized working copies. Generated context lives under `.thetaide/components/context/`, outside protected Hub payloads.
+Edit the active files under `components/my_blendrl/` with an editor or coding agent. Fresh experiment processes load saved changes. Packages retained under `.thetaide/components/packages/` are snapshots, not synchronized working copies. Generated context lives under `.thetaide/components/context/`, outside protected Hub payloads.
 
 ## Configure
 
@@ -37,9 +46,9 @@ python run_pipeline.py component config copy model/my_blendrl/default model/my_b
 
 `config set` applies dotted `KEY=YAML` assignments and serializes the mapping while retaining opening comments, including Hydra package directives. Use a text editor to retain internal formatting/comments. Hydra command-line operators such as `+` and `~` belong on experiment invocations, not on `config set` keys.
 
-A YAML copy still references shared code; a component copy creates an independent implementation. Copy operations refuse existing destinations. CLI config paths accept config-root-relative names, `src/usr/config/...` paths, or absolute YAML paths within `src/usr/config/`; directory and symlink escapes are rejected.
+A YAML copy still references shared code; a component copy creates an independent implementation. Copy operations refuse existing destinations. CLI config paths accept selectors (`model/my_blendrl/default`, `experiment/group/run`), `experiments/...` and `shared/profiles/...` paths, or absolute YAML paths within those folders; directory and symlink escapes are rejected.
 
-Hub originals are read-only in shared editing operations and retain filesystem protection. Local component/profile copies are editable. GUI config saves and Copy YAML call the same file/protection services. System Trash is injected by the desktop into the headless deletion service; core component operations never import Qt.
+Hub originals are read-only in shared editing operations and retain filesystem protection. Local component/profile copies are editable. GUI config saves and Copy YAML call the same file/protection services. The Components panel offers package removal for managed installations and keeps authored component source and profiles in the workspace.
 
 ## Validate and run
 
@@ -54,7 +63,7 @@ python run_pipeline.py benchmarks/cartpole \
   ++methods.ppo.model=my_blendrl/default
 ```
 
-Replace the example experiment and method with existing ones. `validate-experiment` uses the existing pipeline composition/preflight and reports effective method model parameters and implementation sources after launch overrides. It starts no training. Profile validation checks YAML, static model registration/identity, and opted-in JSON Schema (`x-theta-validate`). Static preflight does not test forward-pass shapes or arbitrary runtime behavior; use component tests and a fresh-process run as well. Dynamic registration layouts may require manual runtime verification.
+Replace the example experiment and method with existing ones. `validate-experiment` uses the existing pipeline composition/preflight and reports effective method model parameters and implementation sources after launch overrides. It starts no training. Experiments may set only what the component [declares](../reference/CONFIG_LANGUAGE.md). Profile validation checks YAML, static model registration/identity, and the component's JSON Schema. Static preflight does not test forward-pass shapes or arbitrary runtime behavior; use component tests and a fresh-process run as well. Dynamic registration layouts may require manual runtime verification.
 
 For scripts/tests, `--root` selects an existing checkout layout without creating or migrating a project. Place it before the command:
 
@@ -64,36 +73,98 @@ python /path/to/Theta-IDE/run_pipeline.py component --root /path/to/existing-che
 
 `python -m src.app.components` is the equivalent headless module entry point. Existing experiment launch syntax is unchanged.
 
-## Export and lifecycle
+## Build a package in your own repository
 
-To install the optional Optuna tuner, open **Components → Hub**, click **Refresh**,
-choose **All Components**, and install **Optuna tuner**. Version 1.1.1 is published
-for the current native storage-v3 IDE; the installer supplies its Python dependencies.
-See the [release verification](../reports/OPTUNA_HUB_RELEASE_20261116.md).
+A package can live in any folder, such as a Git repository of its own. You author it there, link it into a
+workspace to run it, and export an archive when you release it. This walkthrough builds a telemetry sink
+with a desktop panel; [the monitor contract](../reference/MONITOR_CONTRACT.md#telemetry-sinks) describes sinks.
+
+1. **Scaffold.** `new` creates the package folder, or adds a capability to the package already there. It
+   needs no workspace.
+
+   ```bash
+   theta component new telemetry_sink relay --path ~/code/theta-relay/relay
+   theta component new plugin relay --path ~/code/theta-relay/relay
+   ```
+
+   The folder holds `.theta_component.json` (one `telemetry_sink` and one `plugin` capability, SDK
+   `>=3.8,<4`), `sink.py`, `panel.py` and the panel's `plugin.json`. Declare the libraries the code imports
+   under `dependencies.pip`.
+
+2. **Link.** From inside a workspace, `link` records the folder in the workspace's
+   `.thetaide/linked_packages.json`, which stays on this machine. Theta reads a linked package live from its
+   folder, as an authored package: edits take effect at the next launch, and every launch runs a private
+   copy. Discovery does not follow a symlinked package folder; it reports one and asks you to link it.
+
+   ```bash
+   theta component link ~/code/theta-relay/relay
+   ```
+
+3. **Run.** Add an instance to an experiment, from **Add Overrides → Destinations** in the desktop or in
+   YAML, and launch it. The panel appears in **Settings → Plugins**.
+
+   ```yaml
+   telemetry:
+     sinks:
+       relay: {}
+   ```
+
+4. **Check.** `check` runs the installer's checks without installing: the manifest, SDK-only imports and
+   undeclared libraries. It exits with status 1 when it finds problems, so CI can run it.
+
+   ```bash
+   theta component check ~/code/theta-relay/relay
+   ```
+
+5. **Export.** `export` takes a package ID or folder and keeps the declared version and author.
+   `--version` releases a new version and updates the source manifest to match.
+
+   ```bash
+   theta component export relay --out dist/relay-0.1.0.zip
+   theta component export relay --out dist/relay-0.2.0.zip --version 0.2.0
+   ```
+
+   Anyone can install the archive with `theta component install relay-0.1.0.zip` or **File → Install
+   Package from Archive…**. Before installing the archive into the workspace you author it in, run
+   `theta component unlink relay`, since a package ID has one owner.
+
+   `check` also takes the archive itself (`theta component check dist/relay-0.1.0.zip`), which is what
+   the Hub runs on a submission.
+
+6. **Submit to the Hub.** Host the archive on any https URL, such as a release asset of your
+   repository, and open a pull request on the Hub that adds a registry entry with its URL and SHA-256.
+   The Hub's CI downloads the archive, verifies the hash and runs `check` on it; a maintainer reads the
+   code before merging, since a package runs with its users' permissions. The Hub's README lists the
+   entry's fields. Theta refuses to install a downloaded release whose entry names no SHA-256.
+
+## Export and lifecycle
 
 ```bash
 python run_pipeline.py component export my_blendrl --out my_blendrl.zip
 ```
 
-Existing GUI uninstall/update and visibility operations continue using the shared installer and local collection. Copying, editing, and exporting do not publish anything. Production publication remains a separate operation following `docs/development/THETA_HUB_RELEASE_WORKFLOW.md`.
+Export keeps the package's declared version and author; `--version` releases a new version and updates
+an authored package's manifest to match.
+
+Copying, editing, and exporting do not publish anything. Production publication remains a separate operation following [the release workflow](../development/THETA_HUB_RELEASE_WORKFLOW.md).
 
 Uninstalling a Hub component removes its installed source and any obsolete saved Hub-source snapshot. Installing it again downloads the published Hub archive. Hub package source is read-only and updates replace it; edited YAML profiles are preserved separately. Make an independent component copy to develop editable source.
 
-Private component copies retain their saved source for offline reinstall. A retained private snapshot is not an editable live source folder. Delete local component is a separate GUI action that moves owned local files to Trash. The terminal commands above do not currently expose remote Hub install/update/uninstall, Hide, or Delete actions; the shared Python services provide their core operations.
+Private component copies retain their saved source for offline reinstall. A retained private snapshot is not an editable live source folder. From a terminal, `component install ARCHIVE.zip` installs or updates from a local archive and `component uninstall ID` removes a managed package. Browsing the Hub and Hide are GUI actions; the Hub uninstalls installed packages and never deletes your own components.
 
 ## Current storage map
 
-All paths below are relative to the existing checkout, using the default app data location:
+Workspace paths are relative to the workspace; application paths to the application:
 
 | What | Location |
 | --- | --- |
-| Authored models, algorithms, data modules and evaluators | `src/usr/models/`, `src/usr/algorithms/`, `src/usr/data/`, `src/usr/eval/` |
-| Authored environments and independent plotters | `src/usr/environments/`, `src/usr/plotters/`; owned auxiliary sources stay inside their package |
+| Authored packages of every kind (models, algorithms, environments, data modules, evaluators, plotters, objectives, monitors, tuners, sites, desktop panels) | `components/<package>/`, with the package's own profiles in its `configs/` and its auxiliary sources and assets beside them |
 | Managed research packages | `src/plugins/components/installed/<package-id>/` |
-| Symbolic rules and ruleset-owned predicate code | `src/usr/rules/<environment>/<ruleset>/` |
-| Experiment recipes and profile overrides | `src/usr/config/` by category; package defaults stay in their package's `configs/` |
-| Local datasets | `src/usr/datasets/`, or explicitly configured data paths |
-| Research outputs | `src/usr/results/` (logs, plots, checkpoints, exports and related outputs) |
+| Symbolic rules and ruleset-owned predicate code | `shared/resources/rules/<environment>/<ruleset>/` |
+| Experiment recipes and group defaults | `experiments/<group>/...`; the selector is the path without `.yaml` |
+| Other workspace profiles and overrides of package profiles | `shared/profiles/<group>/...` (for example `site/`, `paradigms/`, `workflow/`); package defaults stay in their package's `configs/` |
+| Local datasets | `datasets/`, or explicitly configured data paths |
+| Research outputs | `results/` (logs, plots, checkpoints, exports and related outputs) |
 | Managed GUI plugins | `src/plugins/app/installed/<id>/`; custom data directories hold state, not new source installs |
 | Built-in GUI plugins | `src/plugins/app/bundled/` |
 | Retained component packages, collection state and generated context | `.thetaide/components/packages/`, `collection.json`, `context/` |
@@ -108,12 +179,9 @@ Read-only file modes and IDE write guards protect Hub originals from ordinary ed
 
 ## Logic resources
 
-Dropdown discovery, editor actions and NSFR/NEUMANN use `src.app.services.rulesets`.
-The selected environment profile's `symbolic_name`, plus explicit experiment
-overrides, determine the rules namespace. A scoped dropdown shows names such as
-`default` and `anticipatory_v1`; unscoped component profiles use qualified names
-such as `cartpole/default`. The open button opens that ruleset folder. Without an
-environment or qualified selector, it opens the rules catalog once.
+Rules are a [workspace resource](../reference/COMPATIBILITY_REQUIREMENTS.md#workspace-resources) that the NSFR
+package declares. Rule pickers list the rulesets in `shared/resources/rules` and in installed packages by their full ID, such
+as `cartpole/anticipatory_v1`. The open button opens the selected ruleset's folder.
 
 Each ruleset contains the usual `clauses.txt`, `preds.txt`, `neural_preds.txt`,
 `consts.txt`, `bk.txt` and optional `blender_clauses.txt`. A `ruleset.yaml` may set
@@ -122,12 +190,5 @@ from a file inside the ruleset; otherwise the environment's valuation module is
 used. Copy a ruleset directory under a new name to create editable user rules
 without modifying a Hub-owned resource.
 
-Authored rules use `src/usr/rules/`; installed rules remain assets of their owning package. The former `in/rules` location, including a
-symlink at that location, is rejected. Package archives and manifests referencing
-old rule paths are rejected before modifying the installation. There is no path
-translation, discovery fallback or migration alias. Update source packages and
-references explicitly before using them. Shared packaged files survive until
-their last owner is uninstalled; unrelated user rules are not component-owned
-or removed.
-
-Installed source is protected; **Create editable copy** creates a new user ID and provenance. Ordinary lifecycle operations never replace authored code. Environment and plotter authoring uses `src/usr/environments` and `src/usr/plotters`. Exports use `storage_version: 2`; importing an export creates a managed installation. Explicit development archival is separate from uninstall.
+Author rules under `shared/resources/rules/`. Installed rules remain assets of their package: updates replace them, and
+uninstalling never removes your own.

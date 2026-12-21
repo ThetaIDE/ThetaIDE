@@ -9,6 +9,7 @@ from src.app.pipeline.seeds import (DRAWN_KEY, SEED_LIMIT, SPACING, draw_seeds, 
                                     record_study_seed_plan, resolve_launch_seeds, settle_worker_seed, study_seeds,
                                     validate_seed_ranges)
 from src.app.workspace import WorkspacePaths
+from src.app.workspace import workspace_layout
 
 
 def test_draws_are_spaced_from_each_other_and_from_taken_seeds():
@@ -45,14 +46,14 @@ def test_explicit_seeds_reproduce_and_unsupported_evaluation_stays_with_the_runn
 
 
 def write_manifest(root, name, plan, parent=None):
-    path = root / "src/usr/results/executions/g" / name / "manifest.json"
+    path = root / workspace_layout("results", "executions/g") / name / "manifest.json"
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps({"plan": plan, "parent": parent}))
 
 
 def test_recorded_seeds_cover_manifests_and_launch_configs(tmp_path):
     write_manifest(tmp_path, "e/a", {"training_seeds": [11, 12], "evaluation_seed": 13})
-    config = tmp_path / "src/usr/results/logs/g/e/config.yaml"
+    config = tmp_path / workspace_layout("results", "logs/g/e/config.yaml")
     config.parent.mkdir(parents=True)
     config.write_text(yaml.safe_dump({"seed": 14, "variability": {"training_seeds": [15], "evaluation_seed": 16}}))
     assert recorded_seeds(WorkspacePaths(tmp_path)) == {11, 12, 13, 14, 15, 16}
@@ -138,7 +139,7 @@ def test_online_rl_seed_ranges_reject_overlapping_vector_worker_ids():
 
 
 def test_a_worker_started_outside_a_launch_draws_and_records_its_seed(tmp_path):
-    log = tmp_path / "src/usr/results/logs/g/e/m/version_0/config.yaml"
+    log = tmp_path / workspace_layout("results", "logs/g/e/m/version_0/config.yaml")
     log.parent.mkdir(parents=True)
     log.write_text("seed: 5000000\n")
     cfg = OmegaConf.create({"seed": None})

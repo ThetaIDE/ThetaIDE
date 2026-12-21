@@ -8,13 +8,15 @@ import pytest
 from src.app.pipeline.launch_config import frozen_config
 from src.app.workspace import CONFIG_SNAPSHOT_ENV, WorkspacePaths
 from src.app.pipeline.launch_inputs import INPUTS_SNAPSHOT_ENV
+from src.app.workspace import workspace_layout
+from workspace_helpers import workspace_paths
 
 
 def workspace(tmp_path, monkeypatch):
-    live = tmp_path / "src/usr/config"
-    (live / "experiment/G").mkdir(parents=True)
-    (live / "config.yaml").write_text("seed: null\n")
-    (live / "experiment/G/sweep.yaml").write_text("total_timesteps: 120000\n")
+    live = tmp_path / workspace_layout("profiles")
+    live.mkdir(parents=True)
+    (tmp_path / workspace_layout("experiments", "G")).mkdir(parents=True)
+    (tmp_path / workspace_layout("experiments", "G/sweep.yaml")).write_text("total_timesteps: 120000\n")
     monkeypatch.setenv("THETA_WORKSPACE", str(tmp_path))
     monkeypatch.delenv(CONFIG_SNAPSHOT_ENV, raising=False)
     monkeypatch.delenv(INPUTS_SNAPSHOT_ENV, raising=False)
@@ -25,9 +27,9 @@ def test_a_launch_composes_from_its_snapshot_while_the_live_config_changes(tmp_p
     paths, live = workspace(tmp_path, monkeypatch)
     with frozen_config(paths) as snapshot:
         assert os.environ[CONFIG_SNAPSHOT_ENV] == str(snapshot)
-        assert paths.config == snapshot and paths.primary_config == snapshot
-        (live / "experiment/G/sweep.yaml").write_text("total_timesteps: 300000\n")
-        selected = paths.config_file("src/usr/config/experiment/G/sweep.yaml")
+        assert paths.profiles == snapshot and paths.experiments == snapshot / "experiment"
+        (tmp_path / workspace_layout("experiments", "G/sweep.yaml")).write_text("total_timesteps: 300000\n")
+        selected = paths.config_file("experiment/G/sweep")
         assert selected == (snapshot / "experiment/G/sweep.yaml").resolve()
         assert selected.read_text() == "total_timesteps: 120000\n"
         assert WorkspacePaths.from_config_root(snapshot).root == paths.root
@@ -36,14 +38,14 @@ def test_a_launch_composes_from_its_snapshot_while_the_live_config_changes(tmp_p
             assert nested == snapshot
     assert CONFIG_SNAPSHOT_ENV not in os.environ
     assert not snapshot.exists()
-    assert paths.config == live
+    assert paths.profiles == live and paths.experiments == tmp_path / workspace_layout("experiments")
 
 
 def test_other_workspaces_ignore_a_launch_snapshot(tmp_path, monkeypatch):
     paths, _ = workspace(tmp_path, monkeypatch)
-    other = WorkspacePaths(tmp_path / "other")
+    other = workspace_paths(tmp_path / "other")
     with frozen_config(paths):
-        assert other.config == (tmp_path / "other/src/usr/config").resolve()
+        assert other.profiles == (tmp_path / "other" / workspace_layout("profiles")).resolve()
         assert other.launch_inputs_snapshot() is None
 
 
@@ -69,7 +71,7 @@ def test_workers_use_captured_packages_profiles_rules_and_overrides(tmp_path, mo
     from src.app.pipeline.provider_worker import provider_snapshot, verify_snapshot
 
     paths, live = workspace(tmp_path, monkeypatch)
-    package = paths.research / "models/toy"
+    package = paths.components / "toy"
     (package / "configs/model").mkdir(parents=True)
     (package / "model.py").write_text("from .helper import VALUE\nclass Model:\n    value = VALUE\n")
     (package / "helper.py").write_text("VALUE = 7\n")
@@ -109,7 +111,7 @@ def test_workers_use_captured_packages_profiles_rules_and_overrides(tmp_path, mo
         extra.write_text("new rule\n")
         (paths.data_dir / "provider_overrides.json").write_text('{"model:toy":"missing"}')
         (paths.data_dir / "extensions.json").write_text(json.dumps({"schema": "theta.extension-state/v1", "disabled": ["user:toy:model:toy"]}))
-        (live / "experiment/G/sweep.yaml").write_text("total_timesteps: 999\n")
+        (tmp_path / workspace_layout("experiments", "G/sweep.yaml")).write_text("total_timesteps: 999\n")
         assert entry("lemmas", "env/default", paths).joinpath("clauses.txt").read_text() == "original rule\n"
         verify_snapshot(recorded, paths)
         assert get_catalog(paths).package("unrelated") is None
@@ -121,8 +123,8 @@ from src.app.core.workspace_resources import entry
 p = WorkspacePaths.for_process()
 assert resolve_provider('model', 'toy', p).value == 7
 assert 'value: 7' in p.resolve_config('model/toy.yaml').read_text()
-assert p.config.joinpath('experiment/G/sweep.yaml').read_text() == 'total_timesteps: 120000\\n'
-assert p.config.joinpath('linked.yaml').read_text() == 'value: original\\n'
+assert p.experiments.joinpath('G/sweep.yaml').read_text() == 'total_timesteps: 120000\\n'
+assert p.profiles.joinpath('linked.yaml').read_text() == 'value: original\\n'
 assert entry('lemmas', 'env/default', p).joinpath('clauses.txt').read_text() == 'original rule\\n'
 assert get_catalog(p).overrides == {}
 """
@@ -142,7 +144,7 @@ assert get_catalog(p).overrides == {}
         assert get_catalog(paths).package("toy") is None
         assert get_catalog(paths).package("unrelated") is not None
         assert entry("lemmas", "env/unrelated", paths).joinpath("clauses.txt").read_text() == "new rule\n"
-        assert paths.config.joinpath("linked.yaml").read_text() == "value: changed\n"
+        assert paths.profiles.joinpath("linked.yaml").read_text() == "value: changed\n"
 
 
 def test_archive_only_workspace_can_snapshot_without_a_live_config_directory(tmp_path, monkeypatch):
@@ -150,11 +152,10 @@ def test_archive_only_workspace_can_snapshot_without_a_live_config_directory(tmp
     monkeypatch.delenv(CONFIG_SNAPSHOT_ENV, raising=False)
     monkeypatch.delenv(INPUTS_SNAPSHOT_ENV, raising=False)
     paths = WorkspacePaths(tmp_path)
-    live = paths.config
+    live = paths.profiles
 
     with frozen_config(paths) as snapshot:
         assert snapshot.is_dir()
-        assert paths.config == snapshot
-        assert paths.primary_config == paths.framework_config
+        assert paths.profiles == snapshot
 
     assert not live.exists()

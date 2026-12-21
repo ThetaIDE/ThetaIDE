@@ -4,7 +4,7 @@ A launch (`run_pipeline.py`, a GUI or queue launch, or a scheduler submission) f
 
 ## Configuration snapshot
 
-The launch copies the workspace config tree (`src/usr/config`) to `.thetaide/launches/<id>/config` and exports `THETA_CONFIG_SNAPSHOT`. It also copies provider packages (including their code, profiles and package-owned assets), framework config defaults, and the workspace resource directories providers declare, such as `src/usr/rules`. `THETA_INPUTS_SNAPSHOT` identifies that private inventory, including provider overrides and extension enablement. Symlinks are dereferenced so they cannot lead workers back to editable input files.
+The launch copies the workspace's `shared/profiles/` to `.thetaide/launches/<id>/config`, with its `experiments/` as that copy's `experiment/` folder, and exports `THETA_CONFIG_SNAPSHOT`. It also copies provider packages (including their code, profiles and package-owned assets), framework config defaults, and the workspace resource directories providers declare, such as `rules`. `THETA_INPUTS_SNAPSHOT` identifies that private inventory, including provider overrides and extension enablement. Symlinks are dereferenced so they cannot lead workers back to editable input files.
 
 In the launch's processes, configuration, provider discovery and resource resolution read these copies. Hydra re-composing a later sweep trial therefore reads the launch's original inputs. Editing, adding or removing live configs, rules or components applies to the next launch; those changes neither alter nor invalidate the active launch. Package integrity checks verify the private copies. A frozen worker does not hold a lease blocking live component installation or editing. Capturing inputs briefly holds the component transaction lock so installs cannot race the copy.
 
@@ -13,6 +13,14 @@ A launch started inside another (a workflow node) keeps the outer snapshot. Copi
 These semantics apply to new launches. A job started by the older hash-only implementation has no private resource copy and cannot retroactively recover its original inputs after they have been changed.
 
 Implementation: `src/app/pipeline/launch_config.py`, `launch_inputs.py`, `WorkspacePaths`, and provider discovery/loading.
+
+## Jobs outlive the desktop
+
+Training jobs run in an independent local runner. Closing or quitting ThetaIDE leaves active jobs and a started queue running; reopening the same workspace reconnects the monitor and replays metrics and logs written while the desktop was closed. Use Stop or the queue controls to cancel jobs or pause new launches explicitly. This keeps jobs running across desktop exits, not machine shutdowns. Runner diagnostics are in the job data directory under `runner/runner.log`.
+
+## Launch switches
+
+`dry_run`, `plot_only`, `remake`, `wipe`, `use_cache`, `dash` and `dash_only` change one launch, not the experiment, so they are given when launching: `python run_pipeline.py <experiment> dry_run=true`. The core config declares them, so they need no `+`. A setting the core does not declare, such as a scheduler's `consolidate`, needs `++`: `++consolidate=true`.
 
 ## Worker failures and objective scores
 

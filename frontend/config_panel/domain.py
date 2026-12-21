@@ -13,39 +13,31 @@ from typing import Any, Mapping
 import yaml
 from PyQt6.QtCore import QTimer
 
-from src.app.workspace import PROJECT_ROOT
+from src.app.workspace import workspace_layout
 from src.app.telemetry.selection import SECTIONS as METRIC_SECTIONS
+from src.app.verifier.language import selection_name, settings_of
 
-from ..config_model import COMPONENT_ID_KEYS, ConfigTree, component_selection, is_group_defaults_path
+from ..config_model import ConfigTree, component_selection, is_group_defaults_path
 from ..config_model import remove_method as remove_method_from
 from .bindings import component_identity
 from .document import MISSING, lookup
 from .catalogs import (
     CHECKPOINT_KEYS,
+    DEDICATED_KEYS,
     DEFAULT_CHECKPOINTS,
     _monitor_settings,
-    _read_group_base,
     config_tree,
     get_agent_candidate_hyperparameters,
 )
 
 
 def _get_resolved_defaults(self) -> dict:
-    tree = self.tree
-    group = self._group_name()
-    resolved = {}
-    if tree:
-        root_cfg = getattr(tree, "config_root", None)
-        if root_cfg and tree.workspace.resolve_config("config.yaml").is_file():
-            try:
-                resolved.update(yaml.safe_load(tree.workspace.resolve_config("config.yaml").read_text(encoding="utf-8")) or {})
-            except Exception:
-                pass
-        if group:
-            base_data = _read_group_base(tree, group)
-            if base_data:
-                resolved.update(base_data)
-    return resolved
+    """What this file inherits, as the launch composer works it out. Do not change the result."""
+    inheritance = self.inheritance
+    key = (inheritance, repr(self.raw_data))
+    if self._inherited_memo is None or self._inherited_memo[0][0] is not inheritance or self._inherited_memo[0][1] != key[1]:
+        self._inherited_memo = (key, inheritance.resolved(self.raw_data))
+    return self._inherited_memo[1]
 
 
 def _group_name(self):
@@ -63,19 +55,14 @@ def env_selection(self):
 
 
 def _inherited_paradigm(self):
-    """The paradigm this experiment inherits from its group's _base.yaml."""
-    tree, group = self.tree, self._group_name()
-    if tree is None or group is None:
-        return None
-    return tree.group(group).paradigm
+    """The paradigm this file gets when it does not set one."""
+    return self.inheritance.values.get("paradigm")
 
 
 def _inherited_env(self):
-    """The environment this experiment inherits from its group's _base.yaml."""
-    tree, group = self.tree, self._group_name()
-    if tree is None or group is None or group not in tree.groups:
-        return None
-    return tree.group(group).env
+    """The environment this file gets when it does not select one."""
+    value = self.inheritance.values.get("env")
+    return value if isinstance(value, str) else self.inheritance.selections.get("env")
 
 
 def _is_base_config(self) -> bool:
@@ -156,69 +143,13 @@ def _set_experiment_env(self, env_name: str | None):
 
 
 def _get_base_env(self) -> str | None:
-    """The environment configured in a group's _base.yaml defaults."""
+    """The environment this group defaults file selects."""
     return self._get_explicit_env()
 
 
 def _set_base_env(self, env_name: str | None):
-    """Update or insert override /env in the group's _base.yaml defaults."""
+    """Update or insert override /env in this group defaults file."""
     self._set_experiment_env(env_name)
-
-
-def _clean_redundant_params(self):
-    """Strip redundant parameters inherited from defaults or matching filename stem."""
-    if not self.raw_data or not isinstance(self.raw_data, dict):
-        return
-    is_base = self._is_base_config()
-    if is_base:
-        self.raw_data.pop("group", None)
-        self.raw_data.pop("experiment_id", None)
-        # A group base may declare one default method, which new experiments inherit, so its
-        # concrete methods are kept. (They used to be stripped here, on load and on save, which
-        # deleted the default method from disk the first time the base was opened and saved.)
-        # The one-method limit is enforced where methods are added.
-        if "methods" in self.raw_data and isinstance(self.raw_data["methods"], dict):
-            if not self.raw_data["methods"]:
-                self.raw_data.pop("methods", None)
-        return
-
-    is_experiment = (
-        (self.current_rel_path and self.current_rel_path.startswith("experiment/"))
-        or "methods" in self.raw_data
-        or any("_base" in str(d) for d in self.raw_data.get("defaults", []))
-    )
-    if is_experiment:
-        self.raw_data.pop("group", None)
-        stem = self.current_path.stem if self.current_path else ""
-        if self.raw_data.get("experiment_id") == stem:
-            self.raw_data.pop("experiment_id", None)
-        inh_paradigm = self._inherited_paradigm()
-        if inh_paradigm is not None and self.raw_data.get("paradigm") == inh_paradigm:
-            self.raw_data.pop("paradigm", None)
-        inh_env = self._inherited_env()
-        explicit_env = self._get_explicit_env()
-        if explicit_env is not None and (
-            (inh_env is not None and explicit_env == inh_env) or explicit_env == self.INHERIT
-        ):
-            self._set_experiment_env(None)
-        elif isinstance(self.raw_data.get("env"), str):
-            self._set_experiment_env(self.raw_data.get("env"))
-        if "description" in self.raw_data and not self.raw_data["description"]:
-            self.raw_data.pop("description", None)
-        if "resources" in self.raw_data and not self.raw_data["resources"]:
-            self.raw_data.pop("resources", None)
-        if "trainer" in self.raw_data and not self.raw_data["trainer"]:
-            self.raw_data.pop("trainer", None)
-        if "methods" in self.raw_data and isinstance(self.raw_data["methods"], dict):
-            if "params" in self.raw_data["methods"] and not self.raw_data["methods"]["params"]:
-                self.raw_data["methods"].pop("params", None)
-        # Strip redundant default flags matching root/base defaults
-        if self.raw_data.get("save_dataset") is False:
-            self.raw_data.pop("save_dataset", None)
-        if self.raw_data.get("recover") is False:
-            self.raw_data.pop("recover", None)
-        if self.raw_data.get("save_models") is True:
-            self.raw_data.pop("save_models", None)
 
 
 def _has_component_override(kind: str, data: dict) -> bool:
@@ -266,18 +197,11 @@ def add_component_override(self, kind: str, resolved: dict | None = None) -> Non
 
 
 def _component_name(value: Any) -> str:
-    if isinstance(value, Mapping):
-        return str(value.get("name") or value.get("class") or value.get("type") or "")
-    return str(value or "")
+    return selection_name(value)
 
 
 def _component_default_params(self, kind: str, name: str) -> dict:
-    profile = self._component_choices(kind).get(name, {})
-    reserved = {
-        "data_module": {"name", "class", "type", "data_module"},
-        "evaluator": {"name", "class", "type", "evaluator"},
-    }.get(kind, {"name", "class", "type", "plotter"})
-    return {key: copy.deepcopy(value) for key, value in profile.items() if key not in reserved}
+    return copy.deepcopy(settings_of(self._component_choices(kind).get(name, {})))
 
 
 def _inherited_component(self, kind: str, resolved: dict) -> Any:
@@ -285,10 +209,9 @@ def _inherited_component(self, kind: str, resolved: dict) -> Any:
     if value is not None:
         return value
     tree = self.tree
-    env_name = self._get_explicit_env() or self._inherited_env()
-    env = tree.environments.get(env_name) if tree and env_name else None
-    if kind != "data_module" and env and env.raw.get(kind) is not None:
-        return env.raw[kind]
+    env = self._compatibility_draft().get("env")
+    if kind != "data_module" and isinstance(env, Mapping) and env.get(kind) is not None:
+        return env[kind]
     paradigm = self.raw_data.get("paradigm") or self._inherited_paradigm()
     rules = tree.paradigms.get(paradigm) if tree and paradigm else None
     if rules:
@@ -375,21 +298,13 @@ def _add_plot_parameter(self, name: str, key: str, default: Any) -> None:
     QTimer.singleShot(0, self._render_boxes)
 
 
-def _run_logger_toggles(self) -> list[tuple[tuple[str, ...], str]]:
-    """``(switch path, label)`` for each run-logger backend whose activating plugin, if declared, is enabled."""
+def _installed_sinks(self) -> dict[str, Any]:
+    """Each installed telemetry sink's capability, by sink ID."""
     from src.app.core.provider_catalog import get_catalog
-    from .catalogs import run_logger_switch
+    from src.app.telemetry.sinks import SINK_KIND
 
-    toggles = {}
-    for package in get_catalog(self._loader_paths()).packages:
-        for capability in package.capabilities:
-            if capability.kind != "run_logger":
-                continue
-            activation = capability.metadata.get("activation_plugin")
-            if activation and not self._plugin_enabled(activation):
-                continue
-            toggles[capability.id] = (run_logger_switch(capability.id), capability.metadata.get("label") or capability.id)
-    return [toggles[key] for key in sorted(toggles)]
+    return {capability.id: capability for package in get_catalog(self._loader_paths()).packages
+            for capability in package.capabilities if capability.kind == SINK_KIND}
 
 
 def _loader_paths(self):
@@ -498,7 +413,7 @@ def _has_experiment_lower_params(self, data: dict, resolved: dict) -> bool:
     tree = self.tree
     paradigm = data.get("paradigm") or self._inherited_paradigm()
     rules = tree.paradigms.get(paradigm) if tree and paradigm else None
-    if rules and rules.uses_static_dataset and ("dataset_path" in data or self.view_mode == "resolved"):
+    if "dataset_path" in data or rules and rules.uses_static_dataset and self.view_mode == "resolved":
         return True
     lower_keys = {
         "total_timesteps",
@@ -506,7 +421,6 @@ def _has_experiment_lower_params(self, data: dict, resolved: dict) -> bool:
         "seed",
         "eval_episodes",
         "eval_freq_steps",
-        "eval_freq",
         "eval_every_n_epochs",
         "num_checkpoints",
         "checkpoint_every_steps",
@@ -520,25 +434,7 @@ def _has_experiment_lower_params(self, data: dict, resolved: dict) -> bool:
         return True
     if self.view_mode == "resolved" and any(key in resolved for key in lower_keys):
         return True
-    if any(lookup(data, path) is not MISSING for path, _label in self._run_logger_toggles()):
-        return True
-    standard_keys = lower_keys | {
-        "defaults",
-        "paradigm",
-        "experiment_id",
-        "description",
-        "methods",
-        "env",
-        "site",
-        "trainer",
-        "resources",
-        "dataset",
-        "dataset_path",
-        "hydra",
-        "plots",
-        "tuning",
-    }
-    return any(key not in standard_keys and isinstance(value, (int, float, str, bool)) for key, value in data.items())
+    return any(key not in DEDICATED_KEYS and isinstance(value, (int, float, str, bool)) for key, value in data.items())
 
 
 def _add_experiment_context_param(self, path: str) -> None:
@@ -560,8 +456,6 @@ def _add_experiment_context_param(self, path: str) -> None:
         self.raw_data.setdefault("env", {})[parts[-1]] = default_value
     elif path.startswith("trainer."):
         self.raw_data.setdefault("trainer", {})[parts[-1]] = default_value
-    elif tuple(parts) in {path for path, _label in self._run_logger_toggles()}:
-        self.document.set(tuple(parts), True)
     self._mark_dirty()
     QTimer.singleShot(0, self._render_boxes)
 
@@ -576,7 +470,7 @@ def _set_experiment_dataset_override(self) -> None:
     env_name = (
         self.env_selection() or self._get_explicit_env() or self._inherited_env() or self._group_name() or "dataset"
     )
-    self.raw_data["dataset_path"] = self._get_resolved_defaults().get("dataset_path") or f"src/usr/datasets/{env_name}"
+    self.raw_data["dataset_path"] = self._get_resolved_defaults().get("dataset_path") or workspace_layout("datasets", env_name)
     self._mark_dirty()
     QTimer.singleShot(0, self._render_boxes)
 
@@ -614,13 +508,10 @@ def _experiment_budget_candidates(self, data: dict, resolved: dict, rules) -> li
             ("eval_every_n_epochs", "Eval Frequency (Epochs)", int(resolved.get("eval_every_n_epochs") or 1)),
         ]
     for key, title, default in possible:
-        if key not in data and not (key == "eval_freq_steps" and "eval_freq" in data):
+        if key not in data:
             if key == "num_checkpoints" and any(k in data for k in CHECKPOINT_KEYS):
                 continue
             candidates.append((key, title, default))
-    for path, title in self._run_logger_toggles():
-        if lookup(data, path) is MISSING:
-            candidates.append((".".join(path), title, True))
     for key, title in (
         ("save_dataset", "Save trajectories"),
         ("recover", "Recover Checkpoint"),
@@ -628,7 +519,7 @@ def _experiment_budget_candidates(self, data: dict, resolved: dict, rules) -> li
     ):
         if key not in data:
             candidates.append((key, title, True))
-    candidates.append(("custom", "+ Custom Parameter...", None))
+    candidates.append(("custom", "+ Other Setting...", None))
     return candidates
 
 
@@ -662,26 +553,11 @@ def _remove_experiment_context_param(self, path: str) -> None:
 
 
 def _parameter_context_config(self):
-    config = copy.deepcopy(self._get_resolved_defaults())
-
-    def merge(target, source):
-        for key, item in source.items():
-            if isinstance(item, dict) and isinstance(target.get(key), dict):
-                merge(target[key], item)
-            else:
-                target[key] = copy.deepcopy(item)
-
-    merge(config, self.raw_data)
-    # An environment selected through Hydra defaults can coexist with a
-    # mapping of overrides in env:. Keep both, including symbolic_name.
-    for resolver in ("env_selection", "_get_explicit_env", "_inherited_env"):
-        method = getattr(self, resolver, None)
-        if callable(method):
-            environment = method()
-            if environment:
-                overrides = config.get("env")
-                config["env"] = {"name": environment, **(overrides if isinstance(overrides, dict) else {})}
-                break
+    """The experiment as it would launch, naming its environment even when the profile is not installed."""
+    config = self._compatibility_draft()
+    environment = self._get_explicit_env() or self._inherited_env()
+    if environment and not isinstance(config.get("env"), str):
+        config = {**config, "env": {"name": environment, **(config.get("env") or {})}}
     return config
 
 
@@ -710,12 +586,24 @@ def _component_parameter_schema(self, path: tuple[str, ...]) -> dict[str, Any]:
         paths = tree.workspace if tree else WorkspacePaths.for_process()
         effective = deep_merge(self._get_resolved_defaults(), self.raw_data)
         return schema_for(path, effective, get_catalog(paths))
+    if path[:2] == ("telemetry", "sinks") and len(path) > 2:
+        # A sink declares its own settings; the host reads only `component` and `enabled`.
+        from src.app.pipeline.config import deep_merge
+        from src.app.telemetry.sinks import sink_instances
+
+        effective = deep_merge(self._get_resolved_defaults(), self.raw_data)
+        component = next((sink for name, sink, _ in sink_instances(effective) if name == path[2]), path[2])
+        capability = self._installed_sinks().get(component)
+        schema = capability.metadata.get("parameter_schema", {}) if capability else {}
+        for key in path[3:]:
+            schema = schema.get("properties", {}).get(key, {}) if isinstance(schema, dict) else {}
+        return schema if isinstance(schema, dict) else {}
     if path[:2] == ("objective", "params"):
         from src.app.objectives.api import load_objective
 
         spec = self._effective_objective_spec(self.raw_data, self._get_resolved_defaults()) or {}
         tree = self.tree
-        workspace = tree.workspace.root if tree else PROJECT_ROOT
+        workspace = tree.workspace.root if tree else WorkspacePaths.for_process().root
         try:
             schema = load_objective(spec["component"], workspace).metadata.get("schema", {})
         except (ValueError, KeyError, OSError):
@@ -724,7 +612,12 @@ def _component_parameter_schema(self, path: tuple[str, ...]) -> dict[str, Any]:
             schema = schema.get("properties", {}).get(key, {})
         return schema
     tree = self.tree
-    schema = tree.parameter_schema_for_config(str(self.current_rel_path or "")) if tree else {}
+    from src.app.verifier.language import EXPERIMENT
+
+    if path and path[0] not in EXPERIMENT and path[0] in (declared := self._scheduler_settings()):
+        schema = {"type": "object", "properties": declared}  # a setting the site's scheduler reads
+    else:
+        schema = tree.parameter_schema_for_config(str(self.current_rel_path or "")) if tree else {}
     for key in path:
         schema = schema.get("properties", {}).get(key, {}) if isinstance(schema, dict) else {}
     return schema if isinstance(schema, dict) else {}
@@ -784,28 +677,13 @@ def duplicate_method(self, name: str) -> str | None:
 
 
 def _get_group_default_method(self) -> tuple[str | None, dict | None]:
-    """Return (method_name, method_spec) for the default method declared in group's _base.yaml."""
-    base_data = None
-    if self.current_path and self._group_name():
-        parts = Path(self.current_rel_path).parts
-        group_dir = self.current_path.parents[len(parts) - 3]
-        local_base = group_dir / "_base.yaml"
-        if local_base.is_file():
-            try:
-                base_data = yaml.safe_load(local_base.read_text(encoding="utf-8")) or {}
-            except Exception:
-                pass
-    if not base_data:
-        tree = self.tree
-        group = self._group_name()
-        if tree and group:
-            base_data = _read_group_base(tree, group)
-    if base_data:
-        base_methods = base_data.get("methods", {})
-        if isinstance(base_methods, dict):
-            for k, v in base_methods.items():
-                if k != "params" and isinstance(v, dict):
-                    return k, copy.deepcopy(v)
+    """The method a new method in this folder starts from: the first its group defaults declare."""
+    parts = Path(str(self.current_rel_path or "")).parts
+    folder = "/".join(parts[1:-1]) if len(parts) > 2 and parts[0] == "experiment" else None
+    tree = self.tree
+    for name, spec in (tree.group(folder).base_methods if tree and folder else {}).items():
+        if name != "params" and isinstance(spec, dict):
+            return name, copy.deepcopy(spec)
     return None, None
 
 
@@ -1019,15 +897,8 @@ def _method_component_parameter_root(self, method_name: str, kind: str, create: 
     m_spec = methods.setdefault(method_name, {}) if create else methods.get(method_name, {})
     model_spec = m_spec.get(kind)
     if isinstance(model_spec, dict):
-        if any(isinstance(model_spec.get(key), str) for key in COMPONENT_ID_KEYS):
+        if selection_name(model_spec):
             return model_spec
-        model_name, _ = component_selection(model_spec)
-        value = model_spec.get(model_name)
-        if isinstance(value, dict):
-            return value
-        if create and model_name:
-            model_spec[model_name] = {}
-            return model_spec[model_name]
     return m_spec
 
 
@@ -1046,13 +917,7 @@ def _on_method_model_parameter_edited(
 ):
     if self._block_updates or not path:
         return
-    tree = self.tree
     schema_owner = schema_model_name or model_name
-    schema = tree.model_parameter_schema(schema_owner, schema_path if schema_path is not None else path) if tree else {}
-    from .document import validation_error
-
-    if validation_error(value, schema):
-        return
     from .bindings import method_parameter_path
 
     storage = method_parameter_path(self.raw_data, method_name, "model", path)
@@ -1067,7 +932,7 @@ def _on_method_model_parameter_edited(
         return None
 
     document.selector_identity = identity
-    return document.set(storage, value, schema=schema)
+    return document.set(storage, value)
 
 
 def _remove_method_model_parameter(
@@ -1179,6 +1044,14 @@ def remove_block(self, block_name: str):
             telemetry.pop("metrics", None)
             if not telemetry:
                 self.raw_data.pop("telemetry", None)
+    elif block_name == "sinks":
+        telemetry = self.raw_data.setdefault("telemetry", {})
+        if (self._get_resolved_defaults().get("telemetry") or {}).get("sinks"):
+            telemetry["sinks"] = None  # mask inherited destinations: an absent box adds none
+        else:
+            telemetry.pop("sinks", None)
+        if not telemetry:
+            self.raw_data.pop("telemetry", None)
     elif block_name == "monitors":
         # The unified box owns standalone instances as well as stream choices.
         if self._get_resolved_defaults().get("monitors"):
@@ -1403,6 +1276,43 @@ def _remove_standalone_monitor(self, identity):
     QTimer.singleShot(0, self._render_boxes)
 
 
+def _add_sink_instance(self, component):
+    """Add an instance of an installed sink, named after it (then `<sink>_2`, ...), with its declared defaults."""
+    from src.app.pipeline.config import deep_merge
+
+    effective = deep_merge(self._get_resolved_defaults(), self.raw_data)
+    existing = (effective.get("telemetry") or {}).get("sinks") or {}
+    name, suffix = component, 2
+    while name in existing:
+        name, suffix = f"{component}_{suffix}", suffix + 1
+    capability = self._installed_sinks().get(component)
+    properties = (capability.metadata.get("parameter_schema", {}) if capability else {}).get("properties", {})
+    settings = {key: copy.deepcopy(schema["default"]) for key, schema in properties.items()
+                if isinstance(schema, dict) and "default" in schema}
+    if name != component:
+        settings = {"component": component, **settings}
+    telemetry = self.raw_data.setdefault("telemetry", {})
+    if not isinstance(telemetry.get("sinks"), dict):
+        telemetry["sinks"] = {}
+    telemetry["sinks"][name] = settings
+    self._mark_dirty()
+    QTimer.singleShot(0, self._render_boxes)
+
+
+def _remove_sink_instance(self, name):
+    """Delete an own instance; turn an inherited one off, keeping its settings."""
+    inherited = ((self._get_resolved_defaults().get("telemetry") or {}).get("sinks") or {})
+    telemetry = self.raw_data.setdefault("telemetry", {})
+    own = telemetry.get("sinks") if isinstance(telemetry.get("sinks"), dict) else {}
+    if name in inherited:
+        own[name] = {**(own.get(name) or {}), "enabled": False}
+        telemetry["sinks"] = own
+    else:
+        own.pop(name, None)
+    self._mark_dirty()
+    QTimer.singleShot(0, self._render_boxes)
+
+
 def _on_recorded_metrics_changed(self, metrics):
     if self._block_updates:
         return
@@ -1412,10 +1322,13 @@ def _on_recorded_metrics_changed(self, metrics):
 def add_block(self, block_name: str):
     """Add an optional configuration block to the open experiment."""
     if block_name == "objective":
-        online = (self.raw_data.get("paradigm") or self._inherited_paradigm()) == "online_rl"
+        from src.app.pipeline.objective import reported_metric
+
+        paradigm = self.raw_data.get("paradigm") or self._inherited_paradigm()
+        online = paradigm == "online_rl"
         self.raw_data["objective"] = {
             "component": "learning_curve" if online else "final_metric",
-            "params": {} if online else {"metric": "val/loss"},
+            "params": {} if online else {"metric": reported_metric({"paradigm": paradigm})},
         }
     elif block_name == "trainer":
         self.raw_data["trainer"] = {"accelerator": "cpu", "max_epochs": 25}
@@ -1448,7 +1361,7 @@ def add_block(self, block_name: str):
         env_name = (
             self.env_selection() or self._get_explicit_env() or self._inherited_env() or self._group_name() or "dataset"
         )
-        self.raw_data["dataset_path"] = self._get_resolved_defaults().get("dataset_path") or f"src/usr/datasets/{env_name}"
+        self.raw_data["dataset_path"] = self._get_resolved_defaults().get("dataset_path") or workspace_layout("datasets", env_name)
     elif block_name == "params":
         self._show_empty_shared_params = True
         self.raw_data.setdefault("methods", {})["params"] = {}
@@ -1460,6 +1373,8 @@ def add_block(self, block_name: str):
         self.raw_data["monitors"] = {}
     elif block_name == "monitors":
         self.raw_data.setdefault("telemetry", {})["monitors"] = {"enabled": True, "disabled": []}
+    elif block_name == "sinks":
+        self.raw_data.setdefault("telemetry", {})["sinks"] = {}
     self._mark_dirty()
     self._render_boxes()
 
@@ -1547,53 +1462,25 @@ def _add_universal_param(self, key, value=None):
 
 
 def _resolve_default_param_value(self, method_name: str, param_key: str):
-    """Look up hierarchical default for param_key:
-    1. methods.params in current file
-    2. Group _base.yaml (methods.params or methods[method_name])
-    3. agent/<agent>.yaml profile
-    4. model/<model>.yaml profile
-    5. Known defaults fallback
-    """
-    methods = self.raw_data.get("methods")
-    if isinstance(methods, dict):
-        univ_params = methods.get("params")
-        if isinstance(univ_params, dict) and param_key in univ_params:
-            return univ_params[param_key]
-
-    m_spec = (
-        methods.get(method_name) if isinstance(methods, dict) and isinstance(methods.get(method_name), dict) else {}
-    )
-    agent_name, _ = component_selection(m_spec.get("agent"))
-    model_name, _ = component_selection(m_spec.get("model"))
-
+    """The value a newly added parameter starts from: what the method would otherwise train with."""
+    spec = self._effective_method(method_name)
+    agent_name, agent_params = component_selection(spec.get("agent"))
+    model_name, model_params = component_selection(spec.get("model"))
+    for values in (spec, agent_params, model_params):
+        if param_key in values:
+            return copy.deepcopy(values[param_key])
     tree = self.tree
-    group = self._group_name()
 
-    # 2. Group _base.yaml
-    if tree and group:
-        base_data = _read_group_base(tree, group)
-        base_methods = base_data.get("methods")
-        if isinstance(base_methods, dict):
-            base_params = base_methods.get("params")
-            if isinstance(base_params, dict) and param_key in base_params:
-                return base_params[param_key]
-            if method_name in base_methods and isinstance(base_methods[method_name], dict):
-                if param_key in base_methods[method_name]:
-                    return base_methods[method_name][param_key]
-
-    # 3. Agent profile: agent/<agent>.yaml
     if tree and agent_name:
         agent_params = tree.agent_hyperparameters(agent_name)
         if param_key in agent_params:
             return agent_params[param_key]
 
-    # 4. Model profile: model/<model>.yaml
     if tree and model_name:
         model_params = tree.model_parameters(model_name)
         if param_key in model_params:
             return model_params[param_key]
 
-    # 5. Generic fallback
     known = {
         "lr": 0.0003,
         "learning_rate": 0.0003,
@@ -1694,11 +1581,10 @@ def _set_method_model(self, method_name: str, model_name: str) -> None:
 def _pin_fields_the_paradigm_forbids(self, rules):
     """Write legal values for the fields the chosen paradigm disables.
 
-    The root config.yaml defaults eval_episodes to 100 for the online case.
-    A config that simply omits it inherits that and is rejected before
-    training starts, which is why the shipped offline and supervised bases pin it.
-    Marking the field "not used" in the panel is not enough on its own:
-    the inherited value still reaches the backend.
+    A config that omits such a field inherits its value from the global or group
+    defaults, and a nonzero one is rejected before training starts. Marking the
+    field "not used" in the panel is not enough on its own: the inherited value
+    still reaches the backend.
 
     Switching back to a paradigm that allows a field clears the pin, but only
     while it still holds the value set here, so a deliberate choice survives.
@@ -1710,40 +1596,22 @@ def _pin_fields_the_paradigm_forbids(self, rules):
             self.raw_data.pop(name, None)
 
 
-def _reconcile_group_base(self):
-    """Re-pin a group base against whatever paradigm it currently declares.
-
-    _on_paradigm_changed covers picking a paradigm, but not a base that
-    already had one - an older group, or one where only the environment was
-    changed. Those keep inheriting eval_episodes: 100 and stay unrunnable,
-    so the base is reconciled whenever it is saved.
-
-    Only _base.yaml: the pin belongs on the file that binds the paradigm,
-    and experiments inherit it.
-    """
-    if not self._is_base_config():
-        return
-    paradigm = self.raw_data.get("paradigm")
-    tree = self.tree
-    if tree and isinstance(paradigm, str) and paradigm in tree.paradigms:
-        self._pin_fields_the_paradigm_forbids(tree.paradigms[paradigm])
-
-
-def _drop_empty_methods(self):
-    """Remove a methods block with nothing in it.
-
-    Preserves methods if it has non-empty universal params or concrete methods.
-    """
-    methods = self.raw_data.get("methods")
-    if not isinstance(methods, dict):
-        return
-    if "params" in methods and not methods["params"]:
-        methods.pop("params", None)
-    if not methods:
-        self.raw_data.pop("methods", None)
+def _drop_emptied_blocks(self):
+    """Remove blocks this session's edits emptied. An empty block the file already had stays."""
+    saved = yaml.safe_load(self._source_text) or {}
+    for path in (("description",), ("resources",), ("trainer",), ("methods", "params"), ("methods",)):
+        value = lookup(self.raw_data, path)
+        if value in ("", {}) and lookup(saved, path) != value:
+            lookup(self.raw_data, path[:-1]).pop(path[-1])
 
 
 def _compatibility_draft(self) -> dict:
     """The experiment as composed so far: inherited defaults with this document's values over them."""
     from src.app.pipeline.config import deep_merge
     return deep_merge(self._get_resolved_defaults(), self.raw_data)
+
+
+def _effective_method(self, method_name: str) -> dict:
+    """One method's settings as launched, with shared and inherited ones merged in by the pipeline."""
+    from src.app.pipeline.config import parse_methods_dict
+    return parse_methods_dict(self._compatibility_draft(), paths=self._loader_paths()).get(method_name) or {}

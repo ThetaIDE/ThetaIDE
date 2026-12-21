@@ -1,10 +1,15 @@
 """Component-owned site defaults and named Hydra profiles."""
-from pathlib import Path
 import json
+from pathlib import Path
+
 import yaml
 from omegaconf import OmegaConf
-from .storage import safe_path
+
 from src.app.core.provider_discovery import discovery_cached
+from src.app.workspace import workspace_layout
+
+from .storage import safe_path
+
 
 @discovery_cached
 def all_profiles(paths):
@@ -12,7 +17,7 @@ def all_profiles(paths):
     resolver = paths.config_resolver()
     def resolve(selector):
         resolved = resolver.resolve(selector)
-        return resolved.file if resolved is not None else paths.config / selector
+        return resolved.file if resolved is not None else paths.config_location(selector)
     return {Path(selector).relative_to("site").with_suffix("").as_posix(): resolve(selector)
             for selector in resolver.selectors("site")}
 
@@ -56,17 +61,25 @@ def defaults_path(root, site):
     return paths.resolve_config(f'site/{component}/_defaults.yaml')
 
 
+def _default_resources(root, scheduler):
+    """The defaults of the allocation settings `scheduler` declares, as a new site's `resources`."""
+    from src.app.verifier.components import scheduler_settings
+    declared = (scheduler_settings({'scheduler': scheduler}, _paths(root)).get('resources') or {}).get('properties') or {}
+    defaults = {key: schema['default'] for key, schema in declared.items() if 'default' in schema}
+    return {'resources': defaults} if defaults else {}
+
+
 def create(root, name, data=None, variants=None, *, scheduler=None):
     """Author a site component. `scheduler` names an installed scheduler capability;
     omitted, the profile records none and launch reports the missing selection."""
-    component = safe_path(root, 'src/usr/sites/' + name)
+    component = safe_path(root, workspace_layout('components', name))
     directory = component / 'configs/site' / name
     directory.mkdir(parents=True, exist_ok=True)
-    data = dict(data or {'scheduler': scheduler, 'venv_dir': 'venv', 'resources': {'nodes': 1, 'cores': 4, 'gpus': 0, 'memory': '8G', 'time': '01:00:00'}})
+    data = dict(data or {'scheduler': scheduler, 'venv_dir': 'venv', **_default_resources(root, scheduler)})
     data.setdefault('connection', {'host': None, 'remote_root': None, 'python': 'venv/bin/python3',
-        'ssh_config': f'src/usr/sites/{name}/ssh_config', 'ssh_connect_timeout_seconds': 60,
+        'ssh_config': workspace_layout('components', name, 'ssh_config'), 'ssh_connect_timeout_seconds': 60,
         'rsync_executable': 'rsync', 'remote_rsync': 'rsync'})
-    data.setdefault('shortcuts', {'directory': f'src/usr/sites/{name}/bin'})
+    data.setdefault('shortcuts', {'directory': workspace_layout('components', name, 'bin')})
     note = '' if data.get('scheduler') else '# Set scheduler to the capability ID of an installed scheduler component.\n'
     (directory / '_defaults.yaml').write_text('# @package site\n' + note + yaml.safe_dump(data, sort_keys=False))
     for profile, overrides in {'default': {}, **(variants or {})}.items():

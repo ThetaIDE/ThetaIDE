@@ -15,12 +15,13 @@ import pytest
 from src.app.sites import execution, transfer
 from src.app.sites.__main__ import main
 from src.app.sites.storage import read_json, results_root, workspace_id, write_json
+from src.app.workspace import LAYOUT_VERSION, workspace_layout
+from workspace_helpers import workspace
 
 
 def project(root):
-    (root / 'src/usr/config').mkdir(parents=True)
-    (root / 'src/usr/config/config.yaml').write_text('defaults: [{site: local}]\n')
-    workspace_id(root)
+    (root / workspace_layout('profiles')).mkdir(parents=True)
+    workspace(root)
     from component_fixtures import install_fixture
     install_fixture(root, 'batch-scheduler', root.parent / (root.name + '-archives'))
     return root
@@ -34,10 +35,10 @@ def managed(root, execution_id, *, state='completed', experiment='demo/exp', sea
     for category, relative, data in (('metrics', f'logs/demo/{result_id}/metrics.csv', b'step\n1\n'),
                                      ('checkpoints', f'checkpoints/demo/{result_id}/model.ckpt', b'weights')):
         sha = hashlib.sha256(data + execution_id.encode()).hexdigest()
-        source = f'src/usr/results/sites/{execution_id}/objects/{sha}'
+        source = f'{workspace_layout("results")}/sites/{execution_id}/objects/{sha}'
         (work / source).parent.mkdir(parents=True, exist_ok=True)
         (work / source).write_bytes(data + execution_id.encode())
-        files.append({'path': 'src/usr/results/' + relative, 'size': len(data) + 32, 'sha256': sha,
+        files.append({'path': workspace_layout('results') + '/' + relative, 'size': len(data) + 32, 'sha256': sha,
                       'chunks': [{'source': source, 'sha256': sha, 'size': len(data) + 32}], 'category': category})
     write_json(results_root(work) / 'sites' / execution_id / 'publication.json',
                {'schema': 'theta.publication/v1', 'execution_id': execution_id, 'sealed': sealed, 'files': files})
@@ -55,7 +56,7 @@ def site(tmp_path, monkeypatch):
     """A remote project reached through the real site command line, and a local workspace."""
     remote, local = project(tmp_path / 'remote'), tmp_path / 'local'
     local.mkdir()
-    write_json(local / '.thetaide/workspace.json', {'id': workspace_id(remote)})
+    write_json(local / workspace_layout('identity'), {'id': workspace_id(remote), 'layout': LAYOUT_VERSION})
     transfer.configure(local, 'cluster', 'fake-cluster', '/unused')
     calls = []
 
@@ -94,7 +95,7 @@ def test_listing_holds_each_manifest_once_and_a_metrics_sync_picks_from_it(site)
     assert not any('category' in item for item in listing['files'])
     result = transfer.sync(local, 'cluster', 'metrics')
     assert result['transferred'] == 1 and not result['cleaned']
-    assert (local / 'src/usr/results/logs/demo' / ('exp__' + 'a' * 32) / 'metrics.csv').is_file()
+    assert (local / workspace_layout('results', 'logs/demo') / ('exp__' + 'a' * 32) / 'metrics.csv').is_file()
     assert not read_json(execution.receipt_path(local, 'a' * 32)).get('results_synced_at')
     status = read_json(local / '.thetaide/site_sync.json')['cluster']['executions'][0]
     assert status['publication_manifest']['sealed'] and 'files' not in status['publication_manifest']
@@ -171,7 +172,7 @@ def test_a_cleaned_record_never_overwrites_downloaded_manifests(site):
 
 
 def test_an_outdated_site_asks_for_a_push(tmp_path, monkeypatch):
-    write_json(tmp_path / '.thetaide/workspace.json', {'id': 'x'})
+    write_json(tmp_path / workspace_layout('identity'), {'id': 'x', 'layout': LAYOUT_VERSION})
     monkeypatch.setattr(transfer, 'connection', lambda *_: {'host': 'cluster', 'remote_root': '/project'})
     def remote(*_args, **_kwargs):
         raise RuntimeError('usage: __main__.py _index\n__main__.py: error: unrecognized arguments: --known')
@@ -291,5 +292,5 @@ def test_a_failed_run_is_freed_once_its_partial_results_are_here(site):
     # A failed study keeps its publication: a continuation reads it.
     assert [item['execution_id'] for item in result['cleaned']] == [failed]
     assert not (results_root(work) / 'sites' / failed).exists() and (results_root(work) / 'sites' / study).exists()
-    assert (local / 'src/usr/results/checkpoints/demo' / ('exp__' + failed) / 'model.ckpt').is_file()
+    assert (local / workspace_layout('results', 'checkpoints/demo') / ('exp__' + failed) / 'model.ckpt').is_file()
     assert read_json(execution.receipt_path(local, failed))['remote_cleaned_at']

@@ -8,6 +8,7 @@
   "icon": "documentation",
   "kind": "plugin",
   "entry_point": "DocumentationPlugin",
+  "commands": ["help.documentation"],
   "storage_version": 3,
   "api_version": 1,
   "sdk": ">=3.0,<4"

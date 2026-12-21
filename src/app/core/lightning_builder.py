@@ -119,9 +119,8 @@ def configured_evaluator_callbacks(cfg) -> list[Callback]:
     if isinstance(spec, str):
         name, params = spec, {}
     elif isinstance(spec, (dict, DictConfig)):
-        name = spec.get("name") or spec.get("class") or spec.get("type")
-        params = dict(spec.get("params") or {})
-        params.update({key: value for key, value in spec.items() if key not in ("name", "class", "type", "params")})
+        from src.app.verifier.language import selection_name, settings_of
+        name, params = selection_name(spec), settings_of(spec)
     else:
         raise ValueError("evaluator must be a registered name or a name/params mapping")
     if not name:
@@ -218,7 +217,6 @@ def _record_only(logger_, selection):
 
 def setup_loggers(cfg, results_root):
     from src.app.telemetry.selection import selection_from_config
-    from src.app.core.run_logger_plugins import RunLoggerContext, create_run_loggers
 
     selection = selection_from_config(cfg)
     method_name = get_method_name(cfg)
@@ -239,33 +237,20 @@ def setup_loggers(cfg, results_root):
         if version:
             logger_kwargs["version"] = version
     loggers = [_record_only(CSVLogger(log_dir, name=method_name, **logger_kwargs), selection)]
-    run_context = RunLoggerContext(
-        results_root=Path(results_root).resolve(),
-        group_name=group_name,
-        experiment_id=exp_id,
-        method_name=method_name,
-    )
-    loggers.extend(
-        _record_only(logger_, selection)
-        for logger_ in create_run_loggers(cfg, run_context)
-    )
-    telemetry_logger = _telemetry_logger(cfg, loggers[0], method_name)
-    if telemetry_logger is not None:
-        loggers.append(telemetry_logger)
+    loggers.append(_telemetry_logger(cfg, loggers[0], method_name))
     return loggers
 
 
 def _telemetry_logger(cfg, csv_logger, method_name):
-    """A ThetaLogger writing the run's other telemetry sinks (events.jsonl by default) into the CSVLogger's
-    version folder. CSVLogger itself stays the metrics.csv writer, so the "csv" sink is left out here."""
+    """A ThetaLogger writing the run's other telemetry sinks (events.jsonl and the experiment's package
+    sinks) into the CSVLogger's version folder. CSVLogger itself stays the metrics.csv writer, so the
+    "csv" sink is left out here."""
     from src.app.telemetry import settings_from_config
     from src.app.telemetry.lightning import ThetaLogger
     from src.app.telemetry.selection import selection_from_config
 
     sinks, system_interval = settings_from_config(cfg)
     sinks = [s for s in sinks if s != "csv"]
-    if not sinks:
-        return None
     try:
         config = OmegaConf.to_container(cfg, resolve=True)
     except Exception:  # an interpolation that cannot resolve outside Hydra: keep it unresolved

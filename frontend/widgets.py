@@ -1,13 +1,58 @@
 import math
 import re
-from PyQt6.QtCore import Qt, QEvent, QRect, QRectF, QSize, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QDoubleValidator, QPainter, QPen, QSyntaxHighlighter, QTextCharFormat, QTextOption
+from PyQt6.QtCore import Qt, QEvent, QRect, QRectF, QSize, QTimer, pyqtProperty, pyqtSignal
+from PyQt6.QtGui import QColor, QDoubleValidator, QFont, QFontMetrics, QPainter, QPen, QSyntaxHighlighter, QTextCharFormat, QTextOption
 from PyQt6.QtWidgets import (
     QWidget, QLabel, QVBoxLayout, QHBoxLayout, QFrame, QAbstractButton,
     QComboBox, QDoubleSpinBox, QSpinBox, QTableWidgetItem, QScrollArea,
     QToolButton, QMenu, QInputDialog, QAbstractSpinBox, QTextEdit, QSizePolicy, QLineEdit, QLayout,
+    QStyledItemDelegate, QTableWidget,
 )
 from .theme import theme_color
+
+
+def clear_layout(layout: QLayout) -> None:
+    """Empty the layout and schedule its widgets and child layouts for deletion."""
+    while layout.count():
+        item = layout.takeAt(0)
+        widget, child = item.widget(), item.layout()
+        if widget is not None:
+            widget.hide()  # A queued show could open a detached widget as a window.
+            widget.setParent(None)
+            widget.deleteLater()
+        elif child is not None:
+            clear_layout(child)
+            child.deleteLater()
+
+
+class _MetricCellDelegate(QStyledItemDelegate):
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        if self.parent().comparisonTypography:
+            option.displayAlignment = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            if hasattr(QFont, "setFeature"):
+                font = option.font
+                font.setFeature(QFont.Tag("tnum"), 1)
+                option.font = font
+                option.fontMetrics = QFontMetrics(font)
+
+
+class MetricComparisonTable(QTableWidget):
+    """A comparison table whose body cells contain numeric measurements."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._comparison_typography = False
+        self.setItemDelegate(_MetricCellDelegate(self))
+
+    @pyqtProperty(bool)
+    def comparisonTypography(self):
+        return self._comparison_typography
+
+    @comparisonTypography.setter
+    def comparisonTypography(self, enabled):
+        self._comparison_typography = enabled
+        self.viewport().update()
 
 
 class _WheelNeedsFocus:
@@ -339,76 +384,37 @@ class HierarchicalComboBox(ComboBox):
 class SmoothScrollArea(QScrollArea):
     """QScrollArea that respects pixelDelta for high-precision, smooth trackpad and mouse scrolling."""
 
+    def _scroll_delta(self, delta, *, pixels):
+        handled = False
+        for amount, get_bar in ((delta.y(), self.verticalScrollBar), (delta.x(), self.horizontalScrollBar)):
+            if not amount:
+                continue
+            bar = get_bar()
+            if bar.maximum() <= 0:
+                continue
+            if not pixels:
+                step = bar.singleStep() if bar.singleStep() > 0 else 20
+                amount = round(amount / 120.0 * step * 2)
+            bar.setValue(bar.value() - amount)
+            handled = True
+        return handled
+
+    def _handle_wheel(self, event):
+        if self._scroll_delta(event.pixelDelta(), pixels=True) or self._scroll_delta(
+            event.angleDelta(), pixels=False
+        ):
+            event.accept()
+            return True
+        return False
+
     def viewportEvent(self, event):
-        if event.type() == event.Type.Wheel:
-            pixel_delta = event.pixelDelta()
-            if not pixel_delta.isNull():
-                handled = False
-                if pixel_delta.y() != 0 and self.verticalScrollBar().maximum() > 0:
-                    bar = self.verticalScrollBar()
-                    bar.setValue(bar.value() - pixel_delta.y())
-                    handled = True
-                if pixel_delta.x() != 0 and self.horizontalScrollBar().maximum() > 0:
-                    hbar = self.horizontalScrollBar()
-                    hbar.setValue(hbar.value() - pixel_delta.x())
-                    handled = True
-                if handled:
-                    event.accept()
-                    return True
-            angle_delta = event.angleDelta()
-            if not angle_delta.isNull():
-                handled = False
-                if angle_delta.y() != 0 and self.verticalScrollBar().maximum() > 0:
-                    bar = self.verticalScrollBar()
-                    step = bar.singleStep() if bar.singleStep() > 0 else 20
-                    delta = int(round(angle_delta.y() / 120.0 * step * 2))
-                    bar.setValue(bar.value() - delta)
-                    handled = True
-                if angle_delta.x() != 0 and self.horizontalScrollBar().maximum() > 0:
-                    hbar = self.horizontalScrollBar()
-                    step = hbar.singleStep() if hbar.singleStep() > 0 else 20
-                    delta = int(round(angle_delta.x() / 120.0 * step * 2))
-                    hbar.setValue(hbar.value() - delta)
-                    handled = True
-                if handled:
-                    event.accept()
-                    return True
+        if event.type() == event.Type.Wheel and self._handle_wheel(event):
+            return True
         return super().viewportEvent(event)
 
     def wheelEvent(self, event):
-        pixel_delta = event.pixelDelta()
-        if not pixel_delta.isNull():
-            handled = False
-            if pixel_delta.y() != 0 and self.verticalScrollBar().maximum() > 0:
-                bar = self.verticalScrollBar()
-                bar.setValue(bar.value() - pixel_delta.y())
-                handled = True
-            if pixel_delta.x() != 0 and self.horizontalScrollBar().maximum() > 0:
-                hbar = self.horizontalScrollBar()
-                hbar.setValue(hbar.value() - pixel_delta.x())
-                handled = True
-            if handled:
-                event.accept()
-                return
-        angle_delta = event.angleDelta()
-        if not angle_delta.isNull():
-            handled = False
-            if angle_delta.y() != 0 and self.verticalScrollBar().maximum() > 0:
-                bar = self.verticalScrollBar()
-                step = bar.singleStep() if bar.singleStep() > 0 else 20
-                delta = int(round(angle_delta.y() / 120.0 * step * 2))
-                bar.setValue(bar.value() - delta)
-                handled = True
-            if angle_delta.x() != 0 and self.horizontalScrollBar().maximum() > 0:
-                hbar = self.horizontalScrollBar()
-                step = hbar.singleStep() if hbar.singleStep() > 0 else 20
-                delta = int(round(angle_delta.x() / 120.0 * step * 2))
-                hbar.setValue(hbar.value() - delta)
-                handled = True
-            if handled:
-                event.accept()
-                return
-        super().wheelEvent(event)
+        if not self._handle_wheel(event):
+            super().wheelEvent(event)
 
 
 def label(text, kind=None, wrap=False):

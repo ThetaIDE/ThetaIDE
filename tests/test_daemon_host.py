@@ -43,7 +43,6 @@ def test_plugins_add_their_own_options_and_the_host_hands_them_over(tmp_path, mo
     import src.app.components.transactions as transactions
     import src.app.core.provider_catalog as provider_catalog
     import src.app.core.provider_loader as provider_loader
-    import src.app.core.run_logger_plugins as run_logger_plugins
 
     class Server:
         @staticmethod
@@ -53,7 +52,7 @@ def test_plugins_add_their_own_options_and_the_host_hands_them_over(tmp_path, mo
     leased, served = [], []
     monkeypatch.setattr(provider_catalog, "get_catalog", lambda paths: SimpleNamespace(packages=[package("mcp")]))
     monkeypatch.setattr(provider_loader, "load_capability", lambda p, c, paths=None: Server)
-    monkeypatch.setattr(run_logger_plugins, "plugin_enabled", lambda pid: True)
+    monkeypatch.setattr(daemon, "plugin_enabled", lambda pid: True)
     monkeypatch.setattr(transactions, "provider_lease",
                         lambda paths, ids, purpose: leased.append(ids) or contextlib.nullcontext())
     monkeypatch.setattr(daemon, "serve", lambda workspace, options, factories: served.append((options, factories)) or 0)
@@ -74,7 +73,7 @@ def test_plugins_add_their_own_options_and_the_host_hands_them_over(tmp_path, mo
 def test_stop_reads_the_daemons_own_record(tmp_path, monkeypatch):
     data = tmp_path / ".thetaide"
     assert daemon.stop_running(tmp_path, data, wait=0) == (False, f"No ThetaIDE daemon is running for {tmp_path}.")
-    data.mkdir()
+    data.mkdir(exist_ok=True)  # tmp_path is a workspace, so it may have its state folder already
     record = data / daemon.RECORD
     record.write_text(json.dumps({"pid": 999_999_999}))
     killed = []

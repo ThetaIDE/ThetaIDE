@@ -3,12 +3,12 @@
 A workflow runs experiments from the Experiments panel as nodes and passes artifacts between them. It never names a component: what a node can produce and accept comes from its components' declarations. The design and remaining steps are in the [workflows plan](../plans/development/WORKFLOWS_PLAN.md).
 
 ```bash
-python run_pipeline.py workflow "Workflows Dev/Online vs Offline"
+python run_pipeline.py workflow "Examples/Online vs Offline"
 ```
 
 ## The document
 
-A workflow is `src/usr/config/workflow/<group>/<name>.yaml`; its path is its identity.
+A workflow is `config/workflow/<group>/<name>.yaml`; its path is its identity.
 
 ```yaml
 description: DQN trains online; CQL learns offline from its experience.
@@ -17,8 +17,8 @@ params:                         # applied to every experiment node
   eval_episodes: 10
   eval_freq_steps: 5000
 nodes:
-  online:  {experiment: Workflows Dev/Online}
-  offline: {experiment: Workflows Dev/Offline, overrides: ["methods.CQL.agent.n_steps=5000"]}
+  online:  {experiment: Examples/Online}
+  offline: {experiment: Examples/Offline, overrides: ["methods.CQL.agent.n_steps=5000"]}
   compare:
     label: Online vs Offline    # the figure's name
     plot: convergence
@@ -65,7 +65,7 @@ Highest first:
 2. the node's `overrides`;
 3. the workflow's `params`;
 4. the experiment;
-5. its group defaults (`_base.yaml`);
+5. its group defaults (the `_base.yaml` of its folder and of the folders above it; see [the config language](CONFIG_LANGUAGE.md#where-an-experiments-settings-come-from));
 6. the framework defaults.
 
 Params and overrides are plain overrides, so a key a node's configuration lacks is rejected when it composes. The workflow owns result identity: `group`, `experiment_id`, `experiment_name` and `timestamp_experiment` are rejected in params and overrides. A key that a connection binds and that params or overrides also set is a preflight error. A `paired` connection also owns its target's seeds, so `seed`, `variability.training_seeds` and `variability.training_runs` in its params or overrides are errors too; it replaces any the experiment sets.
@@ -103,4 +103,4 @@ In Results, a workflow run's stamp folder is one row: selecting it selects every
 
 ## Plot nodes
 
-A plot node writes an ordinary Discussion figure, `src/usr/discussion/<group>/<name>/<stamp>/<label>.yaml`. Its `sources` hold one entry per method of each connected node from this run, such as `{target: "Workflows Dev/Online vs Offline/<stamp>/online", method: DQN}`. The engine builds the figure's spec once, so a figure that cannot draw fails the node, and saves it as `results/plots/<group>/<name>/<stamp>/<label>.vl.json`, the workflow run's combined result beside its node folders: the Vega-Lite spec with its data. The pipeline draws nothing; the desktop draws the spec when it is opened, in the Results preview or as the Discussion figure.
+A plot node writes an ordinary Discussion figure, `discussion/<group>/<name>/<stamp>/<label>.yaml`. Its `sources` hold one entry per method of each connected node from this run, such as `{target: "Workflows Dev/Online vs Offline/<stamp>/online", method: DQN}`. The engine builds the figure's spec once, so a figure that cannot draw fails the node, and saves it as `results/plots/<group>/<name>/<stamp>/<label>.vl.json`, the workflow run's combined result beside its node folders: the Vega-Lite spec with its data. The pipeline draws nothing; the desktop draws the spec when it is opened, in the Results preview or as the Discussion figure.

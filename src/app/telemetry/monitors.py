@@ -7,8 +7,8 @@ reads declarations and optional standalone catalogs, never model/runner modules.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any, Callable
 
 from .selection import ALWAYS_KEPT
@@ -200,8 +200,8 @@ _CATALOG_MODULES = {}
 
 def _catalog_outputs(package, entry, config, context):
     """Load only the declared lightweight file, bypassing package __init__."""
-    import runpy
     import copy
+    import runpy
     module, _, function = entry.partition(":")
     path = package.resource(module)
     stamp = (str(path), path.stat().st_mtime_ns, path.stat().st_size)
@@ -226,11 +226,12 @@ def available_monitors(cfg: dict, *, catalog=None, script: str | None = None,
     UI callers may collect standalone errors without losing component outputs;
     execution and validation remain strict when errors is omitted.
     """
+    import yaml
+    from omegaconf import OmegaConf
+
     from src.app.core.provider_catalog import get_catalog
     from src.app.pipeline.config import deep_merge, parse_methods_dict
     from src.app.pipeline.engine import DEFAULT_ENGINE_SCRIPT, resolve_engine
-    from omegaconf import OmegaConf
-    import yaml
 
     catalog = catalog or get_catalog()
     paths = catalog.paths
@@ -242,26 +243,17 @@ def available_monitors(cfg: dict, *, catalog=None, script: str | None = None,
         return (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.is_file() else {}
 
     def component(kind, value):
-        if isinstance(value, str):
-            selector, params = value, {}
-        elif isinstance(value, dict):
-            selector = next((value[key] for key in ("name", "type", "architecture", "algorithm", "component", "class", "base", "algo")
-                             if isinstance(value.get(key), str)), None)
-            params = value
-        else:
-            return {}, None
+        from src.app.verifier.language import profile_identity, selection_name
+        selector = selection_name(value)
+        params = value if isinstance(value, dict) else {}
         if not selector:
             return params, None
         profile = load_config({"algorithm": "agent", "datamodule": "data", "evaluator": "eval"}.get(kind, kind), selector)
         effective = deep_merge(profile, params)
         resolved = catalog.resolve(kind, selector)
-        if resolved is None:
-            for key in ("name", "type", "architecture", "algorithm"):
-                identity = effective.get(key)
-                if isinstance(identity, str):
-                    resolved = catalog.resolve(kind, identity)
-                    if resolved:
-                        break
+        identity = profile_identity(kind, effective)
+        if resolved is None and identity:
+            resolved = catalog.resolve(kind, identity)
         return effective, resolved
 
     specs = {}
@@ -333,7 +325,7 @@ def available_monitors(cfg: dict, *, catalog=None, script: str | None = None,
             value = context.get(key)
             for selected in value if isinstance(value, list) else [value]:
                 visit(kind, selected)
-        from src.app.monitoring.config import instances, model_defaults, model_capabilities, validate_context
+        from src.app.monitoring.config import instances, model_capabilities, model_defaults, validate_context
         try:
             configured = instances(context, defaults=model_defaults(context, catalog))
         except (ValueError, TypeError, KeyError, OSError) as exc:

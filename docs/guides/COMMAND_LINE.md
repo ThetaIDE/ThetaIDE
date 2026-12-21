@@ -1,0 +1,54 @@
+# Command-Line Workflows
+
+The desktop and terminal use the same experiment pipeline. Run `theta --help` for
+available commands and `theta launch --help` for orchestration overrides.
+
+## Workspaces
+
+Theta finds the workspace containing your current directory. Set `THETA_WORKSPACE`
+to use another workspace. `theta python`, `theta test`, and `theta pip` use Theta's
+Python environment.
+
+```bash
+theta workspace init PATH
+theta docs path
+```
+
+The workspace's `THETA.md` describes its layout and commands.
+The [installation guide](INSTALL.md) covers launch and workspace setup.
+
+## Running Experiments
+
+Pass a recipe selector such as `<group>/<experiment>` to `theta launch`. It matches
+the YAML path under the workspace's `experiments/` with the file extension removed. Include
+any intervening subfolders. The [first experiment guide](FIRST_EXPERIMENT.md) shows
+how to install the packages for this example.
+
+```bash
+theta validate theta_validation/success/online_smoke
+theta launch theta_validation/success/online_smoke total_timesteps=2000 seed=1
+theta runs list
+```
+
+Command-line runs with the same result ID replace that run's artifacts. Pass
+`experiment_id=<new name>` to keep a separate result. Repeated-seed runs get their
+own stamped folder. In the IDE, enable **Timestamp experiment** for separate launches.
+
+## Plotting and sweeps
+
+Choose plotters in **Figures and Tables** or in the recipe's `plots` block. Use
+`theta launch <group>/<experiment> plot_only=true` to regenerate the configured
+figures and tables for saved results.
+
+For a sweep, install a tuner component, select it in the recipe's `tuning` block,
+and declare each method's search ranges under `tune`. Launch the recipe with
+`theta launch`. If the selected tuner supplies a dashboard, use `dash=true` at
+launch or `dash_only=true` for a saved sweep. The [local tuning guide](LOCAL_RL_TUNING.md)
+has runnable examples.
+
+## Components and cluster jobs
+
+Use `theta component --help` for inspection, configuration, export, and installation.
+The [component development guide](COMPONENT_DEVELOPMENT.md) walks through an editable
+workspace copy. Use the [cluster jobs guide](CLUSTER_JOBS.md) to configure a site,
+submit a job, and sync its results.

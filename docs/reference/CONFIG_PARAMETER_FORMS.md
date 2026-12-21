@@ -1,43 +1,62 @@
 # Configuration parameter forms
 
-These interaction rules apply to experiment, group-default, component, plugin, and optional configuration boxes. Preserve box-specific layouts and specialized editors: Methods keeps its method cards, Figures and Tables keeps its two-column figure cards, and Recorded Metrics keeps its section/metric toggle picker. The Discussion tab's figure parameter box is an ordinary box titled with the figure's name (click the title to rename the figure), with schema groups (`x-theta-group`) as collapsible `IndentedHierarchyBlock`s captioned by `_collapsible_parameter_label`, as monitor sets are; its **Add figure** box holds one card per compatible plot component, as Methods holds method cards. The Workflows tab's **Workflow** box, at the top of the resizable middle column beside the diagram (`frontend/workflows/params.py`), is an ordinary box for the workflow-level parameters: required Name, Group and Timestamp (a `ToggleSlider`), an optional, row-filling Description, and Params, a parent row whose adder offers the settings every experiment node shares (never the workflow's identity keys) with each param a removable child in an `IndentedHierarchyBlock`. Below it, each connection has an ordinary box titled with its name (its `id`, or `from ⇒ to`; click the title to set the id), whose rows come from the connection's settings schema (`frontend/workflows/connection_params.py`). A plot node's inspector reuses the Discussion figure box without its sources (`frontend/workflows/plot_params.py`). Standardize their shared controls, not their entire presentation.
+These rules apply to every configuration box: experiment, group default, component, plugin, workflow, connection and discussion figure. Build them from the shared controls in `frontend/config_panel/`; don't create a separate implementation or style for one box. Exact widths, padding and hover geometry live in those controls and their tests, not here.
 
-- Use the shared `ToggleSlider` for boolean controls, including metric selectors; never introduce checkboxes.
-- Keep the experiment box's runtime boolean controls in a compact horizontal `FlowLayout` that wraps complete label/toggle/action groups with the available width. Their containers have transparent backgrounds, matching the card beneath them. Each available run-logger backend contributes one of these toggles, labelled by its capability `label` and hidden while its `activation_plugin` is disabled; it edits `logging.backends.<id>.enabled`, and the generic `logging` section omits that switch. The form names no backend.
-- Numeric parameter inputs throughout Theta use the shared `SpinBox`, `DoubleSpinBox`, or `integer_field` controls without up/down arrow buttons. Keep typed editing and numeric validation. The seed parameter has no Random action.
-- Keep card styling on `ConfigBox`; identify sections with `configSection`, preserving the shared `configBox` theme property.
-- Put the top-level parameter **+ immediately beside the box title**, before any stretch or trailing actions. It adds only top-level parameters. The Sweep box reveals this top-level adder on header hover; child-parameter adders remain visible.
-- Put a **+ beside a parameter with children**. It adds children to that parameter, not unrelated top-level fields. Scalar selectors such as Sampler and Component can also own child parameters.
-- Give every optional configured parameter an **× that appears on row hover**. The hover area is its own label/field row within its column, never the same horizontal band across the entire card. Reserve the action's space while hidden so fields do not shift. Required fields never get removal controls. Use component JSON Schema `required` declarations where available; specialized editors declare their required controls explicitly.
-- Render children in `IndentedHierarchyBlock`, with the same indentation increment at every depth. Insert groups as spanning form rows, never inside the parent's value column. Keep the parent header/selector outside its child block.
-- In experiments and group defaults, let the Description editor fill its row. Use the shared `ExpandingTextEdit` to wrap text and grow or shrink with its contents and available width, preserving typed line breaks. Below it, use the shared two-column layout with aligned physical rows for Paradigm, Environment, and Site. Keep Environment and its indented overrides (such as `num_envs`) together in the second column, and let Site fill the row under Paradigm beside those overrides, above the separator for trainer and run settings.
-- Always show Site in experiment and group-default boxes above the runtime separator. An absent selector inherits Local or the group site without creating an override. Resource overrides use its child controls and the shared nested form.
-- Integer editors must preserve the configured value exactly, including storage byte limits above Qt's 32-bit spin-box range. Use the shared `integer_field` factory for integer controls; it selects `IntegerField` for large values or schema bounds. Do not clamp a loaded value to a UI-only limit or convert it through floating point. Invalid edits must not change the stored YAML.
-- Align labels and editors consistently within each layout density. Ordinary forms share label/editor widths; two-column figure cards use the shared compact widths. Boolean toggles and rich editors retain their intrinsic shape. Use `_parameter_row(..., expand=True)` for fields such as Description that should fill the available row width.
-- Editors inside two-column layouts may shrink to the shared numeric field width to leave room for indentation, labels, and row actions. This includes selectors such as Site with both add and remove actions; keep them beside their labels at the normal card width. Shared forms wrap long rows when necessary. Parameter labels stay on one line and clip at their label column. Hovering the label reveals its text with 3 px vertical and 5 px horizontal padding above the editor without changing geometry; moving onto the editor hides the reveal. Editors otherwise remain clear of their labels.
-- Parameter labels support dragging after the platform's normal drag threshold, with no persistent handle or cursor affordance. Show a themed preview at the row's current width and scale, fading to the right; tall groups also fade downward. Reflow existing editors live, keeping child blocks with their parent. Reorder only within the originating sibling list in the same box and nesting level. Editors, toggles, disclosure buttons, and action buttons retain their own gestures. Escape or releasing outside that list cancels the move.
-- Save parameter display order per file and sibling list in `config_viewer.parameter_orders`, retaining positions for temporarily absent optional fields. Display ordering must not change YAML values, create inherited overrides, or mark the configuration dirty.
-- Structural updates must refresh dependent controls immediately, retain the viewport, and guard against reentrant rendering. Use a local box refresh when dependencies affect only that box; ordinary scalar edits and dragging must preserve existing editors.
-- Keep inherited defaults distinct from explicit overrides. Adding an override preserves its selector's component identity. Removing an optional override must not silently change another parameter.
+Some boxes keep their own overall layout and still use the shared controls inside it: Methods and **Add figure** (cards), Figures and Tables (two-column cards), and Recorded Metrics (toggle picker).
+
+## Controls
+
+- Booleans use the shared `ToggleSlider`, never a checkbox.
+- Numbers use the shared `SpinBox`, `DoubleSpinBox` or `integer_field`, without arrow buttons. `integer_field` also handles values above Qt's 32-bit range. Never clamp a loaded value or convert it through floating point.
+- An invalid edit leaves the stored YAML unchanged. The document asks the verifier (`setting_problem`) and shows its message on the field; a control's schema chooses only the control, never whether a value is valid.
+- Descriptions use `ExpandingTextEdit`, fill their row and keep typed line breaks.
+- A list of strings with known choices uses `ChoiceListEditor`; every change writes the whole list.
+- The seed parameter has no Random action.
+
+## Structure
+
+- Put the **+** for top-level parameters immediately beside the box title. Put a **+** beside any parameter that has children; it adds only that parameter's children. Scalar selectors can own children too.
+- Every optional configured parameter has an **×** that appears when its own row is hovered. Required fields never have one. Take `required` from the component's JSON Schema; specialized editors declare theirs.
+- Render children in `IndentedHierarchyBlock`, as spanning rows below the parent, with the same indentation at every depth.
+- Caption every parameter, including one that only holds others, with `ParameterLabel`, so a typography theme styles every key alike. Value editors enter rows through `configure_editor`, which marks them for the theme's value style.
+- Revealing a hover action must not move or resize the fields around it.
+- Align labels and editors within a form. Labels stay on one line and show their whole text. Two-column layouts collapse to one column when they no longer fit.
+- Experiment, sweep, variability and component boxes lay out their parameters in two columns. A description spans the box above them.
+- In a two-column layout, each editor sits at the right edge of its column, children included. Every row in the box reserves room for the widest set of row actions, so editors share one right edge whether or not their row has a **+** or **×**.
+- A focused text editor whose value doesn't fit grows to the left, up to its label, until the whole value shows. It returns to its usual width when focus leaves.
+- Experiment and group-default boxes put Paradigm, Environment and Site below the description, above the runtime settings. Site always shows; an absent selector inherits without writing an override.
+- Runtime toggles wrap as complete groups in a `FlowLayout`.
+- The Destinations box (`sections/sinks.py`, added from **Add Overrides → Destinations**) edits `telemetry.sinks`. Its `+` lists the installed telemetry sinks and adds an instance named after the sink (`<sink>_2` for a second one), filled with the defaults its `parameter_schema` declares. Each instance row shows the capability `label`, an on switch for `enabled` and a `×` that deletes an own instance or turns an inherited one off. Its settings render with the shared controls, typed by the sink's `parameter_schema` when it declares one. The form names no sink.
+
+## Values and overrides
+
+- A value the file sets is always shown, as a dedicated control or a generic row, even when its section would otherwise hide it.
+- Take inherited values from `ConfigViewer.inheritance`, which the launch composer produces, and name the file each comes from. The Inherited Settings box (`sections/inherited.py`) lists all of them, so a setting without its own control is still visible.
+- Never judge a config in the panel. Show the problems the [verifier](CONFIG_LANGUAGE.md) reports (`sections/problems.py`), and take the settings a menu offers from its language and the component's declaration.
+- Keep inherited defaults distinct from explicit overrides. Rendering an inherited value never writes an override or marks the document dirty.
+- Opening a file never changes it, and saving changes only what the user edited. Keep settings that repeat a default, comments and formatting. Edit methods that share a YAML anchor separately.
+- Adding an override keeps its selector's component identity. Removing one never silently changes another parameter.
+- A structural change refreshes dependent controls at once and keeps the scroll position. An ordinary scalar edit keeps the existing editors.
+- Parse YAML only in explicit raw-value dialogs. Text such as `"false"` stays text.
+
+## Reordering
+
+- Dragging a label reorders it among its siblings in the same box and nesting level. Children move with their parent. Escape, or releasing outside the list, cancels.
+- The order is saved per file and sibling list in `config_viewer.parameter_orders`. It never changes YAML values or marks the document dirty.
+
+## Component and resource pickers
+
 - A component's required component-valued parameters use `x-theta-domain: <kind>` (for example `model`) with the containing schema's `required` list. The existing model adapter keeps their pickers visible even without an explicit override, suppresses removal, and exposes the selected model's nested parameters through the ordinary child adder. A mapping that represents a selected model declares a required nonempty `name`. Rendering an inherited selection must not write an override or dirty the document.
-- Swept parameters show the sweep-type selector as a compact subtitle below the parameter label. Put range bounds inline as `(lower, upper)`, with optional step controls alongside them. Sweep numeric bounds, steps, and list entries grow from their compact minimum to fit the text being typed, including intermediate decimal zeros; measure the actual editor font and avoid duplicate padding on numeric controls. Lists use comma-separated, content-sized editors (retaining dropdown choices where available), a trailing **+**, and the shared `FlowLayout` to wrap complete entries. Configure-sweep buttons and sweep-list entry removal buttons float outside their entry/row on hover, without occupying layout space in either state. They remain on the same line and clickable beyond the entry bounds. Once revealed, their hover area extends continuously from the owning row across the gap to the floating button, and ends when the pointer leaves that combined area; revealing them must not resize entries, wrap a flow line, or activate a layout synchronously. Ordinary parameter removal buttons retain fixed slots; their reserved width does not change on hover. Center add buttons with the editors on their flow line, use a transparent, borderless sweep-type subtitle, and keep added steps/list entries in the owning sweep row as it wraps. Preserve the underlying unswept value. Use shared numeric controls for bounds, including scientific notation and exact large integers; invalid edits must not change YAML.
-- Sweep mode follows the presence of `tuning` in the composed experiment, including group defaults imported through Hydra. Do not render a separate `sweep` or `tuning.enabled` control. An explicit `tuning: null` masks inherited tuning; removing the sweep component creates that mask when needed. Box visibility and objective-only scoring do not determine sweep mode.
 - A parameter with `x-theta-resource: <name>` is a picker of that [workspace resource's](COMPATIBILITY_REQUIREMENTS.md#workspace-resources) entries, in nested directory menus through the shared `HierarchicalComboBox` (including parameter-add dialogs). Selections store the full entry ID (`cartpole/anticipatory_v1`). A value that is not an entry, such as a bare name the package resolves itself, stays as written and visible. An `open-in-editor` action on it opens the selected entry, or the user's directory for that resource when nothing matches. Core does not interpret entries.
 - Component pickers (agent, model, environment, data module, and `x-theta-domain` references) apply [compatibility requirements](COMPATIBILITY_REQUIREMENTS.md) against the current draft: omit candidates with block findings, and mark candidates with warn findings through `controls.mark_candidates` (warning icon and tooltip). Show the findings of a current selection inline with `controls.compatibility_status`. An existing selection stays visible even when it is incompatible. Forms never run preflight hooks.
 
-Shared implementation lives in `frontend/config_panel/`; import these names from their own modules, not through `config_viewer.py`:
+## Sweeps
 
-- `controls.py`: `ConfigBox.set_header` / `_parameter_header` own titles; `ParameterRow`, `ParameterForm` and `IndentedHierarchyBlock` own geometry at construction. There is no post-render standardization pass. Long labels clip to one line and reveal over the field on label hover only. Ordinary label columns start at 180 px and compact columns at 120 px, growing together from measured label text up to 240 px; editors use 220/140 px; method forms declare their specialized editor width.
-- `rendering.py`: `ParameterNode` / `render_nodes` own ordinary recursive presentation. Declare parent/child membership through nodes or `ParameterForm.add_parameter` / `add_children`, independently of adjacent Qt items. Model and shared-method adapters use the same renderer.
-- `editors.py`, `document.py`, `bindings.py` and `domain.py`: typed editor commits, validation, explicit/inherited values and domain capabilities. Parse YAML only in explicit raw-value dialogs. Invalid number/list drafts leave storage unchanged; text such as `"false"` remains text. A list of strings with known choices (`items.enum`, or choices a box supplies, such as the Discussion box's logged methods) uses `ChoiceListEditor`: content-sized entries with **×**, wrapped by `FlowLayout`, and a trailing **+** offering the remaining choices and a typed entry. Every change writes the whole list.
-- `layout.py`: responsive regions and explicit physical row slots. Context dragging retains cross-column movement through mutable slots in logical order; resizing preserves that order. Collapse to one column when the measured row minimums cannot fit. Each nested child row consumes an alignment slot.
-- `sections/`: section composition and explicit rich-editor/domain hooks. Specialized compositions reuse shared controls for ordinary parameters.
+- Sweep mode follows the presence of `tuning` in the composed experiment, including group defaults imported through Hydra. Do not render a separate `sweep` or `tuning.enabled` control. An explicit `tuning: null` masks inherited tuning; removing the sweep component creates that mask when needed. Box visibility and objective-only scoring do not determine sweep mode.
+- A swept parameter shows its sweep type under its label, range bounds inline as `(lower, upper)`, and list entries that wrap with a trailing **+**. Keep the underlying unswept value.
+- Bounds use the shared numeric controls, including scientific notation and exact large integers.
 
-`frontend/parameter_reorder.py` owns logical sibling groups, live form/region/flow reordering, drag previews, cancellation, and edge scrolling. Regions declare their logical groups before placement. `_setup_parameter_reordering` persists stable path/region scopes. The sweep editor uses `_refresh_sweep_box` for declared `when` dependencies, including non-selector dependencies. Shared expanding text editors notify their owning layouts of content-height changes, preserving sibling placement on native Qt as text grows.
-
-See the [implementation and extension guide](../development/CONFIG_PANEL_IMPLEMENTATION_STATUS.md) for the section/path inventory, normalization decisions, extension recipe and verification limits.
-
-When adding or changing a box, update the cross-box tests in `tests/test_parameter_forms.py`. Test placement, nested geometry, required/optional removal, hover stability, and actual add/edit/delete behavior. Do not create a separate implementation or style for a new box.
+### Tuner availability
 
 Tuner control availability follows [extension contributions/readiness v1](EXTENSION_CONTRIBUTIONS.md).
 Offer a new tuning block only when an enabled compatible provider contributes setup;
@@ -58,4 +77,16 @@ merely because one provider is available. Preserve saved options and range value
 keep ranges read-only until an explicit valid selection enables them. Selecting a
 provider refreshes method range controls as well as the tuner settings box.
 
-Edit-action wrappers have transparent backgrounds. Their pencil buttons reveal on row hover/focus and occupy layout space only while visible. Ordinary remove actions retain their reserved slots. Section reorder controls stack vertically before the title in a header slot that opens on title hover and collapses when the pointer leaves the title and controls.
+## Where the code lives
+
+| Module in `frontend/config_panel/` | Owns |
+| --- | --- |
+| `controls.py` | Box headers, rows, forms, indentation and sizing |
+| `rendering.py` | Recursive presentation from `ParameterNode` and `render_nodes`. Declare parent/child membership here, not through adjacent Qt items |
+| `editors.py`, `document.py`, `bindings.py`, `domain.py` | Typed edits, validation, explicit and inherited values |
+| `layout.py` | Responsive regions and row slots |
+| `sections/` | Section composition and specialized editors |
+
+Import from these modules, not through `config_viewer.py`. `frontend/parameter_reorder.py` owns dragging. The [extension guide](../development/CONFIG_PANEL_IMPLEMENTATION_STATUS.md) has the section inventory and the recipe for adding a parameter or section.
+
+When you add or change a box, update the cross-box tests in `tests/test_parameter_forms.py`: placement, nesting, required and optional removal, hover stability, and add, edit and delete behavior.

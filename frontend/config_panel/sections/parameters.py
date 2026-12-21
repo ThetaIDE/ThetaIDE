@@ -1,17 +1,19 @@
 """Configuration section composition using shared parameter controls."""
 
-import copy
 import json
 
 from PyQt6.QtWidgets import (
     QLineEdit,
 )
 
+from src.app.verifier.language import COMPONENT_KEYS
+
 from ...theme import theme_color
 from ...widgets import (
     label,
 )
 from ..catalogs import FIXED_BOX_KEYS
+from ..layout import _two_column_parameter_layout
 from ..controls import (
     ConfigBox,
     IndentedHierarchyBlock,
@@ -19,22 +21,6 @@ from ..controls import (
     _make_param_adder_button,
     _parameter_row,
 )
-
-
-def _without_path(mapping, path):
-    """A copy of ``mapping`` without ``path``, dropping mappings that become empty."""
-    result = copy.deepcopy(mapping)
-    parents = [result]
-    for key in path[:-1]:
-        child = parents[-1].get(key)
-        if not isinstance(child, dict):
-            return result
-        parents.append(child)
-    parents[-1].pop(path[-1], None)
-    for depth in range(len(path) - 1, 0, -1):
-        if parents[depth] == {}:
-            parents[depth - 1].pop(path[depth - 1], None)
-    return result
 
 
 def _render_remaining_sections(self):
@@ -56,16 +42,11 @@ def _render_remaining_sections(self):
         # The sweep has its own card; don't render it again as a generic section.
         leftovers.pop("tuning", None)
     leftovers.pop("variability", None)
-    if isinstance(leftovers.get("logging"), dict):
-        # The experiment card's run-logger toggles edit these switches.
-        for path, _label in self._run_logger_toggles():
-            leftovers["logging"] = _without_path(leftovers["logging"], path[1:])
-        if not leftovers["logging"]:
-            leftovers.pop("logging")
     leftovers.pop("objective", None)
     leftovers.pop("monitors", None)  # settings live under their stream controls
     if isinstance(leftovers.get("telemetry"), dict):  # telemetry.metrics has its own box (Recorded Metrics)
-        rest = {k: v for k, v in leftovers["telemetry"].items() if k not in ("metrics", "monitors")}
+        # Recorded Metrics, Monitors and Destinations have their own boxes.
+        rest = {k: v for k, v in leftovers["telemetry"].items() if k not in ("metrics", "monitors", "sinks")}
         if rest:
             leftovers["telemetry"] = rest
         else:
@@ -107,6 +88,7 @@ def _render_generic_boxes(self):
     box_props = ConfigBox()
     box_props.set_header("Parameters", add=self._dict_parameter_adder((), data))
 
+    description_form = ParameterForm()
     form = ParameterForm()
 
     desc = str(self.raw_data.get("description", "") or "").strip()
@@ -127,17 +109,17 @@ def _render_generic_boxes(self):
         }}
     """)
     desc_edit.textChanged.connect(lambda val: self._on_field_edited("description", val.strip()))
-    form.add_parameter(
-        ("description",), "Description", _parameter_row(desc_edit, remove=self._parameter_remove(("description",)))
+    # The description spans the box; parameters below it take two columns.
+    description_form.add_parameter(
+        ("description",), "Description",
+        _parameter_row(desc_edit, remove=self._parameter_remove(("description",)), expand=True),
     )
 
     leaf_params = {}
     nested_sections = {}
 
     for k, v in data.items():
-        if k in ("name", "algorithm", "architecture", "experiment_id", "id", "description"):
-            continue
-        if k in ("type", "env_id") and str(v).lower() == stem.lower():
+        if k in COMPONENT_KEYS or k in ("experiment_id", "id", "description"):
             continue
         if isinstance(v, str) and v.lower() == stem.lower() and k in ("model", "agent"):
             continue
@@ -151,7 +133,9 @@ def _render_generic_boxes(self):
     elif not desc:
         form.addRow(label("No parameters configured. Use + to add one.", "muted"))
 
-    box_props.add_layout(form)
+    box_props.add_layout(description_form)
+    if form.rowCount():
+        box_props.add_layout(_two_column_parameter_layout(form))
 
     self.boxes_layout.addWidget(box_props)
 
@@ -168,7 +152,7 @@ def _render_generic_boxes(self):
             form_sec = ParameterForm()
             form_sec.setVerticalSpacing(8)
             self._render_generic_dict_contents(form_sec, section_val, (section_name,), level=1)
-            box_sec.add_layout(form_sec)
+            box_sec.add_layout(_two_column_parameter_layout(form_sec))
         self.boxes_layout.addWidget(box_sec)
 
 

@@ -72,8 +72,8 @@ def fake_start(manager, job):
 def test_coordinators_do_not_consume_training_worker_slots(runner, monkeypatch):
     runner.settings_path.write_text('[training]\nmax_parallel=1\n')
     monkeypatch.setattr(runner, '_start', lambda job: fake_start(runner, job))
-    first = runner.launch('a', _plan=plan('a'))
-    second = runner.launch('b', _plan=plan('b'))
+    first = runner.launch('a', plan=plan('a'))
+    second = runner.launch('b', plan=plan('b'))
     assert first['status'] == 'running'
     assert second['status'] == 'running'
     assert runner.running_count() == 2
@@ -83,7 +83,7 @@ def test_queue_waits_for_ram_then_retries_without_completion(runner, monkeypatch
     monkeypatch.setattr(runner, '_start', lambda job: fake_start(runner, job))
     runner.settings_path.write_text('[training]\nmemory_percent=25\n')
     monkeypatch.setattr(runner.resource_pool, '_sample', lambda db: [{'rss': 9.55 * GIB, 'memory': 9.55 * GIB, 'cpu': 1, 'accelerator': False}])
-    runner.launch('a', queue=True, _plan=plan('a'))
+    runner.launch('a', queue=True, plan=plan('a'))
     runner.start_queue()
     assert runner.running_count() == 0 and 'RAM' in runner.queue_state()['waiting_reason']
     monkeypatch.setattr(runner.resource_pool, '_sample', lambda db: [])
@@ -112,8 +112,8 @@ def test_persisted_budget_changes_are_loaded_by_detached_runner(runner, monkeypa
 
 def test_host_memory_pressure_does_not_stop_research_or_pause_queue(runner, monkeypatch):
     monkeypatch.setattr(runner, '_start', lambda job: fake_start(runner, job))
-    first = runner.launch('a', _plan=plan('a'))
-    runner.launch('b', queue=True, _plan=plan('b'))
+    first = runner.launch('a', plan=plan('a'))
+    runner.launch('b', queue=True, plan=plan('b'))
     runner.queue_running = True
     monkeypatch.setattr('frontend.runner_manager.host_capacity', lambda: (8, 32 * GIB, .5 * GIB))
     stopped = []
@@ -129,7 +129,7 @@ def test_real_child_receives_managed_thread_environment(runner, monkeypatch):
     monkeypatch.setattr('src.app.workspace.PROJECT_ROOT', runner.project_root)
     (runner.project_root / 'run_pipeline.py').write_text(
         'import os\nprint(os.environ["OMP_NUM_THREADS"], os.environ["THETA_MANAGED_SERIAL"], flush=True)\n')
-    job = runner.launch('a', _plan=plan('a'))
+    job = runner.launch('a', plan=plan('a'))
     process = runner._processes[job['job_id']]
     process.waitForFinished(5000)
     QApplication.processEvents()
@@ -145,7 +145,7 @@ def test_settings_controls_persist_and_update_runner(runner):
     from frontend.settings_view import SettingsView
 
     settings = SettingsManager(runner.settings_path.parent / 'preferences')
-    runner.settings_path = settings.workspace_settings_path
+    runner.settings_path = settings.settings_path
     view = SettingsView.__new__(SettingsView)
     QWidget.__init__(view)
     view.window = SimpleNamespace(settings_manager=settings)
@@ -207,7 +207,7 @@ def test_local_distributed_launch_is_rejected_before_process_start(monkeypatch):
 
 def test_five_percentage_point_ram_overshoot_does_not_cancel_work(runner, monkeypatch):
     monkeypatch.setattr(runner, '_start', lambda job: fake_start(runner, job))
-    runner.launch('a', _plan=plan('a'))
+    runner.launch('a', plan=plan('a'))
     runner.queue_running = True
     runner.settings_path.write_text('[training]\nmemory_percent=50\n')
     monkeypatch.setattr('frontend.runner_manager.host_capacity', lambda: (8, 32 * GIB, 14.4 * GIB))

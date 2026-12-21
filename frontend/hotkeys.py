@@ -2,9 +2,9 @@
 
 Supports two pane-switching modes for any configured action key:
 
-  - **Leader / modal**: tap Action key, then press a digit [0-9] within
+  - **Leader / modal**: tap Action key, then press a shortcut key within
     ``leader_timeout`` seconds.  Displayed in the status bar while active.
-  - **Chorded**: hold Action key and press a digit simultaneously.
+  - **Chorded**: hold Action key and press a shortcut key simultaneously.
 
 Default action key: Ctrl+B (tmux-style prefix).
 
@@ -13,11 +13,11 @@ Default action key: Ctrl+B (tmux-style prefix).
     Action + 2 → Experiment (config)
     Action + 3 → Training monitor
     Action + 4 → Results browser
-    Action + 5 → Plot viewer
-    Action + 6 → TensorBoard
-    Action + 7 → Job queue
-    Action + 8 → Terminal
-    Action + 9 → Console
+    Action + 7 → Terminal
+    Action + 8 → Console
+    Action + ; → Previous pane
+
+Plugins bind their own panels' keys through their commands' default hotkeys.
 
 Configure the action key, leader timeout, terminal precedence, and pane
 mappings in settings.toml under [hotkeys].
@@ -32,11 +32,15 @@ from PyQt6.QtCore import QEvent, QObject, Qt, QTimer
 from PyQt6.QtGui import QKeyEvent
 from PyQt6.QtWidgets import QApplication, QWidget
 
+from .settings import PREVIOUS_PANE_BINDING
+
 if TYPE_CHECKING:
     from .app import Window
     from .settings import SettingsManager
 
 logger = logging.getLogger(__name__)
+
+DOUBLE_ACTION_SHORTCUT = "Action + Action"
 
 # ---------------------------------------------------------------------------
 # Launcher keywords for panes
@@ -51,7 +55,6 @@ PANE_KEYWORDS: dict[str, str] = {
     "training_monitor": "monitor",
     "results_browser": "results",
     "history": "results",
-    "tb": "tensorboard",
     "job_queue": "queue",
     "term": "terminal",
     "docs": "documentation",
@@ -197,16 +200,17 @@ def parse_action_key(key_name: str) -> tuple[Optional[Qt.Key], Optional[Qt.Keybo
 # ---------------------------------------------------------------------------
 
 class HotkeyManager(QObject):
-    """Application-wide event filter that intercepts Action+digit pane switches.
+    """Application-wide event filter for Action-key pane shortcuts.
 
     Every configured action key is handled identically — there is no
     special-casing of specific keys.  The two activation modes are:
 
     1. **Leader (modal)**: tap Action key → status bar prompt appears →
-       press a digit within ``leader_timeout`` seconds → switch pane.
-    2. **Chord**: hold Action key, press digit before releasing → switch pane.
+       press a shortcut key within ``leader_timeout`` seconds → switch pane.
+    2. **Chord**: hold Action key, press a shortcut key before releasing → switch pane.
 
-    Pressing Action a second time (or pressing Escape) cancels leader mode.
+    Pressing Action a second time switches to its assigned pane, if any.
+    An unassigned second tap or Escape cancels leader mode.
     Auto-repeated key events are ignored for the action trigger.
     """
 
@@ -215,9 +219,16 @@ class HotkeyManager(QObject):
         self.window = window
         self.settings_manager = settings_manager
 
+        tabs = getattr(window, "tabs", None)
+        self._current_pane = tabs.currentWidget() if tabs is not None else None
+        self._previous_pane: QWidget | None = None
+        if tabs is not None:
+            tabs.stack.currentChanged.connect(self._record_pane_change)
+
         # Leader / chord state
         self._leader_active = False
         self._action_key_held = False  # True while action key is physically down
+        self._double_tap_key_held = False
 
         self._leader_timer = QTimer(self)
         self._leader_timer.setSingleShot(True)
@@ -239,9 +250,11 @@ class HotkeyManager(QObject):
         self.action_key_code, self.action_modifier = parse_action_key(self.action_key_name)
         self.leader_timeout = self.settings_manager.hotkeys_leader_timeout
         self.terminal_precedence = self.settings_manager.hotkeys_terminal_precedence
+        self.repeat_returns_to_previous_pane = self.settings_manager.hotkeys_repeat_returns_to_previous_pane
 
         # Reset transient state on any settings change
         self._action_key_held = False
+        self._double_tap_key_held = False
         self._cancel_leader()
 
     def cleanup(self) -> None:
@@ -284,7 +297,7 @@ class HotkeyManager(QObject):
 
     # ── Key matching ──────────────────────────────────────────────────────
 
-    def _is_action_trigger(self, event: QKeyEvent) -> bool:
+    def is_action_key(self, event: QKeyEvent) -> bool:
         """Return True if *event* matches the configured action key.
 
         Modifier-only keys (CapsLock, Meta, Ctrl, …) are matched by key code
@@ -302,6 +315,11 @@ class HotkeyManager(QObject):
         if self.action_key_code is None:
             return False
         if key != self.action_key_code:
+            return False
+        if mods & Qt.KeyboardModifier.ShiftModifier and not (
+            key == Qt.Key.Key_Shift
+            or (self.action_modifier and self.action_modifier & Qt.KeyboardModifier.ShiftModifier)
+        ):
             return False
 
         # Modifier-only key: key code match is sufficient
@@ -349,6 +367,14 @@ class HotkeyManager(QObject):
             self._action_key_held = False
             return super().eventFilter(watched, event)
 
+        # The second tap may have moved focus to the terminal while still held.
+        if self._double_tap_key_held and isinstance(event, QKeyEvent) and event.key() == self.action_key_code:
+            if event.isAutoRepeat():
+                return True
+            self._double_tap_key_held = False
+            if etype == QEvent.Type.KeyRelease:
+                return True
+
         # When the terminal pane is active, let it handle all keys uninterrupted
         if self.terminal_precedence and self.is_in_terminal(watched):
             return super().eventFilter(watched, event)
@@ -363,21 +389,25 @@ class HotkeyManager(QObject):
     def _handle_key_press(self, watched: QObject, event: QKeyEvent) -> bool:
         key = event.key()
 
-        # Shift+digit (e.g. '!' from Shift+1) must not trigger navigation
-        if bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
-            return False
-
         # ── Step 1: action key pressed ────────────────────────────────────
-        if self._is_action_trigger(event):
+        if self.is_action_key(event):
             if event.isAutoRepeat():
                 return True  # swallow auto-repeat silently
             if self._leader_active:
-                # Second tap → cancel leader
+                pane_id = self._bound_pane("Action")
+                self._action_key_held = False
                 self._cancel_leader()
+                if pane_id:
+                    self._double_tap_key_held = True
+                    self._activate_pane_binding(pane_id)
             else:
                 self._action_key_held = True
                 self._activate_leader()
             return True
+
+        # Shift+digit (e.g. '!' from Shift+1) must not trigger navigation
+        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            return False
 
         # ── Step 2: pure modifier keys never disturb leader state ─────────
         if self._is_modifier_key(key):
@@ -394,18 +424,19 @@ class HotkeyManager(QObject):
             self._cancel_leader()
             return True
 
-        # ── Step 5: target key (digit or letter) → switch pane ────────────
-        pane_id: Optional[str] = None
-        target_char = event.text().strip().upper()
-
-        # 5. Match the key against hotkeys.bindings (e.g. "Action + 1", "Action + T").
-        if Qt.Key.Key_0 <= key <= Qt.Key.Key_9:  # also under modifiers that change the text
+        # Use key codes when modifiers can change the event text.
+        if Qt.Key.Key_0 <= key <= Qt.Key.Key_9:
             target_char = str(key - Qt.Key.Key_0)
-        if target_char:
-            pane_id = self._bound_pane(target_char)
+        elif key == Qt.Key.Key_Semicolon:
+            target_char = ";"
+        else:
+            target_char = event.text().strip().upper()
+        pane_id = self._bound_pane(target_char) if target_char else None
 
         if pane_id:
-            self.switch_to_pane(pane_id)
+            if event.isAutoRepeat():
+                return True
+            self._activate_pane_binding(pane_id)
             self._action_key_held = False
             self._cancel_leader()
             return True
@@ -419,7 +450,7 @@ class HotkeyManager(QObject):
         key = event.key()
 
         # Action trigger released
-        if self._is_action_trigger(event):
+        if self.is_action_key(event):
             self._action_key_held = False
             # Do NOT cancel leader — tap-then-type still needs it active
             return True
@@ -445,8 +476,9 @@ class HotkeyManager(QObject):
         if sb:
             key_label = self.action_key_name.replace("_", "+").title()
             timeout_ms = int(self.leader_timeout * 1000) if self.leader_timeout > 0 else 0
+            second_tap = f"{key_label} to switch panes" if self._bound_pane("Action") else f"{key_label} to cancel"
             sb.showMessage(
-                f"Action [{key_label}]: Press [0-9] to switch pane  (Esc or {key_label} to cancel)…",
+                f"Action [{key_label}] · Press a pane shortcut · {second_tap} · Esc to cancel",
                 timeout_ms,
             )
 
@@ -461,6 +493,34 @@ class HotkeyManager(QObject):
         self._cancel_leader()
 
     # ── Pane navigation ───────────────────────────────────────────────────
+
+    def _record_pane_change(self, index: int) -> None:
+        current = self.window.tabs.widget(index) if index >= 0 else None
+        if current is not self._current_pane:
+            self._previous_pane = self._current_pane
+            self._current_pane = current
+
+    def switch_to_previous_pane(self) -> bool:
+        """Return to the last active pane if it is still available."""
+        previous = self._previous_pane
+        if previous is None:
+            return False
+        if previous is self.window.settings_panel:
+            return self.switch_to_pane("settings")
+        for pane_id, entry in self.window.tabs.tabs.items():
+            if entry["widget"] is previous:
+                return self.switch_to_pane(pane_id)
+        return False
+
+    def _activate_pane_binding(self, pane_id: str) -> bool:
+        if pane_id == PREVIOUS_PANE_BINDING:
+            return self.switch_to_previous_pane()
+        if self.repeat_returns_to_previous_pane and self._current_pane is not None:
+            target = (self.window.settings_panel if pane_id == "settings"
+                      else self.window.tabs.tabs.get(pane_id, {}).get("widget"))
+            if target is self._current_pane:
+                return self.switch_to_previous_pane()
+        return self.switch_to_pane(pane_id)
 
     def _bound_pane(self, key: str) -> Optional[str]:
         """The pane bound to ``Action + key`` in ``hotkeys.bindings``, if any."""
@@ -485,6 +545,8 @@ class HotkeyManager(QObject):
             if sb:
                 sb.showMessage(f"No pane mapped to Action + {index}", 2500)
             return False
+        if pane_id == PREVIOUS_PANE_BINDING:
+            return self.switch_to_previous_pane()
         return self.switch_to_pane(pane_id, index=index)
 
     def switch_to_pane(self, pane_id: str, index: Optional[int] = None) -> bool:

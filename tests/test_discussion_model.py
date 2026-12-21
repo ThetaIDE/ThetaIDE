@@ -6,7 +6,8 @@ import yaml
 from discussion_fixtures import build_discussion_workspace, write_seeded_runs
 from frontend.discussion import model
 from frontend.discussion.model import FigureDoc, FigureError
-from src.app.workspace import RESERVED_RESEARCH_DIRECTORIES, WorkspacePaths
+from src.app.workspace import WorkspacePaths
+from src.app.workspace import workspace_layout
 
 
 @pytest.fixture
@@ -21,11 +22,9 @@ def flatten(nodes):
         item for node in nodes for item in flatten(node.children)]
 
 
-def test_discussion_is_a_reserved_workspace_directory(paths):
-    assert paths.discussion == paths.root / "src/usr/discussion"
-    assert "discussion" in RESERVED_RESEARCH_DIRECTORIES
-    with pytest.raises(ValueError):
-        paths.resource("discussion")
+def test_discussion_is_a_workspace_directory_apart_from_resources(paths):
+    assert paths.discussion == paths.root / workspace_layout("discussion")
+    assert paths.resource("discussion") == paths.root / workspace_layout("resources", "discussion")
 
 
 def test_tree_mirrors_experiment_groups_and_skips_group_defaults(paths):
@@ -44,13 +43,13 @@ def test_tree_includes_catalog_runs_and_experiments_without_current_recipes(path
     tree = model.experiment_tree(paths, entries)
     assert ("run", "figs/online/20261116-120000") in flatten(tree)
     assert ("run", "figs/online/20261116-130000") in flatten(tree)
-    (paths.config / "experiment/figs/online.yaml").unlink()
+    (paths.experiments / "figs/online.yaml").unlink()
     assert ("experiment", "figs/online") in flatten(model.experiment_tree(paths, entries))
 
 
 def test_run_candidates_use_saved_configuration_and_need_no_current_recipe(paths):
     target = "figs/online/20261116-120000"
-    (paths.config / "experiment/figs/online.yaml").write_text("paradigm: offline_rl\n")
+    (paths.experiments / "figs/online.yaml").write_text("paradigm: offline_rl\n")
     candidates = {c.selector: c for c in model.figure_candidates(paths, target)}
     assert not candidates["fixture_curve"].blocked
     (paths.results / "logs" / target / "config.yaml").unlink()
@@ -201,7 +200,7 @@ def test_target_stamp_changes_with_metrics_config_and_sweeps(paths):
     stamp = model.target_stamp(paths, target)
     assert stamp == model.target_stamp(paths, target)
     logs = paths.results / "logs" / target
-    files = {path for path, _, _ in stamp}
+    files = {path for path, *_ in stamp}
     assert str(logs / "ppo/version_0/metrics.csv") in files and str(logs / "config.yaml") in files
     assert str(paths.results / "checkpoints" / target / "ppo/tuning_summary.json") in files
     with (logs / "ppo/version_0/metrics.csv").open("a") as stream:

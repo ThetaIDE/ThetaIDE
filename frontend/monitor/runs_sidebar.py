@@ -9,7 +9,7 @@ are drawn in the Plot Viewer in their row's color.
 from __future__ import annotations
 
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import (
     QHeaderView,
     QLineEdit,
@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import (
 from src.app.pipeline.result_paths import format_run_path
 
 from ..model import LIVE_STATUSES
-from ..theme import theme_color
+from ..theme import paint_font, theme_color
 from ..widgets import label
 
 PALETTE = ("#b8bb26", "#83a598", "#fabd2f", "#d3869b", "#8ec07c", "#fe8019", "#fb4934", "#689d6a")
@@ -99,7 +99,7 @@ class RunRowDelegate(QStyledItemDelegate):
         text = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, opt, widget) if style else opt.rect
         painter.save()
         painter.setPen(QColor(theme_color("muted")))
-        painter.setFont(QFont("Segoe UI", 8))
+        painter.setFont(paint_font(option.widget, 8))
         painter.drawText(QRectF(text.left() + 4, option.rect.top() + 19, text.width() - 4, 16),
                          Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, detail)
         painter.restore()
@@ -137,7 +137,7 @@ class TrendDelegate(QStyledItemDelegate):
             painter.setPen(QPen(color, 1.4))
             painter.drawPath(path)
         painter.setPen(QColor(theme_color("muted")))
-        painter.setFont(QFont("Segoe UI", 8))
+        painter.setFont(paint_font(option.widget, 8))
         painter.drawText(
             QRectF(rect.right() - text_width, rect.top(), text_width, rect.height()),
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,

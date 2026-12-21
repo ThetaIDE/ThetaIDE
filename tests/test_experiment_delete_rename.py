@@ -17,6 +17,8 @@ import yaml
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from frontend.config_model import deletion_blocked_reason, rename_experiment_text  # noqa: E402
+from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 try:
     from PyQt6.QtWidgets import QApplication
@@ -30,7 +32,7 @@ except ImportError:
 
 
 BASE = "# @package _global_\ndefaults:\n  - override /env: cartpole\n\nparadigm: online_rl\n"
-EXPERIMENT = "# @package _global_\ndefaults:\n  - demo/_base\n\nexperiment_id: first\nseed: 42\n"
+EXPERIMENT = "# @package _global_\nexperiment_id: first\nseed: 42\n"
 
 
 class TestDeletionGuard(unittest.TestCase):
@@ -49,21 +51,8 @@ class TestDeletionGuard(unittest.TestCase):
     def test_a_plain_experiment_is_safe_to_delete(self):
         self.assertIsNone(deletion_blocked_reason(self.experiment))
 
-    def test_base_is_protected_while_experiments_inherit_it(self):
-        reason = deletion_blocked_reason(self.base)
-        self.assertIsNotNone(reason)
-        self.assertIn("_base.yaml", reason)
-
-    def test_the_reason_names_what_would_break(self):
-        self.assertIn("first", deletion_blocked_reason(self.base))
-
-    def test_base_may_go_once_the_group_is_empty(self):
-        self.experiment.unlink()
+    def test_group_defaults_can_be_deleted_since_nothing_names_them(self):
         self.assertIsNone(deletion_blocked_reason(self.base))
-
-    def test_several_dependants_are_counted(self):
-        (self.group / "second.yaml").write_text(EXPERIMENT)
-        self.assertIn("2 experiment", deletion_blocked_reason(self.base))
 
     def test_a_missing_file_is_reported_rather_than_deleted(self):
         self.assertIsNotNone(deletion_blocked_reason(self.group / "absent.yaml"))
@@ -79,7 +68,6 @@ class TestRenameKeepsExperimentIdInStep(unittest.TestCase):
     def test_the_rest_of_the_file_is_untouched(self):
         renamed = rename_experiment_text(EXPERIMENT, "second")
         self.assertIn("# @package _global_", renamed)
-        self.assertIn("- demo/_base", renamed)
         self.assertIn("seed: 42", renamed)
 
     def test_comments_and_key_order_survive(self):
@@ -110,8 +98,9 @@ class TestTreeDeleteAndRename(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        root = Path(self.tmp.name) / "src/usr/config"
-        group = root / "experiment" / "demo"
+        root = workspace(self.tmp.name) / workspace_layout("profiles")
+        self.experiments = Path(self.tmp.name) / workspace_layout("experiments")
+        group = self.experiments / "demo"
         group.mkdir(parents=True)
         (group / "_base.yaml").write_text(BASE)
         (group / "first.yaml").write_text(EXPERIMENT)
@@ -130,13 +119,7 @@ class TestTreeDeleteAndRename(unittest.TestCase):
     def test_delete_removes_the_file(self):
         removed, error = self.widget.delete_config("experiment/demo/first.yaml")
         self.assertTrue(removed, error)
-        self.assertFalse((self.root / "experiment" / "demo" / "first.yaml").exists())
-
-    def test_delete_refuses_a_base_other_experiments_need(self):
-        removed, error = self.widget.delete_config("experiment/demo/_base.yaml")
-        self.assertFalse(removed)
-        self.assertIn("_base.yaml", error)
-        self.assertTrue((self.root / "experiment" / "demo" / "_base.yaml").exists())
+        self.assertFalse((self.experiments / "demo" / "first.yaml").exists())
 
     def test_delete_clears_the_selection_when_it_was_the_open_file(self):
         self.widget.current_rel_path = "experiment/demo/first.yaml"
@@ -145,43 +128,43 @@ class TestTreeDeleteAndRename(unittest.TestCase):
 
     def test_rename_moves_the_file(self):
         self.widget.rename_config("experiment/demo/first.yaml", "renamed")
-        group = self.root / "experiment" / "demo"
+        group = self.experiments / "demo"
         self.assertFalse((group / "first.yaml").exists())
         self.assertTrue((group / "renamed.yaml").exists())
 
     def test_rename_updates_experiment_id_on_disk(self):
         self.widget.rename_config("experiment/demo/first.yaml", "renamed")
-        data = yaml.safe_load((self.root / "experiment" / "demo" / "renamed.yaml").read_text())
+        data = yaml.safe_load((self.experiments / "demo" / "renamed.yaml").read_text())
         self.assertEqual(data["experiment_id"], "renamed")
 
     def test_rename_accepts_a_name_that_already_ends_in_yaml(self):
         self.widget.rename_config("experiment/demo/first.yaml", "renamed.yaml")
-        self.assertTrue((self.root / "experiment" / "demo" / "renamed.yaml").exists())
+        self.assertTrue((self.experiments / "demo" / "renamed.yaml").exists())
 
     def test_rename_refuses_to_overwrite(self):
-        shutil.copy(self.root / "experiment" / "demo" / "first.yaml",
-                    self.root / "experiment" / "demo" / "taken.yaml")
+        shutil.copy(self.experiments / "demo" / "first.yaml",
+                    self.experiments / "demo" / "taken.yaml")
         result, error = self.widget.rename_config("experiment/demo/first.yaml", "taken")
         self.assertIsNone(result)
         self.assertIn("already exists", error)
-        self.assertTrue((self.root / "experiment" / "demo" / "first.yaml").exists())
+        self.assertTrue((self.experiments / "demo" / "first.yaml").exists())
 
     def test_rename_to_the_same_name_is_a_no_op(self):
         result, error = self.widget.rename_config("experiment/demo/first.yaml", "first")
         self.assertIsNone(error)
         self.assertEqual(result, "experiment/demo/first.yaml")
-        self.assertTrue((self.root / "experiment" / "demo" / "first.yaml").exists())
+        self.assertTrue((self.experiments / "demo" / "first.yaml").exists())
 
     def test_rename_ignores_an_empty_name(self):
         result, error = self.widget.rename_config("experiment/demo/first.yaml", "   ")
         self.assertIsNone(result)
         self.assertTrue(error)
-        self.assertTrue((self.root / "experiment" / "demo" / "first.yaml").exists())
+        self.assertTrue((self.experiments / "demo" / "first.yaml").exists())
 
-    def test_base_may_be_deleted_once_its_group_is_empty(self):
-        self.widget.delete_config("experiment/demo/first.yaml")
+    def test_group_defaults_can_be_deleted(self):
         removed, error = self.widget.delete_config("experiment/demo/_base.yaml")
         self.assertTrue(removed, error)
+        self.assertFalse((self.experiments / "demo" / "_base.yaml").exists())
 
 
 if __name__ == "__main__":

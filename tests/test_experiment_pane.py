@@ -1,5 +1,5 @@
 """Unit tests for the overhauled Experiment Pane in Theta-IDE:
-- ConfigTreeWidget mirroring src/usr/config/
+- ConfigTreeWidget mirroring the workspace config tree
 - Boxed ConfigViewer with real-time updates and saving
 - On-demand Hydra YAML preview (hidden by default)
 - Experiment creation and duplication
@@ -13,6 +13,8 @@ from unittest.mock import patch
 
 import pytest
 import yaml
+from src.app.workspace import workspace_layout
+from workspace_helpers import workspace
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
@@ -26,6 +28,7 @@ try:
     from frontend.config_tree import ConfigTreeWidget
     from frontend.config_panel.controls import ConfigBox
     from frontend.config_viewer import ConfigViewer
+    from frontend.theme import DEFAULT, stylesheet
     HAS_PYQT6 = True
 except ImportError:
     HAS_PYQT6 = False
@@ -35,19 +38,20 @@ except ImportError:
 class TestConfigTree(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp_dir.name) / "src/usr/config"
-        # Create mock src/usr/config structure
-        (self.root / "experiment" / "cartpole").mkdir(parents=True)
+        self.root = workspace(self.temp_dir.name) / workspace_layout("profiles")
+        self.experiments = Path(self.temp_dir.name) / workspace_layout("experiments")
+        # Create a mock workspace config tree
+        (self.experiments / "cartpole").mkdir(parents=True)
         (self.root / "agent").mkdir(parents=True)
         (self.root / "env").mkdir(parents=True)
 
-        (self.root / "experiment" / "cartpole" / "exp1.yaml").write_text(
+        (self.experiments / "cartpole" / "exp1.yaml").write_text(
             "experiment_id: exp1\nseed: 42\ntotal_timesteps: 5000\n", encoding="utf-8"
         )
         (self.root / "agent" / "ppo.yaml").write_text(
             "lr: 0.0003\nbatch_size: 64\n", encoding="utf-8"
         )
-        (self.root / "config.yaml").write_text("paradigm: online_rl\n", encoding="utf-8")
+        (self.root / "env" / "cartpole.yaml").write_text("name: cartpole\n", encoding="utf-8")
 
         self.tree_widget = ConfigTreeWidget(root_dir=self.root)
 
@@ -59,7 +63,7 @@ class TestConfigTree(unittest.TestCase):
         from PyQt6.QtCore import QPoint
         from PyQt6.QtWidgets import QMenu
 
-        experiment = self.root / "experiment/blendrl/cartpole/learnfast.yaml"
+        experiment = self.experiments / "blendrl/cartpole/learnfast.yaml"
         experiment.parent.mkdir(parents=True)
         experiment.write_text("experiment_id: different_id\n", encoding="utf-8")
         widget = ConfigTreeWidget(root_dir=self.root, mode="experiments")
@@ -87,8 +91,8 @@ class TestConfigTree(unittest.TestCase):
     def test_selected_group_scopes_expansion_and_delete_key(self):
         from PyQt6.QtTest import QTest
 
-        (self.root / "experiment" / "cartpole" / "nested" / "deep").mkdir(parents=True)
-        (self.root / "experiment" / "other" / "nested").mkdir(parents=True)
+        (self.experiments / "cartpole" / "nested" / "deep").mkdir(parents=True)
+        (self.experiments / "other" / "nested").mkdir(parents=True)
         widget = ConfigTreeWidget(root_dir=self.root, mode="experiments")
         self.addCleanup(widget.close)
         tree = widget.tree
@@ -119,20 +123,20 @@ class TestConfigTree(unittest.TestCase):
         from PyQt6.QtWidgets import QLabel
         labels_exp = tree_exp.findChildren(QLabel)
         labels_comp = tree_comp.findChildren(QLabel)
-        self.assertFalse(any("src/usr/config" in lbl.text() for lbl in labels_exp))
-        self.assertFalse(any("src/usr/config" in lbl.text() for lbl in labels_comp))
+        self.assertFalse(any(workspace_layout("profiles") in lbl.text() for lbl in labels_exp))
+        self.assertFalse(any(workspace_layout("profiles") in lbl.text() for lbl in labels_comp))
         tree_exp.close()
         tree_comp.close()
 
     def test_tree_populates_directories_and_files(self):
-        # Top-level should have experiment, agent, env, and config.yaml
+        # Top-level has the folders on disk: experiments, agent and env (no empty folders are made)
         top_count = self.tree_widget.tree.topLevelItemCount()
-        self.assertGreaterEqual(top_count, 4)
+        self.assertEqual(top_count, 3)
 
         top_texts = [self.tree_widget.tree.topLevelItem(i).text(0) for i in range(top_count)]
         self.assertTrue(any("experiment" in t for t in top_texts))
         self.assertTrue(any("agent" in t for t in top_texts))
-        self.assertTrue(any("config" in t for t in top_texts))
+        self.assertTrue(any("env" in t for t in top_texts))
 
     def test_experiment_expanded_by_default(self):
         for i in range(self.tree_widget.tree.topLevelItemCount()):
@@ -149,16 +153,32 @@ class TestConfigTree(unittest.TestCase):
         self.assertEqual(len(selected), 1)
         self.assertEqual(selected[0][1], "experiment/cartpole/exp1.yaml")
 
-    def test_click_opens_and_double_click_adds_nothing(self):
-        selected, requested = [], []
-        self.tree_widget.file_selected.connect(lambda path, rel: selected.append(rel))
-        self.tree_widget.file_open_requested.connect(lambda path, rel, target: requested.append((rel, target)))
-        self.tree_widget.select_file("experiment/cartpole/exp1.yaml", emit_signal=False)
-        item = self.tree_widget.tree.currentItem()
-        self.tree_widget._on_item_clicked(item, 0)
-        self.assertEqual(selected, ["experiment/cartpole/exp1.yaml"])
-        self.tree_widget._on_item_double_clicked(item, 0)
-        self.assertEqual((selected, requested), (["experiment/cartpole/exp1.yaml"], []))
+    def test_double_click_keeps_current_experiment_and_single_click_reuses_the_active_tab(self):
+        from PyQt6.QtTest import QTest
+        from frontend.config_panes import ConfigWorkspace
+        from src.app.workspace import WorkspacePaths
+
+        paths = WorkspacePaths.from_config_root(self.root)
+        viewer = ConfigWorkspace(workspace=paths, navigation_tree=self.tree_widget)
+        self.addCleanup(viewer.deleteLater)
+        self.tree_widget.file_selected.connect(viewer.open_file)
+        self.tree_widget.file_open_requested.connect(viewer.open_file)
+        self.tree_widget.resize(400, 500)
+        self.tree_widget.show()
+        self.tree_widget.select_file("experiment/cartpole/exp1.yaml")
+        tree = self.tree_widget.tree
+        env = self.tree_widget.find_file_item("env/cartpole.yaml")
+        env.parent().setExpanded(True)
+        config = tree.visualItemRect(env).center()
+        QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=config)
+        self.assertEqual([v.current_rel_path for v in viewer.viewers()], ["env/cartpole.yaml"])
+        QTest.mouseDClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=config)
+        self.assertEqual([v.current_rel_path for v in viewer.viewers()], ["experiment/cartpole/exp1.yaml", "env/cartpole.yaml"])
+
+        agent = self.tree_widget.find_file_item("agent/ppo.yaml")
+        agent.parent().setExpanded(True)
+        QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=tree.visualItemRect(agent).center())
+        self.assertEqual([v.current_rel_path for v in viewer.viewers()], ["experiment/cartpole/exp1.yaml", "agent/ppo.yaml"])
 
     def test_option_click_middle_click_and_menu_request_new_tabs_and_panes(self):
         requested = []
@@ -204,7 +224,7 @@ class TestConfigTree(unittest.TestCase):
             exp_tree.close()
 
     def test_base_yaml_displayed_as_group_defaults_with_gear_icon(self):
-        (self.root / "experiment" / "cartpole" / "_base.yaml").write_text("paradigm: online_rl\n", encoding="utf-8")
+        (self.experiments / "cartpole" / "_base.yaml").write_text("paradigm: online_rl\n", encoding="utf-8")
         exp_tree = ConfigTreeWidget(root_dir=self.root, mode="experiments")
         try:
             cartpole_item = exp_tree.tree.topLevelItem(0)
@@ -229,7 +249,7 @@ class TestConfigTree(unittest.TestCase):
             top_texts = [comp_tree.tree.topLevelItem(i).text(0) for i in range(top_count)]
             self.assertTrue(any(t in ("Algorithms", "agent") for t in top_texts))
             self.assertTrue(any(t in ("Environments", "env") for t in top_texts))
-            self.assertTrue(any("System" in t or "config" in t.lower() for t in top_texts))
+            self.assertIn("Paradigms", top_texts)
             self.assertFalse(any("experiment" in t for t in top_texts))
         finally:
             comp_tree.close()
@@ -361,29 +381,61 @@ class TestConfigTree(unittest.TestCase):
         finally:
             exp_tree.close()
 
-    def test_hyperparameter_sweepers_folder_renamed(self):
-        from PyQt6.QtWidgets import QTreeWidgetItem
-        (self.root / "hydra" / "sweeper").mkdir(parents=True)
-        (self.root / "hydra" / "sweeper" / "grid.yaml").write_text("n_trials: 10\n", encoding="utf-8")
+    def test_components_tree_groups_paradigms_targets_and_tuners(self):
+        from frontend.workflows.tree import WorkflowTree
+
+        for relative in (
+            "paradigms/example.yaml",
+            "hydra/sweeper/grid.yaml",
+            "site/cluster/_defaults.yaml",
+            "site/cluster/batch.yaml",
+            "site/local/default.yaml",
+            "workflow/examples/saved.yaml",
+        ):
+            path = self.root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("{}\n", encoding="utf-8")
+
         tree = ConfigTreeWidget(root_dir=self.root, mode="components")
+        workflows = WorkflowTree(self.root / "workflow")
         try:
-            hydra = tree._directory_item("hydra")
-            hydra.setExpanded(True)
-            sweeper_items = []
-            def find_sweepers(parent):
-                count = parent.childCount() if isinstance(parent, QTreeWidgetItem) else parent.topLevelItemCount()
-                for i in range(count):
-                    child = parent.child(i) if isinstance(parent, QTreeWidgetItem) else parent.topLevelItem(i)
-                    if child.text(0) == "Hyperparameter Sweepers":
-                        sweeper_items.append(child)
-                    find_sweepers(child)
-            find_sweepers(tree.tree)
-            self.assertEqual(len(sweeper_items), 1)
+            headers = {item.text(0): item for item in (
+                tree.tree.topLevelItem(i) for i in range(tree.tree.topLevelItemCount())
+            )}
+            self.assertIsNone(tree._directory_item("hydra"))
+            self.assertNotIn("System", headers)
+            paradigms = headers["Paradigms"]
+            self.assertIs(tree._directory_item("paradigms"), paradigms)
+            self.assertTrue(paradigms.data(0, Qt.ItemDataRole.UserRole)["is_group"])
+            self.assertTrue(paradigms.icon(0).isNull())
+            self.assertTrue(tree.select_file("paradigms/example.yaml"))
+            self.assertIs(tree.tree.currentItem().parent(), paradigms)
+
+            self.assertTrue(tree.select_file("hydra/sweeper/grid.yaml"))
+            self.assertIs(tree.tree.currentItem().parent(), headers["Tuners"])
+
+            targets = headers["Targets"]
+            self.assertTrue(targets.data(0, Qt.ItemDataRole.UserRole)["is_group"])
+            self.assertTrue(targets.icon(0).isNull())
+            groups = {targets.child(i).text(0): targets.child(i) for i in range(targets.childCount())}
+            self.assertEqual(set(groups), {"cluster", "local"})
+            self.assertEqual({groups["cluster"].child(i).text(0) for i in range(groups["cluster"].childCount())},
+                             {"Defaults", "batch"})
+            self.assertTrue(tree.select_file("site/cluster/batch.yaml"))
+            self.assertIs(tree.tree.currentItem().parent(), groups["cluster"])
+            tree.refresh_icons()
+            self.assertTrue(targets.icon(0).isNull())
+            self.assertFalse(groups["cluster"].icon(0).isNull())
+            self.assertTrue(paradigms.icon(0).isNull())
+
+            self.assertFalse(tree.select_file("workflow/examples/saved.yaml"))
+            self.assertEqual(workflows.saved_files(), [self.root / "workflow/examples/saved.yaml"])
         finally:
+            workflows.close()
             tree.close()
 
     def test_search_materializes_matching_collapsed_branch_and_rename_reuses_neighbors(self):
-        group = self.root / "experiment" / "cartpole"
+        group = self.experiments / "cartpole"
         for name in ("hidden/target.yaml", "hidden/neighbor.yaml", "other/untouched.yaml"):
             path = group / name
             path.parent.mkdir(exist_ok=True)
@@ -488,7 +540,7 @@ class TestConfigViewer(unittest.TestCase):
     def test_config_viewer_header_has_no_save_button(self):
         from PyQt6.QtWidgets import QPushButton
         buttons = self.viewer.header_bar.findChildren(QPushButton)
-        self.assertEqual(len(buttons), 0)
+        self.assertTrue(all(self.viewer.breadcrumb.isAncestorOf(button) for button in buttons))
 
     def test_title_displayed_without_yaml(self):
         self.assertEqual(self.viewer.file_title.text(), "test_exp")
@@ -532,29 +584,49 @@ class TestConfigViewer(unittest.TestCase):
         self.assertIn("Total Timesteps", budget_labels)
         self.assertIn("Random Seed", budget_labels)
 
-    def test_redundant_params_stripped_from_experiment_yamls(self):
-        exp_file = Path(self.temp_dir.name) / "custom_exp.yaml"
-        exp_file.write_text(
-            "experiment_id: custom_exp\n"
-            "group: cartpole\n"
-            "seed: 42\n"
-            "total_timesteps: 10000\n",
-            encoding="utf-8"
-        )
-        viewer = ConfigViewer()
-        viewer.auto_save = True
-        viewer.load_file(exp_file, "experiment/cartpole/custom_exp.yaml")
+    def test_opening_and_saving_never_changes_a_file(self):
+        """Settings that repeat a default are the author's choice: a nearer parent may set them differently."""
+        text = ("# @package _global_\nexperiment_id: custom_exp\ngroup: cartpole\n"
+                "seed: 42  # reproduces run 7\nsave_models: true\nsave_dataset: false\nrecover: false\n"
+                "env: ${variants.${variant}.env}\nresources: {}\nmethods: {}\n")
+        for name in ("custom_exp.yaml", "_base.yaml"):
+            exp_file = Path(self.temp_dir.name) / name
+            exp_file.write_text(text, encoding="utf-8")
+            viewer = ConfigViewer()
+            self.addCleanup(viewer.close)
+            viewer.auto_save = True
+            viewer.load_file(exp_file, f"experiment/cartpole/{name}")
+            self.assertEqual(viewer.raw_data, yaml.safe_load(text))
+            self.assertEqual(exp_file.read_text(encoding="utf-8"), text)  # opening alone
+            self.assertTrue(viewer.save_to_disk())
+            self.assertEqual(exp_file.read_text(encoding="utf-8"), text)
+            viewer._on_field_edited("seed", 43)
+            viewer.flush_pending_save()
+            self.assertEqual(exp_file.read_text(encoding="utf-8"), text.replace("seed: 42", "seed: 43"))
 
-        self.assertNotIn("experiment_id", viewer.raw_data)
-        self.assertNotIn("group", viewer.raw_data)
+    def test_a_file_that_cannot_be_read_is_never_overwritten(self):
+        broken = Path(self.temp_dir.name) / "broken.yaml"
+        broken.write_text("seed: [1\n", encoding="utf-8")
+        self.viewer.auto_save = True
+        self.viewer.load_file(broken, "experiment/broken.yaml")
+        self.assertEqual(self.viewer.raw_data, {})  # nothing of the file open before
+        self.viewer._on_field_edited("seed", 5)
+        self.assertFalse(self.viewer.save_to_disk())
+        self.assertEqual(broken.read_text(encoding="utf-8"), "seed: [1\n")
+        broken.write_text("seed: 1\n", encoding="utf-8")
+        self.viewer.is_dirty = False
+        self.viewer.load_file(broken, "experiment/broken.yaml")
+        self.assertEqual(self.viewer.raw_data, {"seed": 1})
 
-        viewer.save_to_disk()
-        saved_text = exp_file.read_text(encoding="utf-8")
-        saved_data = yaml.safe_load(saved_text)
-        self.assertNotIn("experiment_id", saved_data)
-        self.assertNotIn("group", saved_data)
-        self.assertEqual(saved_data.get("seed"), 42)
-        self.assertEqual(saved_data.get("total_timesteps"), 10000)
+    def test_editing_a_method_leaves_methods_sharing_its_anchor_alone(self):
+        shared = Path(self.temp_dir.name) / "shared.yaml"
+        shared.write_text("methods:\n  A:\n    model: &net\n      name: dnn\n      size: 8\n  B:\n    model: *net\n",
+                          encoding="utf-8")
+        self.viewer.load_file(shared, "experiment/shared.yaml")
+        self.viewer.raw_data["methods"]["B"]["model"]["size"] = 16
+        self.assertTrue(self.viewer.save_to_disk())
+        methods = yaml.safe_load(shared.read_text(encoding="utf-8"))["methods"]
+        self.assertEqual((methods["A"]["model"]["size"], methods["B"]["model"]["size"]), (8, 16))
 
     def test_redundant_params_filtered_in_generic_boxes(self):
         agent_file = Path(self.temp_dir.name) / "agent_test.yaml"
@@ -626,7 +698,7 @@ class TestConfigViewer(unittest.TestCase):
         self.viewer.load_file(exp_path, "experiment/cartpole/exp1.yaml")
         self.assertEqual(self.viewer.file_title.text(), "exp1")
         self.assertFalse(self.viewer.group_badge.isHidden())
-        self.assertFalse(self.viewer.breadcrumb_sep.isHidden())
+        self.assertEqual(self.viewer.breadcrumb.text(), "cartpole / exp1")
 
         base_path = Path(self.temp_dir.name) / "_base.yaml"
         base_path.write_text("paradigm: online_rl\n", encoding="utf-8")
@@ -634,7 +706,7 @@ class TestConfigViewer(unittest.TestCase):
         self.assertEqual(self.viewer.file_title.text(), "Group Defaults")
         self.assertEqual(self.viewer.group_badge.text(), "cartpole")
         self.assertFalse(self.viewer.group_badge.isHidden())
-        self.assertTrue(self.viewer.breadcrumb_sep.isHidden())
+        self.assertEqual(self.viewer.breadcrumb.text(), "cartpole / Group Defaults")
 
     def test_description_field_persistence_and_overrides(self):
         self.assertIsNotNone(self.viewer.txt_description)
@@ -715,7 +787,8 @@ class TestConfigViewer(unittest.TestCase):
         self.assertNotIn("lr", self.viewer.raw_data.get("methods", {}).get("params", {}))
 
     def test_methods_and_shared_params_title_sizes(self):
-        """Verify method box title matches experiment title size (23px heading) and shared params matches method titles (16px cardTitle)."""
+        """The standard theme gives method sections and cards their original title sizes."""
+        self.viewer.setStyleSheet(stylesheet(DEFAULT))
         self.viewer._add_universal_param("lr", 0.001)
 
         # Method box title "Methods"
@@ -726,8 +799,8 @@ class TestConfigViewer(unittest.TestCase):
         self.assertEqual(len(methods_labels), 1)
         methods_lbl = methods_labels[0]
         self.assertEqual(methods_lbl.objectName(), "heading")
-        self.assertIn("23px", methods_lbl.styleSheet())
-        self.assertEqual(self.viewer.file_title.objectName(), "heading")
+        self.assertEqual(methods_lbl.font().pixelSize(), 23)
+        self.assertEqual(self.viewer.file_title.objectName(), "breadcrumbButton")
 
         # Shared params title "Shared Parameters"
         shared_labels = [
@@ -737,7 +810,7 @@ class TestConfigViewer(unittest.TestCase):
         self.assertEqual(len(shared_labels), 1)
         shared_lbl = shared_labels[0]
         self.assertEqual(shared_lbl.objectName(), "cardTitle")
-        self.assertIn("16px", shared_lbl.styleSheet())
+        self.assertEqual(shared_lbl.font().pixelSize(), 16)
 
     def test_method_hyperparameter_crud(self):
         # Adding hyperparameter to method
@@ -856,8 +929,8 @@ class TestConfigViewer(unittest.TestCase):
         import json
         import textwrap
         from src.app.workspace import WorkspacePaths
-        paths = WorkspacePaths(Path(self.temp_dir.name))
-        provider = paths.research / "tuners/other"
+        paths = WorkspacePaths(workspace(Path(self.temp_dir.name)))
+        provider = paths.components / "other"
         provider.mkdir(parents=True)
         (provider / "provider.py").write_text(textwrap.dedent(inspect.getsource(OtherTuner)))
         (provider / ".theta_component.json").write_text(json.dumps({
@@ -1041,8 +1114,8 @@ app.exec()
         self.assertEqual(self.viewer.btn_add_block.toolTip(), "Add overrides")
 
     def test_group_double_click_rename(self):
-        root = Path(self.temp_dir.name)
-        group_dir = root / "experiment" / "cartpole"
+        root = Path(self.temp_dir.name) / workspace_layout("experiments")
+        group_dir = root / "cartpole"
         group_dir.mkdir(parents=True, exist_ok=True)
         exp_file = group_dir / "exp1.yaml"
         exp_file.write_text("paradigm: online_rl\n", encoding="utf-8")
@@ -1055,7 +1128,7 @@ app.exec()
         self.viewer._commit_group_edit()
 
         self.assertEqual(self.viewer.current_rel_path, "experiment/cartpole_renamed/exp1.yaml")
-        self.assertTrue((root / "experiment" / "cartpole_renamed" / "exp1.yaml").exists())
+        self.assertTrue((root / "cartpole_renamed" / "exp1.yaml").exists())
         self.assertEqual(renamed_signals, [("cartpole", "cartpole_renamed")])
 
 
@@ -1063,17 +1136,15 @@ app.exec()
 class TestComponentsPanel(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        # The real layout, <workspace>/src/usr/config: the panel takes the workspace (and the Hub's
-        # .thetaide) from three levels up, which for a bare temp dir is "/" on Linux and unwritable
-        self.root = Path(self.temp_dir.name) / "src/usr/config"
-        (self.root / "experiment" / "cartpole").mkdir(parents=True)
+        # Use the same config layout as a workspace.
+        self.root = workspace(self.temp_dir.name) / workspace_layout("profiles")
+        self.experiments = Path(self.temp_dir.name) / workspace_layout("experiments")
+        (self.experiments / "cartpole").mkdir(parents=True)
         (self.root / "agent").mkdir(parents=True)
         (self.root / "env").mkdir(parents=True)
 
         (self.root / "agent" / "ppo.yaml").write_text("lr: 0.0003\nbatch_size: 64\n", encoding="utf-8")
         (self.root / "env" / "cartpole.yaml").write_text("name: cartpole\nreward_shaping: false\n", encoding="utf-8")
-        (self.root / "config.yaml").write_text("paradigm: online_rl\n", encoding="utf-8")
-
         self.panel = ComponentsPanel()
         self.panel.components_tree.root_dir = self.root
         self.panel.components_tree.populate()
@@ -1098,30 +1169,16 @@ class TestComponentsPanel(unittest.TestCase):
         self.assertTrue(self.panel.raw_panel.isHidden())
 
 
-    def test_reload_components_preserves_hub_view_on_install_and_uninstall(self):
-        # Open hub
-        self.panel.btn_hub.click()
-        self.assertTrue(self.panel.is_hub_active)
-        self.assertEqual(self.panel.content_stack.currentWidget(), self.panel.hub_view)
-
+    def test_reload_components_selects_installed_config_and_falls_back_after_uninstall(self):
         # Simulate install: new component created and reload_components called
         (self.root / "agent" / "new_dqn.yaml").write_text("gamma: 0.99\n", encoding="utf-8")
         self.panel.reload_components(target_rel_path="agent/new_dqn.yaml", ensure_expanded="agent")
-        # Must still be in the Hub!
-        self.assertTrue(self.panel.is_hub_active)
-        self.assertEqual(self.panel.content_stack.currentWidget(), self.panel.hub_view)
+        self.assertEqual(self.panel.active_rel_path, "agent/new_dqn.yaml")
 
         # Simulate uninstall: component deleted and reload_components called
         (self.root / "agent" / "new_dqn.yaml").unlink()
         self.panel.reload_components(target_rel_path=None, ensure_expanded="agent")
-        # Must still be in the Hub!
-        self.assertTrue(self.panel.is_hub_active)
-        self.assertEqual(self.panel.content_stack.currentWidget(), self.panel.hub_view)
-
-        # Only clicking a component in the tree brings you back to params
-        self.panel.components_tree.select_file("agent/ppo.yaml")
-        self.assertFalse(self.panel.is_hub_active)
-        self.assertEqual(self.panel.content_stack.currentWidget(), self.panel.content_splitter)
+        self.assertEqual(self.panel.active_rel_path, "agent/ppo.yaml")
 
     def test_hub_and_raw_yaml_buttons_in_tree_header(self):
         from PyQt6.QtWidgets import QToolButton

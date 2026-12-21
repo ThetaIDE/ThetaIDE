@@ -6,6 +6,7 @@ then adds only its method folder, so jobs never overwrite each other's files.
 """
 
 from time import time_ns
+
 from src.app.workspace import WorkspacePaths
 
 
@@ -71,8 +72,8 @@ def save_run_config(cfg, *, paths=None):
         # A launch's job keeps the launch's configuration when submission saved it there.
         _write_config(directory, cfg)
 
-    from src.app.pipeline.provider_worker import provider_snapshot
     from src.app.components.transactions import write_json
+    from src.app.pipeline.provider_worker import provider_snapshot
     if method is not None:
         # Each job of a shared launch folder records the providers it ran with, in its method folder.
         (directory / method).mkdir(parents=True, exist_ok=True)
