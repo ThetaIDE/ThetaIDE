@@ -98,6 +98,12 @@ class HubComponent:
         return self.extra.get("capabilities", [])
 
     @property
+    def provides_panel(self) -> bool:
+        """Whether installing this adds a desktop panel: an app plugin, or a package with a plugin capability."""
+        return self.kind.lower() == "plugin" or any(
+            isinstance(cap, dict) and cap.get("kind") == "plugin" for cap in self.capabilities)
+
+    @property
     def payload(self) -> dict[str, Any]:
         return self.extra.get("payload", {})
 

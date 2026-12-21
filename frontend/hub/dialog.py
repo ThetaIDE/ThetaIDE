@@ -1,8 +1,9 @@
 """Theta Hub browser: a grid of package cards for one audience of the shared registry.
 
 The Component Hub (a sidebar panel) lists experiment components: every kind except app
-plugins. The plugin Hub (a dialog from Settings) lists only app plugins. Both read the
-same registry through one ``HubClient``.
+plugins. The plugin Hub (a dialog from Settings) lists only app plugins, including
+packages that add a panel alongside other capabilities (such as a sink with its panel).
+Both read the same registry through one ``HubClient``.
 """
 from __future__ import annotations
 
@@ -74,6 +75,8 @@ SORTS = (("default", "Registry order"), ("name_asc", "Name (A–Z)"),
 def _display_kind(component: HubComponent) -> str:
     kind = component.kind.lower()
     if kind == "package":
+        if component.provides_panel:
+            return "plugin"
         for capability in component.capabilities:
             capability_kind = capability.get("kind")
             if capability_kind in ("site", "scheduler"):
@@ -197,7 +200,7 @@ class HubComponentCard(QFrame):
     @property
     def _develops(self):
         """Experiment components can be edited, copied and hidden; app plugins cannot."""
-        return self.client is not None and self.component.kind != "plugin"
+        return self.client is not None and not self.component.provides_panel
 
     # ── Construction ─────────────────────────────────────────────────────────
     def _build_ui(self):
@@ -945,10 +948,11 @@ class HubView(QWidget):
 
     # ── Filtering ────────────────────────────────────────────────────────────
     def _matches_audience(self, comp: HubComponent) -> bool:
-        """Package-internal and hidden registry entries install through their package."""
+        """Package-internal and hidden registry entries install through their package.
+        A package that adds a panel (such as a sink with its panel) is a plugin to the user."""
         if comp.is_grouped_component or comp.hidden:
             return False
-        return (comp.kind == "plugin") == (self.audience == "plugins")
+        return comp.provides_panel == (self.audience == "plugins")
 
     def _select_kind(self, kind_id: str):
         """Select a kind by ID ("all" for every kind). Before the registry loads, the

@@ -549,6 +549,30 @@ class TestHubClientAndInstaller(unittest.TestCase):
         self.assertFalse(components._matches_audience(plugin))
         components.deleteLater()
 
+    def test_a_package_that_adds_a_panel_is_listed_in_the_plugin_hub(self):
+        """A package whose capabilities include a panel (a sink with its panel, like W&B)
+        belongs to the plugin Hub, shows as a plugin, and is not offered for copying."""
+        from frontend.hub.dialog import HubComponentCard, HubView, _display_kind
+        tracker = HubComponent(id="tracker", name="Tracker", kind="package", version="0.1.0", extra={
+            "capabilities": [{"id": "tracker", "kind": "telemetry_sink", "entry_point": "sink.py:create_sink"},
+                             {"id": "tracker", "kind": "plugin", "entry_point": "panel.py:Panel"}]})
+        site = HubComponent(id="cluster", name="Cluster", kind="package", version="1.0.0", extra={
+            "capabilities": [{"id": "cluster", "kind": "scheduler", "entry_point": "s.py:S"}]})
+        self.client.components = [tracker, site]
+        self.assertTrue(tracker.provides_panel)
+        self.assertFalse(site.provides_panel)
+        self.assertEqual(_display_kind(tracker), "plugin")
+        plugins = HubView(self.client, audience="plugins")
+        components = HubView(self.client, audience="components")
+        self.assertTrue(plugins._matches_audience(tracker))
+        self.assertFalse(plugins._matches_audience(site))
+        self.assertFalse(components._matches_audience(tracker))
+        self.assertTrue(components._matches_audience(site))
+        card = HubComponentCard(tracker, self.client)
+        self.assertFalse(card._develops)
+        for widget in (plugins, components, card):
+            widget.deleteLater()
+
     def test_suite_dependencies_have_independent_installations(self):
         model = native_component(self.temp_dir, "suite-model", configs={
             "model/suite-model.yaml": "architecture: suite-model\n",

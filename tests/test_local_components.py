@@ -174,6 +174,8 @@ def test_hub_installed_filter_and_editor_routing(model_workspace, monkeypatch):
     client = HubClient(ws, ws / '.thetaide')
     client.refresh_installed_status()
     view = HubView(client)
+    assert view.show_installed.isChecked()  # installed components are shown by default
+    view.show_installed.setChecked(False)
     assert view.cards['fork'].isHidden()
     view.show_installed.setChecked(True)
     assert not view.cards['fork'].isHidden()

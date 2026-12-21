@@ -287,15 +287,15 @@ def test_hub_views_split_experiment_components_from_app_plugins(qapp, tmp_path):
     view_comp = HubView(client, audience="components")
     view_comp._populate_cards(client.components)
     assert {c.component.kind for c in view_comp.cards.values()} == {"suite", "model", "method", "env"}
-    tabs = view_comp.kind_tabs
-    assert [tabs.tabText(i) for i in range(tabs.count())] == [
+    kinds = view_comp.kind_list
+    assert [kinds.item(i).text() for i in range(kinds.count())] == [
         "All kinds", "Algorithms", "Environments", "Models", "Suites"]
 
     # 2. Plugin Hub: app plugins only
     view_plug = HubView(client, audience="plugins")
     view_plug._populate_cards(client.components)
     assert {c.component.kind for c in view_plug.cards.values()} == {"plugin"}
-    assert view_plug.kind_tabs.isHidden()  # plugins are the only kind
+    assert view_plug.kind_list.isHidden()  # plugins are the only kind
 
     view_comp.deleteLater()
     view_plug.deleteLater()
