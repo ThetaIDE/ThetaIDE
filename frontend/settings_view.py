@@ -1865,8 +1865,8 @@ class SettingsView(QWidget):
                                  str(self.window.settings_manager.settings_path))
         page.layout().addWidget(settings_file)
 
-        from .presets_view import PresetSections
-        self.presets = PresetSections(self.window)
+        from .presets_view import PresetBox
+        self.presets = PresetBox(self.window)
         page.layout().addWidget(self.presets)
         return page
 

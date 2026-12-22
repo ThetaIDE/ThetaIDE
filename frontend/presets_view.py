@@ -39,8 +39,8 @@ from src.app.settings_presets import (
 )
 from src.app.user_settings import user_config_dir
 
-from .settings_controls import SettingsSection, settings_page, settings_rule
-from .widgets import label
+from .settings_controls import SettingsSection, settings_rule
+from .widgets import WrappingFlowWidget, label
 
 PRESET_SUBMISSION_URL = "https://github.com/ThetaIDE/ThetaHub#share-a-settings-preset"
 
@@ -351,19 +351,20 @@ class ApplyPresetDialog(QDialog):
 
 
 # ---------------------------------------------------------------------------
-# The preset sections of Settings → Workspaces
+# The Presets box in Settings → Workspaces
 # ---------------------------------------------------------------------------
 
 class _Fetched(QObject):
-    """Carries a background result to the GUI thread; dropped if the sections are gone."""
+    """Carries a background result to the GUI thread; dropped if the box is gone."""
     done = pyqtSignal(object, object)
 
 
-class PresetSections(QWidget):
-    """Share, Apply and Theta Hub boxes, shown below the workspace data in Settings → Workspaces."""
+class PresetBox(SettingsSection):
+    """The Presets box in Settings → Workspaces: export, apply, undo, and the presets on Theta Hub."""
 
-    def __init__(self, window, parent=None):
-        super().__init__(parent)
+    def __init__(self, window):
+        super().__init__("Presets", "Share your settings as one file, or apply someone else's. You see what a preset "
+                         "changes before it applies, and settings that belong to this machine stay here.")
         self.window = window
         self.registry_url = PRESET_REGISTRY_URL
         self.listings: list[HubPreset] = []
@@ -371,41 +372,32 @@ class PresetSections(QWidget):
         self._loaded = False
         self._fetched = _Fetched(self)
         self._fetched.done.connect(self._on_fetched, Qt.ConnectionType.QueuedConnection)
-        page = settings_page()
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(page)
 
-        share = SettingsSection("Share your setup", "Save your settings as one preset file that anyone can "
-                                "apply. Settings that belong to this machine stay here.")
-        share.add_action("Export preset…", self.export_preset)
-        share.add_action("Publish on Theta Hub…", self.open_submission_guide,
-                         "How to list a preset file on Theta Hub")
-        page.layout().addWidget(share)
+        actions = WrappingFlowWidget(spacing=8)
+        for title, slot in (("Export preset…", self.export_preset), ("Apply preset file…", self.apply_preset_file),
+                            ("Publish on Theta Hub…", self.open_submission_guide)):
+            actions.layout().addWidget(self._button(title, slot))
+        self.restore_button = self._button("Restore previous settings", self.restore_previous)
+        actions.layout().addWidget(self.restore_button)
+        self.add_widget(actions)
 
-        apply = SettingsSection("Apply a preset", "See what a preset changes before Theta applies it.")
-        apply.add_action("Apply preset file…", self.apply_preset_file)
-        self.restore_button = QPushButton("Restore previous settings")
-        self.restore_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.restore_button.clicked.connect(self.restore_previous)
-        apply.layout.addWidget(self.restore_button, 0, Qt.AlignmentFlag.AlignLeft)
-        self.restore_hint = label("", "muted", wrap=True)
-        apply.add_widget(self.restore_hint)
-        page.layout().addWidget(apply)
-
-        self.hub = SettingsSection("Theta Hub presets", "Setups other people share. Presets have their own "
-                                   "list on the Hub, apart from components and plugins.")
-        refresh = QPushButton("Refresh")
-        refresh.setCursor(Qt.CursorShape.PointingHandCursor)
-        refresh.clicked.connect(self.refresh_hub)
-        self.hub.layout.addWidget(refresh, 0, Qt.AlignmentFlag.AlignLeft)
+        self.add_widget(settings_rule())
+        status = QHBoxLayout()
         self.hub_status = label("", "muted", wrap=True)
-        self.hub.add_widget(self.hub_status)
+        status.addWidget(self.hub_status, 1)
+        status.addWidget(self._button("Refresh", self.refresh_hub))
+        self.add_layout(status)
         self.hub_rows = QVBoxLayout()
         self.hub_rows.setSpacing(8)
-        self.hub.add_layout(self.hub_rows)
-        page.layout().addWidget(self.hub)
+        self.add_layout(self.hub_rows)
         self.sync_restore()
+
+    @staticmethod
+    def _button(title, slot):
+        button = QPushButton(title)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.clicked.connect(slot)
+        return button
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -476,10 +468,9 @@ class PresetSections(QWidget):
         if backups:
             stamp = backups[0].stem.removeprefix("settings.before-preset-")
             when = f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]} {stamp[9:11]}:{stamp[11:13]}"
-            self.restore_hint.setText(f"Puts back your settings as they were before the preset you applied "
-                                      f"at {when}.")
+            self.restore_button.setToolTip(f"Puts back your settings as they were before the preset you applied at {when}")
         else:
-            self.restore_hint.setText("After you apply a preset, this puts your earlier settings back.")
+            self.restore_button.setToolTip("After you apply a preset, this puts your earlier settings back")
 
     def restore_previous(self):
         backups = self.window.settings_manager.preset_backups()

@@ -160,7 +160,7 @@ def test_the_presets_feed_falls_back_to_its_cache(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# The preset sections of Settings → Workspaces
+# The Presets box in Settings → Workspaces
 # ---------------------------------------------------------------------------
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -192,13 +192,13 @@ def _wait(condition, timeout_ms=20000):
 
 @gui
 def test_presets_live_in_settings_workspaces(window):
-    from frontend.presets_view import PresetSections
+    from frontend.presets_view import PresetBox
     view = window.settings_view
     view.show_tab("workspaces")
     assert view.tab_buttons["workspaces"].text() == "Workspaces"
     assert "presets" not in view.tab_buttons and "storage" not in view.tab_buttons
-    sections = view.page_widgets["workspaces"].findChild(PresetSections)
-    assert sections is view.presets and view.tab_buttons["workspaces"].isChecked()
+    assert view.page_widgets["workspaces"].findChildren(PresetBox) == [view.presets]  # one box holds them all
+    assert view.tab_buttons["workspaces"].isChecked()
 
 
 @gui
@@ -268,7 +268,7 @@ def test_a_preset_installs_missing_plugins_from_the_hub(window, tmp_path):
 def test_the_page_lists_hub_presets_and_applies_a_downloaded_one(window, tmp_path, monkeypatch):
     from PyQt6.QtWidgets import QPushButton
 
-    from frontend.presets_view import PresetSections
+    from frontend.presets_view import PresetBox
     hub = tmp_path / "hub"
     hub.mkdir()
     file = hub / "mine-1.0.0.toml"
@@ -278,7 +278,7 @@ def test_the_page_lists_hub_presets_and_applies_a_downloaded_one(window, tmp_pat
              "releases": {"1.0.0": {"url": file.as_uri(), "sha256": hashlib.sha256(file.read_bytes()).hexdigest()}}}
     (hub / "presets.json").write_text(json.dumps({"presets": [entry]}))
 
-    page = PresetSections(window)
+    page = PresetBox(window)
     page.registry_url = (hub / "presets.json").as_uri()
     applied = []
     monkeypatch.setattr(page, "confirm_and_apply", applied.append)

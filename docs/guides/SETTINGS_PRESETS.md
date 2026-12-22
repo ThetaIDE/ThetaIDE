@@ -4,8 +4,8 @@ A settings preset is your Theta setup as one text file: theme and typography, si
 hotkeys, editor and panel preferences. Anyone can apply it to set Theta up the way you have it. Presets are listed on
 Theta Hub in their own feed, apart from components and plugins.
 
-Open **Settings → Workspaces**. Below the workspace data and the settings file are three boxes: **Share your
-setup**, **Apply a preset** and **Theta Hub presets**.
+Open **Settings → Workspaces**. The **Presets** box exports your settings, applies a preset, undoes it and lists the
+presets on Theta Hub.
 
 ## What a preset carries
 
@@ -57,7 +57,7 @@ theta preset export machine.toml --name "Lab machine" --group training --group t
 
 ## Apply a preset
 
-Choose **Apply preset file…**, or **Apply** next to a preset in **Theta Hub presets**. Theta shows each group the
+Choose **Apply preset file…**, or **Apply** next to one of the presets from Theta Hub. Theta shows each group the
 preset carries, and how many of your settings it changes, before it writes anything. Clear a group to keep your own
 settings for it.
 

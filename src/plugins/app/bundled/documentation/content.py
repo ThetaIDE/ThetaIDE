@@ -1305,7 +1305,7 @@ my_component = "my_pkg.components:MyRunnerOrCallback"</code></pre>
 <p>A settings preset is your setup as one text file: its <code>[preset]</code> table names it, and its other tables are <code>settings.toml</code> sections. It carries your theme (with its colors when the theme is a custom one), typography, sidebar layout, the plugins that are on, hotkeys, editor and panel preferences; training resources only when you choose them. Your backend, the terminal's shell, start folder and startup command, and remembered file paths stay on your machine.</p>
 <ul>
   <li><b>Export preset&hellip;</b> in <i>Settings &rarr; Workspaces</i> saves your setup as a <code>.toml</code> file to share. From a terminal: <code>theta preset export my-setup.toml --name "My setup"</code>.</li>
-  <li><b>Apply preset file&hellip;</b>, or <b>Apply</b> beside a preset under <b>Theta Hub presets</b>, shows what each part of the preset changes before Theta writes anything. Clear a part to keep your own settings for it. Plugins the preset uses that you don't have install from Theta Hub; installed plugins it leaves out are turned off.</li>
+  <li><b>Apply preset file&hellip;</b>, or <b>Apply</b> beside one of the presets listed from Theta Hub, shows what each part of the preset changes before Theta writes anything. Clear a part to keep your own settings for it. Plugins the preset uses that you don't have install from Theta Hub; installed plugins it leaves out are turned off.</li>
   <li>Theta saves a copy of <code>settings.toml</code> before applying a preset. <b>Restore previous settings</b> puts it back.</li>
   <li><b>Publish on Theta Hub&hellip;</b> opens the steps for listing your preset. Theta Hub lists presets apart from components and plugins.</li>
 </ul>
