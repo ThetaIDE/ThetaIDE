@@ -125,6 +125,9 @@ In **Settings → Hotkeys → Pane shortcuts**, you can rebind **Previous pane**
 **Repeat shortcut to return to previous pane**. With the option on, pressing the active pane's
 shortcut again returns to the pane you last used. The repeat option is off by default.
 
+Press **Action + ?** to point each shortcut at its button or panel on the current screen for a moment.
+In the Terminal, use **Shift+F1**.
+
 Installing the package also adds two commands: `theta-ide` opens the desktop, and `theta` is
 `run_pipeline.py` (experiments, `theta component …` and `theta site …`). Neither needs the repository as its
 working directory.

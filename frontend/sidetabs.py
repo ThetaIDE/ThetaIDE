@@ -982,6 +982,15 @@ class SideTabs(QWidget):
         self.bar.show()
         self.bar.raise_()
 
+    def hold_bar(self, shown):
+        """Keep an auto-hidden bar out while something points at it, then let it go."""
+        if not self.auto_hide:
+            return
+        if shown:
+            self._reveal_bar()
+        else:
+            self._tuck_bar()
+
     def _tuck_bar(self):
         # Stay open while the pointer is still over the bar (e.g. coming back from a tooltip)
         if self.auto_hide and not self.bar.rect().contains(self.bar.mapFromGlobal(QCursor.pos())):

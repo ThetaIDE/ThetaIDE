@@ -9,18 +9,20 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 try:
     from PyQt6.QtCore import QEvent, Qt
-    from PyQt6.QtGui import QKeyEvent
+    from PyQt6.QtGui import QAction, QKeyEvent, QKeySequence
+    from PyQt6.QtTest import QTest
     from PyQt6.QtWidgets import QApplication
+
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
     app = QApplication.instance() or QApplication(sys.argv[:1])
     from frontend.app import Window
     from frontend.hotkeys import (
         HotkeyManager,
-        parse_action_key,
         get_ctrl_key,
         get_ctrl_modifier,
         get_meta_key,
         get_meta_modifier,
+        parse_action_key,
     )
     from frontend.settings import SettingsManager
     HAS_PYQT6 = True
@@ -147,6 +149,27 @@ class TestHotkeyManagerNavigation(unittest.TestCase):
             event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Semicolon, mods, "", repeated)
             self.assertTrue(self.hm.eventFilter(self.window, event))
             self.assertIs(tabs.currentWidget(), self.window.components_panel)
+
+    def test_armed_leader_takes_precedence_over_menu_shortcut(self):
+        self.window.settings_manager.set("hotkeys", "action_key", "cmd+b")
+        self.window.settings_manager.set("hotkeys", "bindings", {"results": "Action + R"})
+        self.window.tabs.setCurrentWidget(self.window.components_panel)
+        modifiers = get_meta_modifier()
+        action = QAction(self.window)
+        action.setShortcut(QKeySequence(Qt.Key.Key_R | modifiers))
+        self.window.addAction(action)
+        fired = []
+        action.triggered.connect(lambda: fired.append(True))
+        self.window.show()
+        self.window.activateWindow()
+        app.processEvents()
+
+        QTest.keyClick(self.window, Qt.Key.Key_R, modifiers)
+        self.assertEqual(fired, [True])
+        QTest.keyClick(self.window, Qt.Key.Key_B, modifiers)
+        QTest.keyClick(self.window, Qt.Key.Key_R, modifiers)
+        self.assertEqual(fired, [True])
+        self.assertIs(self.window.tabs.currentWidget(), self.window.results_view)
 
     def test_previous_pane_shortcut_ignores_removed_pane(self):
         tabs = self.window.tabs

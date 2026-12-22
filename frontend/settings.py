@@ -136,6 +136,7 @@ results = "Action + 4"
 terminal = "Action + 7"
 console = "Action + 8"
 "@previous_pane" = "Action + ;"
+"@key_hints" = "Action + ?"
 
 [terminal]
 # Shell for the Terminal pane, as a command line. Empty = detect automatically
@@ -237,8 +238,11 @@ def _write_toml_file(path: Path, data: dict) -> None:
 
 # Action + <digit> pane shortcuts before the user edits them.
 PREVIOUS_PANE_BINDING = "@previous_pane"
+KEY_HINTS_BINDING = "@key_hints"
+# Bindings that act on the window instead of opening one pane, with their titles.
+ACTION_BINDINGS = {PREVIOUS_PANE_BINDING: "Previous pane", KEY_HINTS_BINDING: "Show keyboard shortcuts"}
 _DEFAULT_HOTKEY_BINDINGS = tomllib.loads(_DEFAULT_TOML)["hotkeys"]["bindings"]
-DEFAULT_HOTKEY_PANES = tuple(key for key in _DEFAULT_HOTKEY_BINDINGS if key != PREVIOUS_PANE_BINDING)
+DEFAULT_HOTKEY_PANES = tuple(key for key in _DEFAULT_HOTKEY_BINDINGS if key not in ACTION_BINDINGS)
 
 
 def default_hotkey_bindings() -> dict[str, str]:
@@ -582,7 +586,8 @@ class SettingsManager(QObject):
         if not isinstance(v, dict):
             return default_hotkey_bindings()
         bindings = dict(v)
-        bindings.setdefault(PREVIOUS_PANE_BINDING, _DEFAULT_HOTKEY_BINDINGS[PREVIOUS_PANE_BINDING])
+        for binding in ACTION_BINDINGS:
+            bindings.setdefault(binding, _DEFAULT_HOTKEY_BINDINGS[binding])
         return bindings
 
     @property

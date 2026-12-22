@@ -296,12 +296,13 @@ class ConfigWorkspace(QWidget):
     def _setup_shortcuts(self):
         # Closing and splitting are File menu actions with configurable shortcuts.
         bindings = [
-            (QKeySequence("Ctrl+Tab"), self.next_tab),
-            (QKeySequence("Ctrl+Shift+Tab"), self.prev_tab),
+            (QKeySequence("Ctrl+Tab"), "Next tab", self.next_tab),
+            (QKeySequence("Ctrl+Shift+Tab"), "Previous tab", self.prev_tab),
         ]
         self._shortcuts = []
-        for sequence, handler in bindings:
+        for sequence, title, handler in bindings:
             shortcut = QShortcut(sequence, self)
+            shortcut.setWhatsThis(title)
             shortcut.activated.connect(handler)
             self._shortcuts.append(shortcut)
 

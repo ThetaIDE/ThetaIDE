@@ -28,10 +28,10 @@ from PyQt6.QtWidgets import (
 
 from src.app.workspace import PROJECT_ROOT
 
-from .hotkeys import DOUBLE_ACTION_SHORTCUT, parse_action_key
+from .hotkeys import DOUBLE_ACTION_SHORTCUT, action_key_from_event, action_key_sequence, is_modifier_key, parse_action_key
 from .config_panel.controls import BOX_COLUMN_MARGINS, CONTENT_WIDTH
 from .settings_controls import SettingsSection, settings_page, settings_row, settings_rule
-from .settings import PREVIOUS_PANE_BINDING, default_hotkey_bindings
+from .settings import ACTION_BINDINGS, default_hotkey_bindings
 from .theme import (
     DEFAULT_TYPOGRAPHY_THEME, TYPOGRAPHY_ROLES, TYPOGRAPHY_SIZE_RANGE, TYPOGRAPHY_THEMES, default_typography_family,
     resolve_typography, theme_color, typography_families, typography_overrides,
@@ -145,19 +145,6 @@ AVAILABLE_PANES = [
     ("none", "— Unassigned / Disabled —"),
 ]
 
-ACTION_KEY_PRESETS = [
-    ("ctrl+b", "Ctrl + B / Caps Lock (tmux default)"),
-    ("caps_lock", "Caps Lock (fast modal key)"),
-    ("ctrl+space", "Ctrl + Space"),
-    ("alt+space", "Alt + Space"),
-    ("ctrl+a", "Ctrl + A (Screen default)"),
-    ("ctrl+x", "Ctrl + X (Emacs default)"),
-    ("alt", "Alt / Option (hold chord)"),
-    ("ctrl", "Control (hold chord)"),
-    ("meta", "Command / Meta (⌘ / Win)"),
-    ("shift", "Shift (hold chord)"),
-]
-
 DEFAULT_MENU_SHORTCUTS = [
     ("launch_training", "Launch training", "F5"),
     ("stop_run", "Stop training", "Shift+F5"),
@@ -175,6 +162,7 @@ DEFAULT_MENU_SHORTCUTS = [
     ("reset_zoom", "Reset zoom (default text size)", "Ctrl+0"),
     ("open_launcher", "Open launcher (panels, plugins, settings, commands)", "Ctrl+Space"),
     ("open_docs", "Open the documentation", "F1"),
+    ("show_key_hints", "Show keyboard shortcuts", "Shift+F1"),
     ("restart_app", "Restart ThetaIDE", ""),
     ("quit", "Quit", "Ctrl+Q"),
 ]
@@ -437,6 +425,69 @@ def _set_shortcut_state(editor, state):
         editor.update()
 
 
+class ActionKeyEdit(QLineEdit):
+    """Record a key combination, including a modifier pressed by itself."""
+
+    bindingChanged = pyqtSignal(str)
+    _is_hotkey_editor = True
+
+    def __init__(self, binding: str, parent=None):
+        super().__init__(parent)
+        self._binding = ""
+        self._recording = False
+        self._modifier_key = None
+        self.setReadOnly(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setPlaceholderText("Press a key or key combination…")
+        self.set_binding(binding)
+
+    def set_binding(self, binding: str):
+        self._binding = binding
+        if not self._recording:
+            self.setText(action_key_sequence(binding).toString(QKeySequence.SequenceFormat.NativeText))
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        self._recording = True
+        self.clear()
+        _set_shortcut_state(self, "recording")
+
+    def focusOutEvent(self, event):
+        super().focusOutEvent(event)
+        self._recording = False
+        self._modifier_key = None
+        self.set_binding(self._binding)
+        _set_shortcut_state(self, "")
+
+    def event(self, event):
+        if self._recording and isinstance(event, QKeyEvent):
+            kind = event.type()
+            if kind == QEvent.Type.ShortcutOverride:
+                event.accept()
+                return True
+            if kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+                if not event.isAutoRepeat():
+                    self._record_key(event)
+                return True
+        return super().event(event)
+
+    def _record_key(self, event: QKeyEvent):
+        key = event.key()
+        if event.type() == QEvent.Type.KeyPress:
+            if is_modifier_key(key) and key != Qt.Key.Key_CapsLock:
+                self._modifier_key = key
+                return
+        elif key != self._modifier_key:
+            return
+        binding = action_key_from_event(event)
+        if binding is not None:
+            self._recording = False
+            self.set_binding(binding)
+            self.clearFocus()
+            self.bindingChanged.emit(binding)
+
+
 class HotkeyComboEdit(QLineEdit):
     """Interactive hotkey input field for pane navigation chords.
 
@@ -506,7 +557,7 @@ class HotkeyComboEdit(QLineEdit):
 
         # Check for letter/printable text
         text = ";" if key == Qt.Key.Key_Semicolon else event.text().strip().upper()
-        if text and len(text) == 1 and (text.isalnum() or text in "+-_/;"):
+        if text and len(text) == 1 and (text.isalnum() or text in "+-_/;?"):
             combo = f"Action + {text}"
             self.set_canonical_combo(combo)
             self.comboChanged.emit(combo)
@@ -557,7 +608,7 @@ class MenuShortcutEdit(QLineEdit):
         norm = normalize_menu_shortcut(sc_str)
         self._canonical_sc = norm
         self._is_recording = False
-        self.setText(norm)
+        self.setText(self.keySequence().toString(QKeySequence.SequenceFormat.NativeText))
         if not norm:
             self.setPlaceholderText("Unassigned")
         self._update_appearance()
@@ -596,7 +647,7 @@ class MenuShortcutEdit(QLineEdit):
     def _stop_recording(self, revert: bool = False):
         self._is_recording = False
         if revert:
-            self.setText(self._canonical_sc)
+            self.setText(self.keySequence().toString(QKeySequence.SequenceFormat.NativeText))
         if not self._canonical_sc:
             self.setPlaceholderText("Unassigned")
         self._update_appearance()
@@ -623,13 +674,13 @@ class MenuShortcutEdit(QLineEdit):
         if key in (Qt.Key.Key_Control, Qt.Key.Key_Shift, Qt.Key.Key_Alt, Qt.Key.Key_Meta):
             parts = []
             if mods & Qt.KeyboardModifier.ControlModifier:
-                parts.append("Ctrl")
+                parts.append("Cmd" if sys.platform == "darwin" else "Ctrl")
             if mods & Qt.KeyboardModifier.AltModifier:
-                parts.append("Alt")
+                parts.append("Option" if sys.platform == "darwin" else "Alt")
             if mods & Qt.KeyboardModifier.ShiftModifier:
                 parts.append("Shift")
             if mods & Qt.KeyboardModifier.MetaModifier:
-                parts.append("Meta")
+                parts.append("Ctrl" if sys.platform == "darwin" else "Meta")
             if parts:
                 self.setText(" + ".join(parts) + " + …")
             event.accept()
@@ -657,6 +708,7 @@ class SettingsView(QWidget):
         super().__init__(parent)
         self.window = window
         self.active_tab_id: str | None = None
+        self.action_key_edit: ActionKeyEdit | None = None
         self.tab_buttons: Dict[str, SettingsSideTabButton] = {}
         self.pane_hotkey_edits: Dict[str, HotkeyComboEdit] = {}
         self.pane_conflict_labels: Dict[str, QLabel] = {}
@@ -923,20 +975,10 @@ class SettingsView(QWidget):
     def _build_hotkeys_page(self) -> QWidget:
         page = settings_page()
         action = SettingsSection("Action key")
-        self.window.settings_action_key_combo = QComboBox()
-        for k, title in ACTION_KEY_PRESETS:
-            self.window.settings_action_key_combo.addItem(title, k)
-        cur_action_key = self.window.settings_manager.action_key.lower()
-        idx = self.window.settings_action_key_combo.findData(cur_action_key)
-        if idx >= 0:
-            self.window.settings_action_key_combo.setCurrentIndex(idx)
-        else:
-            custom_title = f"{cur_action_key.replace('_', '+').upper()} (Custom)"
-            self.window.settings_action_key_combo.addItem(custom_title, cur_action_key)
-            self.window.settings_action_key_combo.setCurrentText(custom_title)
-        self.window.settings_action_key_combo.currentIndexChanged.connect(self._on_action_preset_changed)
-        action.add_setting("Leader key", self.window.settings_action_key_combo,
-                           help_text="Press this key before a pane shortcut.")
+        self.action_key_edit = ActionKeyEdit(self.window.settings_manager.action_key)
+        self.action_key_edit.bindingChanged.connect(self._on_action_key_recorded)
+        action.add_setting("Leader key", self.action_key_edit,
+                           help_text="Select the field and press a key or combination. Click away to cancel.")
         self.slider_term = ToggleSlider(checked=self.window.settings_manager.hotkeys_terminal_precedence)
         self.slider_term.toggled.connect(self._on_terminal_precedence_toggled)
         action.add_setting("Terminal takes precedence", self.slider_term,
@@ -960,7 +1002,7 @@ class SettingsView(QWidget):
         self.conflict_banner, self.conflict_banner_label = self._shortcut_banner(panes)
         bindings = sm.hotkey_bindings
         tracked = self._get_all_tracked_panes()
-        tracked.append({"id": PREVIOUS_PANE_BINDING, "title": self._get_pane_title(PREVIOUS_PANE_BINDING)})
+        tracked.extend({"id": binding, "title": title} for binding, title in ACTION_BINDINGS.items())
         for pane in tracked:
             pid, title = pane["id"], pane["title"]
             edit = HotkeyComboEdit(
@@ -971,7 +1013,7 @@ class SettingsView(QWidget):
             self.pane_hotkey_edits[pid] = edit
             self.pane_conflict_labels[pid] = self._add_shortcut(
                 panes, title, edit, edit.clear_binding,
-                tooltip=f"{pid} · {pane['status']}" if "status" in pane else "Return to the last active pane",
+                tooltip=f"{pid} · {pane['status']}" if "status" in pane else title,
             )
         panes.add_action("Restore default pane shortcuts", self._reset_pane_mappings_to_default)
         page.layout().addWidget(panes)
@@ -1020,8 +1062,8 @@ class SettingsView(QWidget):
 
     def _get_pane_title(self, pane_id: str) -> str:
         """Resolve a human-readable title for a pane ID."""
-        if pane_id == PREVIOUS_PANE_BINDING:
-            return "Previous pane"
+        if pane_id in ACTION_BINDINGS:
+            return ACTION_BINDINGS[pane_id]
         for pid, title in AVAILABLE_PANES:
             if pid == pane_id:
                 return title
@@ -1156,20 +1198,21 @@ class SettingsView(QWidget):
                 keys = [(combo.upper(), combo)]
                 chord = _action_chord(combo, action_modifier)
                 if chord:
-                    keys.append((chord.upper(), chord))
+                    chord_display = QKeySequence(chord).toString(QKeySequence.SequenceFormat.NativeText)
+                    keys.append((chord.upper(), chord_display))
                 pane_keys[pid] = [key for key, _ in keys]
                 for key, display in keys:
                     if key not in combo_display:
                         combo_display[key] = display
                     combo_map.setdefault(key, []).append(("pane", pid, title))
 
-        # 2. Action key (e.g. "CTRL+B")
-        if sm and getattr(sm, "action_key", None):
-            action_key_str = sm.action_key.strip().upper().replace("_", "+")
-            if action_key_str in ("CTRL+B", "ALT", "CTRL", "META", "CAPS+LOCK"):
-                if action_key_str not in combo_display:
-                    combo_display[action_key_str] = action_key_str
-                combo_map.setdefault(action_key_str, []).append(("action_key", "action_key", f"Action Key ({action_key_str})"))
+        if sm:
+            sequence = action_key_sequence(sm.action_key)
+            key = sequence.toString(QKeySequence.SequenceFormat.PortableText).upper()
+            if key:
+                display = sequence.toString(QKeySequence.SequenceFormat.NativeText)
+                combo_display.setdefault(key, display)
+                combo_map.setdefault(key, []).append(("action_key", "action_key", "Action key"))
 
         # 3. Application menu shortcuts
         for aid, edit in self.menu_shortcut_edits.items():
@@ -1180,7 +1223,7 @@ class SettingsView(QWidget):
                 title = self._get_menu_action_title(aid)
                 key = norm.upper()
                 if key not in combo_display:
-                    combo_display[key] = norm
+                    combo_display[key] = seq.toString(QKeySequence.SequenceFormat.NativeText)
                 combo_map.setdefault(key, []).append(("menu", aid, title))
 
         conflicts = {c: items for c, items in combo_map.items() if len(items) > 1}
@@ -1238,15 +1281,10 @@ class SettingsView(QWidget):
 
         return has_conflicts
 
-    def _on_action_preset_changed(self, index: int):
-        if not hasattr(self.window, "settings_action_key_combo"):
-            return
-        val = self.window.settings_action_key_combo.itemData(index)
-        if val and hasattr(self.window, "settings_manager"):
-            self.window.settings_manager.set("hotkeys", "action_key", val)
-            self._validate_hotkey_conflicts()
-            if hasattr(self.window, "statusBar") and self.window.statusBar():
-                self.window.statusBar().showMessage(f"Action Key set to {val.replace('_', '+').upper()}", 3000)
+    def _on_action_key_recorded(self, binding: str):
+        self.window.settings_manager.set("hotkeys", "action_key", binding)
+        label = action_key_sequence(binding).toString(QKeySequence.SequenceFormat.NativeText)
+        self.window.statusBar().showMessage(f"Action key set to {label}", 3000)
 
     def _on_terminal_precedence_toggled(self, checked: bool):
         if hasattr(self.window, "settings_manager"):
@@ -1257,7 +1295,7 @@ class SettingsView(QWidget):
         sm = getattr(self.window, "settings_manager", None)
         if sm:
             bindings = dict(sm.hotkey_bindings)
-            if normalized or pane_id == PREVIOUS_PANE_BINDING:
+            if normalized or pane_id in ACTION_BINDINGS:
                 bindings[pane_id] = normalized
             elif pane_id in bindings:
                 del bindings[pane_id]
@@ -1315,7 +1353,8 @@ class SettingsView(QWidget):
             if has_conflicts and warn_lbl and warn_lbl.isVisible():
                 self.window.statusBar().showMessage(f"Warning for {title}: {warn_lbl.text()}", 4000)
             elif seq_str:
-                self.window.statusBar().showMessage(f"Shortcut for {title} set to {seq_str}", 3000)
+                display = sequence.toString(QKeySequence.SequenceFormat.NativeText)
+                self.window.statusBar().showMessage(f"Shortcut for {title} set to {display}", 3000)
             else:
                 self.window.statusBar().showMessage(f"Shortcut for {title} cleared", 3000)
 
@@ -1463,19 +1502,8 @@ class SettingsView(QWidget):
             with QSignalBlocker(self.slider_repeat_pane):
                 self.slider_repeat_pane.setChecked(sm.hotkeys_repeat_returns_to_previous_pane)
 
-        # 2. Action key combo
-        if hasattr(self.window, "settings_action_key_combo") and self.window.settings_action_key_combo:
-            combo = self.window.settings_action_key_combo
-            cur_key = sm.action_key.lower()
-            idx = combo.findData(cur_key)
-            combo.blockSignals(True)
-            if idx >= 0:
-                combo.setCurrentIndex(idx)
-            else:
-                custom_title = f"{cur_key.replace('_', '+').upper()} (Custom)"
-                combo.addItem(custom_title, cur_key)
-                combo.setCurrentIndex(combo.count() - 1)
-            combo.blockSignals(False)
+        if self.action_key_edit is not None:
+            self.action_key_edit.set_binding(sm.action_key)
 
         # 3. Pane navigation hotkey edits
         if hasattr(self, "pane_hotkey_edits") and self.pane_hotkey_edits:

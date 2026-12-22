@@ -96,6 +96,9 @@ class SourceEditor(QPlainTextEdit):
             shortcut = QShortcut(QKeySequence(keys), self)
             shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
             shortcut.activated.connect(self.compile_requested)
+            if keys == "Ctrl+Return":  # the keypad key is the same shortcut to a reader
+                shortcut.setObjectName("compile_document")
+                shortcut.setWhatsThis("Compile")
 
     # Line numbers.
 
@@ -541,6 +544,7 @@ class DocumentPage(QWidget):
             button.clicked.connect(slot)
             header.addWidget(button)
             self.tools[name] = button
+        self.tools["compile"].setProperty("keyHint", "compile_document")
         self.preview_box.add_widget(self.preview)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)

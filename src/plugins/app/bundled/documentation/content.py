@@ -534,13 +534,27 @@ symbolic:
   <li>Rebind it in <i>Settings &rarr; Hotkeys &rarr; Application Menu Shortcuts</i> (<code>open_launcher</code> under <code>[shortcuts]</code>).</li>
 </ul>
 
+<h3>Show Shortcuts on Screen</h3>
+<p>Press <code>Action + ?</code> to see what the keyboard can reach from where you are. For a moment, a badge points each shortcut at its sidebar panel or button, and a card lists the shortcuts that have no button on the current screen.</p>
+<ul>
+  <li>Shortcuts work while the badges are showing. The Action key is already pressed for you, so <code>3</code> alone opens the pane on <code>Action + 3</code>.</li>
+  <li><code>Esc</code>, a click or any other key closes it.</li>
+  <li>In the Terminal, where <code>Action</code> goes to the shell, press <code>Shift+F1</code> or choose <i>Help &rarr; Show Keyboard Shortcuts</i>.</li>
+  <li>Badges show your own bindings. Rebind both shortcuts in <i>Settings &rarr; Hotkeys</i>.</li>
+</ul>
+
 <h3>The Action Key (Leader)</h3>
-<p>Default: <code>Ctrl+B</code> (Customizable in <i>Settings &rarr; Hotkeys</i> to <code>Caps Lock</code>, <code>Alt</code>, <code>Ctrl</code>, or <code>Meta</code>).</p>
+<p>The default is physical <code>Control+B</code>. To change it, select <b>Leader key</b> in
+<i>Settings &rarr; Hotkeys</i> and press a key or combination. A modifier such as Control can
+be bound by pressing and releasing it on its own. Click away to cancel recording.</p>
+<p>On macOS, the Action key setting uses physical key names. <code>ctrl+b</code> means Control+B and
+<code>cmd+b</code> means Command+B. The Application Menu Shortcuts fields show the keys to press on your keyboard.</p>
 <p>Supports two operational modes:</p>
 <ul>
   <li><b>Leader (Modal):</b> Tap the Action key, release it, and press a digit within 1.5 seconds.</li>
   <li><b>Chorded:</b> Hold the Action key and tap a digit simultaneously.</li>
 </ul>
+<p>After you press Action, its pane shortcut takes priority if the next key also matches an application menu shortcut.</p>
 <p>To open a pane by tapping Action twice, go to <b>Settings &rarr; Hotkeys &rarr; Pane shortcuts</b>,
 select the pane's shortcut field, and press your Action key once to record <code>Action + Action</code>.
 The second tap must be within the leader timeout. With <b>Terminal takes precedence</b> enabled, Action presses
@@ -586,6 +600,10 @@ the current pane's shortcut again. The repeat setting is off by default.</p>
   <tr>
     <td><code>Action + ;</code></td>
     <td>Previous pane</td>
+  </tr>
+  <tr>
+    <td><code>Action + ?</code></td>
+    <td>Show the shortcuts on the current screen</td>
   </tr>
 </table>
 <p>Plugins bind keys for their own panels; the TensorBoard plugin uses <code>Action + 6</code>. Change a plugin's key with <code>[shortcuts] &lt;command id&gt;</code> in <code>settings.toml</code>, for example <code>tensorboard.open</code>; an empty value turns it off.</p>
@@ -1325,7 +1343,7 @@ my_component = "my_pkg.components:MyRunnerOrCallback"</code></pre>
   <tr><td><code>[plugins]</code></td><td><code>enabled</code> and <code>disabled</code> plugin IDs</td></tr>
   <tr><td><code>[components]</code></td><td><code>confirm_delete</code></td></tr>
   <tr><td><code>[hotkeys]</code></td><td><code>enabled</code>, <code>action_key</code>, <code>leader_timeout</code>, <code>terminal_precedence</code>, <code>repeat_returns_to_previous_pane</code></td></tr>
-  <tr><td><code>[hotkeys.bindings]</code></td><td>Pane shortcuts, including <code>"@previous_pane" = "Action + ;"</code></td></tr>
+  <tr><td><code>[hotkeys.bindings]</code></td><td>Pane shortcuts, including <code>"@previous_pane" = "Action + ;"</code> and <code>"@key_hints" = "Action + ?"</code></td></tr>
   <tr><td><code>[terminal]</code></td><td><code>shell</code>, <code>cwd</code>, <code>activate_venv</code></td></tr>
   <tr><td><code>[editor]</code></td><td><code>default_text_editor</code> (<code>system</code> or <code>text_editor</code>), <code>wrap_lines</code></td></tr>
   <tr><td><code>[results]</code></td><td><code>hidden_plots</code></td></tr>

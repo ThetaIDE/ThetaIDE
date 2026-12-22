@@ -110,6 +110,7 @@ class DiscussionTree(FileTreeWidget):
         self.tree.currentItemChanged.connect(self._current_changed)
         self._connect_file_tree(self.tree)
         shortcut = QShortcut(QKeySequence(Qt.Key.Key_F2), self.tree)
+        shortcut.setWhatsThis("Rename the selected document")
         shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
         shortcut.activated.connect(self._rename_selected)
         layout.addWidget(self.tree, 1)

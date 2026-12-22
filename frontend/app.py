@@ -960,21 +960,6 @@ class Window(QMainWindow):
             if hasattr(self, "pane_sliders"):
                 self.update_pane_sliders_state()
 
-        # --- Hotkeys hot-reload ---
-        if hasattr(self, "settings_action_key_combo"):
-            cur = self.settings_manager.action_key.lower()
-            idx = self.settings_action_key_combo.findData(cur)
-            if idx >= 0:
-                if self.settings_action_key_combo.currentIndex() != idx:
-                    self.settings_action_key_combo.blockSignals(True)
-                    self.settings_action_key_combo.setCurrentIndex(idx)
-                    self.settings_action_key_combo.blockSignals(False)
-            else:
-                self.settings_action_key_combo.blockSignals(True)
-                self.settings_action_key_combo.addItem(cur.replace("_", "+").upper(), cur)
-                self.settings_action_key_combo.setCurrentIndex(self.settings_action_key_combo.count() - 1)
-                self.settings_action_key_combo.blockSignals(False)
-
         # --- Zoom factor hot-reload ---
         new_zoom = self.settings_manager.zoom
         zoom_timer = getattr(self, "_zoom_persist_timer", None)
@@ -1006,14 +991,6 @@ class Window(QMainWindow):
                     action.setShortcut(QKeySequence())
 
         # SettingsView subscribes directly to SettingsManager.changed.
-
-    def _on_action_key_changed(self, index):
-        if not hasattr(self, "settings_action_key_combo"):
-            return
-        val = self.settings_action_key_combo.itemData(index)
-        if val:
-            self.settings_manager.set("hotkeys", "action_key", val)
-            self.statusBar().showMessage(f"Action Key set to {val.replace('_', ' ').title()}", 3000)
 
     def switch_to_pane(self, target: str | int) -> bool:
         """Switch to a pane by name or numeric index [0, 1, 2, ...]."""
@@ -1623,18 +1600,23 @@ class Window(QMainWindow):
         view_menu.addSeparator()
         view_menu.addAction("Preferences: Open Settings File", self.open_settings_file)
         help_menu = self.menuBar().addMenu("Help")
-        action = QAction("Documentation", self)
-        action.setProperty("_default_sc", "F1")
-        action.setProperty("_plugin_command", DOCUMENTATION_COMMAND)
-        sc = self.settings_manager.get("shortcuts", "open_docs", default="F1") if hasattr(self, "settings_manager") else "F1"
-        sc_norm = normalize_menu_shortcut(sc)
-        if sc_norm:
-            action.setShortcut(QKeySequence(sc_norm))
-        action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
-        action.triggered.connect(self.show_docs)
-        help_menu.addAction(action)
-        self.addAction(action)
-        self.menu_actions["open_docs"] = action
+        for aid, title, default_sc, callback, plugin_command in (
+            ("open_docs", "Documentation", "F1", self.show_docs, DOCUMENTATION_COMMAND),
+            ("show_key_hints", "Show Keyboard Shortcuts", "Shift+F1",
+             lambda: self.hotkey_manager.toggle_key_hints(), None),
+        ):
+            action = QAction(title, self)
+            action.setProperty("_default_sc", default_sc)
+            action.setProperty("_plugin_command", plugin_command)
+            sc = self.settings_manager.get("shortcuts", aid, default=default_sc) if hasattr(self, "settings_manager") else default_sc
+            sc_norm = normalize_menu_shortcut(sc)
+            if sc_norm:
+                action.setShortcut(QKeySequence(sc_norm))
+            action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
+            action.triggered.connect(callback)
+            help_menu.addAction(action)
+            self.addAction(action)
+            self.menu_actions[aid] = action
 
     def install_theta_command(self):
         from src.app.cli import install_command

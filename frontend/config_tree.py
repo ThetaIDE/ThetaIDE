@@ -390,6 +390,7 @@ class ConfigTreeWidget(FileTreeWidget):
 
             self.btn_new_experiment = self._tool_button("new_file", "New Experiment", button_id="new_file")
             self.btn_new_experiment.setToolTip("Create a new default experiment in a group")
+            self.btn_new_experiment.setProperty("keyHint", "new_experiment")
             self.btn_new_experiment.clicked.connect(self.prompt_new_experiment_in_active_group)
 
             self.btn_new = self.btn_new_experiment
@@ -410,6 +411,7 @@ class ConfigTreeWidget(FileTreeWidget):
             if self.mode in ("experiments", "experiment"):
                 self.btn_launch = self._tool_button("launch", "Launch training", button_id="launch")
                 self.btn_launch.setToolTip("Train the loaded experiment config through the backend (F5)")
+                self.btn_launch.setProperty("keyHint", "launch_training")
                 self.btn_launch.setEnabled(False)
                 self.btn_launch.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips, True)
                 self.btn_start = self.btn_launch
@@ -420,6 +422,7 @@ class ConfigTreeWidget(FileTreeWidget):
 
                 self.btn_export = self._tool_button("export", "Export recipe YAML…", button_id="export")
                 self.btn_export.setToolTip("Export recipe YAML…")
+                self.btn_export.setProperty("keyHint", "export_config")
 
                 self.btn_toggle_yaml = self._tool_button("raw_yaml", "View Hydra YAML", button_id="raw_yaml")
                 self.btn_toggle_yaml.setCheckable(True)
