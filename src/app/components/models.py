@@ -157,6 +157,11 @@ class HubComponent:
         return [value for value in values if isinstance(value, str)] if isinstance(values, list) else []
 
     @property
+    def references(self) -> list[dict[str, Any]]:
+        """The papers the package is tied to (its manifest's ``references``)."""
+        return self.extra.get("references", [])
+
+    @property
     def aliases(self) -> List[str]:
         """Alternate identifiers accepted by the package."""
         values = self.extra.get("aliases", [])

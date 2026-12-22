@@ -109,6 +109,8 @@ with a desktop panel; [the monitor contract](../reference/MONITOR_CONTRACT.md#te
        relay: {}
    ```
 
+   If the component comes from a paper, list it under [`references`](../reference/REFERENCES.md) in the manifest.
+
 4. **Check.** `check` runs the installer's checks without installing: the manifest, SDK-only imports and
    undeclared libraries. It exits with status 1 when it finds problems, so CI can run it.
 

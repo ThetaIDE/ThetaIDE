@@ -18,7 +18,7 @@ functionality from the modules of this package only:
 ``src.app.api.results``    read-only access to run results
 ``src.app.api.monitoring`` mechanistic monitors for engines outside Lightning
 ``src.app.api.plotting``   plotter base class and shared figure styling
-``src.app.api.packages``   declared cross-package exports and selected capabilities
+``src.app.api.packages``   declared cross-package exports, selected capabilities and components' papers
 ``src.app.api.sites``      remote sites: profiles, transport, receipts, policy and publication
 ``src.app.api.desktop``    app-plugin base classes, host context and shared Qt widgets
 
@@ -35,7 +35,7 @@ it.
 """
 from __future__ import annotations
 
-SDK_VERSION = "3.10"
+SDK_VERSION = "3.11"
 
 
 def sdk_requirement_error(spec) -> str | None:

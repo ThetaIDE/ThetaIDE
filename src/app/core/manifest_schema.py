@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
+from src.app.core.references import REFERENCE_SCHEMA, reference_error
 from src.app.core.requirements import RULE_SCHEMA
 
 COMPONENT_MANIFEST_SCHEMA: Dict[str, Any] = {
@@ -161,6 +162,11 @@ COMPONENT_MANIFEST_SCHEMA: Dict[str, Any] = {
         "author": {
             "type": ["object", "string"],
             "description": "Author or research lab information.",
+        },
+        "references": {
+            "type": "array",
+            "items": REFERENCE_SCHEMA,
+            "description": "The papers the component is tied to.",
         },
         "config_path": {
             "type": "string",
@@ -381,7 +387,8 @@ def validate_manifest_data(data: Dict[str, Any]) -> Tuple[bool, str | None]:
 
         try:
             jsonschema.validate(instance=data, schema=COMPONENT_MANIFEST_SCHEMA)
-            return True, None
+            error = reference_error(data)
+            return error is None, error
         except jsonschema.ValidationError as err:
             return False, f"Manifest schema validation error at '{'.'.join(str(p) for p in err.path)}': {err.message}"
     except ImportError:

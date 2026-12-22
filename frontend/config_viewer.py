@@ -721,6 +721,7 @@ class ConfigViewer(QWidget):
         self._block_updates = True
         self.field_widgets.clear()
         self._rendered_sweeps = set()
+        self.reference_box = None
 
         # Clear existing layout
         while self.boxes_layout.count():
@@ -767,6 +768,7 @@ class ConfigViewer(QWidget):
             self._render_experiment_boxes()
         else:
             self._render_generic_boxes()
+            self._render_references()
 
         self._place_sweep_subtitles()
         if is_experiment:
@@ -774,13 +776,34 @@ class ConfigViewer(QWidget):
         self._setup_parameter_reordering()
         self.boxes_layout.addStretch()
         read_only = self._hub_read_only()
-        self.container.setEnabled(not read_only)
+        # The papers stay usable on a read-only component; everything else on the page is an editor.
+        for i in range(self.boxes_layout.count()):
+            box = self.boxes_layout.itemAt(i).widget()
+            if box is not None and box is not self.reference_box:
+                box.setEnabled(not read_only)
         if read_only:
             notice = QLabel("Hub component · Read-only. Make a component copy to edit.")
             notice.setWordWrap(True)
             self.boxes_layout.insertWidget(0, notice)
             self.file_title.setToolTip("Hub component is read-only. Make a component copy to edit it.")
         self._block_updates = False
+
+    def _render_references(self):
+        """The Reference box of a component's profile: the papers its manifest declares."""
+        from src.app.core.references import edit_reference, profile_references
+
+        from .reference_box import ReferenceBox
+        if not self.current_rel_path:  # no file is open
+            return
+        workspace = self.tree.workspace if self.tree else WorkspacePaths.for_process()
+        try:
+            package, references = profile_references(self.current_rel_path, self.raw_data, paths=workspace)
+        except ValueError:  # ambiguous ownership or a file outside the config tree: no component to cite
+            return
+        if references:
+            edit = (lambda *change: edit_reference(package, *change)) if package.writable else None
+            self.reference_box = ReferenceBox(references, edit=edit)
+            self.boxes_layout.insertWidget(0, self.reference_box)  # above the settings, where it is seen
 
     def _retire_widget(self, widget):
         """Remove a stale editor without turning it into a top-level window."""
@@ -798,7 +821,7 @@ class ConfigViewer(QWidget):
             (dict(entry.get("groups", {})) for entry in saved if entry.get("path") == path), {}))
         for i in range(self.boxes_layout.count()):
             box = self.boxes_layout.itemAt(i).widget()
-            if not isinstance(box, ConfigBox):
+            if not isinstance(box, ConfigBox) or box is self.reference_box:
                 continue
             if only_box is not None and box is not only_box:
                 continue

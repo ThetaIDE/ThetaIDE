@@ -23,12 +23,19 @@
                                            package's ``.package_id``, ``.package_version`` and
                                            ``.package_sha256``), or None, for runners that accept
                                            an independently selected component.
+    ``component_references(kind, selector)``
+                                           the papers an installed component declares in its
+                                           manifest ``references``.
+    ``experiment_references(cfg)``         the papers behind a composed experiment, each with the
+                                           capability IDs it covers in ``used_by``.
+    ``bibtex(reference)``                  a BibTeX entry for one of them.
 
-See docs/reference/PLUGIN_STORAGE.md#cross-package-exports.
+See docs/reference/REFERENCES.md and docs/reference/PLUGIN_STORAGE.md#cross-package-exports.
 """
 from ._exports import lazy_exports
 
 _EXPORTS = {name: f"src.app.core.provider_loader:{name}" for name in ("provider_export", "configured_export", "environment_resource", "selected_capability", "resource_entries", "resource_entry")}
 _EXPORTS["load_selected"] = "src.app.core.requirements:load_selected"
+_EXPORTS.update({name: f"src.app.core.references:{name}" for name in ("component_references", "experiment_references", "bibtex")})
 __all__ = sorted(_EXPORTS)
 __getattr__, __dir__ = lazy_exports(__name__, _EXPORTS)

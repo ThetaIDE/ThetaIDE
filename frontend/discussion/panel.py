@@ -4,6 +4,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 
+from PyQt6 import sip
 from PyQt6.QtCore import QSignalBlocker, Qt, QTimer
 from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QScrollArea, QSplitter,
                              QStackedWidget, QVBoxLayout, QWidget)
@@ -14,6 +15,7 @@ from ..config_panel.controls import PAGE_MARGINS, PAGE_SPACING, ConfigBox, _make
 from ..local_backend import LocalBackend
 from ..breadcrumbs import BreadcrumbTitle, tree_choices
 from ..document_tabs import DocumentTabs
+from ..reference_box import ReferenceBox
 from ..widgets import SmoothScrollArea, label
 from . import latex, model
 from .document_view import DocumentPage
@@ -350,8 +352,10 @@ class DiscussionPanel(QWidget):
             self.parameters.regenerate_needed.connect(self.regenerate_later)
             self.parameters.rename_requested.connect(self.rename_figure)
             self.parameters.collapsed_changed.connect(lambda groups, p=doc.plotter: self._save_collapsed(p, groups))
-            self.parameter_scroll.setWidget(_padded(self.parameters))
+            holder = _padded(self.parameters)
+            self.parameter_scroll.setWidget(holder)
             self.doc = doc
+            self._load_references(doc, holder)
             self._show_figure(text)
             self.builder.request(doc, immediate=True)  # cached when nothing changed
         except (ValueError, OSError) as exc:
@@ -363,6 +367,15 @@ class DiscussionPanel(QWidget):
         finally:
             self.discussion.blockSignals(False)
             self._update_figure_tools()
+
+    def _load_references(self, doc, holder):
+        """Add the figure's papers above its parameters, read in the background."""
+        def loaded(references, error):
+            # A target that cannot be composed has no known components, so no papers to show.
+            if references and not error and not sip.isdeleted(holder):
+                holder.layout().insertWidget(0, ReferenceBox(references))
+
+        self._reader.prepare_view(lambda: model.figure_references(self.paths, doc.experiment, doc.plotter), loaded)
 
     def _show_figure(self, text):
         self.parameter_stack.setCurrentIndex(self.PARAMETERS_PAGE)
