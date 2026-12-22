@@ -539,7 +539,7 @@ symbolic:
 <ul>
   <li>Shortcuts work while the badges are showing. The Action key is already pressed for you, so <code>3</code> alone opens the pane on <code>Action + 3</code>.</li>
   <li><code>Esc</code>, a click or any other key closes it.</li>
-  <li>In the Terminal, where <code>Action</code> goes to the shell, press <code>Shift+F1</code> or choose <i>Help &rarr; Show Keyboard Shortcuts</i>.</li>
+  <li>In the Terminal, where <code>Action</code> goes to the shell, press <code>Command+Action</code> then <code>?</code>, press <code>Shift+F1</code>, or choose <i>Help &rarr; Show Keyboard Shortcuts</i>.</li>
   <li>Badges show your own bindings. Rebind both shortcuts in <i>Settings &rarr; Hotkeys</i>.</li>
 </ul>
 
@@ -559,6 +559,8 @@ be bound by pressing and releasing it on its own. Click away to cancel recording
 select the pane's shortcut field, and press your Action key once to record <code>Action + Action</code>.
 The second tap must be within the leader timeout. With <b>Terminal takes precedence</b> enabled, Action presses
 go to the shell while the Terminal has focus.</p>
+<p>To leave the Terminal, hold <code>Command</code> (<code>Meta</code> on Windows and Linux) while you press Action, then press the pane's key.
+With the default Action key, <code>Command+Control+B</code> then <code>3</code> opens the Training Monitor. It works the same in every pane.</p>
 <p><code>Action + ;</code> returns to the last active pane, including panes opened from the sidebar or a menu.
 Rebind it under <b>Settings &rarr; Hotkeys &rarr; Pane shortcuts &rarr; Previous pane</b>.
 Enable <b>Repeat shortcut to return to previous pane</b> in the same section to go back by pressing

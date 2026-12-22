@@ -7,15 +7,16 @@ import pytest
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 pytest.importorskip("PyQt6")
 
-from PyQt6.QtCore import QEvent, QPoint, Qt
+from PyQt6.QtCore import QEvent, QObject, QPoint, Qt
 from PyQt6.QtTest import QTest
+from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import QApplication
 
 QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
 app = QApplication.instance() or QApplication(sys.argv[:1])
 
 from frontend.app import Window
-from frontend.hotkeys import get_ctrl_modifier
+from frontend.hotkeys import get_ctrl_modifier, get_meta_modifier, is_modifier_key
 
 SHIFT = Qt.KeyboardModifier.ShiftModifier
 
@@ -167,3 +168,99 @@ def test_an_auto_hidden_sidebar_comes_out_to_be_pointed_at(window):
     overlay = open_hints(window)
     assert window.tabs.bar.isVisible()
     assert window.tabs.settings_button in {hint.widget for hint, *_ in overlay.badges}
+
+
+FORCE = get_ctrl_modifier() | get_meta_modifier()
+
+
+@pytest.fixture
+def terminal(window):
+    """The terminal pane, reached from the experiment pane, with the keys (not bare modifiers) its shell received."""
+    class Shell(QObject):
+        def __init__(self):
+            super().__init__()
+            self.keys = []
+
+        def eventFilter(self, _watched, event):
+            if event.type() == QEvent.Type.KeyPress and not is_modifier_key(event.key()):
+                self.keys.append(event.key())
+            return False
+
+    window.settings_manager.set("hotkeys", "repeat_returns_to_previous_pane", True)
+    window.settings_manager.set("hotkeys", "bindings", {
+        "config": "Action + E", "components": "Action + 1", "terminal": "Action + Action"})
+    window.hotkey_manager.switch_to_pane("terminal")
+    window.setFocus()
+    shell = Shell()
+    window.installEventFilter(shell)  # runs before the window's own filter, after the application's
+    window.removeEventFilter(window.hotkey_manager)
+    yield shell
+    window.removeEventFilter(shell)
+
+
+@pytest.mark.parametrize("still_holding", [False, True], ids=["Command released", "Command still held"])
+def test_command_with_the_action_key_leaves_the_terminal(window, terminal, still_holding):
+    press(window, Qt.Key.Key_B, FORCE)
+    press(window, Qt.Key.Key_E, get_meta_modifier() if still_holding else Qt.KeyboardModifier.NoModifier)
+    assert window.tabs.currentWidget() is window.config_panel
+    assert terminal.keys == []
+
+
+def test_command_with_a_double_action_returns_from_the_terminal(window, terminal):
+    press(window, Qt.Key.Key_B, FORCE)
+    press(window, Qt.Key.Key_B, FORCE)
+    assert window.tabs.currentWidget() is window.config_panel
+    assert terminal.keys == []
+
+
+def test_the_action_key_alone_still_goes_to_the_shell(window, terminal):
+    press(window, Qt.Key.Key_B, get_ctrl_modifier())
+    press(window, Qt.Key.Key_E)
+    assert window.tabs.currentWidget() is window.terminal_panel
+    assert terminal.keys == [Qt.Key.Key_B, Qt.Key.Key_E]
+
+
+def test_the_shell_gets_its_keys_back_when_the_leader_lapses(window, terminal):
+    press(window, Qt.Key.Key_B, FORCE)
+    window.hotkey_manager._leader_timer.timeout.emit()
+    press(window, Qt.Key.Key_E)
+    assert window.tabs.currentWidget() is window.terminal_panel
+    assert terminal.keys == [Qt.Key.Key_E]
+
+
+def test_command_with_the_action_key_opens_the_overlay_in_the_terminal(window, terminal):
+    press(window, Qt.Key.Key_B, FORCE)
+    press(window, Qt.Key.Key_Question, SHIFT)
+    assert is_open(window)
+
+
+def test_command_with_the_action_key_works_outside_the_terminal(window):
+    press(window, Qt.Key.Key_B, FORCE)
+    press(window, Qt.Key.Key_1)
+    assert window.tabs.currentWidget() is window.components_panel
+
+
+def test_command_r_still_restarts_from_the_terminal(window, terminal):
+    """Command shortcuts are untouched: only Command with the Action key arms the pane shortcuts."""
+    window.settings_manager.set("shortcuts", "restart_app", "Ctrl+R")  # Command+R on macOS
+    window.settings_manager.set("hotkeys", "bindings", {"results": "Action + R", "terminal": "Action + Action"})
+    restart = window.menu_actions["restart_app"]
+    restart.triggered.disconnect()
+    fired = []
+    restart.triggered.connect(lambda: fired.append(True))
+    for _ in range(50):  # the pane starts its shell shortly after it appears
+        QTest.qWait(100)
+        if web_view := window.terminal_panel.findChild(QWebEngineView):
+            break
+    QTest.qWait(200)  # it takes focus shortly after
+    for target in (window, web_view.focusProxy() or web_view):
+        fired.clear()
+        QTest.keyClick(target, Qt.Key.Key_R, Qt.KeyboardModifier.ControlModifier)
+        app.processEvents()
+        assert fired == [True]
+        assert window.tabs.currentWidget() is window.terminal_panel
+
+    press(window, Qt.Key.Key_B, FORCE)
+    press(window, Qt.Key.Key_R)
+    assert window.tabs.currentWidget() is window.results_view
+    assert fired == [True]

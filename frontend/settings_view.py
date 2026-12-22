@@ -28,7 +28,7 @@ from PyQt6.QtWidgets import (
 
 from src.app.workspace import PROJECT_ROOT
 
-from .hotkeys import DOUBLE_ACTION_SHORTCUT, action_key_from_event, action_key_sequence, is_modifier_key, parse_action_key
+from .hotkeys import DOUBLE_ACTION_SHORTCUT, FORCE_MODIFIER_LABEL, action_key_from_event, action_key_sequence, is_modifier_key, parse_action_key
 from .config_panel.controls import BOX_COLUMN_MARGINS, CONTENT_WIDTH
 from .settings_controls import SettingsSection, settings_page, settings_row, settings_rule
 from .settings import ACTION_BINDINGS, default_hotkey_bindings
@@ -982,7 +982,8 @@ class SettingsView(QWidget):
         self.slider_term = ToggleSlider(checked=self.window.settings_manager.hotkeys_terminal_precedence)
         self.slider_term.toggled.connect(self._on_terminal_precedence_toggled)
         action.add_setting("Terminal takes precedence", self.slider_term,
-                           help_text="Send the action key to the shell when the terminal has focus.")
+                           help_text="Send the action key to the shell when the terminal has focus. "
+                                     f"Hold {FORCE_MODIFIER_LABEL} with it to use Theta's shortcuts there.")
         page.layout().addWidget(action)
 
         panes = SettingsSection(
