@@ -51,7 +51,8 @@ def _pane_hints(window) -> list[KeyHint]:
     manager, tabs = window.hotkey_manager, window.tabs
     if not manager.enabled:
         return []
-    action = _native(action_key_sequence(manager.action_key_name)) or manager.action_key_name
+    name = manager.action_key_here()
+    action = _native(action_key_sequence(name)) or name
     hints = []
     for pane_id, combo in manager.settings_manager.hotkey_bindings.items():
         key = str(combo).strip().upper().removeprefix("ACTION").strip(" +")

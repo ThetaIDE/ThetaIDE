@@ -540,6 +540,13 @@ class TestHotkeysSettingsPage(unittest.TestCase):
         self.window.settings_manager.set("hotkeys", "action_key", "tab")
         self.assertEqual(edit.text(), QKeySequence("Tab").toString(QKeySequence.SequenceFormat.NativeText))
 
+        terminal_edit = self.settings.terminal_action_key_edit
+        self.assertEqual(self.window.settings_manager.terminal_action_key, "ctrl+cmd+b")
+        terminal_edit.setFocus()
+        QTest.keyClick(terminal_edit, Qt.Key.Key_F8)
+        self.assertEqual(self.window.settings_manager.terminal_action_key, "f8")
+        self.assertEqual(self.window.settings_manager.action_key, "tab")
+
         # Toggle terminal precedence
         init_term = self.window.settings_manager.hotkeys_terminal_precedence
         self.settings.slider_term.setChecked(not init_term)

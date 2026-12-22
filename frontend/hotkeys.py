@@ -6,8 +6,8 @@ Supports two pane-switching modes for any configured action key:
     ``leader_timeout`` seconds.  Displayed in the status bar while active.
   - **Chorded**: hold Action key and press a shortcut key simultaneously.
 
-Holding Command (Meta elsewhere) with the Action key always reaches Theta, also from the
-Terminal, where the Action key alone goes to the shell.
+While the Terminal takes precedence, the Action key goes to the shell there and
+``terminal_action_key`` (Ctrl+Command+B by default) takes its place.
 
 Default action key: Ctrl+B (tmux-style prefix).
 
@@ -129,9 +129,6 @@ _meta_key = get_meta_key
 _meta_mod = get_meta_modifier
 
 
-FORCE_MODIFIER_LABEL = "⌘" if sys.platform == "darwin" else "Meta"
-
-
 def _action_modifiers() -> dict[str, Qt.KeyboardModifier]:
     return {
         "ctrl": get_ctrl_modifier(),
@@ -164,6 +161,8 @@ def action_key_from_event(event: QKeyEvent) -> str | None:
 
 
 def action_key_sequence(key_name: str) -> QKeySequence:
+    if not key_name:
+        return QKeySequence()
     key, modifiers = parse_action_key(key_name)
     if key is None:
         return QKeySequence()
@@ -278,7 +277,7 @@ class HotkeyManager(QObject):
         # Leader / chord state
         self._leader_active = False
         self._action_key_held = False  # True while action key is physically down
-        self._terminal_bypassed = False  # armed with Command held: Theta takes the next key, even in the terminal
+        self._terminal_bypassed = False  # armed by the terminal's action key: Theta takes the next key
         self._double_tap_key_held = False
 
         self._key_hints: QWidget | None = None  # the shortcut overlay while it is up
@@ -302,6 +301,10 @@ class HotkeyManager(QObject):
         self.enabled = self.settings_manager.hotkeys_enabled
         self.action_key_name = self.settings_manager.action_key
         self.action_key_code, self.action_modifier = parse_action_key(self.action_key_name)
+        self.terminal_action_key_name = self.settings_manager.terminal_action_key
+        self.terminal_action_key_code, self.terminal_action_modifier = (
+            parse_action_key(self.terminal_action_key_name) if self.terminal_action_key_name else (None, None)
+        )
         self.leader_timeout = self.settings_manager.hotkeys_leader_timeout
         self.terminal_precedence = self.settings_manager.hotkeys_terminal_precedence
         self.repeat_returns_to_previous_pane = self.settings_manager.hotkeys_repeat_returns_to_previous_pane
@@ -349,10 +352,16 @@ class HotkeyManager(QObject):
 
         return False
 
+    def _uses_terminal_action_key(self, watched: Optional[QObject] = None) -> bool:
+        return self.terminal_precedence and self.is_in_terminal(watched)
+
+    def action_key_here(self) -> str:
+        """The action key to press on the current screen."""
+        return (self._uses_terminal_action_key() and self.terminal_action_key_name) or self.action_key_name
+
     def _terminal_owns_keys(self, watched: Optional[QObject] = None) -> bool:
         """Whether keys go to the shell rather than to an armed Action key or the shortcut overlay."""
-        return (self.terminal_precedence and self._key_hints is None and not self._terminal_bypassed
-                and self.is_in_terminal(watched))
+        return self._key_hints is None and not self._terminal_bypassed and self._uses_terminal_action_key(watched)
 
     # ── Key matching ──────────────────────────────────────────────────────
 
@@ -365,31 +374,33 @@ class HotkeyManager(QObject):
 
         Compound keys (e.g. Ctrl+B) require both the key code and the modifier.
         """
-        return self._matches_action_key(event.key(), event.modifiers())
+        return self._matches(event, self.action_key_code, self.action_modifier)
 
-    def is_forced_action_key(self, event: QKeyEvent) -> bool:
-        """The Action key with Command held, which reaches Theta even from the terminal."""
-        force = get_meta_modifier()
-        if not event.modifiers() & force or (self.action_modifier and self.action_modifier & force):
-            return False
-        return self._matches_action_key(event.key(), event.modifiers() & ~force)
+    def is_terminal_action_key(self, event: QKeyEvent) -> bool:
+        return self._matches(event, self.terminal_action_key_code, self.terminal_action_modifier)
 
-    def _matches_action_key(self, key: int, mods: Qt.KeyboardModifier) -> bool:
-        if self.action_key_code is None:
-            return False
-        if key != self.action_key_code:
+    def _is_action_key_here(self, event: QKeyEvent, watched: Optional[QObject] = None) -> bool:
+        """Whether *event* is the action key where it was pressed. The shell keeps the usual one until Theta is armed."""
+        if self._uses_terminal_action_key(watched) and self.is_terminal_action_key(event):
+            return True
+        return not self._terminal_owns_keys(watched) and self.is_action_key(event)
+
+    @staticmethod
+    def _matches(event: QKeyEvent, code: Optional[Qt.Key], modifier: Optional[Qt.KeyboardModifier]) -> bool:
+        key, mods = event.key(), event.modifiers()
+        if code is None or key != code:
             return False
         if mods & Qt.KeyboardModifier.ShiftModifier and not (
             key == Qt.Key.Key_Shift
-            or (self.action_modifier and self.action_modifier & Qt.KeyboardModifier.ShiftModifier)
+            or (modifier and modifier & Qt.KeyboardModifier.ShiftModifier)
         ):
             return False
 
         # Modifier-only key: key code match is sufficient
-        if self.action_key_code in _MODIFIER_KEY_CODES:
+        if code in _MODIFIER_KEY_CODES:
             return True
 
-        required = self.action_modifier or Qt.KeyboardModifier.NoModifier
+        required = modifier or Qt.KeyboardModifier.NoModifier
         if not required & Qt.KeyboardModifier.KeypadModifier:
             mods &= ~Qt.KeyboardModifier.KeypadModifier
         return mods == required
@@ -452,12 +463,12 @@ class HotkeyManager(QObject):
             if (
                 self.enabled
                 and not self.is_in_hotkey_editor(watched)
-                and (self.is_forced_action_key(event) or not self._terminal_owns_keys(watched))
                 and (
-                    self.is_action_key(event)
-                    or self.is_forced_action_key(event)
-                    or self._is_armed_pane_key(event)
-                    or (self._key_hints is not None and event.key() == Qt.Key.Key_Escape)
+                    self._is_action_key_here(event, watched)
+                    or (not self._terminal_owns_keys(watched) and (
+                        self._is_armed_pane_key(event)
+                        or (self._key_hints is not None and event.key() == Qt.Key.Key_Escape)
+                    ))
                 )
             ):
                 event.accept()
@@ -476,7 +487,9 @@ class HotkeyManager(QObject):
             return super().eventFilter(watched, event)
 
         # The second tap may have moved focus to the terminal while still held.
-        if self._double_tap_key_held and isinstance(event, QKeyEvent) and event.key() == self.action_key_code:
+        if self._double_tap_key_held and isinstance(event, QKeyEvent) and event.key() in (
+            self.action_key_code, self.terminal_action_key_code
+        ):
             if event.isAutoRepeat():
                 return True
             self._double_tap_key_held = False
@@ -484,8 +497,10 @@ class HotkeyManager(QObject):
                 return True
 
         # When the terminal pane is active, let it handle all keys uninterrupted
-        forced = isinstance(event, QKeyEvent) and self.is_forced_action_key(event)
-        if not forced and self._terminal_owns_keys(watched):
+        if self._terminal_owns_keys(watched) and not (
+            isinstance(event, QKeyEvent) and self._is_action_key_here(event, watched)
+        ):
+            self._action_key_held = False
             return super().eventFilter(watched, event)
 
         if etype == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
@@ -499,8 +514,7 @@ class HotkeyManager(QObject):
         key = event.key()
 
         # ── Step 1: action key pressed ────────────────────────────────────
-        forced = self.is_forced_action_key(event)
-        if forced or self.is_action_key(event):
+        if self._is_action_key_here(event, watched):
             if event.isAutoRepeat():
                 return True  # swallow auto-repeat silently
             if self._key_hints is not None:
@@ -514,7 +528,7 @@ class HotkeyManager(QObject):
                     self._activate_pane_binding(pane_id)
             else:
                 self._action_key_held = True
-                self._terminal_bypassed = forced
+                self._terminal_bypassed = self._uses_terminal_action_key(watched)
                 self._activate_leader()
             return True
 
@@ -556,18 +570,18 @@ class HotkeyManager(QObject):
         key = event.key()
 
         # Action trigger released
-        if self.is_action_key(event) or self.is_forced_action_key(event):
+        if self._is_action_key_here(event, watched):
             self._action_key_held = False
             # Do NOT cancel leader — tap-then-type still needs it active
             return True
 
         # Key code released (e.g. B released when Ctrl was already released)
-        if self.action_key_code is not None and key == self.action_key_code:
+        if key in (self.action_key_code, self.terminal_action_key_code):
             self._action_key_held = False
             return False
 
         # Modifier component released (e.g. Ctrl released in Ctrl+B chord)
-        if self.action_modifier is not None and is_modifier_key(key):
+        if is_modifier_key(key):
             self._action_key_held = False
 
         return False
@@ -580,7 +594,7 @@ class HotkeyManager(QObject):
             self._leader_timer.start(int(self.leader_timeout * 1000))
         sb = self.window.statusBar() if hasattr(self.window, "statusBar") else None
         if sb:
-            key_label = self.action_key_name.replace("_", "+").title()
+            key_label = self.action_key_here().replace("_", "+").title()
             timeout_ms = int(self.leader_timeout * 1000) if self.leader_timeout > 0 else 0
             second_tap = f"{key_label} to switch panes" if self._bound_pane("Action") else f"{key_label} to cancel"
             sb.showMessage(
@@ -613,9 +627,8 @@ class HotkeyManager(QObject):
         from .key_hints import KeyHintOverlay, collect_hints
 
         note = "Press any shortcut to use it. Esc closes."
-        if self.enabled and self.terminal_precedence and self.is_in_terminal():
-            action = action_key_sequence(self.action_key_name).toString(QKeySequence.SequenceFormat.NativeText)
-            note += f" In the terminal, hold {FORCE_MODIFIER_LABEL} with {action}."
+        if self.enabled and self._uses_terminal_action_key() and not self.terminal_action_key_name:
+            note += " Choose an action key for the terminal in Settings → Hotkeys."
         self.window.tabs.hold_bar(True)
         overlay = KeyHintOverlay(self.window, collect_hints(self.window), note)
         overlay.dismissed.connect(self._cancel_leader)

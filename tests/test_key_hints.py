@@ -8,6 +8,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 pytest.importorskip("PyQt6")
 
 from PyQt6.QtCore import QEvent, QObject, QPoint, Qt
+from PyQt6.QtGui import QKeySequence
 from PyQt6.QtTest import QTest
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import QApplication
@@ -170,7 +171,7 @@ def test_an_auto_hidden_sidebar_comes_out_to_be_pointed_at(window):
     assert window.tabs.settings_button in {hint.widget for hint, *_ in overlay.badges}
 
 
-FORCE = get_ctrl_modifier() | get_meta_modifier()
+TERMINAL_KEY = get_ctrl_modifier() | get_meta_modifier()
 
 
 @pytest.fixture
@@ -199,16 +200,16 @@ def terminal(window):
 
 
 @pytest.mark.parametrize("still_holding", [False, True], ids=["Command released", "Command still held"])
-def test_command_with_the_action_key_leaves_the_terminal(window, terminal, still_holding):
-    press(window, Qt.Key.Key_B, FORCE)
+def test_the_terminal_action_key_leaves_the_terminal(window, terminal, still_holding):
+    press(window, Qt.Key.Key_B, TERMINAL_KEY)
     press(window, Qt.Key.Key_E, get_meta_modifier() if still_holding else Qt.KeyboardModifier.NoModifier)
     assert window.tabs.currentWidget() is window.config_panel
     assert terminal.keys == []
 
 
-def test_command_with_a_double_action_returns_from_the_terminal(window, terminal):
-    press(window, Qt.Key.Key_B, FORCE)
-    press(window, Qt.Key.Key_B, FORCE)
+def test_a_double_terminal_action_key_returns_from_the_terminal(window, terminal):
+    press(window, Qt.Key.Key_B, TERMINAL_KEY)
+    press(window, Qt.Key.Key_B, TERMINAL_KEY)
     assert window.tabs.currentWidget() is window.config_panel
     assert terminal.keys == []
 
@@ -221,27 +222,54 @@ def test_the_action_key_alone_still_goes_to_the_shell(window, terminal):
 
 
 def test_the_shell_gets_its_keys_back_when_the_leader_lapses(window, terminal):
-    press(window, Qt.Key.Key_B, FORCE)
+    press(window, Qt.Key.Key_B, TERMINAL_KEY)
     window.hotkey_manager._leader_timer.timeout.emit()
     press(window, Qt.Key.Key_E)
     assert window.tabs.currentWidget() is window.terminal_panel
     assert terminal.keys == [Qt.Key.Key_E]
 
 
-def test_command_with_the_action_key_opens_the_overlay_in_the_terminal(window, terminal):
-    press(window, Qt.Key.Key_B, FORCE)
+def test_the_terminal_action_key_opens_the_overlay(window, terminal):
+    press(window, Qt.Key.Key_B, TERMINAL_KEY)
     press(window, Qt.Key.Key_Question, SHIFT)
     assert is_open(window)
+    shown = {hint.title: hint.keys for hint in window.hotkey_manager._key_hints.hints}
+    assert shown["Components"] == (QKeySequence("Ctrl+Meta+B").toString(QKeySequence.SequenceFormat.NativeText), "1")
 
 
-def test_command_with_the_action_key_works_outside_the_terminal(window):
-    press(window, Qt.Key.Key_B, FORCE)
+def test_the_terminal_action_key_is_only_for_the_terminal(window):
+    press(window, Qt.Key.Key_B, TERMINAL_KEY)
+    assert not window.hotkey_manager._leader_active
+
+
+def test_the_terminal_action_key_can_be_changed_or_cleared(window, terminal):
+    window.settings_manager.set("hotkeys", "terminal_action_key", "f8")
+    press(window, Qt.Key.Key_F8)
+    press(window, Qt.Key.Key_E)
+    assert window.tabs.currentWidget() is window.config_panel
+    assert terminal.keys == []
+
+    window.hotkey_manager.switch_to_pane("terminal")
+    window.setFocus()
+    window.settings_manager.set("hotkeys", "terminal_action_key", "")
+    press(window, Qt.Key.Key_F8)
+    press(window, Qt.Key.Key_B, TERMINAL_KEY)
+    press(window, Qt.Key.Key_E)
+    assert window.tabs.currentWidget() is window.terminal_panel
+    assert terminal.keys == [Qt.Key.Key_F8, Qt.Key.Key_B, Qt.Key.Key_E]
+
+
+def test_a_key_held_until_the_leader_lapses_does_not_stay_armed(window, terminal):
+    QTest.keyPress(window, Qt.Key.Key_B, TERMINAL_KEY)
+    window.hotkey_manager._leader_timer.timeout.emit()
+    QTest.keyRelease(window, Qt.Key.Key_B, TERMINAL_KEY)
+    window.hotkey_manager.switch_to_pane("config")
     press(window, Qt.Key.Key_1)
-    assert window.tabs.currentWidget() is window.components_panel
+    assert window.tabs.currentWidget() is window.config_panel
 
 
 def test_command_r_still_restarts_from_the_terminal(window, terminal):
-    """Command shortcuts are untouched: only Command with the Action key arms the pane shortcuts."""
+    """Command shortcuts are untouched: only the terminal action key arms the pane shortcuts."""
     window.settings_manager.set("shortcuts", "restart_app", "Ctrl+R")  # Command+R on macOS
     window.settings_manager.set("hotkeys", "bindings", {"results": "Action + R", "terminal": "Action + Action"})
     restart = window.menu_actions["restart_app"]
@@ -260,7 +288,7 @@ def test_command_r_still_restarts_from_the_terminal(window, terminal):
         assert fired == [True]
         assert window.tabs.currentWidget() is window.terminal_panel
 
-    press(window, Qt.Key.Key_B, FORCE)
+    press(window, Qt.Key.Key_B, TERMINAL_KEY)
     press(window, Qt.Key.Key_R)
     assert window.tabs.currentWidget() is window.results_view
     assert fired == [True]

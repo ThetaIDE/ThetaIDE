@@ -539,7 +539,7 @@ symbolic:
 <ul>
   <li>Shortcuts work while the badges are showing. The Action key is already pressed for you, so <code>3</code> alone opens the pane on <code>Action + 3</code>.</li>
   <li><code>Esc</code>, a click or any other key closes it.</li>
-  <li>In the Terminal, where <code>Action</code> goes to the shell, press <code>Command+Action</code> then <code>?</code>, press <code>Shift+F1</code>, or choose <i>Help &rarr; Show Keyboard Shortcuts</i>.</li>
+  <li>In the Terminal, where <code>Action</code> goes to the shell, press the Terminal action key and then <code>?</code>, press <code>Shift+F1</code>, or choose <i>Help &rarr; Show Keyboard Shortcuts</i>.</li>
   <li>Badges show your own bindings. Rebind both shortcuts in <i>Settings &rarr; Hotkeys</i>.</li>
 </ul>
 
@@ -559,8 +559,8 @@ be bound by pressing and releasing it on its own. Click away to cancel recording
 select the pane's shortcut field, and press your Action key once to record <code>Action + Action</code>.
 The second tap must be within the leader timeout. With <b>Terminal takes precedence</b> enabled, Action presses
 go to the shell while the Terminal has focus.</p>
-<p>To leave the Terminal, hold <code>Command</code> (<code>Meta</code> on Windows and Linux) while you press Action, then press the pane's key.
-With the default Action key, <code>Command+Control+B</code> then <code>3</code> opens the Training Monitor. It works the same in every pane.</p>
+<p>The Terminal has an action key of its own, <code>Command+Control+B</code> by default (<code>Meta+Ctrl+B</code> on Windows and Linux), which the shell never receives.
+Use it there in place of Action: press it, then <code>3</code>, to open the Training Monitor. Change it in <b>Settings &rarr; Hotkeys &rarr; Terminal action key</b>.</p>
 <p><code>Action + ;</code> returns to the last active pane, including panes opened from the sidebar or a menu.
 Rebind it under <b>Settings &rarr; Hotkeys &rarr; Pane shortcuts &rarr; Previous pane</b>.
 Enable <b>Repeat shortcut to return to previous pane</b> in the same section to go back by pressing
@@ -1344,7 +1344,7 @@ my_component = "my_pkg.components:MyRunnerOrCallback"</code></pre>
   <tr><td><code>[sidebar]</code></td><td><code>order</code> and <code>visible</code> pane lists, <code>bins</code>, <code>auto_hide</code>, <code>reopen_panel</code>, <code>restart_panel</code></td></tr>
   <tr><td><code>[plugins]</code></td><td><code>enabled</code> and <code>disabled</code> plugin IDs</td></tr>
   <tr><td><code>[components]</code></td><td><code>confirm_delete</code></td></tr>
-  <tr><td><code>[hotkeys]</code></td><td><code>enabled</code>, <code>action_key</code>, <code>leader_timeout</code>, <code>terminal_precedence</code>, <code>repeat_returns_to_previous_pane</code></td></tr>
+  <tr><td><code>[hotkeys]</code></td><td><code>enabled</code>, <code>action_key</code>, <code>leader_timeout</code>, <code>terminal_precedence</code>, <code>terminal_action_key</code>, <code>repeat_returns_to_previous_pane</code></td></tr>
   <tr><td><code>[hotkeys.bindings]</code></td><td>Pane shortcuts, including <code>"@previous_pane" = "Action + ;"</code> and <code>"@key_hints" = "Action + ?"</code></td></tr>
   <tr><td><code>[terminal]</code></td><td><code>shell</code>, <code>cwd</code>, <code>activate_venv</code></td></tr>
   <tr><td><code>[editor]</code></td><td><code>default_text_editor</code> (<code>system</code> or <code>text_editor</code>), <code>wrap_lines</code></td></tr>

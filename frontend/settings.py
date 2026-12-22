@@ -123,6 +123,10 @@ leader_timeout = 1.5
 # and shell keybindings (e.g. tmux prefix, ctrl/caps shortcuts) work uninterrupted.
 terminal_precedence = true
 
+# The action key to use in the Terminal pane while it takes precedence. It is never sent to
+# the shell. Empty = none.
+terminal_action_key = "ctrl+cmd+b"
+
 # Repeating the active pane's shortcut returns to the previous pane.
 repeat_returns_to_previous_pane = false
 
@@ -554,6 +558,10 @@ class SettingsManager(QObject):
     @property
     def hotkeys_terminal_precedence(self) -> bool:
         return bool(self.get("hotkeys", "terminal_precedence", default=True))
+
+    @property
+    def terminal_action_key(self) -> str:
+        return str(self.get("hotkeys", "terminal_action_key", default="ctrl+cmd+b")).strip()
 
     @property
     def hotkeys_repeat_returns_to_previous_pane(self) -> bool:

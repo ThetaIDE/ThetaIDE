@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sys
+from functools import partial
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List
@@ -28,7 +29,7 @@ from PyQt6.QtWidgets import (
 
 from src.app.workspace import PROJECT_ROOT
 
-from .hotkeys import DOUBLE_ACTION_SHORTCUT, FORCE_MODIFIER_LABEL, action_key_from_event, action_key_sequence, is_modifier_key, parse_action_key
+from .hotkeys import DOUBLE_ACTION_SHORTCUT, action_key_from_event, action_key_sequence, is_modifier_key, parse_action_key
 from .config_panel.controls import BOX_COLUMN_MARGINS, CONTENT_WIDTH
 from .settings_controls import SettingsSection, settings_page, settings_row, settings_rule
 from .settings import ACTION_BINDINGS, default_hotkey_bindings
@@ -439,17 +440,18 @@ class ActionKeyEdit(QLineEdit):
         self.setReadOnly(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setPlaceholderText("Press a key or key combination…")
         self.set_binding(binding)
 
     def set_binding(self, binding: str):
         self._binding = binding
         if not self._recording:
+            self.setPlaceholderText("Unassigned")
             self.setText(action_key_sequence(binding).toString(QKeySequence.SequenceFormat.NativeText))
 
     def focusInEvent(self, event):
         super().focusInEvent(event)
         self._recording = True
+        self.setPlaceholderText("Press a key or key combination…")
         self.clear()
         _set_shortcut_state(self, "recording")
 
@@ -709,6 +711,7 @@ class SettingsView(QWidget):
         self.window = window
         self.active_tab_id: str | None = None
         self.action_key_edit: ActionKeyEdit | None = None
+        self.terminal_action_key_edit: ActionKeyEdit | None = None
         self.tab_buttons: Dict[str, SettingsSideTabButton] = {}
         self.pane_hotkey_edits: Dict[str, HotkeyComboEdit] = {}
         self.pane_conflict_labels: Dict[str, QLabel] = {}
@@ -976,14 +979,22 @@ class SettingsView(QWidget):
         page = settings_page()
         action = SettingsSection("Action key")
         self.action_key_edit = ActionKeyEdit(self.window.settings_manager.action_key)
-        self.action_key_edit.bindingChanged.connect(self._on_action_key_recorded)
+        self.action_key_edit.bindingChanged.connect(
+            lambda binding: self._on_action_key_recorded("action_key", "Action key", binding))
         action.add_setting("Leader key", self.action_key_edit,
                            help_text="Select the field and press a key or combination. Click away to cancel.")
         self.slider_term = ToggleSlider(checked=self.window.settings_manager.hotkeys_terminal_precedence)
         self.slider_term.toggled.connect(self._on_terminal_precedence_toggled)
         action.add_setting("Terminal takes precedence", self.slider_term,
-                           help_text="Send the action key to the shell when the terminal has focus. "
-                                     f"Hold {FORCE_MODIFIER_LABEL} with it to use Theta's shortcuts there.")
+                           help_text="Send the action key to the shell when the terminal has focus.")
+        self.terminal_action_key_edit = ActionKeyEdit(self.window.settings_manager.terminal_action_key)
+        record_terminal_key = partial(self._on_action_key_recorded, "terminal_action_key", "Terminal action key")
+        self.terminal_action_key_edit.bindingChanged.connect(record_terminal_key)
+        self.terminal_action_key_edit.setEnabled(self.window.settings_manager.hotkeys_terminal_precedence)
+        self.slider_term.toggled.connect(self.terminal_action_key_edit.setEnabled)
+        action.add_setting("Terminal action key", self.terminal_action_key_edit,
+                           actions=(self._clear_button("Terminal action key", lambda: record_terminal_key("")),),
+                           help_text="Press this in the terminal instead of the leader key. The shell never receives it.")
         page.layout().addWidget(action)
 
         panes = SettingsSection(
@@ -1048,12 +1059,17 @@ class SettingsView(QWidget):
         return banner, message
 
     @staticmethod
-    def _add_shortcut(section, title, editor, clear, *, tooltip=""):
+    def _clear_button(title, clear):
         button = QToolButton()
         button.setText("×")
         button.setToolTip(f"Clear shortcut for {title}")
         button.setAccessibleName(button.toolTip())
         button.clicked.connect(clear)
+        return button
+
+    @staticmethod
+    def _add_shortcut(section, title, editor, clear, *, tooltip=""):
+        button = SettingsView._clear_button(title, clear)
         editor.setToolTip("Select to record a shortcut. Backspace clears it.")
         section.add_setting(title, editor, actions=(button,), tooltip=tooltip)
         warning = label("", "configError", wrap=True)
@@ -1208,12 +1224,14 @@ class SettingsView(QWidget):
                     combo_map.setdefault(key, []).append(("pane", pid, title))
 
         if sm:
-            sequence = action_key_sequence(sm.action_key)
-            key = sequence.toString(QKeySequence.SequenceFormat.PortableText).upper()
-            if key:
-                display = sequence.toString(QKeySequence.SequenceFormat.NativeText)
-                combo_display.setdefault(key, display)
-                combo_map.setdefault(key, []).append(("action_key", "action_key", "Action key"))
+            for name, setting, title in ((sm.action_key, "action_key", "Action key"),
+                                         (sm.terminal_action_key, "terminal_action_key", "Terminal action key")):
+                sequence = action_key_sequence(name)
+                key = sequence.toString(QKeySequence.SequenceFormat.PortableText).upper()
+                if key:
+                    display = sequence.toString(QKeySequence.SequenceFormat.NativeText)
+                    combo_display.setdefault(key, display)
+                    combo_map.setdefault(key, []).append(("action_key", setting, title))
 
         # 3. Application menu shortcuts
         for aid, edit in self.menu_shortcut_edits.items():
@@ -1282,10 +1300,10 @@ class SettingsView(QWidget):
 
         return has_conflicts
 
-    def _on_action_key_recorded(self, binding: str):
-        self.window.settings_manager.set("hotkeys", "action_key", binding)
+    def _on_action_key_recorded(self, setting: str, title: str, binding: str):
+        self.window.settings_manager.set("hotkeys", setting, binding)
         label = action_key_sequence(binding).toString(QKeySequence.SequenceFormat.NativeText)
-        self.window.statusBar().showMessage(f"Action key set to {label}", 3000)
+        self.window.statusBar().showMessage(f"{title} set to {label}" if label else f"{title} cleared", 3000)
 
     def _on_terminal_precedence_toggled(self, checked: bool):
         if hasattr(self.window, "settings_manager"):
@@ -1505,6 +1523,8 @@ class SettingsView(QWidget):
 
         if self.action_key_edit is not None:
             self.action_key_edit.set_binding(sm.action_key)
+            self.terminal_action_key_edit.set_binding(sm.terminal_action_key)
+            self.terminal_action_key_edit.setEnabled(sm.hotkeys_terminal_precedence)
 
         # 3. Pane navigation hotkey edits
         if hasattr(self, "pane_hotkey_edits") and self.pane_hotkey_edits:

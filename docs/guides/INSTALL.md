@@ -126,8 +126,8 @@ In **Settings → Hotkeys → Pane shortcuts**, you can rebind **Previous pane**
 shortcut again returns to the pane you last used. The repeat option is off by default.
 
 Press **Action + ?** to point each shortcut at its button or panel on the current screen for a moment.
-In the Terminal, Action goes to the shell. Hold **Command** (**Meta** on Windows and Linux) while you press it to
-use the same shortcuts there, for example to open another pane.
+In the Terminal, Action goes to the shell. Press **Command+Control+B** (**Meta+Ctrl+B** on Windows and Linux) instead to
+use the same shortcuts there, or choose another key under **Settings → Hotkeys → Terminal action key**.
 
 Installing the package also adds two commands: `theta-ide` opens the desktop, and `theta` is
 `run_pipeline.py` (experiments, `theta component …` and `theta site …`). Neither needs the repository as its
