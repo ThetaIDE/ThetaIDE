@@ -2,16 +2,16 @@
 from __future__ import annotations
 
 import copy
-import re
 import time
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import tomllib
 from PyQt6.QtCore import QFileSystemWatcher, QLockFile, QObject, QTimer, pyqtSignal
 
-from src.app.user_settings import user_settings_path
+from src.app.user_settings import toml_text, user_settings_path
 
 # ---------------------------------------------------------------------------
 # Default settings — these are written verbatim into a fresh settings.toml
@@ -212,27 +212,10 @@ def _parse_toml_file(path: Path) -> dict:
 def _write_toml_file(path: Path, data: dict) -> None:
     """Serialise *data* as minimal TOML and write it atomically.
 
-    This is a best-effort writer that handles the flat-to-two-level structure
-    used by Theta-IDE settings.  It does **not** preserve user comments (that
-    would require ``tomlkit``), but it never corrupts the file.
+    It does **not** preserve user comments (that would require ``tomlkit``),
+    but it never corrupts the file.
     """
-    lines: list[str] = []
-    for section, value in data.items():
-        if not isinstance(value, dict):
-            # Top-level scalar (unusual but tolerated)
-            lines.append(f"{section} = {_toml_value(value)}")
-        else:
-            scalars = {k: v for k, v in value.items() if not isinstance(v, dict)}
-            subdicts = {k: v for k, v in value.items() if isinstance(v, dict)}
-            if scalars or not subdicts:
-                lines.append(f"\n[{section}]")
-                for k, v in scalars.items():
-                    lines.append(f"{k} = {_toml_value(v)}")
-            for sub, subval in subdicts.items():
-                lines.append(f"\n[{section}.{sub}]")
-                for k, v in subval.items():
-                    lines.append(f"{_toml_key(k)} = {_toml_value(v)}")
-    content = "\n".join(lines).lstrip("\n") + "\n"
+    content = toml_text(data)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".toml.tmp")
     tmp.write_text(content, encoding="utf-8")
@@ -246,34 +229,6 @@ def _write_toml_file(path: Path, data: dict) -> None:
             if attempt == 19:
                 raise
             time.sleep(0.025 * (attempt + 1))
-
-
-def _toml_value(v: Any) -> str:
-    """Convert a Python value to its TOML literal representation."""
-    if isinstance(v, bool):
-        return "true" if v else "false"
-    if isinstance(v, int):
-        return str(v)
-    if isinstance(v, float):
-        return repr(v)
-    if isinstance(v, str):
-        escaped = v.replace("\\", "\\\\").replace('"', '\\"')
-        for char, code in (("\n", "\\n"), ("\r", "\\r"), ("\t", "\\t")):
-            escaped = escaped.replace(char, code)
-        return '"' + escaped + '"'
-    if isinstance(v, list):
-        items = ", ".join(_toml_value(i) for i in v)
-        return f"[{items}]"
-    if isinstance(v, dict):
-        # Inline table, e.g. a sidebar bin: { name = "Training", members = ["monitor"], expanded = true }
-        items = ", ".join(f"{_toml_key(k)} = {_toml_value(val)}" for k, val in v.items())
-        return "{ " + items + " }" if items else "{}"
-    return repr(v)  # fallback
-
-
-def _toml_key(key: Any) -> str:
-    key = str(key)
-    return key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else _toml_value(key)
 
 
 # ---------------------------------------------------------------------------
@@ -430,6 +385,37 @@ class SettingsManager(QObject):
             self._commit({(section, key): value for key, value in values.items()})
             if self._data != expected:
                 self.changed.emit()
+
+    # ------------------------------------------------------------------
+    # Presets: a copy of settings.toml before each one, so it can be undone
+    # ------------------------------------------------------------------
+
+    PRESET_BACKUPS_KEPT = 5
+
+    def preset_backups(self) -> list[Path]:
+        """Copies of settings.toml saved before a preset was applied, newest first."""
+        return sorted(self.settings_path.parent.glob("settings.before-preset-*.toml"), reverse=True)
+
+    def backup_before_preset(self) -> Path:
+        """Copy settings.toml beside itself before a preset changes it; keep the last few copies."""
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        backup = self.settings_path.with_name(f"settings.before-preset-{stamp}.toml")
+        with settings_lock(self.settings_path):
+            backup.write_bytes(self.settings_path.read_bytes())
+        for old in self.preset_backups()[self.PRESET_BACKUPS_KEPT:]:
+            old.unlink(missing_ok=True)
+        return backup
+
+    def restore_backup(self, backup: Path) -> None:
+        """Put back settings.toml as a preset backup saved it, and drop that backup."""
+        content = Path(backup).read_bytes()
+        tomllib.loads(content.decode("utf-8"))  # never replace the settings with a damaged copy
+        with settings_lock(self.settings_path):
+            tmp = self.settings_path.with_suffix(".toml.tmp")
+            tmp.write_bytes(content)
+            tmp.replace(self.settings_path)
+        Path(backup).unlink(missing_ok=True)
+        self._on_file_changed(str(self.settings_path))
 
     # ------------------------------------------------------------------
     # Convenience helpers for the most-touched sections

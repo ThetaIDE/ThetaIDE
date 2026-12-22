@@ -30,6 +30,7 @@ Workspace selection: THETA_WORKSPACE, or the nearest workspace above the current
   runs metrics GROUP/RUN AGENT Read rows from a method's metrics
   component                    Install, export, inspect or configure components
   site                         Configure and use a cluster site
+  preset                       Export your settings as a preset, or check a preset file
   workflow GROUP/NAME          Run a saved workflow
   link KIND PATH               Create a link for a Theta viewer
   docs path                    Print the directory containing the guides and reference

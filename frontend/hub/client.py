@@ -78,6 +78,24 @@ class HubClient(QObject):
         self.components: List[HubComponent] = self.local_components.entries()
         self.refresh_installed_status()
 
+    @property
+    def index_loaded(self) -> bool:
+        """Whether a registry listing (cached or fetched) has been published."""
+        return self._index_loaded
+
+    @property
+    def fetching(self) -> bool:
+        return self._fetching
+
+    def package_for_plugin(self, plugin_id: str) -> Optional[HubComponent]:
+        """The listed package that adds the app plugin ``plugin_id``."""
+        for comp in self.components:
+            if (comp.kind == "plugin" and comp.id == plugin_id) or any(
+                    isinstance(cap, dict) and cap.get("kind") == "plugin" and cap.get("id") == plugin_id
+                    for cap in comp.capabilities):
+                return comp
+        return None
+
     def _record_installer_change(self, component_id, action):
         events = getattr(self._worker_state, "events", None)
         if events is not None:

@@ -57,7 +57,7 @@ your own. Every screenshot above uses a different Greek theme.
 ## Learn more
 
 - [Install](docs/guides/INSTALL.md) and [run your first experiment](docs/guides/FIRST_EXPERIMENT.md).
-  Inside the app, press **F1** for the documentation and **Ctrl+Space** to find any panel or command.
+  Inside the app, open **Help → Documentation** for the documentation, and press **Ctrl+Space** to find any panel or command.
 - [Command line](docs/guides/COMMAND_LINE.md): everything the app does, from the terminal (`theta --help`).
 - [Write your own components](docs/guides/COMPONENT_DEVELOPMENT.md), [run on a cluster](docs/guides/CLUSTER_JOBS.md),
   [write discussions](docs/guides/DISCUSSION.md).

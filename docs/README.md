@@ -1,13 +1,13 @@
 # Documentation
 
-Start with [installation](guides/INSTALL.md), [component development](guides/COMPONENT_DEVELOPMENT.md), or the [contributor guide](../CONTRIBUTING.md). The IDE also has built-in help under **F1 → Documentation**.
+Start with [installation](guides/INSTALL.md), [component development](guides/COMPONENT_DEVELOPMENT.md), or the [contributor guide](../CONTRIBUTING.md). The IDE also has built-in help under **Help → Documentation**.
 
 Documentation is organized by purpose and shared by human contributors and coding agents. Current guidance lives in `guides/`, `reference/`, and `development/`; proposals and historical notes are kept separately.
 
 ## Guides
 
 - [Install and launch ThetaIDE](guides/INSTALL.md) — setup, local state, and the developer reload button.
-- [Run your first experiment](guides/FIRST_EXPERIMENT.md) — the CartPole walkthrough shown in F1.
+- [Run your first experiment](guides/FIRST_EXPERIMENT.md) — the CartPole walkthrough, also in the built-in help.
 - [Command-line workflows](guides/COMMAND_LINE.md) — workspaces, validation, launches, plotting, and sweeps.
 - [Develop components from the GUI or terminal](guides/COMPONENT_DEVELOPMENT.md)
 - [Create editable objectives](guides/CUSTOM_OBJECTIVES.md)
@@ -18,6 +18,7 @@ Documentation is organized by purpose and shared by human contributors and codin
 - [Create figures and write discussions](guides/DISCUSSION.md) — figures, discussion text, and LaTeX reports and presentations with a live PDF preview and Discussion figures included by name.
 - [Open artifacts with Theta links](guides/THETA_LINKS.md) — link to plots, documents, and run artifacts from chat.
 - [Use the built-in text editor](guides/TEXT_EDITOR.md)
+- [Share and apply settings presets](guides/SETTINGS_PRESETS.md) — your setup as one text file: export it, apply one from a file or Theta Hub, undo it, and publish yours.
 
 ## Reference
 

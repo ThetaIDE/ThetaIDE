@@ -330,7 +330,7 @@ ARTICLES: List[DocArticle] = [
 <p>When a LaTeX document is open, use the layout button in the Preview toolbar to switch between side-by-side panes for writing and a full-width PDF above the source for reading. Use <b>Show build diagnostics</b> in the same toolbar to see errors, warnings and the raw log.</p>
 
 <h3>Plugin Tabs</h3>
-<p>Plugins add their own tabs: <b>Documentation</b> (this tab, opened with <code>F1</code>) ships with the IDE; Hub packages such as <b>arXiv Papers</b> (see <a href="arxiv_papers">arXiv Papers</a>), <b>TensorBoard</b> (above) and <b>Zotero</b> add theirs once installed. Switch any of them on or off in <i>Settings &rarr; Plugins</i>. A plugin for reading and reference can also list its tab as a space in the <b>Knowledge Base</b>.</p>
+<p>Plugins add their own tabs: <b>Documentation</b> (this tab) ships with the IDE; Hub packages such as <b>arXiv Papers</b> (see <a href="arxiv_papers">arXiv Papers</a>), <b>TensorBoard</b> (above) and <b>Zotero</b> add theirs once installed. Switch any of them on or off in <i>Settings &rarr; Plugins</i>. A plugin for reading and reference can also list its tab as a space in the <b>Knowledge Base</b>.</p>
 
 <h3>Keep several files or articles open</h3>
 <p>In <b>Components</b>, <b>Discussion</b>, <b>Project Docs</b> in Knowledge Base, and <b>Documentation</b>, single-click a tree item to show it in the current tab. Double-click it to open a new tab. Selecting an already open item focuses that tab. The strip appears when two or more tabs are open. Use <b>+</b> to open another item, drag tabs to reorder them, or click <b>×</b> to close one. The <i>Close tab</i> shortcut closes the active document in the panel you are using.</p>
@@ -1276,8 +1276,8 @@ my_component = "my_pkg.components:MyRunnerOrCallback"</code></pre>
         id="settings_guide",
         title="Settings & settings.toml",
         category="Customization",
-        summary="Tour of the seven Settings pages, and how settings.toml files store and override your preferences.",
-        keywords=["settings", "preferences", "settings.toml", "toml", "backend", "storage", "plugins", "hotkeys", "config"],
+        summary="Tour of the seven Settings pages, settings presets, and how settings.toml files store and override your preferences.",
+        keywords=["settings", "preferences", "settings.toml", "toml", "backend", "storage", "workspaces", "plugins", "hotkeys", "config", "preset", "presets", "share", "export", "import"],
         html_content=r"""
 <h2>Settings & settings.toml</h2>
 <p>Open Settings with <code>Action + 0</code> or <i>View &rarr; Settings</i>.</p>
@@ -1294,12 +1294,21 @@ my_component = "my_pkg.components:MyRunnerOrCallback"</code></pre>
   <tr><td><b>Training Pipeline</b></td><td>The Python environment that composes configs and runs training, with a <b>Check pipeline</b> button</td></tr>
   <tr><td><b>Terminal</b></td><td>The shell the Terminal tab starts, and whether the project venv comes first on PATH</td></tr>
   <tr><td><b>Text Editor</b></td><td>Default text editor for files opened inside Theta, and line wrapping. Enable the Text Editor core plugin for the built-in CodeMirror 6 Editor panel.</td></tr>
-  <tr><td><b>Workspace &amp; Storage</b></td><td>Data and database locations, open the settings file, and reset the UI layout</td></tr>
+  <tr><td><b>Workspaces</b></td><td>The workspace data folder and run records, open the settings file, and settings presets: export your setup as a preset file, apply a preset from a file or from Theta Hub, and restore your settings from before the last preset</td></tr>
 </table>
 
 <p>Uninstalling a component hides its configurations. Reinstall it to restore your edits and copied profiles.</p>
 <p>The editor opens at the workspace root. <code>experiments/</code> holds your recipes and group defaults, <code>components/</code> the packages you author, and <code>shared/</code> the profiles and resources kept apart from any package. Theta creates a folder the first time something is saved there.</p>
 <p>Use <b>Open folder</b> in the Text Editor toolbar to browse a specific folder. Its name appears above the file tree. When a component owns files outside that folder, the editor lists them under <b>Related Files</b>.</p>
+
+<h3>Presets</h3>
+<p>A settings preset is your setup as one text file: its <code>[preset]</code> table names it, and its other tables are <code>settings.toml</code> sections. It carries your theme (with its colors when the theme is a custom one), typography, sidebar layout, the plugins that are on, hotkeys, editor and panel preferences; training resources only when you choose them. Your backend, the terminal's shell, start folder and startup command, and remembered file paths stay on your machine.</p>
+<ul>
+  <li><b>Export preset&hellip;</b> in <i>Settings &rarr; Workspaces</i> saves your setup as a <code>.toml</code> file to share. From a terminal: <code>theta preset export my-setup.toml --name "My setup"</code>.</li>
+  <li><b>Apply preset file&hellip;</b>, or <b>Apply</b> beside a preset under <b>Theta Hub presets</b>, shows what each part of the preset changes before Theta writes anything. Clear a part to keep your own settings for it. Plugins the preset uses that you don't have install from Theta Hub; installed plugins it leaves out are turned off.</li>
+  <li>Theta saves a copy of <code>settings.toml</code> before applying a preset. <b>Restore previous settings</b> puts it back.</li>
+  <li><b>Publish on Theta Hub&hellip;</b> opens the steps for listing your preset. Theta Hub lists presets apart from components and plugins.</li>
+</ul>
 
 <h3>Settings Files</h3>
 <p><code>~/.config/thetaide/settings.toml</code> holds your shared IDE preferences. Custom themes live in the same directory. Each workspace saves its own session under <code>.thetaide/</code>.</p>
@@ -1410,7 +1419,7 @@ my_component = "my_pkg.components:MyRunnerOrCallback"</code></pre>
     <th>Use</th>
   </tr>
   <tr><td>Tab order and visibility</td><td><i>Settings &rarr; Appearance &rarr; Layout &rarr; Sidebar panels &rarr; Restore default sidebar</i> (the original order, with the default panels shown)</td></tr>
-  <tr><td>Pane sizes and docking</td><td><i>View &rarr; Restore default layout</i>, or <i>Settings &rarr; Workspace &amp; Storage &rarr; Reset UI layout</i></td></tr>
+  <tr><td>Pane sizes and docking</td><td><i>View &rarr; Restore default layout</i>, or <i>Settings &rarr; Appearance &rarr; Layout &rarr; Reset UI layout</i></td></tr>
 </table>
 """,
     ),
@@ -1455,7 +1464,7 @@ my_component = "my_pkg.components:MyRunnerOrCallback"</code></pre>
 <h3>5. How do I reset the IDE's layout or cached settings?</h3>
 <ul>
   <li><b>Sidebar tabs:</b> <i>Settings &rarr; Appearance &rarr; Layout &rarr; Sidebar panels &rarr; Restore default sidebar</i> restores the original tab order and shows the default panels.</li>
-  <li><b>Pane sizes and docking:</b> <i>Settings &rarr; Workspace &amp; Storage &rarr; Reset UI layout</i>, or <i>View &rarr; Restore default layout</i>.</li>
+  <li><b>Pane sizes and docking:</b> <i>Settings &rarr; Appearance &rarr; Layout &rarr; Reset UI layout</i>, or <i>View &rarr; Restore default layout</i>.</li>
   <li><b>Everything else:</b> edit or delete <code>.thetaide/settings.toml</code>. Theta-IDE recreates it with defaults. See <a href="settings_guide">Settings &amp; settings.toml</a>.</li>
 </ul>
 
