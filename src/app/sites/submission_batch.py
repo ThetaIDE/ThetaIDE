@@ -118,11 +118,13 @@ def submit(batch, python):
                             if digest.hexdigest() != sha:
                                 raise ValueError('Staged input checksum mismatch')
                 atomic(stage / '.thetaide/bundle.json', manifest)
-                subprocess.run([python, str(stage / 'run_pipeline.py'), 'site', '_activate', '--root', str(root),
+                experiment = manifest['experiment']
+                # A recipe's own interpreter is relative to the project root, which is the working directory.
+                interpreter = experiment.get('python') or python
+                subprocess.run([interpreter, str(stage / 'run_pipeline.py'), 'site', '_activate', '--root', str(root),
                                 '--source', str(stage), '--bundle-sha256', manifest['bundle_sha256']],
                                stdout=output, stderr=subprocess.STDOUT, check=True)
-                experiment = manifest['experiment']
-                subprocess.run([python, 'run_pipeline.py', experiment['selector'], *experiment['overrides']],
+                subprocess.run([interpreter, 'run_pipeline.py', experiment['selector'], *experiment['overrides']],
                                stdout=output, stderr=subprocess.STDOUT, check=True,
                                env={**os.environ, 'THETA_SUBMISSION_TICKET': ticket})
             record['state'] = 'submitted'

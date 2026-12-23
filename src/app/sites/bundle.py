@@ -251,7 +251,9 @@ def build(selection, destination):
         'project_id': workspace_id(paths.root),
         'created_at': datetime.now(timezone.utc).isoformat(),
         'experiment': {'selector': selection.experiment, 'overrides': list(selection.overrides),
-                       'site': site_name(selection.cfg)},
+                       'site': site_name(selection.cfg),
+                       # The recipe may choose another environment than its site profile.
+                       'python': (site.get('connection') or {}).get('python')},
         'application': {**identity,
                         'sha256': _set_digest({name: hashes[name] for name in application})},
         'providers': providers,

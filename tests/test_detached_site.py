@@ -27,9 +27,15 @@ def test_snapshot_batch_receipts_and_incremental_upload(tmp_path, monkeypatch):
     paths = WorkspacePaths(root)
     recipe = paths.experiments / 'thetaide/detached.yaml'
     base = '# @package _global_\ndefaults:\n- /experiment/thetaide/cartpole_ppo_reference\n- override /site: cluster/default\n- _self_\n'
+    # The second recipe submits with its own interpreter instead of the site profile's.
+    used = tmp_path / 'recipe-python-used'
+    recipe_python = tmp_path / 'recipe-python'
+    recipe_python.write_text(f'#!/bin/sh\necho used >> "{used}"\nexec "{sys.executable}" "$@"\n')
+    recipe_python.chmod(0o700)
+    choices = {'first': '', 'second': f'site:\n  connection:\n    python: {recipe_python}\n'}
     directories = []
-    for value in ('first', 'second'):
-        recipe.write_text(base + 'experiment_id: ' + value + '\n')
+    for value, choice in choices.items():
+        recipe.write_text(base + choice + 'experiment_id: ' + value + '\n')
         directory = paths.jobs / 'site-launch' / uuid.uuid4().hex
         detached.freeze(root, directory, 'cluster/default', 'thetaide/detached')
         detached.status(directory, 'queued', site='cluster/default')
@@ -91,6 +97,7 @@ def test_snapshot_batch_receipts_and_incremental_upload(tmp_path, monkeypatch):
     detached.reconcile(root, 'cluster/default')
     assert read_json(directories[0] / 'status.json')['error'] == 'test rejection'
     assert read_json(directories[1] / 'status.json')['job_ids'] == ['1']
+    assert used.read_text().splitlines() == ['used'] * 2  # activation and submission, for the second recipe only
     before = (paths.jobs / (directories[1].name + '.log')).read_bytes()
     detached.reconcile(root, 'cluster/default')
     assert (paths.jobs / (directories[1].name + '.log')).read_bytes() == before

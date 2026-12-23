@@ -10,6 +10,8 @@ Each cluster is a site package you author in the workspace, under `components/SI
 
 Set `resources.partition`, `resources.gpus`, and any other allocation defaults in each profile. For example, set `gpus: 0` in a CPU profile and `gpus: 1` in a GPU profile, using the partition names your administrator provides.
 
+A cluster needs only one profile. An experiment changes what its own job needs without another one: `resources` (partition, cores, time), and under `site` settings such as `threads_per_worker`, `extra_env_vars` and `execution.inputs`. To run in another Python environment, set both `site.venv_dir`, which the job uses, and `site.connection.python`, which submits it. The rest of `connection`, `submission_shell` and `auto_submit` always come from the profile.
+
 Keep the remote workspace and its Python environment in home storage. `connection.remote_root` is that workspace, for example `/home/USER/ThetaIDE`. Helpers resolve its interpreter to an absolute path. Do not configure `/scratch` as the remote project directory or create the environment under `/work`. A remote root keeps the workspace layout it was created with (`layout` in its `.thetaide/workspace.json`); a push or launch refuses a remote root in another layout, so point `connection.remote_root` at a new directory after a layout change.
 
 If the training interpreter is available only on compute nodes, set `connection.control_python` in the site profile to a Python executable that runs on the login node. It can be an absolute path or relative to `connection.remote_root`. Sync, status, and other login helpers use this interpreter. Interactive allocation steps use `connection.python`. If `control_python` is omitted, the login helpers also use `connection.python`.

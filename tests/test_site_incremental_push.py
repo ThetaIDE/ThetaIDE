@@ -139,3 +139,18 @@ def test_push_uploads_the_inputs_the_site_declares_and_no_other_dataset(tmp_path
                                                          'execution': {'inputs': inputs}}}))
     with pytest.raises(ValueError, match=f"Declared site input {workspace_layout('datasets', 'missing')} does not exist"):
         transfer.push(local, 'cluster', 'group/run')
+
+
+@pytest.mark.parametrize('chosen, expected', [
+    (None, 'python3'),
+    ('envs/recipe/bin/python3', '{remote}/envs/recipe/bin/python3'),
+    ('/opt/recipe/bin/python3', '/opt/recipe/bin/python3'),
+])
+def test_a_recipe_chooses_the_interpreter_that_submits_it(tmp_path, monkeypatch, chosen, expected):
+    local, remote, _ = remote_project(tmp_path, monkeypatch)
+    from omegaconf import OmegaConf
+    fake_bundles(monkeypatch, OmegaConf.create({'site': {
+        'name': 'cluster', 'scheduler': 'batch', 'connection': {'python': chosen}}}))
+    uploaded = transfer.push(local, 'cluster', 'group/run', defer_activation=True)
+    activate, submit = uploaded['compute_command'].split(' && exec ')
+    assert [shlex.split(command)[0] for command in (activate, submit)] == [expected.format(remote=remote)] * 2

@@ -203,6 +203,14 @@ printf '\n%s\n' "${latest##*/}"
     return bases
 
 
+def submission_python(config, manifest):
+    """The interpreter that submits a bundle: the recipe's `site.connection.python`, else the site profile's."""
+    python = manifest['experiment'].get('python')
+    if not python:
+        return config['python']
+    return str(Path(config['remote_root']) / python) if '/' in python else python
+
+
 def push(root, site, experiment, *, overrides=(), datasets=False, live_output=False, defer_activation=False):
     """Upload one experiment; optionally return a command to activate it in an allocation."""
     root = Path(root).resolve()
@@ -254,9 +262,10 @@ def push(root, site, experiment, *, overrides=(), datasets=False, live_output=Fa
                         '--checksum', '--partial-dir=.theta-partial', *('--link-dest=' + base for base in bases),
                         '--rsync-path=' + config.get('remote_rsync', 'rsync'), '-e', rsync_shell(root, config),
                         str(stage) + '/', config['host'] + ':' + upload + '/'], live_output=live_output)
-        activate_command = [config['python'], upload + '/run_pipeline.py', 'site', '_activate',
+        python = submission_python(config, manifest)
+        activate_command = [python, upload + '/run_pipeline.py', 'site', '_activate',
                             '--root', config['remote_root'], '--source', upload]
-        experiment_command = [config['python'], 'run_pipeline.py', manifest['experiment']['selector'],
+        experiment_command = [python, 'run_pipeline.py', manifest['experiment']['selector'],
                               *manifest['experiment']['overrides']]
         result = {'site': site, 'experiment': manifest['experiment']['selector'], 'bundle_sha256': manifest['bundle_sha256'],
                   'files': len(files), 'requirements': manifest['requirements']['providers'],
