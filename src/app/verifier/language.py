@@ -119,7 +119,8 @@ ENV = {
 SITE = {
     "name": text(), "scheduler": text(), "python_executable": text(), "venv_dir": text(),
     "threads_per_worker": count(minimum=1), "module_loads": items(), "extra_pythonpath": items(),
-    "extra_env_vars": OPEN, "dataset_search_dirs": items(),
+    # Variables have any name, so a recipe may add some that its site profile does not set.
+    "extra_env_vars": {**OPEN, "additionalProperties": True}, "dataset_search_dirs": items(),
     "execution": OPEN, "shortcuts": OPEN, "connection": OPEN,
 }
 

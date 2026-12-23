@@ -164,6 +164,12 @@ def test_the_site_scheduler_declares_the_allocation_an_experiment_asks_for(paths
     assert allocation("resources: {cores: 8}\npartition: cpu\n") == {"resources", "partition"}
 
 
+def test_a_recipe_adds_environment_variables_its_site_profile_does_not_set(paths):
+    assert problems(paths, "paradigm: online_rl\n" + METHOD % ("", "") + "site:\n  extra_env_vars: {A_RECIPE_VARIABLE: '1'}\n") == []
+    found = problems(paths, "paradigm: online_rl\n" + METHOD % ("", "") + "site:\n  extra_env_var: {A_RECIPE_VARIABLE: '1'}\n")
+    assert [path for path, _, _ in found] == ["site.extra_env_var"]
+
+
 def test_an_env_set_directly_is_checked_against_its_component(paths):
     root = paths.components / "world"
     (root / "configs/env/world").mkdir(parents=True)
