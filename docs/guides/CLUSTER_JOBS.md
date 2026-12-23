@@ -33,6 +33,8 @@ venv/bin/python run_pipeline.py site check cluster/cpu
 venv/bin/python run_pipeline.py site push cluster/cpu GROUP/EXPERIMENT
 ```
 
+`site push` prints a `command` that submits what it uploaded, even if someone pushes again first. Run it on the cluster within 7 days. See [bundle uploads](../reference/CLUSTER_STORAGE.md#bundle-uploads).
+
 Both ends need rsync 3 or newer. The login node needs Slurm accounting through `sacct` so Theta can confirm that jobs have ended. Authenticate/MFA in a separate terminal first; transfers use SSH BatchMode. Edit SSH aliases in the site component's `ssh_config`. No operation edits home SSH configuration.
 
 Sync, upload, and remote checks allow 60 seconds to establish each SSH connection. For a slower login host, set `connection.ssh_connect_timeout_seconds: 120` (a positive integer) in the site's `_defaults.yaml`. This setting also applies to rsync's SSH transport; it controls connection setup, not the duration of a download. A connection timeout can also indicate an unreachable host or a required VPN; increasing it does not resolve those network problems.

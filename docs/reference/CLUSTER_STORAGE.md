@@ -22,7 +22,15 @@ New work uploads/publications get current mtimes, while bundle archive/input met
 
 `site push SITE EXPERIMENT [OVERRIDES…]` composes the experiment locally and uploads its bundle (`theta.bundle/v1`, described in `.thetaide/bundle.json`): the application without the desktop, the packages the experiment selects with their declared component dependencies, the workspace configuration outside `experiment/` plus the experiment files it reads, authored rules, and the workspace identity. Results, datasets, other experiments and unselected packages stay home. The experiment must run on `SITE`. Before uploading, the bundle must compose the experiment on its own.
 
-Push compares bundle files by checksum and reuses matching files from the activated workspace and the latest available staging upload. A retry can reuse the staged files even if the previous launch failed before activation. A parameter-only YAML edit transfers that YAML and updated bundle metadata. Activation verifies every file against the manifest, removes files the previous bundle had and this one does not, and retains one immutable archive per bundle digest under `.thetaide/bundles/`. The remote workspace holds the most recently activated bundle; submit the experiment that bundle was built for. Shared-workspace submissions build their own bundle at submission; scratch execution pins the pushed archive, so later pushes cannot change queued or running jobs. Continuation requires the parent's bundle digest.
+Push compares bundle files by checksum and reuses matching files from the activated workspace and the latest available staging upload. A retry can reuse the staged files even if the previous launch failed before activation. A parameter-only YAML edit transfers that YAML and updated bundle metadata. Activation verifies every file against the manifest, removes files the previous bundle had and this one does not, and retains one immutable archive per bundle digest under `.thetaide/bundles/`. The remote workspace holds the most recently activated bundle. Shared-workspace submissions build their own bundle at submission; scratch execution pins the pushed archive, so later pushes cannot change queued or running jobs. Continuation requires the parent's bundle digest.
+
+Every site profile with the same `connection.remote_root` shares that one active bundle. Activation and submission therefore take turns under `.thetaide/site-launch.lock`:
+
+- A launch holds the lock from activating its own upload until its jobs are submitted. On a site with `interactive_allocation`, that lasts until the run ends.
+- `site push` waits up to 10 minutes for a launch that is submitting, then fails without changing the active bundle.
+- The `command` that `site push` returns takes the lock, activates that push's upload again and submits it, so it runs what was pushed even if another push came later. It needs the `flock` command on the cluster, and it must not run inside another `flock` on the same file. It works for 7 days, until a sync may delete the upload.
+
+Each launch also submits all its jobs from the bundle that was active when it started. If you type `run_pipeline.py EXPERIMENT` on the cluster yourself, nothing holds the lock; a push that lands meanwhile stops the submission with an error that names the jobs already submitted.
 
 ## Submission shells
 

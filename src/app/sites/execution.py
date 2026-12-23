@@ -1,6 +1,7 @@
 """Scheduler-neutral receipts, ownership and finalization; the selected scheduler component executes jobs."""
 from __future__ import annotations
 
+import contextvars
 import re
 import subprocess  # noqa: F401  (API-1 tests and adapters patch execution.subprocess)
 from pathlib import Path
@@ -163,8 +164,32 @@ def launch_files(root, record):
     return [path for path in (directory / 'config.yaml', directory / 'experiment.yaml') if _regular_output(path)]
 
 
-def submit(root, experiment, overrides, cfg):
-    """Submit a launch. Its result folder is named by one launch id, shared by every job it splits into.
+# The digest of the bundle a launch started with, while that launch submits its jobs.
+_LAUNCHED_BUNDLE = contextvars.ContextVar('launched_bundle')
+
+
+def current_bundle(root):
+    """The manifest of the active bundle. While a launch submits, it must be the bundle that launch started with."""
+    from . import bundle
+    manifest = bundle.current(root)
+    active = manifest.get('bundle_sha256')
+    if _LAUNCHED_BUNDLE.get(active) != active:
+        raise ValueError('Another push replaced the uploaded bundle during this launch. Launch again.')
+    return manifest
+
+
+def submit(root, experiment, overrides, cfg, *, bundle_sha256=None):
+    """Submit a launch, whose every job comes from one bundle: `bundle_sha256`, or the one active now."""
+    launched = bundle_sha256 or current_bundle(root).get('bundle_sha256')
+    token = _LAUNCHED_BUNDLE.set(launched)
+    try:
+        return _submit(root, experiment, overrides, cfg)
+    finally:
+        _LAUNCHED_BUNDLE.reset(token)
+
+
+def _submit(root, experiment, overrides, cfg):
+    """Submit a launch's jobs. Its result folder is named by one launch id, shared by every job it splits into.
 
     The scheduler receives ``launch``: ``{'id'}``, plus ``method``, ``method_dir`` and ``methods``
     for one job of a launch split one job per method. It names the result folder by ``launch['id']``
@@ -186,7 +211,9 @@ def submit(root, experiment, overrides, cfg):
     ticket = os.environ.pop("THETA_SUBMISSION_TICKET", None)
     launch_id = uuid.UUID(ticket).hex if ticket else uuid.uuid4().hex
     names = methods_for_split(cfg, paths=paths, scheduler=scheduler)
+    # Checked here too: a scheduler that builds its own bundles never asks for the active one.
     if not names:
+        current_bundle(root)
         return scheduler.submit(root, experiment, overrides, cfg, launch={'id': launch_id})
     methods = parse_methods_dict(cfg, paths=paths)
     recipe = paths.resolve_config(f"experiment/{experiment}.yaml").read_bytes()
@@ -199,6 +226,7 @@ def submit(root, experiment, overrides, cfg):
         launch = {'id': launch_id, 'method': name, 'method_dir': method_result_dir(name, methods[name]),
                   'methods': list(names)}
         try:
+            current_bundle(root)
             records.append(scheduler.submit(root, experiment, child_args, child, launch=launch))
         except Exception as exc:
             submitted = ", ".join(str(record.get("job_id") or record["execution_id"]) for record in records)

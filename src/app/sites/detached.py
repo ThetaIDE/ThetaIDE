@@ -179,7 +179,7 @@ def stage_batch(root, directories):
         shutil.copyfile(Path(__file__).with_name('submission_batch.py'), batch_dir / 'submit.py')
         script = batch_dir / 'submit.sh'
         script.write_text('#!/bin/bash\ncd ' + shlex.quote(config['remote_root']) + ' || exit 1\nexec ' +
-                          shlex.join(['flock', '.thetaide/site-launch.lock', config['python'],
+                          shlex.join(['flock', transfer.LAUNCH_LOCK, config['python'],
                                       f'{remote}/{batch}/submit.py', config['python']]) + '\n')
         with transfer_lock(root, waiting=lambda: None):
             transfer.require_local_rsync(config)

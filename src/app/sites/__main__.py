@@ -47,6 +47,7 @@ def main(argv=None):
         if name == '_activate':
             command.add_argument('--source', type=Path, required=True)
             command.add_argument('--bundle-sha256')
+            command.add_argument('--keep-upload', action='store_true')
     args = parser.parse_args(argv)
     from . import transfer
     from .execution import finalize, receipt_path, refresh_status, run
@@ -126,7 +127,8 @@ def main(argv=None):
         elif args.command == '_run': return run(args.root, args.execution_id)
         elif args.command == '_renew': result = transfer.renew(args.root, args.execution_id)
         elif args.command == '_release': result = transfer.release(args.root, args.execution_id)
-        elif args.command == '_activate': result = transfer.activate(args.root, args.source, bundle_sha256=args.bundle_sha256)
+        elif args.command == '_activate': result = transfer.activate(args.root, args.source, bundle_sha256=args.bundle_sha256,
+                                                                           keep_upload=args.keep_upload)
         else:
             refresh_status(args.root, read_json(receipt_path(args.root, args.execution_id)))
             result = finalize(args.root, args.execution_id)

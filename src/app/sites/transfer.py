@@ -67,14 +67,16 @@ def connection(root, site):
     return {**values, '_root': str(Path(root).resolve()), '_shortcuts': config.get('shortcuts', {})}
 
 
-def ssh(config, arguments, *, input=None, log_stdout=True, binary=False):
+def ssh(config, arguments, *, input=None, log_stdout=True, binary=False, timeout=180):
     """Run a command in the remote project. `binary` returns stdout as bytes."""
     command = 'cd ' + shlex.quote(config['remote_root']) + ' && ' + shlex.join(arguments)
     from .transport import ssh_arguments
-    arguments = [*ssh_arguments(config['_root'], config), '--', config['host'], command]
+    # A command may wait in silence, for a lock or a composition; keepalives stop an idle timeout from dropping it.
+    arguments = [*ssh_arguments(config['_root'], config), '-oServerAliveInterval=15', '-oServerAliveCountMax=8',
+                 '--', config['host'], command]
     transfer_output.command(arguments)
     if binary and isinstance(input, str): input = input.encode()
-    result = subprocess.run(arguments, input=input, capture_output=True, text=not binary, timeout=180)
+    result = subprocess.run(arguments, input=input, capture_output=True, text=not binary, timeout=timeout)
     stderr = result.stderr.decode(errors='replace') if isinstance(result.stderr, bytes) else result.stderr
     if log_stdout: transfer_output.emit(result.stdout)
     transfer_output.emit(stderr)
@@ -160,6 +162,21 @@ def check(root, site):
 DATASET_ROOT = workspace_layout('datasets')
 ARCHIVES = '.thetaide/bundles'
 UPLOADS = '.thetaide/uploads'
+# An upload stays this long, so the command its push returned can still run it.
+UPLOAD_SECONDS = 7 * 86400
+# Whoever activates a bundle holds this lock, and a launch keeps it until its jobs are submitted.
+LAUNCH_LOCK = '.thetaide/site-launch.lock'
+# A push waits this long for a launch that is submitting.
+LAUNCH_LOCK_SECONDS = 600
+# Runs its arguments under the launch lock: LOCK SECONDS COMMAND...
+_WHEN_NO_LAUNCH_SUBMITS = '''
+exec 9>>"$0"
+flock -w "$1" -E 75 9; status=$?
+if [ "$status" = 75 ]; then echo 'Another launch is still submitting. Push again when it has finished.' >&2; fi
+[ "$status" = 0 ] || exit "$status"
+shift
+exec "$@"
+'''
 
 
 def _require_remote_layout(identity, remote_root):
@@ -229,9 +246,8 @@ def push(root, site, experiment, *, overrides=(), datasets=False, live_output=Fa
         if manifest['experiment']['site'] != site:
             raise ValueError(f'{manifest["experiment"]["selector"]} runs on site {manifest["experiment"]["site"]}, not {site}')
         # Transfer a frozen list, not a tree that the user may still be editing.
-        lease_seconds = 7 * 86400 if defer_activation else 7200
         write_json(stage / '.theta-managed.json', {
-            'project_id': manifest['project_id'], 'expires_at': time.time() + lease_seconds,
+            'project_id': manifest['project_id'], 'expires_at': time.time() + UPLOAD_SECONDS,
         })
         files = [*manifest['files'], bundle.MANIFEST, '.theta-managed.json']
         # Every dataset with --include-datasets; otherwise the inputs the site declares, which its jobs stage.
@@ -264,22 +280,28 @@ def push(root, site, experiment, *, overrides=(), datasets=False, live_output=Fa
                         str(stage) + '/', config['host'] + ':' + upload + '/'], live_output=live_output)
         python = submission_python(config, manifest)
         activate_command = [python, upload + '/run_pipeline.py', 'site', '_activate',
-                            '--root', config['remote_root'], '--source', upload]
+                            '--root', config['remote_root'], '--source', upload,
+                            '--bundle-sha256', manifest['bundle_sha256']]
         experiment_command = [python, 'run_pipeline.py', manifest['experiment']['selector'],
                               *manifest['experiment']['overrides']]
+        # Another push may be active by the time this runs, so it activates its own upload again.
+        run = (f'[ -d {shlex.quote(upload)} ] || {{ echo "This upload has expired. Push again." >&2; exit 1; }}; '
+               + shlex.join([*activate_command, '--keep-upload']) + ' && exec ' + shlex.join(experiment_command))
         result = {'site': site, 'experiment': manifest['experiment']['selector'], 'bundle_sha256': manifest['bundle_sha256'],
                   'files': len(files), 'requirements': manifest['requirements']['providers'],
-                  'command': 'cd ' + shlex.quote(config['remote_root']) + ' && ' + shlex.join(experiment_command)}
+                  'command': 'cd ' + shlex.quote(config['remote_root']) + ' && '
+                             + shlex.join(['flock', LAUNCH_LOCK, 'bash', '-c', run])}
         if defer_activation:
             announce('Bundle staged. Verification and activation will run in the allocation.')
             result['compute_command'] = (
-                shlex.join([*activate_command, '--bundle-sha256', manifest['bundle_sha256']])
-                + ' && exec ' + shlex.join(experiment_command)
+                shlex.join(activate_command) + ' && exec ' + shlex.join(experiment_command)
             )
             return result
-        announce('Verifying the uploaded bundle and activating it...')
+        announce('Verifying the uploaded bundle and activating it, after any launch that is submitting...')
         control_python = config.get('control_python') or config['python']
-        ssh(config, [control_python, *activate_command[1:]], log_stdout=False)
+        ssh(config, ['bash', '-c', _WHEN_NO_LAUNCH_SUBMITS, LAUNCH_LOCK, str(LAUNCH_LOCK_SECONDS),
+                     control_python, *activate_command[1:], '--keep-upload'],
+            log_stdout=False, timeout=LAUNCH_LOCK_SECONDS + 180)
         state = read_json(root / '.thetaide/site_sync.json')
         state.setdefault(site, {}).update(last_push=now(), bundle_sha256=manifest['bundle_sha256'],
                                           experiment=manifest['experiment']['selector'])
@@ -886,7 +908,7 @@ def _clean_remote(root, execution_id, manifest_sha256, records, *, preview=False
     return {'execution_id': execution_id, 'removed': len(manifest['files']), 'remote_cleaned_at': record['remote_cleaned_at']}
 
 
-def activate(root, source, *, bundle_sha256=None):
+def activate(root, source, *, bundle_sha256=None, keep_upload=False):
     root, source = Path(root).resolve(), Path(source).resolve()
     # A desktop sync may be reading the project; the launch waits for it.
     with transfer_lock(root, waiting=lambda: print('Waiting for a site sync to finish...', flush=True)):
@@ -932,7 +954,7 @@ def activate(root, source, *, bundle_sha256=None):
         manifest['archive_sha256'] = digest(target)
         write_json(root / bundle.MANIFEST, manifest)
         lease = read_json(source / '.theta-managed.json')
-        if lease.get('project_id') == manifest['project_id']:
+        if not keep_upload and lease.get('project_id') == manifest['project_id']:
             lease['expires_at'] = 0
             write_json(source / '.theta-managed.json', lease)
     return {'bundle_sha256': manifest['bundle_sha256'], 'experiment': manifest['experiment']['selector']}

@@ -1,13 +1,13 @@
 # Launch collisions plan
 
-Status: proposed (2026-12-22). Nothing here is implemented.
+Status: implemented (2026-12-23), except the check on a real cluster. Current behavior: [bundle uploads](../../reference/CLUSTER_STORAGE.md#bundle-uploads).
 
-Two pushes to the same cluster must never change what either one submits. Today they can, sometimes without an error. This plan makes two changes, both in the core:
+Two pushes to the same cluster must never change what either one submits. Before this plan they could, sometimes without an error. It makes two changes, both in the core:
 
 1. The run command from `site push` submits the bundle that push uploaded.
 2. A launch refuses to submit once the active bundle has changed.
 
-## Current behavior
+## Before this plan
 
 Every site profile with the same `connection.remote_root` shares one remote project folder, which holds one active bundle. `site launch` and detached launches activate their own upload and submit it while holding `.thetaide/site-launch.lock`, so they take turns.
 
@@ -15,7 +15,7 @@ Every site profile with the same `connection.remote_root` shares one remote proj
 
 These cases were reproduced locally with the real Slurm component and a stand-in `sbatch`. The two "during" cases use `one_job_per_method: true`, which submits several jobs per launch.
 
-| Case | Today | After this plan |
+| Case | Before | After |
 |---|---|---|
 | Push A, push B, run A's command | Refused: A's recipe is not found | Submits A |
 | Push a recipe, push a changed version, run the first command | **Submits the second version, no error** | Submits the first version |

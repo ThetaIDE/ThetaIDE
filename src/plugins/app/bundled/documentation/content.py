@@ -725,7 +725,7 @@ the current pane's shortcut again. The repeat setting is off by default.</p>
 </ul>
 <p>Every non-local site profile names its scheduler with <code>site.scheduler</code>. Slurm submission needs the Slurm scheduler component from Components → Hub; it ships no site profiles. The Slurm scheduler reads <code>consolidate</code>: add <code>++consolidate=true</code> to put every method into one allocation.</p>
 
-<p>Run uploads the experiment's bundle before opening the cluster terminal: the application, the packages and configuration that experiment selects, and nothing else. Results, datasets and other experiments stay on your machine. From a terminal, <code>run_pipeline.py site push SITE EXPERIMENT</code> does the same.</p>
+<p>Run uploads the experiment's bundle before opening the cluster terminal: the application, the packages and configuration that experiment selects, and nothing else. Results, datasets and other experiments stay on your machine. From a terminal, <code>run_pipeline.py site push SITE EXPERIMENT</code> does the same and prints a command to run on the cluster. That command submits what you pushed, even if another push came later, and works for 7 days.</p>
 
 <h3>Configuring Cluster Resources</h3>
 <p>The site's scheduler declares what an experiment may ask for; with the Slurm scheduler, specify compute requirements in your experiment YAML:</p>

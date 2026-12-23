@@ -34,13 +34,14 @@ def remote_project(tmp_path, monkeypatch):
     batches = []
 
     def ssh(_config, arguments, **kwargs):
+        if '_activate' in arguments:
+            source = Path(arguments[arguments.index('--source') + 1])
+            return json.dumps(transfer.activate(remote, source, keep_upload='--keep-upload' in arguments))
         if arguments[:2] == ['bash', '-c']:
             return subprocess.run(arguments, cwd=remote, capture_output=True, text=True, check=True).stdout
-        if arguments[:2] == ['mkdir', '-p']:
-            Path(arguments[2]).mkdir(parents=True)
-            return ''
-        assert '_activate' in arguments
-        return json.dumps(transfer.activate(remote, Path(arguments[-1])))
+        assert arguments[:2] == ['mkdir', '-p']
+        Path(arguments[2]).mkdir(parents=True)
+        return ''
 
     def rsync(arguments, **kwargs):
         # Keep the real checksums/files list/link-dest behavior; replace SSH with
