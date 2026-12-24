@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import QApplication, QLabel  # noqa: E402
 
 app = QApplication.instance() or QApplication(sys.argv[:1])
 
-from frontend.sidetabs import BIN_MIME, MERGE_ZONE, TAB_MIME, SideTabs  # noqa: E402
+from frontend.sidetabs import BIN_MIME, MERGE_ZONE, TAB_MIME, IconOption, SideTabs  # noqa: E402
 
 IDS = ["components", "config", "monitor", "results", "queue", "console"]
 
@@ -31,6 +31,18 @@ def tabs():
     widget.close()
     widget.deleteLater()
     app.processEvents()
+
+
+def test_icon_choices_reach_tabs_added_later_and_ignore_unknown_icons():
+    options = [IconOption("hub", "Curved", "hub"), IconOption("hub_flat", "Flat", "hub_flat")]
+    widget = SideTabs()
+    widget.set_icon_choices({"late": "hub_flat", "other": "gone"})
+    for tab_id in ("late", "other"):
+        widget.addTab(QLabel(tab_id), tab_id, icon="hub", tab_id=tab_id, icon_options=options)
+    assert [widget.tabs[tab_id]["icon"] for tab_id in ("late", "other")] == ["hub_flat", "hub"]
+    widget.set_icon_choices({})
+    assert widget.tabs["late"]["icon"] == "hub"
+    widget.deleteLater()
 
 
 def shown(tabs):

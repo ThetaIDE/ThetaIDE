@@ -28,7 +28,7 @@ def _relaunch_through_macos_app_bundle() -> bool:
         with (bundle_path / "Contents" / "Info.plist").open("rb") as stream:
             metadata = plistlib.load(stream)
         bundle_is_current = (
-            metadata.get("CFBundleVersion") == "3"
+            metadata.get("CFBundleVersion") == "4"
             and launcher.stat().st_mtime_ns >= max(
                 bundle_builder.stat().st_mtime_ns,
                 bundle_builder.with_name("macos_launcher.m").stat().st_mtime_ns,

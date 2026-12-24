@@ -81,7 +81,7 @@ from .plugins import CommandRegistry, ExtensionSlotRegistry, PluginManager
 from .results.panel import ResultsPanel
 from .run_notifier import RunNotifier
 from .settings import SettingsManager
-from .sidetabs import SideTabs, svg_icon
+from .sidetabs import IconOption, SideTabs, svg_icon
 from .terminal import TerminalPanel
 from .theme import STYLE, TYPOGRAPHY_THEMES, ThemeManager, theme_color
 from .theme_builder import ThemeBuilder
@@ -105,7 +105,7 @@ HIDDEN_BY_DEFAULT = {"workflows", "monitor"}
 PANELS = {
     "components": ("Components", "components", "Components"),
     "component_hub": ("Component Hub", "hub", "Component Hub"),
-    "config": ("Experiment", "config", "Experiment"),
+    "config": ("Experiment", "experiment", "Experiment"),
     "workflows": ("Workflows", "workflow", "Workflows"),
     "monitor": ("Training monitor", "monitor", "Monitor"),
     "results": ("Results browser", "results", "Results"),
@@ -113,6 +113,15 @@ PANELS = {
     "knowledge": ("Knowledge Base", "knowledge", "Knowledge"),
     "terminal": ("Terminal", "terminal", "Terminal"),
     "console": ("Console", "console", "Console"),
+}
+# Panels with more than one icon to choose from in Settings, the default first.
+PANEL_ICONS = {
+    "components": {
+        "components": "Building blocks",
+        "components_tubes": "Test tubes",
+    },
+    "component_hub": {"hub": "Curved globe", "hub_flat": "Flat globe"},
+    "config": {"experiment": "Orbiting flask", "config": "Config file"},
 }
 
 
@@ -435,12 +444,14 @@ class Window(QMainWindow):
         button.clicked.connect(callback)
         return button
 
+        self.tabs.set_icon_choices(self.settings_manager.sidebar_icons)
     def _create_sidebar(self):
         self.tabs = SideTabs()
         self.setCentralWidget(self.tabs)
 
     def _add_panel(self, name, widget):
-        self.tabs.addTab(widget, *PANELS[name], tab_id=name)
+        options = [IconOption(icon, title, icon) for icon, title in PANEL_ICONS.get(name, {}).items()]
+        self.tabs.addTab(widget, *PANELS[name], tab_id=name, icon_options=options)
 
     def _create_experiment_panel(self, *, workspace_open=True):
         self.config_panel = QWidget()
@@ -929,6 +940,7 @@ class Window(QMainWindow):
             self.reload_button.setVisible(self.settings_manager.show_reload_button)
 
         if hasattr(self, "tabs"):
+            self.tabs.set_icon_choices(self.settings_manager.sidebar_icons)
             self.tabs.set_settings_button_logo(self.settings_manager.settings_button_logo)
 
         # --- Terminal: appearance applies immediately, shell settings on launch ---

@@ -12,6 +12,7 @@ from PyQt6.QtGui import QIcon, QKeyEvent, QKeySequence, QPainter, QPixmap
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -33,6 +34,7 @@ from .hotkeys import DOUBLE_ACTION_SHORTCUT, action_key_from_event, action_key_s
 from .config_panel.controls import BOX_COLUMN_MARGINS, CONTENT_WIDTH
 from .settings_controls import SettingsSection, settings_page, settings_row, settings_rule
 from .settings import ACTION_BINDINGS, default_hotkey_bindings
+from .sidetabs import ICON_SIZE, TAB_ICON_COLORS, svg_icon
 from .theme import (
     DEFAULT_TYPOGRAPHY_THEME, TYPOGRAPHY_ROLES, TYPOGRAPHY_SIZE_RANGE, TYPOGRAPHY_THEMES, default_typography_family,
     resolve_typography, theme_color, typography_families, typography_overrides,
@@ -798,6 +800,19 @@ class SettingsView(QWidget):
 
         layout.addWidget(self._build_typography_section())
 
+        panels = SettingsSection("Sidebar", "Choose which panels show in the sidebar, and the icon for those that offer several.")
+        layout.addWidget(panels)
+        self.panes_grid = QVBoxLayout()
+        self.panes_grid.setSpacing(8)
+        panels.add_layout(self.panes_grid)
+        self.rebuild_pane_switches()
+        if getattr(self.window, "tabs", None) is not None:
+            self.window.tabs.tabsChanged.connect(self.rebuild_pane_switches)
+            self.window.tabs.tabVisibilityChanged.connect(self._sync_pane_switch)
+            self.window.tabs.tabIconChanged.connect(self._sync_pane_icon)
+        panels.add_action("Restore default sidebar", self.window.reset_sidebar_layout,
+                          "Show all panels and restore their original order")
+
         layout_section = SettingsSection("Layout")
         layout.addWidget(layout_section)
         sidebar = layout_section.add_subsection("Sidebar behavior")
@@ -830,17 +845,6 @@ class SettingsView(QWidget):
             self.window.tabs.tabsChanged.connect(self._refresh_start_panels)
         self.window.settings_manager.changed.connect(self._refresh_start_panels)
         sidebar.add_action("Reset UI layout", self._reset_ui_layout, "Restore default pane sizes and layout")
-
-        panels = layout_section.add_subsection("Sidebar panels")
-        self.panes_grid = QVBoxLayout()
-        self.panes_grid.setSpacing(8)
-        panels.add_layout(self.panes_grid)
-        self.rebuild_pane_switches()
-        if getattr(self.window, "tabs", None) is not None:
-            self.window.tabs.tabsChanged.connect(self.rebuild_pane_switches)
-            self.window.tabs.tabVisibilityChanged.connect(self._sync_pane_switch)
-        panels.add_action("Restore default sidebar", self.window.reset_sidebar_layout,
-                          "Show all panels and restore their original order")
 
         defaults = layout_section.add_subsection("Experiment panel defaults")
         self.defaults_toggle = ToggleSlider(checked=self.window.settings_manager.show_resolved_defaults)
@@ -925,6 +929,7 @@ class SettingsView(QWidget):
         pane_metadata = self._pane_names()
 
         self.window.pane_sliders = {}
+        self.pane_icon_buttons = {}  # panel id -> {icon name: button}
         for pid, name in pane_metadata:
             slider = ToggleSlider(checked=tabs.is_tab_visible(pid))
             slider.setToolTip(f"Show or hide {name} in the sidebar")
@@ -933,10 +938,46 @@ class SettingsView(QWidget):
             self.window.pane_sliders[pid] = slider
             row = QWidget()
             row.setProperty("configBoxBody", True)
-            row.setLayout(settings_row(name, slider))
+            row.setLayout(settings_row(name, slider, actions=self._pane_icon_choices(pid, name, row)))
             grid.addWidget(row)
         if hasattr(self.window, "update_pane_sliders_state"):
             self.window.update_pane_sliders_state()
+
+    def _pane_icon_choices(self, pid, name, row):
+        """One button per icon the panel offers; none for a panel with a single icon."""
+        entry = self.window.tabs.tabs[pid]
+        group = QButtonGroup(row)
+        buttons = {}
+        for option in entry["icon_options"]:
+            button = QToolButton()
+            button.setObjectName("iconChoice")
+            button.setCheckable(True)
+            button.setFixedSize(30, 30)
+            button.setIconSize(QSize(ICON_SIZE, ICON_SIZE))
+            button.setIcon(svg_icon(option.source, TAB_ICON_COLORS))
+            button.setChecked(option.source == entry["icon"])
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setToolTip(option.title)
+            button.setAccessibleName(f"{name} icon: {option.title}")
+            button.clicked.connect(
+                lambda _checked, icon=option.name: self.window.settings_manager.set("sidebar", "icons", pid, icon)
+            )
+            group.addButton(button)
+            buttons[option.name] = button
+        self.pane_icon_buttons[pid] = buttons
+        return tuple(buttons.values())
+
+    def _sync_pane_icon(self, tab_id, icon):
+        """A panel's icon changed (settings.toml, a preset): check its button to match."""
+        button = self.pane_icon_buttons.get(tab_id, {}).get(icon)
+        if button is not None:
+            button.setChecked(True)
+
+    def _refresh_pane_icons(self):
+        for pid, buttons in getattr(self, "pane_icon_buttons", {}).items():
+            entry = self.window.tabs.tabs.get(pid)
+            for option in entry["icon_options"] if entry else ():
+                buttons[option.name].setIcon(svg_icon(option.source, TAB_ICON_COLORS))
 
     def _sync_pane_switch(self, tab_id, visible):
         """A tab was shown or hidden elsewhere (layout restore, plugin, hotkey): move its switch to match."""
@@ -1969,6 +2010,7 @@ class SettingsView(QWidget):
                 border-right: 1px solid {border_col};
             }}
             QToolButton#settingsSideTab {{
+        self._refresh_pane_icons()
                 text-align: left;
                 padding-left: 12px;
                 border: 1px solid transparent;

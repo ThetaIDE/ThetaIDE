@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Components: three test tubes -->
+  <path d="M4.53 1.8H10.02M13.99 1.8H19.47M9.28 3.87H14.74"/>
+  <path d="M9.89 3.87V20.08a2.12 2.12 0 0 0 4.24 0V3.87"/>
+  <path d="M9.4 3.87V1.8M5.14 1.8V18.05a2.1 2.1 0 0 0 2.1 2.1q1.61 0 2.65 -1.87"/>
+  <path d="M14.62 3.87V1.8M18.88 1.8V18.05a2.1 2.1 0 0 1 -2.1 2.1q-1.61 0 -2.65 -1.87"/>
+  <path stroke-width="1.1" d="M5.14 10.24c2.03 0 2.54 0.93 4.75 0.14M9.89 9.65c1.87 0 2.37 0.81 4.24 0.34M14.13 7.77c1.87 -0.76 2.71 0.59 4.75 0.17"/>
+</svg>

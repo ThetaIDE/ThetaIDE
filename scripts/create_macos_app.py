@@ -20,14 +20,24 @@ LAUNCHER_SOURCE = Path(__file__).with_name("macos_launcher.m")
 def build_icon(destination: Path) -> None:
     sys.path.insert(0, str(PROJECT_ROOT))
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
-    from PyQt6.QtGui import QGuiApplication, QImageWriter
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtGui import QGuiApplication
     from frontend.app_icon import macos_icon_image
 
     app = QGuiApplication([])
     destination.parent.mkdir(parents=True)
-    writer = QImageWriter(str(destination), b"icns")
-    if not writer.write(macos_icon_image()):
-        raise RuntimeError(f"Could not render the ThetaIDE icon: {writer.errorString()}")
+    image = macos_icon_image()
+    with TemporaryDirectory() as tmp:
+        iconset = Path(tmp) / "ThetaIDE.iconset"
+        iconset.mkdir()
+        for points in (16, 32, 128, 256, 512):
+            for scale, suffix in ((1, ""), (2, "@2x")):
+                pixels = points * scale
+                path = iconset / f"icon_{points}x{points}{suffix}.png"
+                scaled = image.scaled(pixels, pixels, transformMode=Qt.TransformationMode.SmoothTransformation)
+                if not scaled.save(str(path)):
+                    raise RuntimeError(f"Could not write the ThetaIDE icon at {points} points ({scale}x)")
+        subprocess.run(["/usr/bin/iconutil", "-c", "icns", "-o", str(destination), str(iconset)], check=True)
     app.quit()
 
 
@@ -45,7 +55,7 @@ def main() -> None:
         "CFBundleDisplayName": "ThetaIDE",
         "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": "0.1.0",
-        "CFBundleVersion": "3",
+        "CFBundleVersion": "4",
         "LSUIElement": False,
         "LSBackgroundOnly": False,
         "NSPrincipalClass": "NSApplication",
@@ -79,6 +89,8 @@ def main() -> None:
             icon.replace(CONTENTS / "Resources" / icon.name)
             (CONTENTS / "_CodeSignature").mkdir(exist_ok=True)
             (contents / "_CodeSignature" / "CodeResources").replace(CONTENTS / "_CodeSignature" / "CodeResources")
+            # Refresh the bundle timestamp so Launch Services notices the new resources on launch.
+            APP_PATH.touch()
         else:
             bundle.rename(APP_PATH)
 

@@ -93,6 +93,12 @@ visible = [
 reopen_panel = "last"
 restart_panel = "last"
 
+# Icons chosen in Settings → Appearance → Sidebar, by panel id. Panels not listed
+# show their default icon.
+#
+#   [sidebar.icons]
+#   config = "config"
+
 [plugins]
 # List of plugin IDs that are currently enabled.
 enabled = []
@@ -512,6 +518,12 @@ class SettingsManager(QObject):
     def sidebar_visible(self) -> list[str]:
         v = self.get("sidebar", "visible", default=[])
         return list(v) if isinstance(v, list) else []
+
+    @property
+    def sidebar_icons(self) -> dict[str, str]:
+        """The icon chosen for each panel, by panel id."""
+        v = self.get("sidebar", "icons", default={})
+        return dict(v) if isinstance(v, dict) else {}
 
     def start_panel(self, restart: bool) -> str:
         """The panel id to show when Theta opens or restarts, or "last" for the panel left open."""

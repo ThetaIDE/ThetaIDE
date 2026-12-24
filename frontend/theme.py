@@ -340,6 +340,9 @@ QFrame#launcherCard { background: #282828; border: 1px solid #504945; border-rad
 QLineEdit#launcherInput { background: transparent; border: 0; border-bottom: 1px solid #504945; border-radius: 0; padding: 14px 18px; font-size: 15px; color: #ebdbb2; }
 QListWidget#launcherList { background: transparent; border: 0; outline: 0; padding: 3px 0; }
 QLabel#launcherHint { color: #928374; font-size: 10px; padding: 4px 0 0 0; }
+QToolButton#iconChoice { background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 0; }
+QToolButton#iconChoice:hover, QToolButton#iconChoice:focus { background: #32302f; border-color: #665c54; }
+QToolButton#iconChoice:checked { background: #32302f; border-color: #fabd2f; }
 QToolButton#sideTabBin { background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 2px 1px 3px 1px; color: #a89984; font-size: 9px; font-weight: 600; }
 QToolButton#sideTabBin:hover, QToolButton#sideTabBin:checked { background: transparent; color: #ebdbb2; }
 QToolButton#sideTabBin:focus { border-color: #665c54; }
