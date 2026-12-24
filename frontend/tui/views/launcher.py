@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from rich.table import Table
 from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
@@ -27,7 +26,8 @@ from ..commands import parse
 from ..widgets import LegibleHighlight
 
 CATEGORIES = ("Tab", "Command", "Pane", "Run", "Experiment", "Tool", "Metric")
-SHOWN = 60  # rows listed at most; typing narrows the rest
+SHOWN = 30  # rows listed at most (18 fit); typing narrows the rest. Each costs a little on every keystroke
+BOX_WIDTH = 88  # the box's width in its CSS
 RECENT_LIMIT = 12
 RECENT: list[str] = []  # item keys, most recent first (this session)
 TYPED: dict[str, LaunchItem] = {}  # the typed commands among them, so they can be offered again
@@ -59,24 +59,24 @@ def typed_command(text: str, run: Callable[[str], None]) -> tuple[LaunchItem, bo
     return item, exact and (bool(parsed.args) or not needs)
 
 
-def item_prompt(item: LaunchItem, positions: list[int], plain: bool = False) -> Table:
-    """A row: the title, its matched letters marked, the detail dimmed after it; the shortcut and category on the
-    right. `plain` leaves the colours out (the highlighted row: see LegibleHighlight)."""
-    row = Table.grid(expand=True, padding=(0, 1))
-    row.add_column(ratio=1, no_wrap=True, overflow="ellipsis")
-    row.add_column(justify="right", no_wrap=True)
-    title = Text(item.title)
-    for at in positions:
-        title.stylize("bold underline" if plain else "bold cyan", at, at + 1)
-    if item.detail:
-        title.append(f"  {item.detail}", "" if plain else "dim")
+def item_prompt(item: LaunchItem, positions: list[int], width: int, plain: bool = False) -> Text:
+    """A row, one line `width` wide: the title, its matched letters marked, the detail dimmed after it, cut to fit;
+    the shortcut and category on the right. `plain` leaves the colours out (the highlighted row: see
+    LegibleHighlight). Plain Text rather than a Rich table: Textual measures every row on each keystroke, and a
+    table costs a full layout each time (a few hundred ms with a few hundred runs)."""
     side = Text()
     if item.shortcut:
         side.append(item.shortcut, "" if plain else "bold")
         side.append("  ")
     side.append(item.category, "" if plain else "dim")
-    row.add_row(title, side)
-    return row
+    left = Text(item.title, no_wrap=True)
+    for at in positions:
+        left.stylize("bold underline" if plain else "bold cyan", at, at + 1)
+    if item.detail:
+        left.append(f"  {item.detail}", "" if plain else "dim")
+    room = max(1, width - side.cell_len - 1)
+    left.truncate(room, overflow="ellipsis", pad=True)
+    return Text.assemble(left, " ", side, no_wrap=True, end="")
 
 
 class Results(LegibleHighlight, can_focus=False):
@@ -84,7 +84,7 @@ class Results(LegibleHighlight, can_focus=False):
 
     def plain_prompt(self, option: Option) -> object | None:
         found = self.screen.rows.get(option.id or "") if isinstance(self.screen, LauncherScreen) else None
-        return item_prompt(*found, plain=True) if found else None
+        return item_prompt(*found, self.screen.row_width, plain=True) if found else None
 
 
 class LauncherScreen(ModalScreen[LaunchItem | None]):
@@ -102,7 +102,9 @@ class LauncherScreen(ModalScreen[LaunchItem | None]):
     LauncherScreen #launcher-query, LauncherScreen #launcher-query:focus { height: 1; border: none; padding: 0;
                                 background: transparent; }
     LauncherScreen #launcher-rule { height: 1; color: $text-muted; }
-    LauncherScreen Results { height: auto; max-height: 18; border: none; padding: 0; background: transparent; }
+    /* the scrollbar's column is kept whether or not it shows, so every row has the same width */
+    LauncherScreen Results { height: auto; max-height: 18; border: none; padding: 0; background: transparent;
+                             scrollbar-size-vertical: 1; scrollbar-gutter: stable; }
     /* the keys stay in the search box, so the list never has the focus: show its cursor anyway */
     LauncherScreen Results > .option-list--option-highlighted { color: $block-cursor-foreground;
         background: $block-cursor-background; text-style: bold; }
@@ -114,6 +116,15 @@ class LauncherScreen(ModalScreen[LaunchItem | None]):
         self.items = items
         self.run_typed = run_typed
         self.rows: dict[str, tuple[LaunchItem, list[int]]] = {}
+
+    @property
+    def row_width(self) -> int:
+        """A row's width: the box (88, or the screen when narrower) less its border and padding (4) and the
+        scrollbar's column (1)."""
+        return min(BOX_WIDTH, self.app.size.width) - 5
+
+    def on_resize(self) -> None:
+        self.show(self.query_one("#launcher-query", Input).value)
 
     def compose(self) -> ComposeResult:
         with Vertical():
@@ -154,7 +165,8 @@ class LauncherScreen(ModalScreen[LaunchItem | None]):
         self.rows = {f"r{i}": row for i, row in enumerate(rows)}
         results = self.query_one(Results)
         results.clear_options()
-        results.add_options([Option(item_prompt(item, positions), id=key)
+        width = self.row_width
+        results.add_options([Option(item_prompt(item, positions, width), id=key)
                              for key, (item, positions) in self.rows.items()])
         if rows:
             results.highlighted = 0
