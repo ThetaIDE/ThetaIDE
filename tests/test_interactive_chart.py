@@ -76,6 +76,28 @@ class TestInteractiveChart(unittest.TestCase):
         self.chart.render(pixmap)
         self.assertFalse(pixmap.isNull())
 
+    def test_hovering_reuses_the_plot_picture_until_the_data_changes(self):
+        self.chart.grab()
+        layer = self.chart._layer
+        self.chart.hover_point = (100, 100, 500, 25.0, "ppo", "primary")
+        self.chart.grab()
+        self.assertIs(self.chart._layer, layer)
+        self.chart.set_series(self.series_data, xmax=2000)
+        self.chart.grab()
+        self.assertIsNot(self.chart._layer, layer)
+        layer = self.chart._layer
+        self.chart.show_future = True  # set directly by the live charts
+        self.chart.grab()
+        self.assertIsNot(self.chart._layer, layer)
+
+    def test_runs_of_a_stroke_cover_every_point_and_join(self):
+        from frontend.charts.strokes import RUN, runs
+        for count in (2, RUN, RUN + 1, RUN + 2, 5 * RUN + 3):
+            points = [QPointF(i, i % 3) for i in range(count)]
+            pieces = list(runs(points))
+            self.assertEqual([p for i, piece in enumerate(pieces) for p in piece[bool(i):]], points)
+            self.assertTrue(all(a[-1] == b[0] for a, b in zip(pieces, pieces[1:])))
+
 
 if __name__ == "__main__":
     unittest.main()

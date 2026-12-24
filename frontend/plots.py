@@ -5,11 +5,12 @@ import math
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QRectF, QPointF
-from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
+from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QPushButton, QFileDialog,
     QMessageBox, QStackedWidget, QGraphicsView, QGraphicsScene, QSplitter,
 )
+from .charts.strokes import stroke
 from .widgets import label
 from .theme import paint_font, theme_color
 
@@ -173,19 +174,15 @@ class PlotCanvas(QWidget):
         p.setClipRect(a)
         nearest = None
         for name, points, color in self.series:
-            path = QPainterPath()
-            for i, (x, y) in enumerate(points):
+            line = []
+            for x, y in points:
                 point = self.project(x, y)
-                if i == 0:
-                    path.moveTo(point)
-                else:
-                    path.lineTo(point)
+                line.append(point)
                 if self.hover and a.contains(point):
                     distance = (point.x() - self.hover.x()) ** 2 + (point.y() - self.hover.y()) ** 2
                     if nearest is None or distance < nearest[0]:
                         nearest = distance, point, x, y, color
-            p.setPen(QPen(QColor(theme_color(color)), 2))
-            p.drawPath(path)
+            stroke(p, line, QPen(QColor(theme_color(color)), 2))
             if len(points) == 1:
                 p.drawEllipse(self.project(*points[0]), 3, 3)
         if nearest and nearest[0] < 1600:

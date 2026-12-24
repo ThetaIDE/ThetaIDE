@@ -1,11 +1,12 @@
 """Dependency-free metric chart shared by the Training monitor and the Results panel."""
 import math
 
-from PyQt6.QtCore import QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import QWidget
 
-from ..theme import paint_font, theme_color
+from ..theme import current_theme, paint_font, theme_color
+from .strokes import fill_under, stroke
 
 
 class Chart(QWidget):
@@ -47,6 +48,8 @@ class Chart(QWidget):
         self._extent = None  # (lo, hi, step) of the current series, worked out once per set_series
         self._held = None  # (lo, hi) the y-axis has grown to while hold_y is on
         self._held_key = None  # what the held range belongs to: the metric and series names
+        self._data_version = 0  # counts changes of the drawn points
+        self._layer = None  # (what it shows, pixmap) of everything but the hover card and zoom selection
 
     def set_series(self, series, xmax=None, reference=None):
         """xmax fixes the x-axis extent (e.g. a run's training budget) instead of fitting the data."""
@@ -58,6 +61,7 @@ class Chart(QWidget):
         if key != self._held_key:
             self._held, self._held_key = None, key
         self._extent = None
+        self._data_version += 1
         self.update()
 
     def _y_extent(self, points):
@@ -90,6 +94,7 @@ class Chart(QWidget):
         else:
             self.baseline_series = [(name, [m for m in metrics if m.get(self.metric) is not None], color)
                                     for name, metrics, color in series]
+        self._data_version += 1
         self.update()
 
     def set_smoothing(self, factor: float):
@@ -261,10 +266,34 @@ class Chart(QWidget):
             step = nice_step((hi - lo) / 4)
         return lo, hi, step
 
+    def _layer_key(self):
+        """Everything the plot layer's picture depends on."""
+        corner = self.corner.width() if self.corner is not None and self.corner.isVisible() else None
+        return (self.size(), self.devicePixelRatioF(), self.font(), tuple(current_theme()["colors"].values()), corner,
+                self._data_version, self.metric, self.title, self.xmax, self.reference, self.band, self.zero_based,
+                self.custom_x_range, self.smoothing, self.primary, self.hold_y, self.show_future,
+                frozenset(self.live_series), self.empty_text)
+
     def paintEvent(self, event):
+        """The plot comes from a picture kept until something in it changes, so hovering only draws the card."""
+        key = self._layer_key()
+        if self._layer is None or self._layer[0] != key:
+            ratio = self.devicePixelRatioF()
+            pixmap = QPixmap(math.ceil(self.width() * ratio), math.ceil(self.height() * ratio))
+            pixmap.setDevicePixelRatio(ratio)
+            pixmap.fill(QColor(theme_color("panel")))
+            layer = QPainter(pixmap)
+            self._paint_plot(layer)
+            layer.end()
+            self._layer = key, pixmap
         painter = QPainter(self)
+        painter.drawPixmap(0, 0, self._layer[1])
+        if self.hover_point is not None or self.zoom_start is not None:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            self._paint_overlay(painter)
+
+    def _paint_plot(self, painter):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.fillRect(self.rect(), QColor(theme_color("panel")))
         painter.setFont(paint_font(self, 10))
         painter.setPen(QColor(theme_color("text")))
         # Stop short of the corner control (e.g. a Hide button) so a long title never runs under it.
@@ -288,6 +317,12 @@ class Chart(QWidget):
 
         def x_of(steps):
             return area.left() + area.width() * (steps - xlo) / max(1e-12, xhi - xlo)
+
+        def line_of(metrics):
+            x_scale = area.width() / max(1e-12, xhi - xlo)
+            y_scale = area.height() / max(1e-12, hi - lo)
+            left, bottom, metric = area.left() - xlo * x_scale, area.bottom() + lo * y_scale, self.metric
+            return [QPointF(left + m["step"] * x_scale, bottom - m[metric] * y_scale) for m in metrics]
 
         painter.setFont(paint_font(self, 8))
         value = lo
@@ -340,15 +375,7 @@ class Chart(QWidget):
         for base_name, base_metrics, _ in self.baseline_series:
             if not base_metrics:
                 continue
-            b_path = QPainterPath()
-            for i, m in enumerate(base_metrics):
-                x, y = x_of(m["step"]), y_of(m[self.metric])
-                if i == 0:
-                    b_path.moveTo(x, y)
-                else:
-                    b_path.lineTo(x, y)
-            painter.setPen(QPen(QColor(theme_color("comment")), 1.5, Qt.PenStyle.DashLine))
-            painter.drawPath(b_path)
+            stroke(painter, line_of(base_metrics), QPen(QColor(theme_color("comment")), 1.5, Qt.PenStyle.DashLine))
 
         for name, raw_metrics, color in self._draw_order():
             if not raw_metrics:
@@ -369,17 +396,7 @@ class Chart(QWidget):
 
             # If smoothed, draw faint raw background line
             if self.smoothing > 0 and len(raw_metrics) > 1:
-                raw_path = QPainterPath()
-                for i, m in enumerate(raw_metrics):
-                    x, y = x_of(m["step"]), y_of(m[self.metric])
-                    if i == 0:
-                        raw_path.moveTo(x, y)
-                    else:
-                        raw_path.lineTo(x, y)
-                raw_pen_color = QColor(theme_color(color))
-                raw_pen_color.setAlpha(60)
-                painter.setPen(QPen(raw_pen_color, 1))
-                painter.drawPath(raw_path)
+                stroke(painter, line_of(raw_metrics), QPen(blended(theme_color(color), theme_color("panel"), 60 / 255), 1))
 
             if len(metrics) == 1:
                 # Single data point (e.g. fast smoke-test runs): draw glowing marker and dashed level line
@@ -411,20 +428,9 @@ class Chart(QWidget):
                 painter.setPen(pen_color)
                 painter.drawText(QRectF(mx + 10, my - 10, 140, 20), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, f"{val_text} (step {int(m0['step'])})")
             else:
-                path = QPainterPath()
-                for i, m in enumerate(metrics):
-                    x, y = x_of(m["step"]), y_of(m[self.metric])
-                    if i == 0:
-                        path.moveTo(x, y)
-                    else:
-                        path.lineTo(x, y)
-
+                line = line_of(metrics)
                 # Subtle gradient fill underneath the curve (WandB / modern telemetry look)
-                if not self.band and len(metrics) > 1:
-                    area_path = QPainterPath(path)
-                    area_path.lineTo(x_of(metrics[-1]["step"]), area.bottom())
-                    area_path.lineTo(x_of(metrics[0]["step"]), area.bottom())
-                    area_path.closeSubpath()
+                if not self.band:
                     grad = QLinearGradient(0, area.top(), 0, area.bottom())
                     top_c = QColor(theme_color(color))
                     top_c.setAlpha(20 if self.smoothing > 0 else 28)
@@ -432,10 +438,9 @@ class Chart(QWidget):
                     bot_c.setAlpha(2)
                     grad.setColorAt(0.0, top_c)
                     grad.setColorAt(1.0, bot_c)
-                    painter.fillPath(area_path, grad)
+                    fill_under(painter, line, area.bottom(), grad)
 
-                painter.setPen(QPen(QColor(theme_color(color)), 3.5 if name == self.primary else 2))
-                painter.drawPath(path)
+                stroke(painter, line, QPen(QColor(theme_color(color)), 3.5 if name == self.primary else 2))
 
                 if name in self.live_series:  # the newest point, where the curve is growing
                     lx, ly = x_of(metrics[-1]["step"]), y_of(metrics[-1][self.metric])
@@ -450,6 +455,13 @@ class Chart(QWidget):
 
         painter.restore()
 
+        if not points:
+            painter.setPen(QColor(theme_color("muted")))
+            painter.drawText(area, Qt.AlignmentFlag.AlignCenter, self.empty_text)
+
+    def _paint_overlay(self, painter):
+        """The zoom selection being dragged, and the hovered point with its card."""
+        area = QRectF(52, 45, self.width() - 74, self.height() - 80)
         # Selection rectangle during drag-to-zoom
         if self.zoom_start is not None and self.zoom_current is not None:
             zx1 = min(self.zoom_start.x(), self.zoom_current.x())
@@ -512,9 +524,11 @@ class Chart(QWidget):
                     painter.setPen(QColor(theme_color("text")))
                     painter.drawText(QRectF(cx + card_w - 66, y, 58, 16), Qt.AlignmentFlag.AlignRight, f"{value:.4g}")
 
-        if not points:
-            painter.setPen(QColor(theme_color("muted")))
-            painter.drawText(area, Qt.AlignmentFlag.AlignCenter, self.empty_text)
+
+def blended(color, background, share):
+    """`color` at `share` opacity over `background`, as an opaque color: overlapping strokes do not darken."""
+    over, under = QColor(color), QColor(background)
+    return QColor(*(round(a * share + b * (1 - share)) for a, b in zip(over.getRgb()[:3], under.getRgb()[:3])))
 
 
 def nice_step(raw):
