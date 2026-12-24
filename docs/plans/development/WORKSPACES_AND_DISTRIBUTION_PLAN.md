@@ -22,7 +22,7 @@ What already fits:
 - `WorkspacePaths` (`src/app/workspace.py`) separates `application` (the code) from `root` (the workspace). Per-workspace state lives in `<root>/.thetaide/`, and `.thetaide/workspace.json` gives a workspace a stable `id`.
 - `THETA_WORKSPACE` / `THETA_DATA_DIR` select the workspace for every process (`process_environment()`). The GUI sets them at startup (`frontend/app.py`), so the embedded terminal and its agents inherit them.
 - `theta-ide --workspace PATH`, `theta link --workspace PATH`, and the `thetaide://` link scheme exist. The macOS bundle registration for links is in `frontend/__main__.py`.
-- The wheel builds and installs. Phase 6 of the layer-boundary work trained SB3 from an external workspace with both the installed `theta` CLI and the desktop job manager ([evidence](../../reports/LAYER_BOUNDARY_PHASE6_DISTRIBUTION_20261116.json)).
+- The wheel builds and installs. Phase 6 of the layer-boundary work trained SB3 from an external workspace with both the installed `theta` CLI and the desktop job manager.
 - User components are found by scanning folders, not imported as `src.usr.*`. Only a few workspace tests use `src.usr.` imports.
 - `theta component context` already generates per-component development context under `.thetaide/components/context/`.
 - App-wide user settings already live outside the workspace (`~/.config/thetaide/settings.toml`); workspace settings have their own path (`workspace_settings_path`).

@@ -13,9 +13,8 @@ monitor, tuner, scheduler or app plugin.
   installer and exporter reject packages that import other `src.app` or `frontend` modules. Protocols are
   structural: implement the methods without importing the protocol class.
 
-**File → Scaffold New Component Plugin…** (Ctrl+Shift+P) generates a working starting point.
-
----
+**File → Scaffold New Component Plugin…** (Ctrl+Shift+P) generates a working starting point. [Component development](../guides/COMPONENT_DEVELOPMENT.md)
+covers copying, configuring, checking, installing and exporting packages.
 
 ## 2. Component kinds
 
@@ -48,13 +47,10 @@ The packages in `tests/fixtures/search_tuner` and `tests/fixtures/portable_tuner
 
 ### Declaring parameters
 
-Components declare an optional `parameter_schema` JSON Schema object in their
-`.theta_component.json` manifest. The [verifier](../reference/CONFIG_LANGUAGE.md) checks
-experiments against it, and the GUI builds its controls from it. A setting that is in neither
-the schema nor the default profile is an error in an experiment. Runtime YAML profiles remain
-the source for default values; in the manifest schema, `properties` names keys that can be added at each level,
-`enum` supplies dropdown choices, and `x-theta-domain: model` supplies installed
-model component choices for module-valued parameters.
+A component's `parameter_schema` is a JSON Schema (draft 2020-12) in its manifest. The
+[verifier](../reference/CONFIG_LANGUAGE.md) checks experiments and sweep choices against it, and the GUI builds its
+form from it without importing your code. A setting in neither the schema nor the default profile is an error.
+Defaults stay in the YAML profile. The schema must accept the resolved values, including explicit `null` defaults.
 
 ```json
 {
@@ -63,36 +59,18 @@ model component choices for module-valued parameters.
     "properties": {
       "blend_mode": {"type": "string", "enum": ["gate", "threshold", "fixed"]},
       "neural": {"type": "string", "x-theta-domain": "model"},
-      "optimizer": {
-        "type": "object",
-        "properties": {
-          "name": {"type": "string", "enum": ["adam", "adamw", "sgd"]},
-          "kwargs": {"type": "object", "properties": {"weight_decay": {"type": "number"}}}
-        }
-      }
+      "optimizer": {"type": "object", "properties": {"name": {"type": "string", "enum": ["adam", "adamw", "sgd"]}}}
     }
   }
 }
 ```
 
-The GUI uses declared properties in its add-parameter menus at the matching
-nested level. Existing YAML defaults remain valid and continue to seed the editor.
-For a component with several profiles, list each one in `config_paths` and use
-`x-theta-config-schemas` to map each config path to its own JSON Schema. This
-keeps profile-specific keys and choices attached to the profile the editor opens.
-The editor reads this metadata from the installed component manifest; plugin
-code is not imported to build the form.
+`enum` becomes a dropdown, and `x-theta-domain: model` offers installed models. A component with several profiles lists
+each in `config_paths` and maps each path to its own schema under `x-theta-config-schemas`.
 
-Agent, model, environment, data-module, evaluator and plotter dropdowns also read
-declarations without importing their implementations. Declare public names and
-aliases in `capabilities`, and what each capability needs from the rest of an
-experiment as [compatibility requirements](../reference/COMPATIBILITY_REQUIREMENTS.md)
-(`requires`, `provides`, `preflight`). Pickers omit candidates with block findings
-and mark candidates with warn findings; a capability without requirements is
-compatible with everything. Profiles are read from the package; a workspace file
-in the workspace's `overrides/configs/` takes precedence. An existing explicit selector stays visible
-if its provider is missing or incompatible. Runtime still resolves and validates
-the selected code.
+Pickers read `capabilities` for names and aliases, and
+[compatibility requirements](../reference/COMPATIBILITY_REQUIREMENTS.md) (`requires`, `provides`, `preflight`) for what
+to leave out or warn about. A capability without requirements is compatible with everything.
 
 Parameters can declare `x-theta-actions` to expose a hover/focus pencil. The IDE
 owns the presentation and editor routing; the component owns all target paths.
@@ -110,23 +88,10 @@ For dynamic targets declare a lightweight, standalone component handler:
 }]
 ```
 
-The IDE loads this file only when clicked and calls `rules_edit_targets(value=value,
-context=context)`. Context contains `workspace_root`, the effective current `config`,
-the full `parameter_path`, and `config_path`. The handler returns a path, a
-`{"path": ..., "label": ...}` target, or a list of targets. Relative paths are
-relative to the workspace. One target opens directly; multiple targets appear in
-a menu. Missing files and handler failures show an error without guessing another
-target. Keep handlers free of training imports. The IDE has no ruleset, environment,
-model-name, or filename logic for these actions. Opening does not create an override.
-
-### Local development
-
-Hub-installed packages are read-only. To change one, make an independent copy with **Deep Copy** in the IDE or
-`python run_pipeline.py component copy SOURCE NEW_ID`, then edit the copy in the workspace.
-[Component development](../guides/COMPONENT_DEVELOPMENT.md) covers copying, configuration, validation and export.
-
-The experiment's model profile path (for example `my_fork/default`) selects YAML; the profile's `architecture`
-selects the runtime registration (`my_fork`). They are separate identities.
+The IDE loads this file only when clicked and calls `rules_edit_targets(value=value, context=context)`. Context holds
+`workspace_root`, the effective `config`, the `parameter_path` and `config_path`. Return a path, a
+`{"path": ..., "label": ...}` target, or a list, which becomes a menu; relative paths are relative to the workspace.
+Keep handlers free of training imports.
 
 ### 2.1 Models
 
@@ -148,8 +113,6 @@ A hook runs only when the selected algorithm adapter calls it.
 
 `src.app.api.models` also exports `DynamicTopologyProtocol`, `ExtraStateProtocol` and `HasModelCallbacks`, which the
 host detects. A Lightning agent you write must collect auxiliary losses and optimizer groups itself.
-
----
 
 ### 2.2 Algorithms
 
@@ -176,8 +139,6 @@ class MyCustomAgent(OnlineAgentBase):
         # Queries model.configure_optimizer_groups() if implemented
         ...
 ```
-
----
 
 ### 2.3 Environments
 
@@ -211,8 +172,6 @@ class MyEnv(VectorizedBaseEnv):
 
 Apply wrappers and reward shaping inside the environment; core calls no wrapper or shaping hooks.
 
----
-
 ### 2.4 Data modules
 
 Declare the class as a `datamodule` capability, with `aliases` for each selector it answers to:
@@ -231,8 +190,6 @@ class MyDataModule(BaseDataModule):
 
 The [data loader contract](../reference/DATA_LOADER_CONTRACT.md) covers selection, compatibility and the
 `theta.transitions/v1` dataset format.
-
----
 
 ### 2.5 Evaluators
 
@@ -257,8 +214,6 @@ Theta logs the mapping returned by `on_eval_end()` or `evaluate()`. It ignores t
 so accumulate state there. Configured evaluators run with Lightning algorithms; the SB3 and d3rlpy adapters own their
 evaluation.
 
----
-
 ## 3. App plugins and pip packages
 
 **App plugins** add panels and commands to the desktop. They are discovered through `plugin.json`, import host code
@@ -279,27 +234,9 @@ The groups are `theta.models`, `theta.agents`, `theta.environments`, `theta.data
 features, so prefer a component package for anything that needs a form or a default configuration. App plugins need
 `plugin.json`; an entry point does not activate one.
 
----
+## 4. Example: BlendRL
 
-## 4. Installing a package archive
-
-Publish a release following [the production workflow](THETA_HUB_RELEASE_WORKFLOW.md),
-then install it from the Hub in the receiving checkout. The GUI currently does not
-provide an **Install Local Package** action or archive drag-and-drop import.
-
-From a terminal, install a local archive with
-`python run_pipeline.py component --root WORKSPACE install ARCHIVE.zip`. It installs into
-`src/plugins/components/installed/<id>`, and its profiles resolve from there. Install the
-packages it depends on first. Then run the installed recipe using its actual
-`group/experiment` name.
-
----
-
-## 5. Example: BlendRL
-
-BlendRL is a composite neural-symbolic model, installed separately from the Hub. The excerpts are shortened.
-
-### 5.1 Manifest (`.theta_component.json`)
+A shortened manifest and model for a composite neural-symbolic model:
 
 ```json
 {
@@ -307,10 +244,9 @@ BlendRL is a composite neural-symbolic model, installed separately from the Hub.
   "name": "BlendRL",
   "kind": "model",
   "version": "1.0.0",
-  "description": "BlendRL hybrid neural-symbolic policy architecture",
   "storage_version": 3, "api_version": 1,
   "capabilities": [
-    {"id": "blendrl", "kind": "model", "entry_point": "model.py:BlenderActorCritic", "aliases": ["blendrl", "blender"]}
+    {"id": "blendrl", "kind": "model", "entry_point": "model.py:BlenderActorCritic", "aliases": ["blender"]}
   ],
   "exports": {"symbolic_state": "symbolic_state.py:SymbolicState"},
   "payload": {
@@ -321,12 +257,6 @@ BlendRL is a composite neural-symbolic model, installed separately from the Hub.
   "dependencies": {"components": [{"id": "nsfr", "version": ">=1.0,<2"}], "pip": []}
 }
 ```
-
-The package installs into `src/plugins/components/installed/blendrl`. Its profile resolves as
-`model/blendrl` from the package, and other packages load `symbolic_state` with
-`provider_export('blendrl', 'symbolic_state')` after declaring the dependency.
-
-### 5.2 Implementation
 
 ```python
 import torch.nn as nn
@@ -343,21 +273,11 @@ class BlenderActorCritic(nn.Module):
         ]
 ```
 
----
+Other packages load `symbolic_state` with `provider_export('blendrl', 'symbolic_state')` after declaring the
+dependency. An experiment's model profile path (`blendrl/default`) selects YAML; the profile's `architecture` selects the
+registered model.
 
-## 6. Checklist
-
-1. Scaffold or copy a package, then implement the methods for its kind (section 2).
-2. Declare each capability in `.theta_component.json`, with its
-   [compatibility requirements](../reference/COMPATIBILITY_REQUIREMENTS.md). Models also register with
-   `@register_model` and Lightning agents with `@register_agent`.
-3. Run the component's own tests and a fresh-process experiment.
-4. Export with `python run_pipeline.py component export <id> --out package.zip`. Export does not publish; a Hub
-   release follows [the release workflow](THETA_HUB_RELEASE_WORKFLOW.md).
-
-## 7. Further contracts
-
-### SB3 policies and symbolic observations
+## 5. SB3 models
 
 SB3's DQN adapter calls the selected model's `get_q_values(obs)`; PPO and A2C
 call `get_action_probs(obs)` and `get_action_and_value(obs, action=None)`. A
@@ -369,11 +289,3 @@ A model that needs object-centric or symbolic input takes a builder component as
 [component-reference parameter](../reference/COMPATIBILITY_REQUIREMENTS.md#component-references),
 as BlendRL does with `model.symbolic_state` (for example `blendrl/cartpole_state`). The
 builder belongs to a package, so new environments need no change to the SB3 adapter.
-
-### Parameter validation
-
-The experiment YAML contains the configured values; component manifests describe parameters and editor controls. The pipeline, GUI preview, and launch use the same composition and validation path. The [verifier](../reference/CONFIG_LANGUAGE.md) checks every declared schema, so it must describe the resolved runtime values, including explicit `null` defaults and nested component objects where applicable.
-
-Validation applies JSON Schema draft 2020-12 to the selected method's composed agent or model configuration. An opted-in field's sweep choices and numeric bounds are checked against the same field schema. The pipeline also composes a representative tuning trial before launching; this detects missing Hydra paths, but does not exhaustively test combinations of sweep dimensions or guarantee that training will succeed. Components without a validation schema continue to work with the shared pipeline checks.
-
-A component's profiles resolve from its package, so an update changes them in place. An override you created under the workspace's `overrides/configs/` is a complete copy: updates and uninstall never touch it, and new defaults added by an update do not flow into it. Check the config and validation output after upgrading a component you override.

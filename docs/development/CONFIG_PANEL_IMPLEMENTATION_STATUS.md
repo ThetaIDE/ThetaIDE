@@ -1,7 +1,5 @@
 # Config panel implementation and extension guide
 
-Date: 2026-11-13. Implements the shared document/presentation/section migration from the [seven-stage plan](../archive/plans/CONFIG_PANEL_REFACTOR_PLAN.md), informed by the [audit](../reports/CONFIG_PANEL_AUDIT_20261113.md). The [verification record](../reports/CONFIG_PANEL_VERIFICATION_20261113.md) covers the migration itself.
-
 ## Ownership
 
 | Module under `frontend/config_panel/` | Owns |
@@ -18,19 +16,19 @@ Date: 2026-11-13. Implements the shared document/presentation/section migration 
 
 `ConfigViewer` hosts document selection, dirty/autosave state, section refresh, code/resource actions and display-order persistence. Its forwarding methods and import re-exports preserve existing callers; sections do not import the viewer module. Domain adapters receive the host explicitly rather than inheriting a viewer class. Structural domain actions retain their existing component/inheritance semantics; ordinary typed writes share the document adapter.
 
-The former `_cap_form_fields`, `_size_method_card_fields`, `ConfigBox.standardize_parameters`, inferred `ColumnRows`/`GridRows`/`ListRows`, compact model-option renderer and shared-method widget recursion have been removed. The raw `QFormLayout` reorder adapter remains a compatibility boundary; migrated parameter subtrees declare identity and child membership through `add_parameter` / `add_children` or `ParameterNode`.
+Declare a parameter subtree's identity and children through `add_parameter` / `add_children` or `ParameterNode`.
 
-## Frozen behavior and deliberate changes
+## Rules to keep
 
 - Context dragging retains cross-column movement. Logical sibling order assigns mutable row slots. Resizing and expansion do not use content height to choose a new order. Context and runtime are separate reorder scopes.
-- Row-action hover bounds stay within the owning column, including its label. Active sweep containers fit their contents (and still wrap when constrained), keeping the removal action beside the sweep rather than stretching it toward the method-card edge. Follow-up geometry/hover regressions verify both range and list sweeps at normal/wide widths; the form suite passes 115 tests.
+- Row-action hover bounds stay within the owning column, including its label. Active sweep containers fit their contents (and still wrap when constrained), keeping the removal action beside the sweep rather than stretching it toward the method-card edge.
 - Regions collapse to one column when their measured row minimums, including actions and indentation, cannot fit twice. Wide placement counts every row in a nested child form. Site occupies the slot below Paradigm beside Environment children in the default order.
 - Each nesting container contributes one indent. Group headers are outside their child containers. Ordinary label columns start at 180 px and compact columns at 120 px, expanding from measured text up to 240 px; editors use 220/140 px. Overflow reveals have padded backgrounds, and edit-action wrappers are transparent with pencil slots allocated only while visible. Method forms declare their specialized editor width. Labels remain on one line, clip at the field, and reveal above it only while the label is hovered. The reveal is mouse-transparent and never changes editor geometry. Configure-sweep buttons collapse their width while hidden; ordinary remove actions retain their reserved space.
-- Layer stacks, tags, hierarchical rulesets, Description, sweep ranges/lists, method cards, Figures and Tables and Recorded Metrics retain their specialized controls/compositions. Ordinary children formerly compacted into model option rows now receive individual rows.
+- Layer stacks, tags, hierarchical rulesets, Description, sweep ranges/lists, method cards, Figures and Tables and Recorded Metrics retain their specialized controls/compositions.
 - Text emitted by a typed editor stays text, including `"123"`, `"false"`, `"null"` and empty strings. Raw-value dialogs retain their explicit YAML parser. Number/list drafts commit after validation; invalid drafts do not dirty or autosave the document. Loaded invalid values remain available for correction.
-- Integer controls preserve arbitrary Python integers and loaded out-of-domain values; UI-only maxima were removed. Float fallback uses round-trip scientific notation. Provider-declared bounds remain validation rules. Expanding a consecutive seed count into an explicit list is limited to 100000 entries; larger scalar run counts remain representable.
+- Integer controls preserve arbitrary Python integers and loaded out-of-domain values. Float fallback uses round-trip scientific notation. Provider-declared bounds remain validation rules. Expanding a consecutive seed count into an explicit list is limited to 100000 entries; larger scalar run counts remain representable.
 - Reads do not create inherited overrides. Explicit null masks inherited children. Promoting a scalar component to a dictionary retains its identity. Required fields have no removal capability; inherited fields without explicit overrides have no ordinary remove action.
-- Read-only document operations reject edits and persistence. Failed autosave retains dirty data and now prevents switching to another file. Ordinary scalar edits and display dragging preserve live editors.
+- Read-only document operations reject edits and persistence. Failed autosave retains dirty data and prevents switching to another file. Ordinary scalar edits and display dragging preserve live editors.
 - The core owns inheritance. `inherited_config()` (`src/app/pipeline/inheritance.py`) composes a file's parents and selected profiles with the launch composer and returns their values, the config file that set each one, and the profiles the parents select. `ConfigViewer.inheritance` asks for it; no code in `frontend/` may read a parent config to work out a value. Results are cached until a file they came from changes.
 - Show only values some config sets. Do not fill a missing setting with a default written in the panel.
 - Opening a file never changes it. Saving writes the file's own text with the edits in it (`src/app/components/yaml_edit.py`): unchanged entries keep their bytes, including comments and quoting. Do not add load or save cleanup that judges a value redundant; only composition knows what a file inherits. `_drop_emptied_blocks` removes only blocks the session's own edits emptied. A file that cannot be parsed is shown as an error and never written.

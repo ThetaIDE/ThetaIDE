@@ -1,6 +1,6 @@
 # Discussion figures enhancement plan
 
-Proposed 2026-11-17. Status: Phases 1–4 implemented on `feature/discussion-panel` (see [Implementation notes](#implementation-notes)); Phase 5 is next, and Phase 6 awaits a decision. Native visual acceptance remains pending. Builds on the [Discussion panel plan](../../archive/plans/DISCUSSION_PANEL_PLAN.md) and the [figure contract](../../reference/FIGURE_CONTRACT.md).
+Proposed 2026-11-17. Status: Phases 1–4 implemented on `feature/discussion-panel` (see [Implementation notes](#implementation-notes)); Phase 5 is next, and Phase 6 awaits a decision. Native visual acceptance remains pending. Builds on the [figure contract](../../reference/FIGURE_CONTRACT.md).
 
 ## Where figures stood (before Phase 1)
 
