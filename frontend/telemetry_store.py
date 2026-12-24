@@ -77,6 +77,9 @@ class TelemetryStore(QObject):
     def watch(self, runs: list[Monitored], shown: str | None):
         """Look these active runs up and follow them, so that any can be shown at once; `shown` is on screen."""
         watched = {run.owner: run for run in runs}
+        for owner, run in watched.items():
+            if owner in self._watched and run.owned != self._watched[owner].owned:
+                self._studies.pop(owner, None)  # its job ended: its processes are looked up anew
         if watched != self._watched or shown != self._shown:
             self._watched, self._shown = watched, shown
             self._telling.start()

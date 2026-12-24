@@ -6,6 +6,7 @@ judge by. Values that are not numbers are reported by training itself, as an eve
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import NamedTuple
 
 import numpy as np
 
@@ -18,6 +19,11 @@ COLLAPSED = 0.02  # of the entropy it began with
 FALLEN = 0.5  # of what the score had gained
 SCATTER = 4  # a fall is this many times what chance alone moves the averages compared
 JUDGED_FROM = 0.25  # of training: scores say little before it
+
+
+class Finding(NamedTuple):
+    kind: str  # the same for as long as it is the same trouble, though its numbers change
+    message: str
 
 
 def _name(metric: str) -> str:
@@ -94,9 +100,11 @@ def share_done(run: RunState) -> float | None:
     return (run.progress() or 0) / length if length else None
 
 
-def warning(metrics: dict, judged: str | None, done: float | None) -> str | None:
+def warning(metrics: dict, judged: str | None, done: float | None) -> Finding | None:
     """What looks wrong, or None. `metrics` maps names to histories; `done` is the share of training behind it."""
     for metric, history in metrics.items():
         if found := _exploding(metric, history) or _collapsed(metric, history, done):
-            return found
-    return _not_improving(judged, metrics[judged], done) if judged in metrics else None
+            return Finding(metric, found)
+    if judged in metrics and (found := _not_improving(judged, metrics[judged], done)):
+        return Finding(judged, found)
+    return None

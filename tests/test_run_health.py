@@ -4,8 +4,8 @@ import random
 
 import pytest
 
-from frontend.live_run import LiveRun
-from frontend.monitor.live_view import latest_problem
+from frontend.live_run import LiveRun, MirroredRun
+from frontend.monitor.live_view import PROBLEM_SECONDS, latest_problem
 from frontend.run_health import share_done, warning
 from frontend.telemetry_reader import Follower, Source
 
@@ -30,7 +30,7 @@ def noisy(level, scatter, count, seed=0):
     ({"eval__reward": [10, 200, 400, 480, 490, 480] + [10] * 14}, "fell from"),
 ])
 def test_what_stays_wrong_is_said(metrics, said):
-    assert said in judged(**metrics)
+    assert said in judged(**metrics).message
 
 
 @pytest.mark.parametrize("metrics, done", [
@@ -48,7 +48,7 @@ def test_what_is_normal_is_not(metrics, done):
     assert judged(done, **metrics) is None
 
 
-def test_the_reader_tells_the_desktop_until_the_run_ends(tmp_path):
+def test_the_reader_reports_what_looks_wrong_once(tmp_path):
     folder = tmp_path / "version_0"
     folder.mkdir()
     records = [{"v": 1, "type": "start", "run": {}, "config": {"total_timesteps": 40}}]
@@ -59,17 +59,29 @@ def test_the_reader_tells_the_desktop_until_the_run_ends(tmp_path):
     follower.read()
     follower.judge()
     assert share_done(follower.run) == 0.5
-    said = follower.update(frozenset())["state"]["warning"]
-    assert latest_problem({"a": follower.run}) == ("a", {"level": "warning", "message": said})
+    update = follower.update(frozenset())
+    warned = [event for event in update["events"] if event["level"] == "warning"]
+    assert ["has not improved" in event["message"] for event in warned] == [True]
+    assert update["state"]["problem"] == warned[0]
     with open(stream, "a") as file:
-        file.write(json.dumps({"v": 1, "type": "finish", "status": "completed"}) + "\n")
+        file.write(json.dumps({"v": 1, "type": "metrics", "step": 21, "data": {"eval/reward": 0.0}}) + "\n")
     follower.read()
+    follower._judge_at = 0.0
     follower.judge()
-    assert follower.update(frozenset())["state"]["warning"] is None
+    assert not [event for event in follower.update(frozenset())["events"] if event["level"] == "warning"]
 
 
-def test_what_training_reported_comes_before_what_its_curves_suggest():
-    run, other = LiveRun(), LiveRun()
-    run.warning = "looks wrong"
-    other.add([{"type": "event", "t": 1.0, "level": "warning", "message": "loss is nan"}], False)
-    assert latest_problem({"a": run, "b": other})[1]["message"] == "loss is nan"
+def test_a_warning_leaves_the_screen_after_a_while_and_reading_it_again_does_not_bring_it_back(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr("frontend.live_run.time.time", lambda: clock[0])
+    warned = LiveRun()
+    warned.add([{"type": "event", "t": 1.0, "level": "warning", "message": "loss is nan"}])
+    run = MirroredRun()
+    update = {"reset": True, "state": {"problem": warned.problem}, "metrics": [], "system": [], "artifacts": [],
+              "events": [], "curves": {}}
+    run.apply(update)
+    assert latest_problem({"a": run}, now=1000.0 + PROBLEM_SECONDS - 1)[1]["message"] == "loss is nan"
+    assert latest_problem({"a": run}, now=1000.0 + PROBLEM_SECONDS) is None
+    clock[0] += PROBLEM_SECONDS
+    run.apply(update)
+    assert latest_problem({"a": run}, now=clock[0]) is None

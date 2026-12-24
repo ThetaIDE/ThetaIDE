@@ -20,7 +20,7 @@ from ..results.data import chart_points, thin
 from ..results.plot_grid import PlotGrid, chart_title
 from ..theme import theme_color
 from ..widgets import label
-from .selection import PALETTE
+from ..method_labels import PALETTE
 
 SYSTEM_LABELS = {
     "cpu_percent": "CPU  ·  % of one core, training process and its children",
@@ -32,15 +32,15 @@ SYSTEM_LABELS = {
     "children": "Child processes",
 }
 HOVERED_TOGETHER = 12  # hovering averages lists each one's value up to this many, and beyond it only the nearest
+PROBLEM_SECONDS = 600.0  # how long a warning stays on screen
 SPEED_EASING = 0.7  # share of the previous speed kept at each reading: the status strip's speed is eased
 
 
-def latest_problem(lives: dict[str, RunState]) -> tuple[str, dict] | None:
-    """(agent, event) of the newest warning or error any agent reported, or None."""
-    problems = [(agent, live.problem) for agent, live in lives.items() if live.problem is not None]
-    if not problems:  # nothing was reported: what their curves say
-        return next(((agent, {"level": "warning", "message": live.warning})
-                     for agent, live in lives.items() if live.warning), None)
+def latest_problem(lives: dict[str, RunState], now: float | None = None) -> tuple[str, dict] | None:
+    """(agent, event) of the newest warning or error, for as long as it is news. The console keeps them all."""
+    now = time.time() if now is None else now
+    problems = [(agent, live.problem) for agent, live in lives.items()
+                if live.problem is not None and now - (live.problem_at or now) < PROBLEM_SECONDS]
     # The last of several at the same time, as a stable sort would leave it.
     return max(reversed(problems), key=lambda pair: pair[1].get("t") or 0, default=None)
 

@@ -2,7 +2,8 @@
 from types import SimpleNamespace
 
 from frontend.live_run import LiveRun
-from frontend.monitor.selection import PALETTE, Focus, monitor_view
+from frontend.method_labels import PALETTE, method_colors
+from frontend.monitor.selection import Focus, monitor_view
 from frontend.run_health import judged_metric
 from monitor_host import logged
 
@@ -24,10 +25,32 @@ def test_the_first_process_is_shown_over_its_siblings_until_another_is_picked():
     lives = {"a": running(), "b": running(), "silent": LiveRun()}
     view = monitor_view(Focus(), "run", [], lives)
     assert view.focus == Focus("run", "a") and list(view.shown) == ["a", "b"] and view.on_top == "a"
-    assert view.colors == {"a": PALETTE[0], "b": PALETTE[1]}
+    colors = view.colors
+    assert colors == method_colors("ab", {}) and len(set(colors.values())) == 2
     view = monitor_view(view.methods[1].focus, "run", [], lives)
     assert view.on_top == "b" and picks(view.methods) == ["b"] and view.method == "b"
-    assert view.colors == {"a": PALETTE[0], "b": PALETTE[1]}  # a pick never recolors
+    assert view.colors == colors  # a pick never recolors
+
+
+def test_a_method_has_its_recipes_color_or_one_that_follows_from_its_name():
+    def colors(*names, averaged=False, **methods):
+        runs = {name: running() for name in names}
+        for run in runs.values():
+            run.config = {"methods": methods}
+        return monitor_view(Focus(), "run", [], runs, averaged=averaged).colors
+
+    assert colors("a", "b")["b"] == colors("b", "a")["b"] == colors("b")["b"]  # wherever it is in the list
+    recipe = {"a": {"color": "#123456"}, "b": {"style": {"color": "#654321"}}, "c": {}}
+    assert colors("a · seed 0", "a · seed 1", "b", **recipe) == {
+        "a · seed 0": "#123456", "a · seed 1": "#123456", "b": "#654321"}
+    assert colors("a · seed 0", "a · seed 1", averaged=True, **recipe)["a · average"] == "#123456"
+    assert colors("a · seed 0", "a · seed 1", **recipe) == {"a · seed 0": PALETTE[0], "a · seed 1": PALETTE[1]}
+    assert colors("c", **recipe) == {"c": colors("a", "c", **recipe)["c"]}  # the others need not have reported
+
+
+def test_every_process_of_a_run_that_ended_is_shown():
+    lives = {"a": done(running()), "b": running()}
+    assert list(monitor_view(Focus(), "run", [], lives, ended=True).shown) == ["a", "b"]
 
 
 def test_a_pick_belongs_to_its_run_and_ends_with_its_process():
@@ -88,8 +111,9 @@ def test_methods_are_compared_by_the_average_of_all_their_seeds():
     assert list(view.lives) == ["a · seed 1", "b"]  # only what still trains can be picked
     assert set(view.shown) == {"a · seed 0", "a · seed 1", "b", "c · seed 0"}  # a method that is done stays
     assert view.on_top == "a · average"
-    assert view.colors == {"a · average": PALETTE[0], "a · seed 0": PALETTE[0], "a · seed 1": PALETTE[0],
-                           "b": PALETTE[1], "c · seed 0": PALETTE[2]}
+    of = method_colors("abc", {})
+    assert view.colors == {"a · average": of["a"], "a · seed 0": of["a"], "a · seed 1": of["a"],
+                           "b": of["b"], "c · seed 0": of["c"]}
 
 
 def test_nothing_is_averaged_once_nothing_trains():

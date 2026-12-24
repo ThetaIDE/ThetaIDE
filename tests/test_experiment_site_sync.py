@@ -57,6 +57,18 @@ def test_idle_monitor_is_hidden_even_if_it_was_opened_while_already_idle():
     host.tabs.set_tab_visible.assert_called_once_with('monitor', False)
 
 
+def test_a_run_that_ended_keeps_the_monitor_open_but_does_not_reopen_it():
+    entry = {'widget': object(), 'visible': True}
+    host = SimpleNamespace(runs=[], tabs=SimpleNamespace(set_tab_visible=Mock(), tabs={'monitor': entry},
+                                                         currentWidget=lambda: None),
+                           pane_sliders={}, monitor=SimpleNamespace(ended_run=lambda: {'id': 'ended'}))
+    Window._set_monitor_active(host, False)
+    host.tabs.set_tab_visible.assert_called_with('monitor', True)
+    entry['visible'] = False
+    Window._set_monitor_active(host, False)
+    host.tabs.set_tab_visible.assert_called_with('monitor', False)
+
+
 def test_unconfirmed_remote_status_does_not_keep_monitor_visible():
     host = SimpleNamespace(runs=[{'remote': {'site': 'cluster', 'scheduler_state': 'unknown',
                                            'status_error': 'accounting unavailable'}, 'status': 'running'}],

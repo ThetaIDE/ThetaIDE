@@ -156,6 +156,7 @@ class Follower:
         self._events: list[dict] = []
         self._judged = 0  # how many values it had logged when its health was last judged
         self._judge_at = 0.0
+        self._said: set[str] = set()
 
     @property
     def behind(self) -> bool:
@@ -181,15 +182,17 @@ class Follower:
         return True
 
     def judge(self):
-        """Look for signs that the run is going wrong, now and then."""
+        """Look for signs that the run is going wrong, now and then. Each is reported once, as an event of the run."""
         run, now = self.run, time.monotonic()
-        if run.is_finished():
-            run.warning = None
-        elif not self.behind and now >= self._judge_at:
+        if not run.is_finished() and not self.behind and now >= self._judge_at:
             logged = sum(len(history.values) for history in run.metrics.values())
             if logged != self._judged:
                 self._judged, self._judge_at = logged, now + JUDGE_SECONDS
-                run.warning = warning(run.metrics, judged_metric({"": run}), share_done(run))
+                found = warning(run.metrics, judged_metric({"": run}), share_done(run))
+                if found and found.kind not in self._said:
+                    self._said.add(found.kind)
+                    self._events += run.add([{"type": "event", "t": time.time(), "kind": "health", "level": "warning",
+                                              "message": found.message}], now=run.last_update)
 
     def keep_curves(self, wanted: frozenset[Curve]):
         """The desktop drops curves it stops showing: they have to be sent again if it shows them again."""
@@ -200,7 +203,7 @@ class Follower:
         run = self.run
         state = {name: getattr(run, name) for name in (
             "budget", "has_transitions", "problem", "runtime", "start", "finish", "ended", "config", "descriptions",
-            "warning", "last_update", "stage", "reached")}
+            "last_update", "stage", "reached")}
         state["rate"] = run.rate()
         state["latest"] = {metric: history.values[-1] for metric, history in run.metrics.items()}
         curves = {}
@@ -284,6 +287,8 @@ class Reader:
             for owner in known.keys() - owners:
                 del known[owner]
         for each in wanted.monitored:
+            if each.owner in before and each.owned != before[each.owner].owned:
+                self._studies.pop(each.owner, None)  # as the desktop forgot it too
             if each != before.get(each.owner):  # new, or synced since: look again, keeping what was read
                 self._discover_at.pop(each.owner, None)
         for key, follower in self.followers.items():

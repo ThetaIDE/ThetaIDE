@@ -351,6 +351,12 @@ QFrame#monitorProblemBar { background: #1d2021; border: 1px solid #3c3836; borde
 QPushButton#monitorViewButton { padding: 4px 10px; }
 QPushButton#monitorViewButton[steady="true"]:checked { font-weight: 400; }
 QPushButton#monitorViewButton::menu-indicator { image: none; width: 0; }
+QToolButton#legendChip { background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 3px 8px 3px 6px; color: #a89984; }
+QToolButton#legendChip:checked { color: #ebdbb2; }
+QToolButton#legendChip:hover { background: #3c3836; }
+QToolButton#legendChip[popupMode="1"] { padding-right: 20px; }
+QToolButton#legendChip::menu-button { border: 0; width: 16px; }
+QToolButton#legendChip::menu-indicator { image: none; width: 0; }
 QPushButton#breadcrumbButton { background: transparent; border: 0; padding: 0 2px; font-size: 23px; font-weight: 600; text-align: left; }
 QPushButton#breadcrumbButton:hover, QPushButton#breadcrumbButton:pressed, QPushButton#breadcrumbButton:open, QPushButton#breadcrumbButton:focus { background: #504945; }
 QPushButton#breadcrumbButton::menu-indicator { image: none; width: 0; }

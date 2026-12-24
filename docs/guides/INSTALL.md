@@ -298,5 +298,5 @@ Atari ROMs without it.
 
 **The status bar shows "Unexpected error".** A desktop action failed, and the IDE kept running. Training
 runs in a separate runner, so jobs are unaffected. The full traceback is in `.thetaide/logs/app/desktop-errors.log`
-in your workspace; include it when you report the problem. If the IDE itself stops without a message, look
+in your workspace, beside the warnings of training runs; include it when you report the problem. If the IDE itself stops without a message, look
 in `.thetaide/logs/app/desktop-faults.log`.

@@ -36,7 +36,6 @@ class RunLegend(QTreeWidget):
         self._colors = {}
         self._resolved_colors = {}
         self._hidden_by_default = set()
-        self._extra = set()  # what a group's switch leaves off: each is switched on by itself
         self._visibility = {}
         self._leaves = {}
         self._groups = {}
@@ -70,8 +69,7 @@ class RunLegend(QTreeWidget):
             self._hidden_by_default = {
                 name for group in seeds.values()
                 for _, name in sorted(group, key=lambda pair: pair[0])[self.DEFAULT_VISIBLE_SEEDS:]
-            } | {name for name, label in descriptions.items() if label.extra}
-            self._extra = {name for name, label in descriptions.items() if label.extra}
+            }
             # Suppress shared context, leaving at least one label on every row.
             prefix = commonprefix([label.path[:-1] for label in descriptions.values()])
             paths = {name: label.path[len(prefix):] for name, label in descriptions.items()}
@@ -85,13 +83,12 @@ class RunLegend(QTreeWidget):
                         item = self._row(parent, part, " / ".join(prefix))
                         switch = self._switch(item, f"Show runs in {' / '.join(prefix)}", True)
                         members = []
-                        switch.toggled.connect(lambda checked, runs=members: self._toggle(
-                            [run for run in runs if not checked or run not in self._extra] or runs, checked))
+                        switch.toggled.connect(lambda checked, runs=members: self._toggle(runs, checked))
                         self._groups[prefix] = item, switch, members
                     parent, _, members = self._groups[prefix]
                     members.append(name)
                 tooltip = descriptions[name].tooltip
-                item = self._row(parent, descriptions[name].row if path in prefixes else path[-1], tooltip)
+                item = self._row(parent, "Run" if path in prefixes else path[-1], tooltip)
                 switch = self._switch(item, f"Show {tooltip}", self.includes(name))
                 switch.toggled.connect(lambda checked, source=name: self._toggle((source,), checked))
                 self._leaves[name] = item, switch
@@ -111,12 +108,6 @@ class RunLegend(QTreeWidget):
                 swatch = QPixmap(10, 10)
                 swatch.fill(QColor(color))
                 self._leaves[name][0].setIcon(0, QIcon(swatch))
-            for item, _, names in self._groups.values():
-                shared = {resolved[name] for name in names}
-                if len(shared) == 1:  # one method: its color shows while its seeds are folded away
-                    swatch = QPixmap(10, 10)
-                    swatch.fill(QColor(shared.pop()))
-                    item.setIcon(0, QIcon(swatch))
             self._resolved_colors = resolved
 
     def _row(self, parent, label, tooltip):

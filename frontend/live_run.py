@@ -15,6 +15,7 @@ import time
 from array import array
 from collections import deque
 from collections.abc import Callable, Iterable
+from datetime import datetime, timezone
 from typing import Any
 
 import numpy as np
@@ -107,7 +108,7 @@ class RunState:
         self.system: deque[tuple[float, dict[str, float]]] = deque(maxlen=SYSTEM_SAMPLES_KEPT)
         self.events: deque[dict[str, Any]] = deque(maxlen=EVENTS_KEPT)  # reported, and derived here
         self.problem: dict[str, Any] | None = None  # the newest warning or error
-        self.warning: str | None = None  # what looks wrong in what it logged, while it trains
+        self.problem_at: float | None = None  # when that arrived here
         self.runtime: dict[str, Any] = {}  # the policy and model the process built, once it says
         self.artifacts: list[dict[str, Any]] = []
         self.start: dict[str, Any] | None = None
@@ -217,7 +218,7 @@ class LiveRun(RunState):
                     self.runtime = dict(rec.get("data") or {})
                 if rec.get("level") in ("warning", "error") and (
                         self.problem is None or (rec.get("t") or 0) >= (self.problem.get("t") or 0)):
-                    self.problem = rec
+                    self.problem, self.problem_at = rec, now
                 added.append(rec)
             elif kind == "artifact":
                 self.artifacts.append(rec)
@@ -308,8 +309,11 @@ class MirroredRun(RunState):
     def apply(self, update: dict[str, Any]):
         """Take in one update from the reader (telemetry_reader.Follower.update)."""
         self.read = True
+        known = self.problem, self.problem_at
         if update["reset"]:
             self.clear()
+        if problem := update["state"].get("problem"):  # read again, it is no newer than it was
+            self.problem_at = known[1] if problem == known[0] else time.time()
         for name, value in update["state"].items():
             setattr(self, f"_{name}" if name in ("rate", "latest") else name, value)
         self.metrics.update(dict.fromkeys(update["metrics"]))
@@ -381,6 +385,23 @@ class AverageRun(RunState):
 
     def rate(self):
         return None
+
+
+def format_ago(when: str | None, now: float | None = None) -> str:
+    """'2 hours ago' for an ISO time; 'never' without one."""
+    if not when:
+        return "never"
+    try:
+        then = datetime.fromisoformat(when.replace("Z", "+00:00"))
+    except ValueError:
+        return when
+    then = then if then.tzinfo else then.replace(tzinfo=timezone.utc)
+    seconds = (time.time() if now is None else now) - then.timestamp()
+    for size, unit in ((86400, "day"), (3600, "hour"), (60, "minute")):
+        if seconds >= size:
+            count = int(seconds // size)
+            return f"{count} {unit}{'s' * (count > 1)} ago"
+    return "just now"
 
 
 def format_duration(seconds: float | None) -> str:

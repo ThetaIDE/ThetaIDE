@@ -84,7 +84,7 @@ ARTICLES: List[DocArticle] = [
 
 <p>Diagrams of how these pieces talk to each other are in <a href="architecture">System Architecture</a>.</p>
 
-<p>Click any segment of a file or run title to browse siblings at that level. Open a folder submenu to pick an item inside it. The Monitor title also lets you switch methods, sweep trials, and seeds when available. In configuration titles, the group and file menus include rename commands for editable items.</p>
+<p>Click any segment of a file or run title to browse siblings at that level. Open a folder submenu to pick an item inside it. When a run is being tuned, the Monitor title also lets you switch methods and sweep trials. In configuration titles, the group and file menus include rename commands for editable items.</p>
 <h3>Key Workflows</h3>
 <ol>
   <li><b>Install components:</b> Open the <a href="ide://component_hub">Component Hub</a> and install the components required by your experiment.</li>
@@ -269,14 +269,15 @@ ARTICLES: List[DocArticle] = [
 <h3>2. Training Monitor (<code>monitor</code>)</h3>
 <p>Live training metrics, diagnostics and system monitoring:</p>
 <ul>
-  <li>The monitor shows active training. Completed runs and generated artifacts are available in <b>Results</b>.</li>
-  <li><b>Title:</b> the experiment, and the method, sweep trial or seed being shown. Click a part to switch. A training run that goes quiet for two minutes shows when it last reported. Timing and training speed are on each method's Queue card.</li>
-  <li><b>Main overview:</b> metric charts, saved-snapshot diagnostics and system monitors share one scrolling page. Optional sections appear when that run produces their data. Sweeps remain available through the method/trial selector.</li>
-  <li><b>Run legend:</b> labels show the parts that distinguish the displayed runs, such as their seed. The first five seeds by number in each method or trial are shown by default. Expand a group and use the switches to show or hide its runs. Scroll the legend to reach more rows, and hover a run label for its full name.</li>
+  <li>The monitor shows active training. A run that ends while you watch it stays on screen, marked with how it ended, until you pick another run. Completed runs and generated artifacts are available in <b>Results</b>.</li>
+  <li><b>Title:</b> the path of the experiment; its methods and seeds are in the run legend. While a run is being tuned, the title also has the method and the sweep or trial shown. Click a part to switch. A training run that goes quiet for two minutes shows when it last reported. Timing and training speed are on each method's Queue card.</li>
+  <li><b>Main overview:</b> metric charts, saved-snapshot diagnostics and system monitors share one scrolling page. Optional sections appear when that run produces their data. Sweeps remain available through the method and trial in the title.</li>
+  <li><b>Run legend:</b> one line with the name and color of each method. Click a name to hide the method or bring it back. The arrow beside a name lists its seeds, to switch each on or off. At first at most 12 curves are drawn, and at most five seeds of a method: <i>2/8</i> means that two of eight seeds are shown. Methods that do not fit on the line are under its last button. Your choices are kept for each run until you close Theta. A method has the color its recipe gives it (<code>color</code>), or else one worked out from its name.</li>
   <li><b>Charts:</b> a chart for every metric the run logs, in folding sections, one curve per method, trial or seed shown. While a run trains, its charts span its whole step budget (the part not reached yet is shaded), their y-axis only grows (a dashed line marks the highest value so far), and each curve still training has its newest point marked. Hide a chart with the button in its corner, or bring them all back with <b>Show all plots</b>. Hover over a chart to read its values at that step.</li>
+  <li><b>Config:</b> the configuration a training process reported. With several processes, a list above it picks which one.</li>
   <li><b>All runs:</b> with more than one run active, this button lists them all, one row each: where it trains, how many of its processes are training, done or waiting, its progress, the time left, the latest score of its best method, and any problem. Click a row to open that run. A cluster run is shown as it was at its last sync.</li>
-  <li><b>Warnings:</b> the monitor also warns when a run's own numbers look wrong while it trains: a loss that has grown a hundredfold and stays there, exploration that is gone in the first half of training, or a score that has not improved since training began or fell far below its best and has not recovered. These are hints to look at the run. Nothing is stopped.</li>
-  <li><b>Bottom bar:</b> the newest warning or error any method reported, with <b>Open log</b>; or, before there are metrics, what the run is waiting for (its place in the queue, the pipeline starting).</li>
+  <li><b>Warnings:</b> the monitor also warns when a run's own numbers look wrong while it trains: a loss that has grown a hundredfold and stays there, exploration that is gone in the first half of training, or a score that has not improved since training began or fell far below its best and has not recovered. These are hints to look at the run. Nothing is stopped. Each warning also goes to the <a href="ide://console">Console</a> and, with the run's name, to <code>.thetaide/logs/app/desktop-errors.log</code> in the workspace.</li>
+  <li><b>Bottom bar:</b> the newest warning or error, with <b>Open log</b>, for ten minutes after it arrives. Otherwise, what the run is waiting for (its place in the queue, the pipeline starting) or, for a cluster run, its state and how long ago it was synced.</li>
   <li><b>System:</b> CPU, memory and GPU memory of the training process (and its child processes) over time, measured inside the training process itself.</li>
 </ul>
 

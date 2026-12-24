@@ -110,8 +110,13 @@ happens, so the desktop does not do it. Data flows one way:
    data to everything on screen, and the panel draws its result.
 
 The reader also checks each training run for signs of trouble
-(`frontend/run_health.py`), at most every 20 seconds, and sends what it finds as
-the run's `warning`. A warning or error the run reported itself comes first.
+(`frontend/run_health.py`), at most every 20 seconds, and adds each kind of trouble
+it finds to the run's events once, as a `warning` of kind `health`. The bottom bar
+shows the newest warning or error for ten minutes. All of them go to the console
+and to `.thetaide/logs/app/desktop-errors.log`.
+
+A method's color comes from the recipe in the run's configuration, or else follows
+from its name (`method_colors()` in `frontend/method_labels.py`); it is not stored.
 
 "All runs" (`frontend/monitor/overview.py`) lists every active run from the same
 mirrors. It reads only what is on this machine and never contacts a cluster.

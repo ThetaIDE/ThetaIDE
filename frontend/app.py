@@ -43,7 +43,7 @@ from src.app.pipeline.result_paths import EXPERIMENT_STAMP_FORMAT, format_run_pa
 from src.app.services.config_service import LaunchError
 from src.app.user_settings import user_themes_path
 
-from . import scrollbar_fade, wheel_guard
+from . import error_log, scrollbar_fade, wheel_guard
 from .about import AboutDialog
 from .app_icon import (
     DESKTOP_FILE_NAME,
@@ -278,6 +278,7 @@ class Window(QMainWindow):
         self.pane_sliders = {}
         self.plugin_sliders = {}
         self.workspace_paths = paths
+        self._opened_at = time.time()
         workspace_dir = paths.root
         self.setWindowTitle(f"{workspace_dir.name or workspace_dir} · ThetaIDE")
         os.environ.update(paths.process_environment())
@@ -2442,11 +2443,21 @@ class Window(QMainWindow):
     def on_run_events(self, job_id, agent, events):
         """Echo what the active runs report to the console."""
         run = self.run_for_job(job_id)
-        if run is None or not any(r is run for r in self.active_runs):
+        if active := run is not None and any(r is run for r in self.active_runs):
+            source = agent
+        elif (run := self.by_id(job_id)) is not None and remote_run_is_active(run):  # one synced from a cluster
+            source = f"{format_run_path(run['backend'].get('experiment_id') or run['id'])} {agent}"
+        else:
             return
         marks = {"warning": "⚠", "error": "✖"}
         for event in events:
-            self.log(f"{marks.get(event.get('level'), '◆')} {agent}: {event.get('message', '')}")
+            mark = marks.get(event.get("level"))
+            if active or mark:
+                self.log(f"{mark or '◆'} {source}: {event.get('message', '')}")
+            if mark and (event.get("t") or 0) >= self._opened_at:  # older ones were noted then
+                backend = run["backend"]
+                error_log.note(self.workspace_paths, f"{event['level']} {backend.get('group')}/"
+                               f"{backend.get('experiment_id')} {agent}: {event.get('message', '')}")
 
     def job_lives(self, job_id):
         """label -> run, for each process of a job that is training and has reported something."""
@@ -2458,9 +2469,10 @@ class Window(QMainWindow):
 
         Every other active run is followed as well, so that switching to one shows it at once."""
         shown = run["id"] if run is not None and not run["simulated"] else None
-        pinned = self.monitor.pinned_run(run)
+        finished = [each for each in (self.monitor.pinned_run(run), self.monitor.ended_run())
+                    if each is not None and not each["simulated"]]
         self.telemetry.watch([self._watched(each) for each in self.monitor.active_runs() if not each["simulated"]]
-                             + ([replace(self._watched(pinned), owned=False, finished=True)] if pinned else []), shown)
+                             + [replace(self._watched(each), owned=False, finished=True) for each in finished], shown)
         return self.telemetry.monitored(shown) if shown else ([], {}, False)
 
     def run_processes(self, run):
@@ -2687,6 +2699,8 @@ class Window(QMainWindow):
         self._queue_has_active_jobs = active
         entry = self.tabs.tabs.get("monitor")
         visible = active or (entry is not None and self.tabs.currentWidget() is entry["widget"])
+        if not visible and entry is not None and entry["visible"]:
+            visible = self.monitor.ended_run() is not None  # it stays to be looked at, unless the tab was closed
         self.tabs.set_tab_visible("monitor", visible)
         slider = self.pane_sliders.get("monitor")
         if slider:
@@ -3328,7 +3342,6 @@ def main():
     app.aboutToQuit.connect(lock.unlock)
     from src.app.workspace_guidance import refresh_guidance
     refresh_guidance(paths)
-    from . import error_log
     error_log.install(paths)
 
     from .splash import SplashScreen, splash_theme

@@ -66,7 +66,9 @@ def test_silence_is_a_problem_only_where_news_would_arrive_by_itself():
     quiet = {"a": process(10, last_update=time.time() - 1e5)}
     assert summarize(quiet).problem == "a: no new data"
     assert summarize(quiet, synced=True).problem == ""
-    assert summarize({"a": process(10, warning="looks wrong")}, synced=True).problem == "a: looks wrong"
+    warned = process(10)
+    warned.add([{"type": "event", "t": 1.0, "level": "warning", "message": "looks wrong"}])
+    assert summarize({"a": warned}, synced=True).problem == "a: looks wrong"
 
 
 def test_a_run_that_reported_nothing_says_only_its_status():

@@ -11,9 +11,7 @@ from dataclasses import dataclass, field
 
 from .. import averages
 from ..live_run import RunState
-from ..method_labels import parent_trial_label
-
-PALETTE = ("#b8bb26", "#83a598", "#fabd2f", "#d3869b", "#8ec07c", "#fe8019")
+from ..method_labels import PALETTE, method_colors, parent_trial_label
 
 
 @dataclass(frozen=True)
@@ -62,11 +60,11 @@ def trial_name(method: str, study: dict, trial: dict) -> str:
 
 
 def monitor_view(focus: Focus, run_id: str, studies: list, lives: Mapping[str, RunState], *,
-                 pending: bool = False, averaged: bool = False) -> MonitorView:
+                 pending: bool = False, averaged: bool = False, ended: bool = False) -> MonitorView:
     """The monitor of run `run_id`. While its studies are `pending`, a pick not found yet is kept.
 
     `averaged` compares methods: the seeds of each are averaged, those that are done included, and a method that
-    finished stays beside the ones still training."""
+    finished stays beside the ones still training. Of a run that has `ended`, every process is shown."""
     if focus.run_id != run_id:
         focus = Focus(run_id)
     studies = [(method, study) for method, study in studies if study.get("stop_reason", "running") == "running"]
@@ -79,7 +77,7 @@ def monitor_view(focus: Focus, run_id: str, studies: list, lives: Mapping[str, R
 
     reported = {name: live for name, live in lives.items() if live.has_data and " · trial " not in name}
     lives = {name: live for name, live in lives.items()
-             if live.has_data and not live.is_finished() and training(name)}
+             if live.has_data and (ended or not live.is_finished()) and training(name)}
     seeds_of: dict[str, list[str]] = {}
     for name in lives:
         seeds_of.setdefault(parent_trial_label(name), []).append(name)
@@ -94,15 +92,13 @@ def monitor_view(focus: Focus, run_id: str, studies: list, lives: Mapping[str, R
     source = focus.source if focus.source in lives or pending and focus.source else next(iter(lives), None)
     focus = Focus(run_id, source, dashboard or (focus.study if pending else None))
     view = MonitorView(focus, lives, studies=studies, dashboard=dashboard,
-                       colors={name: PALETTE[i % len(PALETTE)] for i, name in enumerate(lives)}, on_top=source)
+                       on_top=source)
     if source is not None and " · trial " in source:
         view.shown = {source: lives[source]} if source in lives else {}
     elif averaged and lives:
         view.shown = reported
         groups = by_method(reported)
         view.averages = {averages.average_name(group): seeds for group, seeds in groups.items() if len(seeds) > 1}
-        view.colors = {name: PALETTE[i % len(PALETTE)] for i, (group, seeds) in enumerate(groups.items())
-                       for name in (averages.average_name(group), *seeds) if name in view.averages or name in seeds}
         if source and averages.average_name(averages.method_of(source)) in view.averages:
             view.on_top = averages.average_name(averages.method_of(source))
     else:
@@ -111,6 +107,12 @@ def monitor_view(focus: Focus, run_id: str, studies: list, lives: Mapping[str, R
     def method_of(name):
         parent = parent_trial_label(name).split(" · seed ", 1)[0]
         return trials[parent][0] if parent in trials else parent
+
+    view.colors = _colors(reported | lives, method_of, by_seed=not averaged)
+    view.colors |= {name: view.colors[next(iter(seeds))] for name, seeds in view.averages.items()}
+    order = [name for group, seeds in by_method(reported | lives).items()
+             for name in (averages.average_name(group), *seeds)]
+    view.colors = {name: view.colors[name] for name in order if name in view.colors}
 
     studies_of: dict[str, list[dict]] = {}
     for method, study in studies:
@@ -159,6 +161,20 @@ def monitor_view(focus: Focus, run_id: str, studies: list, lives: Mapping[str, R
             if name == source:
                 view.seed = f"Seed {seed}"
     return view
+
+
+def _colors(runs: Mapping[str, RunState], method_of, by_seed: bool) -> dict[str, str]:
+    """A color for each process: its method's, or one of its own where there is a single method and no average."""
+    methods = {name: method_of(name).rsplit("/", 1)[-1] for name in runs}
+    if by_seed and len(runs) > 1 and len(set(methods.values())) == 1:
+        return {name: PALETTE[i % len(PALETTE)] for i, name in enumerate(runs)}
+    recipe = {method: entry for run in runs.values() for method, entry in (run.config.get("methods") or {}).items()
+              if isinstance(entry, Mapping)}
+    chosen = {method: color for method, entry in recipe.items()
+              if (color := entry.get("color") or (entry.get("style") or {}).get("color"))}
+    # With every method of the recipe, not only those that have reported: a late one changes no color.
+    colors = method_colors([*recipe, *methods.values()], chosen)
+    return {name: colors[method] for name, method in methods.items()}
 
 
 def by_method(runs: Mapping[str, RunState]) -> dict[str, dict[str, RunState]]:

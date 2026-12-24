@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (
 
 from ..tree_tools import refresh_tool_icons
 from ..breadcrumbs import BreadcrumbTitle
-from ..method_labels import RunLegendLabel
+from ..method_labels import PALETTE, RunLegendLabel
 from ..run_legend import RunLegend
 from ..widgets import label
 from .artifacts import ArtifactBrowser
@@ -33,20 +33,6 @@ from .plot_grid import PlotGrid, chart_title
 from .summary import SummaryView
 from src.app.pipeline.result_paths import SEED_NAME, TRIAL_NAME, format_run_path
 
-PALETTE = (
-    "#b8bb26",
-    "#83a598",
-    "#fabd2f",
-    "#d3869b",
-    "#8ec07c",
-    "#fe8019",
-    "#fb4934",
-    "#689d6a",
-    "#458588",
-    "#d79921",
-    "#b16286",
-    "#98971a",
-)
 # Artifact tabs: the kinds each lists, and what it says when the ticked runs have none.
 ARTIFACT_TABS = {
     "Files": (None, "Select runs to list every file they produced."),

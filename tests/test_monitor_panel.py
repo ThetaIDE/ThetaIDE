@@ -13,7 +13,7 @@ pytest.importorskip("PyQt6")
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
-from PyQt6.QtCore import QObject, Qt, pyqtSignal  # noqa: E402
+from PyQt6.QtCore import QObject, QPoint, Qt, pyqtSignal  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
@@ -282,7 +282,7 @@ class TestMonitorPanel(unittest.TestCase):
 
 
 def test_monitor_header_and_legend_follow_run_and_method_colors(monkeypatch):
-    from frontend.monitor.selection import PALETTE
+    from frontend.method_labels import method_colors
     from frontend.theme import BUILTINS, theme_color
 
     monkeypatch.setattr(app, "theta_theme", BUILTINS["Nord"], raising=False)
@@ -299,27 +299,26 @@ def test_monitor_header_and_legend_follow_run_and_method_colors(monkeypatch):
     settle(monitor)
     assert monitor.run_title.text() == "sb3 / cartpole_sb3_ppo"
     legend = monitor.method_legend
-    assert legend.topLevelItemCount() == 1
-    assert legend.topLevelItem(0).text(0) == "dqn"
-    swatch = legend.topLevelItem(0).icon(0).pixmap(10, 10).toImage()
-    assert swatch.pixelColor(0, 0).name() == theme_color(PALETTE[0])
-    assert monitor.charts_view._series_colors["dqn"] == PALETTE[0]
+    color = method_colors(["dqn"], {})["dqn"]
+    assert list(legend.chips()) == ["dqn"]
+    swatch = legend.chips()["dqn"].icon().pixmap(10, 10).toImage()
+    assert swatch.pixelColor(swatch.rect().center()).name() == theme_color(color)
+    assert monitor.charts_view._series_colors["dqn"] == color
     reward = monitor.charts_view.grid.cards["eval/reward"].chart
     assert reward.series[0][0] == "dqn"
-    assert theme_color(reward.series[0][2]) == theme_color(PALETTE[0])
+    assert theme_color(reward.series[0][2]) == theme_color(color)
     assert not monitor.charts_view.grid.lead_hidden
     host.lives["ppo · study · trial 1"] = dqn
     host.lives["ppo · study · trial 2"] = logged({"step": 1, "eval/reward": 10.0})
     monitor.focus_agent("ppo · study · trial 2")
-    assert legend.topLevelItemCount() == 1
-    assert legend.topLevelItem(0).text(0) == "Trial 2"
+    assert list(legend.chips()) == ["Trial 2"]
     assert list(monitor.view.shown) == ["ppo · study · trial 2"]
     monitor.focus_agent("dqn")
-    assert monitor.charts_view._series_colors["dqn"] == PALETTE[0]
+    assert monitor.charts_view._series_colors["dqn"] == color
     monitor.close()
 
 
-def test_seed_legend_groups_and_filters_overview_without_reloading():
+def test_the_legend_draws_a_few_seeds_and_remembers_what_was_switched_for_each_run():
     run = sb3_run()
     run["status"] = "running"
     ppo = [f"group/experiment/ppo · seed {i}" for i in range(20)]
@@ -334,62 +333,78 @@ def test_seed_legend_groups_and_filters_overview_without_reloading():
     monitor.show()
     monitor.average_button.click()  # every run by itself
     app.processEvents()
-    assert monitor.method_button.text() == "ppo"
-    assert monitor.seed_button.text() == "Seed 0"
-    seed_action = next(action for action in monitor.seed_button.menu().actions() if action.text() == "Seed 1")
-    seed_action.trigger()
-    assert monitor.focus.source == ppo[1]
-    assert monitor.seed_button.text() == "Seed 1"
-    monitor.focus_agent(ppo[0])
+    assert monitor.method_title.isHidden() and monitor.seed_title.isHidden()  # the legend has them
     legend = monitor.method_legend
-    assert [legend.topLevelItem(i).text(0) for i in range(2)] == ["ppo", "dqn"]
-    method = legend.topLevelItem(0)
-    assert not method.isExpanded()
-    method.setExpanded(True)
-    app.processEvents()
-    assert legend.height() == legend.MAX_HEIGHT
-    assert legend.verticalScrollBar().maximum() > 0
-    seed = method.child(0)
-    assert seed.text(0) == "Seed 0"
-    assert seed.toolTip(0) == ppo[0]
+    chips = legend.chips()
+    assert {name: chip.text() for name, chip in chips.items()} == {"ppo": "ppo  5/20", "dqn": "dqn"}
     assert charted(monitor) == set(ppo[:5]) | {dqn}
-    higher_seed = next(method.child(i) for i in range(method.childCount()) if method.child(i).text(0) == "Seed 10")
-    assert not legend.itemWidget(higher_seed, 1).isChecked()
+    menu = chips["ppo"].menu()
+    menu.aboutToShow.emit()
+    rows = {row.text(): row for row in menu.actions()}
+    assert [text for text, row in rows.items() if row.isChecked()] == [f"Seed {i}" for i in range(5)]
 
     load.reset_mock()
-    QTest.mouseClick(legend.itemWidget(seed, 1), Qt.MouseButton.LeftButton)
+    rows["Seed 0"].trigger()
+    rows["Seed 10"].trigger()
     app.processEvents()
-    assert ppo[0] not in charted(monitor)
-    assert charted(monitor) == set(ppo[1:5]) | {dqn}
+    chosen = set(ppo[1:5]) | {ppo[10]}
+    assert charted(monitor) == chosen | {dqn}
     system = monitor.system_view.grid.cards["system/cpu_percent"].chart
-    assert {name for name, _, _ in system.series} == set(ppo[1:5]) | {dqn}
-    legend.itemWidget(higher_seed, 1).click()
+    assert {name for name, _, _ in system.series} == chosen | {dqn}
+    QTest.mouseClick(chips["ppo"], Qt.MouseButton.LeftButton, pos=QPoint(12, chips["ppo"].height() // 2))
+    assert charted(monitor) == {dqn} and not chips["ppo"].isChecked()
+    chips["ppo"].click()  # on again as it was
+    assert charted(monitor) == chosen | {dqn}
     load.assert_not_called()
+
     late = "group/experiment/ppo · seed 21"
     lives[late] = lives[ppo[0]]
     monitor.refresh_live()
-    assert charted(monitor) == set(ppo[1:5]) | {ppo[10], dqn}
-    method = legend.topLevelItem(0)
-    seed = method.child(0)
-    load.reset_mock()
-    legend.itemWidget(method, 1).click()
-    assert charted(monitor) == {dqn}
-    load.assert_not_called()
-    monitor.refresh_live()
-    assert legend.topLevelItem(0) is method and method.isExpanded()
-    assert not legend.itemWidget(seed, 1).isChecked()
-    legend.itemWidget(method, 1).click()
-    assert charted(monitor) == set(lives)
-
-    lives.pop(dqn)
-    monitor.refresh_live()
-    assert legend.topLevelItemCount() == len(ppo) + 1
-    assert legend.topLevelItem(0).text(0) == "Seed 0"
-    legend.itemWidget(legend.topLevelItem(0), 1).click()
-    assert ppo[0] not in charted(monitor)
+    assert charted(monitor) == chosen | {dqn} and chips["ppo"].text() == "ppo  5/21"
+    chips["dqn"].click()
+    monitor.average_button.click()
+    assert charted(monitor) == {f"{ppo[0].rpartition(' · seed')[0]} · average"}  # dqn stays off
+    monitor.average_button.click()
+    assert charted(monitor) == chosen
     host.selected = dict(run, id="different-experiment")
     monitor.refresh_live()
-    assert charted(monitor) == set(ppo[:5])
+    assert charted(monitor) == set(ppo[:5]) | {dqn}
+    host.selected = run
+    monitor.refresh_live()
+    assert charted(monitor) == chosen
+    monitor.close()
+
+
+def test_only_the_first_few_curves_are_drawn_until_more_are_switched_on():
+    from frontend.monitor.legend import CURVES_SHOWN, first_shown
+
+    def first(methods, seeds):
+        return first_shown([[f"{m}/{s}" for s in range(seeds)] for m in range(methods)])
+
+    assert len(first(1, 20)) == 5 and len(first(2, 8)) == 10
+    assert first(5, 8) == {f"{m}/{s}" for m in range(5) for s in range(2)}
+    assert len(first(30, 3)) == CURVES_SHOWN
+
+
+def test_methods_without_room_on_the_legends_line_are_in_its_last_menu():
+    run = sb3_run()
+    run["status"] = "running"
+    names = [f"a_long_method_name_{i}" for i in range(14)]
+    monitor = MonitorPanel(monitor_host(run, {name: logged({"step": 1, "eval/reward": 1.0}) for name in names}))
+    monitor.resize(700, 700)
+    monitor.show()
+    monitor.refresh_live()
+    app.processEvents()
+    legend = monitor.method_legend
+    inside = [name for name, chip in legend.chips().items() if chip.isVisible()]
+    assert 0 < len(inside) < len(names) and legend._more.isVisible()
+    assert legend._more.geometry().right() <= legend.width()
+    legend._more.menu().aboutToShow.emit()
+    rows = legend._more.menu().actions()
+    assert inside + [row.text() for row in rows] == names
+    assert charted(monitor) == set(names[:12])
+    rows[-1].trigger()
+    assert charted(monitor) == {*names[:12], names[-1]}
     monitor.close()
 
 
@@ -421,8 +436,7 @@ def test_method_and_trial_dropdowns_route_multiple_sweeps(tuner_monitor_workspac
     assert monitor.trial_button.text() == "Trial 1"
     assert [a.text() for a in monitor.trial_button.menu().actions()] == ["Sweep", "Trial 1"]
     legend = monitor.method_legend
-    assert legend.topLevelItemCount() == 1
-    assert legend.topLevelItem(0).text(0) == "Trial 1"
+    assert list(legend.chips()) == ["Trial 1"]
     actions["dqn"].trigger()
     assert monitor.views.currentWidget() is monitor.sweep_view
     assert monitor.sweep_view.selector.currentData() == ("dqn", "other")
@@ -438,21 +452,21 @@ def test_method_and_trial_dropdowns_route_multiple_sweeps(tuner_monitor_workspac
     study["trials"][0]["state"] = "pruned"
     monitor.refresh_live()
     assert "Trial 1" not in [action.text() for action in monitor.trial_button.menu().actions()]
-    assert legend.topLevelItemCount() == 0
+    assert not legend.chips()
     assert legend.isHidden()
     study["trials"][0]["state"] = "running"
     lives[active].finish = {"status": "failed"}
     monitor.refresh_live()
     assert "Trial 1" not in [action.text() for action in monitor.trial_button.menu().actions()]
-    assert legend.topLevelItemCount() == 0
+    assert not legend.chips()
     assert active in lives  # history remains available from the sweep dashboard
     lives[active].finish = None
     monitor.refresh_live()
-    assert legend.topLevelItem(0).text(0) == "Trial 1"
+    assert list(legend.chips()) == ["Trial 1"]
     host.selected["status"] = "cancelled"
     monitor.refresh_live()
-    assert legend.topLevelItemCount() == 0  # parent can stop before trial telemetry finishes
-    assert legend.isHidden()
+    assert list(legend.chips()) == ["Trial 1"]  # what was on screen when it stopped stays
+    assert monitor.ended_run() is host.selected
     monitor.close()
 
 
@@ -604,7 +618,14 @@ def test_a_split_launch_is_one_title_with_a_short_stamp_and_its_methods_to_pick(
     assert [action.text() for action in monitor.method_button.menu().actions()] == ["Defer", "GateLR"]
     monitor.method_button.menu().actions()[1].trigger()
     assert monitor.focus.source == "GateLR"
-    assert monitor.method_button.text() == "GateLR"
+    assert monitor.method_title.isHidden()  # the legend says which methods there are
+    monitor.show_run_yaml()
+    source = monitor.yaml_source
+    assert [source.itemText(i) for i in range(source.count())] == ["Defer", "GateLR"]
+    assert source.currentText() == "GateLR"
+    source.setCurrentIndex(0)
+    source.activated.emit(0)
+    assert monitor.focus.source == "Defer"
     monitor.close()
 
 

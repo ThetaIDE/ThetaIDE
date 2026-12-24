@@ -12,6 +12,7 @@ from PyQt6.QtCore import QEvent, QTimer
 from PyQt6.QtWidgets import (
     QFrame,
     QApplication,
+    QComboBox,
     QPlainTextEdit,
     QHBoxLayout,
     QLabel,
@@ -28,13 +29,13 @@ from src.app.pipeline.result_paths import SAVED_RUN_NAME, format_run_path, resul
 from ..averages import method_of
 from ..breadcrumbs import BreadcrumbButton, BreadcrumbChoice, BreadcrumbTitle, populate_choice_menu
 from ..charts.chart import Allowance
-from ..live_run import LiveRun
+from ..live_run import LiveRun, format_ago
 from ..method_labels import live_legend_labels, parent_trial_label
 from ..model import LIVE_STATUSES, METRIC_COLUMNS, remote_run_is_active
 from ..queue_panel import QueuePanel
-from ..run_legend import RunLegend
 from ..widgets import ElidedLabel, label
 from .overview import RunsOverview, summarize
+from .legend import MethodLegend
 from .live_view import ChartsView, StatusStrip, SystemView, latest_problem
 from .selection import Focus, MonitorView, by_method, monitor_view
 
@@ -93,13 +94,13 @@ class MonitorPanel(QWidget):
         super().__init__()
         self.host = host
         self._closed = False
-        self._status_inputs = ("", {}, None, False)
         self.focus = Focus()  # what the user picked
         self.view = MonitorView()  # what is shown for it
         self._refreshed_at = float("-inf")
         self._drawing_before = 0.0  # Allowance.spent at the last refresh
         self._drawn_run: str | None = None
         self._waiting = False  # nothing has been read of the run to show yet
+        self._kept: str | None = None  # the run whose curves were last on screen
         self._listed: dict = {}  # name -> run, of everything the legend lists: processes, and averages of seeds
         self._demo = (None, LiveRun())  # (id, curves) of the simulated run being shown
         self._yaml_shown = None
@@ -211,6 +212,10 @@ class MonitorPanel(QWidget):
         self.yaml_overlay.setObjectName("card")
         yaml_layout = QVBoxLayout(self.yaml_overlay)
         yaml_layout.setContentsMargins(14, 12, 14, 12)
+        self.yaml_source = QComboBox()
+        self.yaml_source.setToolTip("The training process whose configuration is shown")
+        self.yaml_source.activated.connect(lambda _: self.focus_agent(self.yaml_source.currentData()))
+        yaml_layout.addWidget(self.yaml_source)
         self.yaml_viewer = QPlainTextEdit()
         self.yaml_viewer.setReadOnly(True)
         yaml_layout.addWidget(self.yaml_viewer)
@@ -238,7 +243,7 @@ class MonitorPanel(QWidget):
         self.runs_overview = RunsOverview()
         self.runs_overview.opened.connect(self._open_from_overview)
         self.views.addWidget(self.runs_overview)
-        self.method_legend = RunLegend()
+        self.method_legend = MethodLegend()
         self.method_legend.visibility_changed.connect(self._draw_curves)
         self.method_legend.hide()
         layout.addWidget(self.method_legend)
@@ -455,6 +460,12 @@ class MonitorPanel(QWidget):
             candidates = {name: live for name, live in view.lives.items()
                           if name.startswith(f"{method} · {study} · trial ")}
         source = view.focus.source if view.focus.source in candidates else next(iter(candidates), None)
+        if [self.yaml_source.itemData(i) for i in range(self.yaml_source.count())] != list(candidates):
+            self.yaml_source.clear()
+            for name in candidates:
+                self.yaml_source.addItem(name, name)
+        self.yaml_source.setCurrentIndex(self.yaml_source.findData(source))
+        self.yaml_source.setVisible(len(candidates) > 1)
         if source is not None:
             live = candidates[source]
             state = source, live.start, live.runtime, live.config
@@ -521,7 +532,7 @@ class MonitorPanel(QWidget):
     def _finished_runs(self, group):
         """The finished runs of a group that have results to compare with, the newest first."""
         return [run for run in self.host.runs if group and self._group(run) == group and not run["simulated"]
-                and run["backend"].get("experiment_id") and not self._belongs_in_monitor(run)]
+                and run["id"] != self._kept and run["backend"].get("experiment_id") and not self._belongs_in_monitor(run)]
 
     def pinned_run(self, run):
         """The finished run whose curves are drawn behind those of `run`, if any."""
@@ -551,10 +562,17 @@ class MonitorPanel(QWidget):
         self.refresh_live()
 
     def _current_run(self):
+        """The active run selected, else the one last on screen, though it has ended, else any active one."""
         selected = self.host.selected
         if selected and self._belongs_in_monitor(selected):
             return selected
-        return next(iter(self.active_runs()), None)
+        kept = next((run for run in [selected, *self.host.runs] if run and run["id"] == self._kept), None)
+        return kept or next(iter(self.active_runs()), None)
+
+    def ended_run(self):
+        """The run on screen if it has ended: it stays until another is picked or launched here."""
+        run = self._current_run()
+        return run if run is not None and not self._belongs_in_monitor(run) else None
 
     def _refresh_run_selectors(self):
         if hasattr(self, 'site_sync'):
@@ -679,21 +697,23 @@ class MonitorPanel(QWidget):
             elif run["status"] == "incomplete":
                 note = (f"Metrics from {where} · this run was started outside the app and has no recorded end "
                         "time: it may still be training, or it stopped early.")
-        if run.get("remote"):
-            remote = run["remote"]
-            note = f"{remote['site']} · {remote.get('state', 'unknown')} · last synced {remote.get('last_sync') or 'never'}"
-            details = [remote.get(key) for key in ('termination_reason', 'scheduler_state_raw', 'scheduler_time_limit') if remote.get(key)]
-            if details:
-                note += " · " + " · ".join(details)
-            if remote_run_is_active(run):
-                note += " · results not finalized"
-            if remote.get('status_error'):
-                note += " · scheduler status unavailable"
         self.status_note = note
         if run["id"] == self._drawn_run:
             self.live_changed()
         elif self.isVisible():
             self.refresh_live()  # another run: show it now
+
+    def _note(self, run) -> str | None:
+        """What to say of the run at the bottom: where it is and when it was synced, or what it waits for."""
+        remote = (run or {}).get("remote")
+        if not remote:
+            return self.status_note if run is not None else None
+        parts = [remote["site"], remote.get("state", "unknown"), f"synced {format_ago(remote.get('last_sync'))}"]
+        parts += [remote[key] for key in ("termination_reason", "scheduler_state_raw", "scheduler_time_limit")
+                  if remote.get(key)]
+        if remote.get("status_error"):
+            parts.append("scheduler status unavailable")
+        return " · ".join(parts)
 
     # ── Live views ───────────────────────────────────────────────────────────
 
@@ -741,7 +761,12 @@ class MonitorPanel(QWidget):
         run = self._current_run()
         self._drawn_run = run["id"] if run is not None else None
         self._drawing_before = Allowance.spent
+        ended = self.ended_run() is not None
         studies, lives, pending = self.host.monitored(run)
+        loading = pending or any(not live.read for live in lives.values())
+        if ended and loading and self.view.focus.run_id == run["id"] and self.view.shown:
+            self._draw_row(run)  # its curves stay as they were until its files have been read again
+            return
         if run is None:
             self._tuning_monitors.close()
             self._refresh_run_selectors()
@@ -751,9 +776,16 @@ class MonitorPanel(QWidget):
             if run.get("simulated"):
                 lives = self._demo_lives(run)
             self.view = monitor_view(self.focus, run["id"], studies, lives, pending=pending,
-                                     averaged=self.average_button.isChecked())
-        self._waiting = run is not None and not self.view.lives and (
-            pending or any(not live.read for live in lives.values()))
+                                     averaged=self.average_button.isChecked(), ended=ended)
+            if ended and not self.view.shown:  # nothing of it is left to show, as after tuning
+                self._kept = None
+                self.refresh_live()
+                return
+            if self.view.shown:
+                self._kept = run["id"]
+            elif self._kept != run["id"]:
+                self._kept = None
+        self._waiting = run is not None and not self.view.lives and loading
         # The user's pick is kept until its run ends or it does: only then does the default replace it.
         self.focus = self.view.focus
         self._draw(run, reason)
@@ -815,22 +847,15 @@ class MonitorPanel(QWidget):
         self.runs_button.setText(f"All runs ({count})")
         self.runs_button.setVisible(count > 1)
         everything = self.runs_button.isChecked()
-        live = self._run_is_live(run)
-        if everything:
-            self._show_status("", {}, None, True)  # each row has its own; as for a run that trains, nothing here
-        else:
-            self._show_status((run or {}).get("status", ""), view.lives, None, live and not run.get("remote"))
         self.yaml_button.setVisible(not everything)
         self.tuning_notice.setText(tuning_reason)
         self.tuning_notice.setVisible(bool(tuning_reason))
         for level, text, choices in (("method", view.method, view.methods), ("trial", view.trial, view.trials),
                                      ("seed", view.seed, view.seeds)):
             self._update_selection_menu(getattr(self, f"{level}_button").menu(), choices)
-            self._set_title_level(level, "" if everything else text)
-        if everything:
-            self._draw_problem(None, None)
-        else:
-            self._draw_problem(latest_problem(view.lives), self.status_note if run is not None else None)
+            # The legend lists the methods and seeds. A tuning study is not in it, nor the other seeds of a trial.
+            self._set_title_level(level, text if view.studies and not everything else "")
+        self._draw_row(run)
         if self.yaml_overlay.isVisible():
             self._refresh_run_yaml()
         averages = self.host.averages(run, view.averages) if view.averages else {}
@@ -838,7 +863,7 @@ class MonitorPanel(QWidget):
         self._listed = {name: listed[name] for name in view.colors if name in listed}
         self.pin_button.setVisible(not everything)
         self.average_button.setVisible(not everything and any(name.count(" · seed ") for name in view.shown) and view.trial == "")
-        self.method_legend.set_runs((run["id"], bool(averages)) if run is not None else None,
+        self.method_legend.set_runs(run["id"] if run is not None else None,
                                     {name: view.colors[name] for name in self._listed}, live_legend_labels)
         dashboard = view.dashboard is not None and self.sweep_view is not None
         self.method_legend.setVisible(bool(view.shown) and not dashboard and not everything)
@@ -891,6 +916,18 @@ class MonitorPanel(QWidget):
         self.system_view.show_lives(shown, view.colors)
         self.system_section.setVisible(any(each.system for each in shown.values()))
 
+    def _draw_row(self, run):
+        """The status row and the bottom bar. They also change with time alone."""
+        everything, remote = self.runs_button.isChecked(), (run or {}).get("remote")
+        ended = run is not None and not self._belongs_in_monitor(run)
+        self.status_strip.badge.setVisible(ended and not everything)
+        if everything or remote and not ended:  # each row has its own; the bottom bar says when it was synced
+            self._show_status("", {}, None, True)
+        else:
+            self._show_status("finished" if ended and run["status"] == "completed" else (run or {}).get("status", ""),
+                              self.view.lives, None, self._run_is_live(run) and not ended)
+        self._draw_problem(*((None, None) if everything else (latest_problem(self.view.lives), self._note(run))))
+
     def _draw_problem(self, problem, note):
         """The bottom bar: the newest warning or error (with the log), else what the run is waiting for."""
         if problem is not None:
@@ -934,8 +971,7 @@ class MonitorPanel(QWidget):
 
     def _tick_status(self):
         if self.isVisible():
-            self.status_strip.show_run(*self._status_inputs)
+            self._draw_row(self._current_run())
 
     def _show_status(self, *inputs):
-        self._status_inputs = inputs
         self.status_strip.show_run(*inputs)

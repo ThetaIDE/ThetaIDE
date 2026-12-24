@@ -40,6 +40,11 @@ def _append(path: Path, text: str):
         pass
 
 
+def note(paths, text: str):
+    """Keep one line, such as a run's warning, where it can be read without the desktop."""
+    _append(log_path(paths), f"--- {datetime.now().isoformat(timespec='seconds')} {text}\n")
+
+
 def install(paths) -> Path:
     """Log uncaught exceptions to the workspace's ``desktop-errors.log`` and keep running."""
     global _fault_stream

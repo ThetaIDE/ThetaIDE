@@ -368,15 +368,23 @@ def test_live_run_reads_csv_records_without_timestamps():
 # ── The app's handlers ───────────────────────────────────────────────────────
 
 
-def test_the_app_echoes_what_active_runs_report():
+def test_the_app_echoes_what_active_runs_report(monkeypatch):
     from frontend.app import Window
 
-    run, logged = {"status": "running"}, []
-    stub = types.SimpleNamespace(run_for_job=lambda job_id: run, active_runs=[run], log=logged.append)
+    run, logged = {"id": "r", "status": "running", "backend": {"group": "g", "experiment_id": "e"}}, []
+    paths, noted = object(), []
+    monkeypatch.setattr("frontend.app.error_log.note", lambda where, text: noted.append((where, text)))
+    stub = types.SimpleNamespace(run_for_job=lambda job_id: run, active_runs=[run], log=logged.append,
+                                 by_id=lambda run_id: run, workspace_paths=paths, _opened_at=102.0)
     events = [{"t": 101.0, "level": "info", "message": "New best eval/reward 9 (was 5)"},
               {"t": 102.0, "level": "warning", "message": "losses/x is nan at step 2"}]
     Window.on_run_events(stub, "job1", "ppo", events)
     assert logged == ["◆ ppo: New best eval/reward 9 (was 5)", "⚠ ppo: losses/x is nan at step 2"]
+    assert noted == [(paths, "warning g/e ppo: losses/x is nan at step 2")]  # on disk too, for agents
+    stub._opened_at = 103.0  # it was noted when it happened
+    Window.on_run_events(stub, "job1", "ppo", events)
+    assert len(noted) == 1
+    logged.clear()
     stub.active_runs = []  # a run that is not training stays out of the console
     Window.on_run_events(stub, "job1", "ppo", events)
-    assert len(logged) == 2
+    assert logged == []

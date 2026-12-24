@@ -151,6 +151,7 @@ def show(window, run, **lives):
 
 def test_a_followed_job_fills_the_live_views_as_records_arrive(window):
     live = sample_live()
+    live.problem_at = time.time()  # just now
     show(window, make_run("e", "running", job_id="job1"), ppo=live)
     monitor = window.monitor
     charts = monitor.charts_view
@@ -324,10 +325,15 @@ def test_the_bottom_bar_says_what_a_run_waits_for_and_then_shows_warnings(window
     assert not monitor.problem_bar.isHidden() and "job queue" in monitor.problem_text.text()
     assert monitor.open_log.isHidden()
     run["status"] = "running"
-    window.monitored = lambda run: ([], {"ppo": sample_live()}, False)  # it has warned
+    live = sample_live()
+    live.problem_at = time.time()  # it has just warned
+    window.monitored = lambda run: ([], {"ppo": live}, False)
     window.render_run()
     monitor.refresh_live()
     assert "losses/x is nan" in monitor.problem_text.text() and not monitor.open_log.isHidden()
+    live.problem_at -= 3600
+    monitor._draw_row(run)  # as the clock does: nothing new has to arrive for it to go
+    assert monitor.problem_bar.isHidden()
 
 
 def test_the_status_row_shows_speed_while_training_and_the_last_write_after():
