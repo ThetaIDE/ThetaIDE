@@ -156,10 +156,12 @@ class PlotGrid(QScrollArea):
             card.chart.setToolTip(tooltip)
         return card
 
-    def show_metrics(self, metrics: list[str], empty_text: str = ""):
+    def show_metrics(self, metrics: list[str], empty_text: str = "", hero: str | None = None):
         """set_metrics, skipped when nothing would change: live views redraw several times a second, and
         laying the cards out again each time makes them flicker and the scroll position jump."""
-        unchanged = list(metrics) == self._metrics and empty_text == self._empty_text
+        unchanged = list(metrics) == self._metrics and empty_text == self._empty_text and hero in (None, self.hero)
+        if hero is not None:
+            self.hero = hero
         if self.grid.count() and unchanged and self._active_lead() == self._laid_lead:
             return
         self.set_metrics(metrics, empty_text)

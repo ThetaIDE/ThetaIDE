@@ -332,7 +332,7 @@ def test_seed_legend_groups_and_filters_overview_without_reloading():
     monitor = MonitorPanel(host)
     monitor.resize(960, 700)
     monitor.show()
-    monitor.refresh_live()
+    monitor.average_button.click()  # every run by itself
     app.processEvents()
     assert monitor.method_button.text() == "ppo"
     assert monitor.seed_button.text() == "Seed 0"

@@ -1,7 +1,8 @@
 """What a MonitorPanel needs around it, for tests: runs built from what they logged, and a window to read them from."""
 from types import SimpleNamespace
 
-from frontend.live_run import LiveRun
+from frontend.averages import average
+from frontend.live_run import AverageRun, LiveRun
 
 
 def log(live, *rows):
@@ -16,11 +17,25 @@ def logged(*rows, **fields):
     return log(LiveRun(**fields), *rows)
 
 
+class Averaged(AverageRun):
+    """An average worked out here, not by the reader."""
+
+    def __init__(self, seeds):
+        super().__init__()
+        self.follow(seeds)
+
+    def points(self, metric, axis="step"):
+        return average([run.metrics[metric].curve(axis) for run in self.members.values() if metric in run.metrics])
+
+
 def monitor_host(selected, lives=None, studies=(), pending=False, **more):
-    """The window's side of a MonitorPanel. Change `host.lives` or `host.studies` and refresh the panel."""
+    """The window's side of a MonitorPanel. Change `host.lives` or `host.studies` and refresh the panel.
+    `host.finished` are the processes of the finished run it compares with."""
     host = SimpleNamespace(selected=selected, runs=[selected] if selected else [], lives=lives or {},
-                           studies=list(studies), pending=pending, run_folder=lambda run: None)
+                           studies=list(studies), pending=pending, finished={}, run_folder=lambda run: None)
     host.monitored = lambda run: (list(host.studies), dict(host.lives), host.pending)
+    host.averages = lambda run, groups: {name: Averaged(seeds) for name, seeds in groups.items()}
+    host.finished_processes = lambda run: host.finished
     host.job_lives = lambda job_id: host.lives
     vars(host).update(more)
     return host

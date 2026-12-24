@@ -282,3 +282,17 @@ def test_a_turn_ends_on_time_and_the_next_goes_on_from_there(tmp_path):
     desktop.reader.step(0)
     desktop.reader.step(0)
     assert list(desktop.runs) == keys and not desktop.reader.behind
+
+
+def test_a_finished_run_is_read_without_looking_for_its_studies(tmp_path, monkeypatch):
+    logs = tmp_path / "logs"
+    folder = logs / "g/e/a/version_0"
+    folder.mkdir(parents=True)
+    (folder / "events.jsonl").write_text(metric(0, 1))
+    monkeypatch.setattr("src.app.pipeline.tuning_monitor.study_summaries", None)
+    monkeypatch.setattr("src.app.pipeline.execution_data.synced_execution_sources", lambda *args: (False, []))
+    desktop = Desktop(tmp_path)
+    desktop.reader.want(Wanted(monitored=(Monitored("run", str(logs), {
+        "group": "g", "experiment_id": "e", "agents": ["a"]}, {}, False, finished=True),)))
+    desktop.reader.step()
+    assert desktop.runs[("run", "a")].is_finished() and list(desktop.runs[("run", "a")].metrics) == ["loss"]

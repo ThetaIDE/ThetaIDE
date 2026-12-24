@@ -11,6 +11,7 @@ from pathlib import Path
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from frontend.runner_manager import JobManager as RunnerManager, ACTIVE_STATUSES, FINAL_STATUSES
 from src.app.workspace import WorkspacePaths
+from src.app.pipeline.execution_data import follows
 from src.app.services.config_service import LaunchError, prepare_launch
 from frontend.job_runner import StatePublisher, write_json
 from frontend.telemetry_reader import Source
@@ -18,7 +19,7 @@ from frontend.telemetry_reader import Source
 
 class JobManager(RunnerManager):
     readiness_changed = pyqtSignal(bool, str)
-    sources_changed = pyqtSignal(str, dict)  # job_id, label -> Source of every process training now
+    sources_changed = pyqtSignal(str, dict)  # job_id, label -> Source of every process training, or done beside them
 
     def __init__(self, store_path=None, python=None, project_root=None, logs_dir=None,
                  parent=None, settings_path=None, enabled_plugins_provider=None, defer_following=False,
@@ -470,16 +471,16 @@ class JobManager(RunnerManager):
             return
 
     def _publish_sources(self):
-        """Tell the desktop when the processes training now, or where they write, changed."""
+        """Tell the desktop when the processes to follow, or where they write, changed."""
         for job_id in {*self._live_sources, *self._following_jobs}:
             job = self.jobs.get(job_id) or {}
             sources = {}
             if job.get("started") and job.get("status") in ACTIVE_STATUSES:
                 published = self._runner_sources.get(job_id)
                 budget = job.get("effective_timesteps") or job.get("total_timesteps")
-                sources = {label: Source(str(Path(path) / agent), version or None, budget)
+                sources = {label: Source(str(Path(path) / agent), version or None, budget, status != "running")
                            for label, path, agent, version, status in
-                           (self._run_sources(job) if published is None else published) if status == "running"}
+                           (self._run_sources(job) if published is None else published) if follows(label, status)}
             if sources != self._live_sources.get(job_id, {}):
                 self._live_sources[job_id] = sources
                 self.sources_changed.emit(job_id, sources)

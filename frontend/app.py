@@ -4,6 +4,7 @@ import base64
 import os
 import sys
 import time
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -2319,7 +2320,6 @@ class Window(QMainWindow):
         self.config() is the experiment builder's record. An experiment launched
         from the tree may not have populated it, so use facts from composition.
         """
-        from dataclasses import replace
 
         facts = getattr(self, "composed_facts", None) or {}
         known = {key: value for key, value in facts.items()
@@ -2443,8 +2443,18 @@ class Window(QMainWindow):
 
         Every other active run is followed as well, so that switching to one shows it at once."""
         shown = run["id"] if run is not None and not run["simulated"] else None
-        self.telemetry.watch([self._watched(each) for each in self.monitor.active_runs() if not each["simulated"]], shown)
+        pinned = self.monitor.pinned_run(run)
+        self.telemetry.watch([self._watched(each) for each in self.monitor.active_runs() if not each["simulated"]]
+                             + ([replace(self._watched(pinned), owned=False, finished=True)] if pinned else []), shown)
         return self.telemetry.monitored(shown) if shown else ([], {}, False)
+
+    def finished_processes(self, run):
+        """label -> process of a finished run that `monitored` has asked for."""
+        return self.telemetry.monitored(run["id"])[1]
+
+    def averages(self, run, groups):
+        """name -> one run standing for each of these groups of seeds of the run being shown."""
+        return self.telemetry.averages(run["id"], groups)
 
     def _watched(self, run):
         backend, remote = run.get("backend") or {}, run.get("remote") or {}

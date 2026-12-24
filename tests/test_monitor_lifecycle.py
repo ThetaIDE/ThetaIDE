@@ -32,7 +32,7 @@ def test_silent_processes_never_enter_monitor_legend_or_dropdown():
     assert app is not None
 
 
-def test_monitor_removes_finished_curves_and_clears_after_parent_finishes():
+def test_a_finished_method_stays_beside_the_others_until_the_parent_finishes():
     app = QApplication.instance() or QApplication([])
     run = new_run(Config(), simulated=False)
     run["backend"] = dict(group="g", experiment_id="e", agents=["a", "b"])
@@ -42,13 +42,41 @@ def test_monitor_removes_finished_curves_and_clears_after_parent_finishes():
     assert charted(monitor) == {"a", "b"}
     lives["a"].finish = {"status": "completed"}
     monitor.refresh_live()
-    assert charted(monitor) == {"b"}
+    assert charted(monitor) == {"a", "b"}
+    monitor.average_button.click()
+    assert charted(monitor) == {"b"}  # every run that trains, and only those
     assert [a.text() for a in monitor.method_button.menu().actions()] == ["b"]
     run["status"] = "completed"
     monitor.refresh_live()
     assert charted(monitor) == set()
     assert monitor.method_legend.names() == ()
     assert monitor.active_runs() == []
+    monitor.close()
+    assert app is not None
+
+
+def test_the_legend_opens_a_method_to_its_seeds_and_a_finished_run_is_drawn_behind():
+    app = QApplication.instance() or QApplication([])
+    run = new_run(Config(), simulated=False)
+    run["backend"] = dict(group="g", experiment_id="now")
+    earlier = dict(new_run(Config(), simulated=False), id="earlier", status="completed")
+    earlier["backend"] = dict(group="g", experiment_id="before")
+    elsewhere = dict(earlier, id="elsewhere", backend=dict(group="other", experiment_id="x"))
+    lives = {f"{method} · seed {i}": logged({"step": 1, "eval/reward": i}) for method in "ab" for i in range(2)}
+    host = monitor_host(run, lives, finished={"a · seed 0": logged({"step": 1, "eval/reward": 9})})
+    host.runs += [earlier, elsewhere]
+    monitor = MonitorPanel(host)
+    monitor.refresh_live()
+    assert charted(monitor) == {"a · average", "b · average"}
+    monitor.method_legend._leaves["a · seed 1"][1].click()
+    assert charted(monitor) == {"a · average", "a · seed 1", "b · average"}
+    assert len(list(monitor._pin_choices())) == 1  # the one of the same group
+    next(iter(monitor._pin_choices())).activate()
+    assert list(monitor.charts_view._behind) == ["a"]
+    monitor.average_button.click()
+    assert charted(monitor) == set(lives)
+    list(monitor._pin_choices())[0].activate()
+    assert not monitor.charts_view._behind
     monitor.close()
     assert app is not None
 

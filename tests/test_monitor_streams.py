@@ -30,13 +30,16 @@ def test_the_desktop_follows_every_training_process_until_it_or_the_job_ends(tmp
     manager = SimpleNamespace(jobs={"job": job}, _runner_sources=published, _live_sources={},
                               _following_jobs={"job"}, sources_changed=Mock())
     DesktopJobs._publish_sources(manager)
-    following = {"a": Source(str(Path(tmp_path) / "a"), "version_3", 96), "b": Source(str(Path(tmp_path) / "b"), None, 96)}
+    following = {"a": Source(str(Path(tmp_path) / "a"), "version_3", 96), "b": Source(str(Path(tmp_path) / "b"), None, 96),
+                 "c": Source(str(Path(tmp_path) / "c"), None, 96, ended=True)}  # done, and still compared with
     manager.sources_changed.emit.assert_called_once_with("job", following)
     DesktopJobs._publish_sources(manager)
     assert manager.sources_changed.emit.call_count == 1  # nothing changed
-    published["job"] = sources(tmp_path, ("a", "version_3", "completed"), ("b", "", "running"))
+    published["job"] = sources(tmp_path, ("a", "version_3", "completed"), ("b", "", "running"),
+                               ("b · s · trial 0", "", "completed"))
     DesktopJobs._publish_sources(manager)
-    assert list(manager.sources_changed.emit.call_args.args[1]) == ["b"]
+    assert {name: each.ended for name, each in manager.sources_changed.emit.call_args.args[1].items()} == {
+        "a": True, "b": False}  # a trial that is done belongs to its study
     job["status"] = "completed"  # its processes may still be listed as running
     DesktopJobs._publish_sources(manager)
     assert manager.sources_changed.emit.call_args.args == ("job", {})

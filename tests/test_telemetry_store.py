@@ -10,7 +10,7 @@ pytest.importorskip("PyQt6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication
 
-from frontend.telemetry_reader import Source
+from frontend.telemetry_reader import Monitored, Source
 from frontend.telemetry_store import TelemetryStore
 from src.app.workspace import WorkspacePaths
 
@@ -102,3 +102,23 @@ def test_a_reader_that_keeps_failing_is_restarted_ever_later(store, monkeypatch)
     assert waits == [500, 2000, 10000, 60000, 60000]
     fail(after=telemetry_store.STEADY_SECONDS + 1)
     assert waits[-1] == 500
+
+
+def test_the_seeds_of_a_method_are_averaged_from_what_they_logged(store, tmp_path):
+    view, sources = object(), {}
+    for seed in range(2):
+        folder = tmp_path / f"seed{seed}" / "version_0"
+        folder.mkdir(parents=True)
+        (folder / "events.jsonl").write_text(metric(0, seed) + metric(1, seed + 2))
+        sources[f"a · seed {seed}"] = Source(str(folder.parent))
+    store.follow("job", sources)
+    store.watch([Monitored("run", str(tmp_path), {"job_id": "job"}, {}, owned=True)], "run")
+    wait_for(lambda: all(run.metrics for run in store.runs("job").values()))
+    average = store.averages("run", {"a · average": store.runs("job")})["a · average"]
+    average.show(view, {("loss", "step")})
+    wait_for(lambda: average.points("loss", "step"))
+    assert [(x, mean, seeds) for x, mean, _, seeds in average.points("loss", "step")] == [(0, .5, 2), (1, 2.5, 2)]
+    assert store.averages("run", {"a · average": store.runs("job")})["a · average"] is average
+    with open(folder / "events.jsonl", "a") as stream:
+        stream.write(metric(2, 7))
+    wait_for(lambda: len(average.points("loss", "step")) == 3)

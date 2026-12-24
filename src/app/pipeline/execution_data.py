@@ -16,9 +16,15 @@ def replicate_label(manifest, run):
     return f"{method} · seed {run.get('training_seed')}"
 
 
+def follows(label, status):
+    """Whether a monitor follows a process: it trains, or it did and its siblings are still to be compared with it."""
+    return status == 'running' or status in ('completed', 'failed') and ' · trial ' not in label
+
 
 def synced_execution_sources(project_root, group, experiment):
-    """Rebase cluster seed feeds onto the exact downloaded execution directory."""
+    """Rebase cluster seed feeds onto the exact downloaded execution directory.
+
+    (whether any was found, [(label, folder, version, whether it ended)])"""
     from src.app.sites.storage import results_relative, safe_path
     relative = str(group) + '/' + str(experiment)
     manifests = safe_path(project_root, results_relative(project_root, 'executions/' + relative))
@@ -31,12 +37,14 @@ def synced_execution_sources(project_root, group, experiment):
             continue
         found = True
         for run in manifest.get('runs', []):
-            if run.get('status') != 'running' or not run.get('version'):
+            label = replicate_label(manifest, run)
+            if not run.get('version') or not follows(label, run.get('status')):
                 continue
             agent = str(run.get('agent') or run.get('method', 'run'))
             directory = safe_path(logs, agent)
-            sources.append((replicate_label(manifest, run), directory, run['version']))
+            sources.append((label, directory, run['version'], run['status'] != 'running'))
     return found, sources
+
 
 def trial_execution(logs_root, method, trial):
     """The seed execution a trial's log version links to, or None."""

@@ -16,7 +16,9 @@ from PyQt6.QtWidgets import QWidget
 from ..theme import current_theme, paint_font, theme_color
 from .strokes import fill_under, stroke
 
+SPREAD, SEEDS = "spread", "seeds"  # of a point that is an average: the deviation, and of how many it is
 GROUP = 6  # curves to a picture: fewer means less to draw again, more means fewer pictures to keep
+SHADED = 12  # with more curves than this, the shading under each would only muddy the others
 MOST_GROUPS = 8  # pictures a chart keeps, however many curves it has
 REFIT_BELOW = 0.6  # a held y-axis is fitted again once the curves left on it need less than this much of it
 
@@ -147,6 +149,8 @@ class Chart(QWidget):
         """The y-axis of the drawn points, held while hold_y is on; worked out once per set of series."""
         if self._extent is None:
             spans = self._spans()
+            if spans:
+                spans += [self._extremes(points) for _, points, _ in self.baseline_series]
             self._extent = (self._hold(*self._rounded(min(span[0] for span in spans), max(span[1] for span in spans)))
                             if spans else (0.0, 1.0, 0.25))
         return self._extent
@@ -179,12 +183,10 @@ class Chart(QWidget):
         return lo, hi, nice_step((hi - lo) / 4)
 
     def set_baseline_series(self, series):
-        """Set a pinned baseline series to render as a dashed reference line."""
-        if not series:
-            self.baseline_series = []
-        else:
-            self.baseline_series = [(name, [m for m in metrics if m.get(self.metric) is not None], color)
-                                    for name, metrics, color in series]
+        """Curves of something finished to compare with, drawn dashed behind the others: (name, points, color)."""
+        self.baseline_series = [(name, points, color) for name, metrics, color in series
+                                if (points := [m for m in metrics if m.get(self.metric) is not None])]
+        self._extent = None
         self._data_version += 1
         self.update()
 
@@ -384,6 +386,15 @@ class Chart(QWidget):
         picture.fill(background)
         return picture
 
+    @property
+    def _shaded(self):
+        return len(self.series) <= SHADED
+
+    def _reading(self, point):
+        """A point's value as the hover card writes it: an average with its deviation and how many seeds it is of."""
+        text = f"{point[self.metric]:.4g}"
+        return f"{text} ± {point[SPREAD]:.2g} ({point[SEEDS]})" if SEEDS in point else text
+
     def _curve_groups(self):
         """The series in drawing order, split into the groups that are drawn as one picture each."""
         top = self.primary or self.on_top
@@ -407,7 +418,7 @@ class Chart(QWidget):
         groups = self._curve_groups()
         # What a group's picture depends on besides its curves.
         look = (self.size(), self.devicePixelRatioF(), self.font(), tuple(current_theme()["colors"].values()), axes,
-                self.metric, self.band, self.smoothing, self.primary)
+                self.metric, self.band, self.smoothing, self.primary, self._shaded)
         finished = True
         kept = {}
         for group, curves in groups.items():
@@ -510,12 +521,9 @@ class Chart(QWidget):
                 future.setAlpha(8)
                 painter.fillRect(QRectF(reached, area.top(), area.right() - reached, area.height()), future)
 
-        # Render pinned baseline series (dashed reference line)
-        for base_name, base_metrics, _ in self.baseline_series:
-            if not base_metrics:
-                continue
-            stroke(painter, axes.line_of(base_metrics, self.metric),
-                   QPen(QColor(theme_color("comment")), 1.5, Qt.PenStyle.DashLine))
+        for _, points, color in self.baseline_series:
+            stroke(painter, axes.line_of(points, self.metric),
+                   QPen(blended(theme_color(color), theme_color("panel"), 0.75), 1.5, Qt.PenStyle.DashLine))
 
         painter.restore()
 
@@ -524,7 +532,8 @@ class Chart(QWidget):
         area = axes.area
         metrics = self._smooth_points(raw_metrics, self.smoothing) if self.smoothing > 0 else raw_metrics
 
-        if self.band and len(raw_metrics) > 1 and all(m.get(self.band) is not None for m in raw_metrics):
+        banded = self.band and len(raw_metrics) > 1 and all(m.get(self.band) is not None for m in raw_metrics)
+        if banded:
             band = QPainterPath()
             first = raw_metrics[0]
             band.moveTo(axes.x_of(first["step"]), axes.y_of(first[self.metric] + first[self.band]))
@@ -574,7 +583,7 @@ class Chart(QWidget):
         else:
             line = axes.line_of(metrics, self.metric)
             # Subtle gradient fill underneath the curve (WandB / modern telemetry look)
-            if not self.band:
+            if not banded and self._shaded:
                 grad = QLinearGradient(0, area.top(), 0, area.bottom())
                 top_c = QColor(theme_color(color))
                 top_c.setAlpha(20 if self.smoothing > 0 else 28)
@@ -626,15 +635,17 @@ class Chart(QWidget):
             painter.drawEllipse(QRectF(hx - 2.5, hy - 2.5, 5, 5))
 
             # Floating tooltip card: the hovered value, or (hover_all) every series' nearest value
-            rows = [(h_name, h_val, h_color)]
-            if self.hover_all and len(self.series) > 1:
-                # Only series that span the hovered step: a run that stopped earlier has no value there,
-                # and its last point would read as if it did.
-                rows = [(name, min(metrics, key=lambda m: abs(m["step"] - h_step))[self.metric], color)
-                        for name, metrics, color in self.series
-                        if metrics and min(m["step"] for m in metrics) <= h_step <= max(m["step"] for m in metrics)]
-                rows = rows or [(h_name, h_val, h_color)]
-            card_w = 136 if len(rows) == 1 else 220
+            near = [(name, min(metrics, key=lambda m: abs(m["step"] - h_step)), color)
+                    for name, metrics, color in self.series
+                    if metrics and (name == h_name or self.hover_all)
+                    # Only series that span the hovered step: a run that stopped earlier has no value there,
+                    # and its last point would read as if it did.
+                    and min(m["step"] for m in metrics) <= h_step <= max(m["step"] for m in metrics)]
+            rows = [(name, self._reading(point), color) for name, point, color in near]
+            averaged = any(SEEDS in point for _, point, _ in near)
+            rows = rows or [(h_name, f"{h_val:.4g}", h_color)]
+            values = 112 if averaged else 58  # room for the value column
+            card_w = values + 162 if len(rows) > 1 else 190 if averaged else 136
             card_h = 46 if len(rows) == 1 else 26 + 17 * len(rows)
             cx = hx + 12 if hx + 12 + card_w <= area.right() else hx - 12 - card_w
             cy = max(area.top() + 4, min(hy - 23, area.bottom() - card_h - 4))
@@ -650,17 +661,17 @@ class Chart(QWidget):
             if len(rows) == 1:
                 painter.setPen(QColor(theme_color("text")))
                 painter.setFont(paint_font(self, 9, QFont.Weight.Bold))
-                painter.drawText(QRectF(cx + 8, cy + 22, card_w - 16, 18), Qt.AlignmentFlag.AlignLeft, f"{self.title}: {h_val:.2f}")
+                painter.drawText(QRectF(cx + 8, cy + 22, card_w - 16, 18), Qt.AlignmentFlag.AlignLeft, rows[0][1] if averaged else f"{self.title}: {h_val:.2f}")
             else:
                 for i, (name, value, color) in enumerate(rows):
                     y = cy + 22 + 17 * i
                     bold = name == (self.primary or h_name)
                     painter.setFont(paint_font(self, 8, QFont.Weight.Bold if bold else QFont.Weight.Normal))
                     painter.setPen(QColor(theme_color(color)))
-                    painter.drawText(QRectF(cx + 8, y, card_w - 70, 16), Qt.AlignmentFlag.AlignLeft,
-                                     painter.fontMetrics().elidedText(name, Qt.TextElideMode.ElideMiddle, int(card_w - 74)))
+                    painter.drawText(QRectF(cx + 8, y, card_w - values - 12, 16), Qt.AlignmentFlag.AlignLeft,
+                                     painter.fontMetrics().elidedText(name, Qt.TextElideMode.ElideMiddle, int(card_w - values - 16)))
                     painter.setPen(QColor(theme_color("text")))
-                    painter.drawText(QRectF(cx + card_w - 66, y, 58, 16), Qt.AlignmentFlag.AlignRight, f"{value:.4g}")
+                    painter.drawText(QRectF(cx + card_w - values - 8, y, values, 16), Qt.AlignmentFlag.AlignRight, value)
 
 
 def blended(color, background, share):

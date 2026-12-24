@@ -9,8 +9,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from .. import averages
 from ..live_run import RunState
 from ..method_labels import parent_trial_label
+from ..results.metrics_catalog import describe
 
 PALETTE = ("#b8bb26", "#83a598", "#fabd2f", "#d3869b", "#8ec07c", "#fe8019")
 
@@ -37,7 +39,9 @@ class Choice:
 class MonitorView:
     focus: Focus = Focus()  # the pick, once anything that no longer exists is dropped
     lives: dict[str, RunState] = field(default_factory=dict)  # every process training now
-    shown: dict[str, RunState] = field(default_factory=dict)  # those drawn, the focused one last (on top)
+    shown: dict[str, RunState] = field(default_factory=dict)  # those the legend lists
+    averages: dict[str, dict[str, RunState]] = field(default_factory=dict)  # name -> the seeds it is the average of
+    on_top: str | None = None  # the curve drawn over the others: the picked process, or the average it is in
     colors: dict[str, str] = field(default_factory=dict)
     studies: list = field(default_factory=list)  # (method, study) of every study still running
     dashboard: str | None = None  # the study whose dashboard is open
@@ -59,8 +63,11 @@ def trial_name(method: str, study: dict, trial: dict) -> str:
 
 
 def monitor_view(focus: Focus, run_id: str, studies: list, lives: Mapping[str, RunState], *,
-                 pending: bool = False) -> MonitorView:
-    """The monitor of run `run_id`. While its studies are `pending`, a pick not found yet is kept."""
+                 pending: bool = False, averaged: bool = False) -> MonitorView:
+    """The monitor of run `run_id`. While its studies are `pending`, a pick not found yet is kept.
+
+    `averaged` compares methods: the seeds of each are averaged, those that are done included, and a method that
+    finished stays beside the ones still training."""
     if focus.run_id != run_id:
         focus = Focus(run_id)
     studies = [(method, study) for method, study in studies if study.get("stop_reason", "running") == "running"]
@@ -71,6 +78,7 @@ def monitor_view(focus: Focus, run_id: str, studies: list, lives: Mapping[str, R
         found = trials.get(parent_trial_label(name))
         return found is None or found[2].get("state") == "running"
 
+    reported = {name: live for name, live in lives.items() if live.has_data and " · trial " not in name}
     lives = {name: live for name, live in lives.items()
              if live.has_data and not live.is_finished() and training(name)}
     seeds_of: dict[str, list[str]] = {}
@@ -87,13 +95,19 @@ def monitor_view(focus: Focus, run_id: str, studies: list, lives: Mapping[str, R
     source = focus.source if focus.source in lives or pending and focus.source else next(iter(lives), None)
     focus = Focus(run_id, source, dashboard or (focus.study if pending else None))
     view = MonitorView(focus, lives, studies=studies, dashboard=dashboard,
-                       colors={name: PALETTE[i % len(PALETTE)] for i, name in enumerate(lives)})
+                       colors={name: PALETTE[i % len(PALETTE)] for i, name in enumerate(lives)}, on_top=source)
     if source is not None and " · trial " in source:
         view.shown = {source: lives[source]} if source in lives else {}
+    elif averaged and lives:
+        view.shown = reported
+        groups = by_method(reported)
+        view.averages = {averages.average_name(group): seeds for group, seeds in groups.items() if len(seeds) > 1}
+        view.colors = {name: PALETTE[i % len(PALETTE)] for i, (group, seeds) in enumerate(groups.items())
+                       for name in (averages.average_name(group), *seeds) if name in view.averages or name in seeds}
+        if source and averages.average_name(averages.method_of(source)) in view.averages:
+            view.on_top = averages.average_name(averages.method_of(source))
     else:
-        view.shown = {name: live for name, live in lives.items() if name != source}
-        if source in lives:
-            view.shown[source] = lives[source]
+        view.shown = dict(lives)
 
     def method_of(name):
         parent = parent_trial_label(name).split(" · seed ", 1)[0]
@@ -146,3 +160,26 @@ def monitor_view(focus: Focus, run_id: str, studies: list, lives: Mapping[str, R
             if name == source:
                 view.seed = f"Seed {seed}"
     return view
+
+
+def by_method(runs: Mapping[str, RunState]) -> dict[str, dict[str, RunState]]:
+    """method -> its seeds, among these processes."""
+    groups: dict[str, dict[str, RunState]] = {}
+    for name, run in runs.items():
+        groups.setdefault(averages.method_of(name), {})[name] = run
+    return groups
+
+
+def judged_metric(runs: Mapping[str, RunState]) -> str | None:
+    """The metric these runs are judged by: the one their configuration names, or their evaluation score."""
+    logged = dict.fromkeys(metric for run in runs.values() for metric in run.metrics)
+    for run in runs.values():
+        for named in (run.config.get("monitor_metric"), (run.config.get("tuning") or {}).get("metric")):
+            if named in logged:
+                return named
+    scores = [metric for metric in logged if describe(metric).higher_is_better]
+    for group in ("eval/", "val/", "train/"):
+        found = [metric for metric in scores if metric.startswith(group)]
+        if found:
+            return next((metric for metric in found if metric == f"{group}reward"), found[0])
+    return None

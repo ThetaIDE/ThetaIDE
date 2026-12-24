@@ -67,11 +67,8 @@ class History:
         self.transitions.append(NAN if transitions is None else transitions)
         self.values.append(value)
 
-    def points(self, axis: str) -> Points:
-        """The curve to draw along `axis`, sorted by it. The same list until a value is added."""
-        cached = self._drawn.get(axis)
-        if cached is not None and cached[0] == len(self.values):
-            return cached[1]
+    def curve(self, axis: str) -> tuple[np.ndarray, np.ndarray]:
+        """Every (x, y) placed along `axis`, sorted by it."""
         x = np.array(self.transitions if axis == "transitions" else self.steps)
         y = np.array(self.values)
         placed = ~np.isnan(x)
@@ -80,7 +77,14 @@ class History:
         if (np.diff(x) < 0).any():
             order = np.argsort(x, kind="stable")  # late reports; ties keep the order they were logged in
             x, y = x[order], y[order]
-        x, y = thinned(x, y)
+        return x, y
+
+    def points(self, axis: str) -> Points:
+        """The curve to draw along `axis`. The same list until a value is added."""
+        cached = self._drawn.get(axis)
+        if cached is not None and cached[0] == len(self.values):
+            return cached[1]
+        x, y = thinned(*self.curve(axis))
         points = list(zip(x.tolist(), y.tolist()))
         self._drawn[axis] = len(self.values), points
         return points
@@ -107,6 +111,7 @@ class RunState:
         self.artifacts: list[dict[str, Any]] = []
         self.start: dict[str, Any] | None = None
         self.finish: dict[str, Any] | None = None
+        self.ended = False  # whoever started it says it no longer runs, whether or not it reported that itself
         self.config: dict[str, Any] = {}
         self.descriptions: list[tuple[str, str]] = []  # (metric, or "prefix/" of many; what it means), by its components
         self.last_update: float | None = None
@@ -136,12 +141,14 @@ class RunState:
         return self.reached
 
     def is_finished(self) -> bool:
-        return self.finish is not None
+        return self.finish is not None or self.ended
 
     def phase(self) -> str:
         """Where it is: pending, starting, running, testing, diagnostics, done or failed."""
         if self.finish is not None:
             return "failed" if self.finish.get("status") == "failed" else "done"
+        if self.ended:
+            return "done"
         if not self.has_data:
             return "pending"
         return self.stage if self.stage in ("testing", "starting", "diagnostics") else "running"
@@ -164,7 +171,7 @@ class RunState:
 
     def stalled(self, now: float | None = None) -> bool:
         """True when a run that has reported something has said nothing for `stall_seconds`."""
-        if self.finish is not None or self.last_update is None:
+        if self.is_finished() or self.last_update is None:
             return False
         return (time.time() if now is None else now) - self.last_update > self.stall_seconds
 
@@ -327,6 +334,44 @@ class MirroredRun(RunState):
 
     def rate(self):
         return self._rate
+
+
+class AverageRun(RunState):
+    """The seeds of one method as one run: what its members say together, and their averaged curves.
+
+    The reader averages the whole histories (averages.py); this holds the curves its views have shown."""
+
+    def __init__(self, on_shown: Callable[[], None] = lambda: None):
+        self.members: dict[str, RunState] = {}
+        self._curves: dict[tuple[str, str], list] = {}
+        self._views: dict[Any, frozenset[tuple[str, str]]] = {}
+        self._on_shown = on_shown
+        super().__init__()
+
+    def follow(self, members: dict[str, RunState]):
+        """These are its seeds now; what they report is read from them here."""
+        self.members = members
+        runs = list(members.values())
+        self.metrics = dict.fromkeys(metric for run in runs for metric in run.metrics)
+        self.has_transitions = any(run.has_transitions for run in runs)
+        self.config = next((run.config for run in runs if run.config), {})
+        self.descriptions = next((run.descriptions for run in runs if run.descriptions), [])
+        self.start = next((run.start for run in runs if run.start), None)
+        self.budget = max((run.budget for run in runs if run.budget), default=None)
+        self.reached = max((run.progress() for run in runs if run.progress() is not None), default=None)
+        self.ended = all(run.is_finished() for run in runs)
+
+    shown = MirroredRun.shown
+    show = MirroredRun.show
+    points = MirroredRun.points
+
+    def apply(self, curves: dict[tuple[str, str], list]):
+        for key, points in curves.items():
+            if self._curves.get(key) != points:
+                self._curves[key] = points
+
+    def rate(self):
+        return None
 
 
 def format_duration(seconds: float | None) -> str:

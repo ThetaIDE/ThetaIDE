@@ -27,6 +27,7 @@ from typing import Any
 
 from src.app.services.metrics import AgentFeed
 
+from .averages import average
 from .live_run import EVENTS_KEPT, LiveRun
 
 POLL_SECONDS = 0.4  # how often followed files are checked for more
@@ -47,11 +48,13 @@ class Source:
     directory: str
     version: str | None = None
     budget: float | None = None  # transitions (or steps) it will train for, if known
+    ended: bool = False  # it no longer trains, says whoever started it
 
 
 @dataclass
 class Monitored:
-    """An active run the monitor can show, whose tuning studies the reader looks up.
+    """A run the monitor can show: an active one, whose tuning studies the reader looks up, or a finished one
+    the active ones are compared with.
 
     The processes of a run this desktop's job runner owns are followed as `Wanted.sources`. Those of any other
     run (synced from a cluster, started elsewhere) are found by the reader."""
@@ -62,6 +65,7 @@ class Monitored:
     remote: dict[str, Any]
     owned: bool  # by this desktop's job runner
     started: Any = None
+    finished: bool = False
 
 
 @dataclass
@@ -70,8 +74,9 @@ class Wanted:
 
     sources: dict[Key, Source] = field(default_factory=dict)
     curves: dict[Key, frozenset[Curve]] = field(default_factory=dict)
-    monitored: tuple[Monitored, ...] = ()  # every active run, the one on screen first
+    monitored: tuple[Monitored, ...] = ()  # every active run, and those they are compared with
     shown: str | None = None  # the owner on screen: read before the others
+    averages: dict[Key, tuple[str, ...]] = field(default_factory=dict)  # an average's key -> the labels it is of
 
 
 # ── Messages ─────────────────────────────────────────────────────────────────
@@ -134,6 +139,11 @@ class Follower:
         self.feed = AgentFeed(Path(source.directory), version=source.version)
         self.run = LiveRun(budget=source.budget)
         self._start_over()
+        self.told(source)
+
+    def told(self, source: Source):
+        """The desktop knows more about the process than it writes itself."""
+        self.run.budget, self.run.ended = source.budget, source.ended
 
     def _start_over(self):
         self._reset = True
@@ -153,7 +163,9 @@ class Follower:
         if reset:
             self._start_over()
         if records or reset:
+            ended = self.run.ended
             self._events += self.run.add(records, reset, now=_written_at(self.feed.version_dir))
+            self.run.ended = ended
             del self._events[:-EVENTS_KEPT]
 
     def describe(self) -> bool:
@@ -172,8 +184,8 @@ class Follower:
         """What changed since the last update, for MirroredRun.apply; None when nothing did."""
         run = self.run
         state = {name: getattr(run, name) for name in (
-            "budget", "has_transitions", "problem", "runtime", "start", "finish", "config", "descriptions", "last_update",
-            "stage", "reached")}
+            "budget", "has_transitions", "problem", "runtime", "start", "finish", "ended", "config", "descriptions",
+            "last_update", "stage", "reached")}
         state["rate"] = run.rate()
         curves = {}
         for metric, axis in wanted:
@@ -209,6 +221,10 @@ def discover(paths, monitored: Monitored) -> tuple[list, dict[str, Source]]:
     if not group or not experiment:
         return [], {}
     folder = logs_dir / group / experiment
+    if monitored.finished:
+        _, sources = synced_execution_sources(paths.root, group, experiment)
+        found = {label: Source(str(directory), version, ended=True) for label, directory, version, _ in sources}
+        return [], found or {agent: Source(str(folder / agent), ended=True) for agent in backend.get("agents") or []}
     if monitored.owned:
         found = local_study_summaries(paths.root, group, experiment, started=monitored.started)
         return [(method, study_execution_states(summary, folder, summary.get("log_method") or method))
@@ -217,7 +233,8 @@ def discover(paths, monitored: Monitored) -> tuple[list, dict[str, Source]]:
     if monitored.remote:
         found, sources = synced_execution_sources(paths.root, group, experiment)
         if found:
-            return studies, {label: Source(str(directory), version) for label, directory, version in sources}
+            return studies, {label: Source(str(directory), version, ended=ended)
+                             for label, directory, version, ended in sources}
     trials = {
         f"{method} · {study['study']} · trial {trial['id']}":
             Source(str(folder / (study.get("log_method") or method)), trial["log_version"])
@@ -237,6 +254,7 @@ class Reader:
         self._studies: dict[str, tuple] = {}  # owner -> what was last sent about it
         self._discover_at: dict[str, float] = {}
         self._round: deque[Key] = deque()  # processes not looked at yet in this round
+        self._averaged: dict[tuple[Key, Curve], tuple] = {}  # how long the seeds' histories were when last averaged
 
     @property
     def behind(self) -> bool:
@@ -270,7 +288,7 @@ class Reader:
                     source.directory, source.version):
                 self.followers[key] = Follower(source)
             else:
-                follower.run.budget = source.budget
+                follower.told(source)
 
     def step(self, seconds: float = float("inf")):
         """Look at everything followed, for up to `seconds`, and send what is new. The next step goes on from there."""
@@ -286,6 +304,7 @@ class Reader:
             if time.monotonic() >= until:
                 break
         self._send(updates)
+        self._average()
         if not self.behind:  # it takes a while, and the curves do not need it
             next((True for follower in self.followers.values() if follower.describe()), None)
 
@@ -311,6 +330,27 @@ class Reader:
         if found != self._studies.get(owner):
             self._studies[owner] = found
             self.send({"owner": owner, "studies": studies, "labels": found[1]})
+
+    def _average(self):
+        """Send the averages on screen whose seeds logged more since, a few at a time."""
+        wanted = {(key, curve) for key in self.wanted.averages for curve in self.wanted.curves.get(key, ())}
+        self._averaged = {each: sizes for each, sizes in self._averaged.items() if each in wanted}
+        until, curves = time.monotonic() + TURN_SECONDS, {}
+        # Those never sent, then the one that has waited longest.
+        for key, curve in [*(wanted - self._averaged.keys()), *self._averaged]:
+            metric, axis = curve
+            histories = [follower.run.metrics[metric] for label in self.wanted.averages[key]
+                         if (follower := self.followers.get((key[0], label))) and metric in follower.run.metrics]
+            sizes = tuple((id(history), len(history.values)) for history in histories)
+            if self._averaged.get((key, curve)) == sizes:
+                continue
+            curves.setdefault(key, {})[curve] = average([history.curve(axis) for history in histories])
+            self._averaged.pop((key, curve), None)
+            self._averaged[key, curve] = sizes
+            if time.monotonic() > until:
+                break
+        if curves:
+            self.send({"averages": list(curves.items())})
 
     def _read(self, key) -> list:
         """Read more of one process: [(key, what is new)], or nothing."""

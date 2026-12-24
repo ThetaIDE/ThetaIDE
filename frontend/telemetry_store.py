@@ -12,7 +12,7 @@ from time import monotonic
 
 from PyQt6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, pyqtSignal
 
-from .live_run import MirroredRun
+from .live_run import AverageRun, MirroredRun, RunState
 from .telemetry_reader import Frames, Monitored, Source, Wanted, frame
 
 RESTART_MS = (500, 2000, 10000, 60000)  # waits before restarting a reader that keeps failing
@@ -32,6 +32,7 @@ class TelemetryStore(QObject):
         self._runs: dict[str, dict[str, MirroredRun]] = {}
         self._watched: dict[str, Monitored] = {}  # owner -> every active run
         self._shown: str | None = None  # the owner on screen
+        self._averages: dict[str, dict[str, AverageRun]] = {}  # owner -> name -> the seeds of a method as one
         self._studies: dict[str, list] = {}  # owner -> its tuning studies, once the reader has looked
         self._process: QProcess | None = None
         self._frames = Frames()
@@ -77,6 +78,20 @@ class TelemetryStore(QObject):
         found = self.runs(run.backend.get("job_id")) if run.owned else self._found.get(owner, {})
         return self._studies.get(owner, []), found, owner not in self._studies
 
+    def averages(self, owner: str, groups: dict[str, dict[str, RunState]]) -> dict[str, AverageRun]:
+        """name -> one run standing for these seeds of an active run (label -> run, by name)."""
+        run = self._watched[owner]
+        key = run.backend.get("job_id") if run.owned else owner
+        known = self._averages.get(key, {})
+        averages = {name: known.get(name) or AverageRun(self._telling.start) for name in groups}
+        if {name: tuple(each.members) for name, each in known.items()} != {
+                name: tuple(members) for name, members in groups.items()}:
+            self._telling.start()
+        for name, each in averages.items():
+            each.follow(groups[name])
+        self._averages[key] = averages
+        return averages
+
     def _new_run(self, budget=None) -> MirroredRun:
         return MirroredRun(budget, on_shown=self._telling.start)
 
@@ -84,9 +99,10 @@ class TelemetryStore(QObject):
         for owner, runs in self._runs.items():
             for label, run in runs.items():
                 yield (owner, label), run
-        for owner, runs in self._found.items():
-            for label, run in runs.items():
-                yield (owner, label), run
+        for runs_of in (self._found, self._averages):
+            for owner, runs in runs_of.items():
+                for label, run in runs.items():
+                    yield (owner, label), run
 
     # ── The reader ───────────────────────────────────────────────────────────
 
@@ -98,9 +114,13 @@ class TelemetryStore(QObject):
         for known in (self._found, self._studies):
             for owner in known.keys() - self._watched.keys():
                 del known[owner]
+        for owner in self._averages.keys() - self._watched.keys() - self._followed.keys():
+            del self._averages[owner]
         curves = {key: run.shown for key, run in self._every_run() if run.shown}
         wanted = Wanted({(owner, label): source for owner, sources in self._followed.items()
-                         for label, source in sources.items()}, curves, tuple(self._watched.values()), self._shown)
+                         for label, source in sources.items()}, curves, tuple(self._watched.values()), self._shown,
+                        {(owner, name): tuple(each.members) for owner, averages in self._averages.items()
+                         for name, each in averages.items()})
         if self._process is None:
             if not wanted.sources and not wanted.monitored:
                 return
@@ -149,6 +169,11 @@ class TelemetryStore(QObject):
                         changed[owner] = None
                     if update["events"]:
                         self.reported.emit(owner, label, update["events"])
+            elif "averages" in message:
+                for (owner, name), curves in message["averages"]:
+                    if (each := self._averages.get(owner, {}).get(name)) is not None:
+                        each.apply(curves)
+                        changed[owner] = None
             elif (owner := message["owner"]) in self._watched:
                 self._studies[owner] = message["studies"]
                 known = self._found.get(owner, {})

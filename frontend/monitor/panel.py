@@ -8,7 +8,7 @@ from __future__ import annotations
 from time import monotonic
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QEvent, Qt, QTimer
+from PyQt6.QtCore import QEvent, QTimer
 from PyQt6.QtWidgets import (
     QFrame,
     QApplication,
@@ -25,7 +25,8 @@ from PyQt6.QtWidgets import (
 
 from src.app.pipeline.result_paths import SAVED_RUN_NAME, format_run_path, result_experiment_id, saved_run_label
 
-from ..breadcrumbs import BreadcrumbButton, BreadcrumbTitle, BreadcrumbChoice
+from ..averages import method_of
+from ..breadcrumbs import BreadcrumbButton, BreadcrumbChoice, BreadcrumbTitle, populate_choice_menu
 from ..charts.chart import Allowance
 from ..live_run import LiveRun
 from ..method_labels import live_legend_labels, parent_trial_label
@@ -34,13 +35,14 @@ from ..queue_panel import QueuePanel
 from ..run_legend import RunLegend
 from ..widgets import ElidedLabel, label
 from .live_view import ChartsView, StatusStrip, SystemView, latest_problem
-from .selection import Focus, MonitorView, monitor_view
+from .selection import Focus, MonitorView, by_method, judged_metric, monitor_view
 
 if TYPE_CHECKING:
     from ..app import Window
 
 SECTION_COLUMNS = {"losses": 4}  # losses are small multiples, four to a row; other sections have two
 LIVE_REFRESH_MS = 400  # the live views redraw at most this often while records stream in
+PINS_OFFERED = 12  # finished runs listed at once to compare with; the older ones are a menu further
 DRAWING_SHARE = 4  # and wait this many times as long as the last redraw took, leaving the window time for the rest
 
 
@@ -97,6 +99,7 @@ class MonitorPanel(QWidget):
         self._drawing_before = 0.0  # Allowance.spent at the last refresh
         self._drawn_run: str | None = None
         self._waiting = False  # nothing has been read of the run to show yet
+        self._listed: dict = {}  # name -> run, of everything the legend lists: processes, and averages of seeds
         self._demo = (None, LiveRun())  # (id, curves) of the simulated run being shown
         self._yaml_shown = None
         content = QWidget()
@@ -155,6 +158,22 @@ class MonitorPanel(QWidget):
         self.yaml_button.setToolTip("Show the monitored process's resolved configuration and runtime policy")
         self.yaml_button.clicked.connect(self.show_run_yaml)
         view_row.addWidget(self.yaml_button)
+        self.average_button = QPushButton("Average seeds")
+        self.average_button.setObjectName("monitorViewButton")
+        self.average_button.setCheckable(True)
+        self.average_button.setChecked(True)
+        self.average_button.setToolTip("One curve for each method: the mean of its seeds, with a band of ±1 standard "
+                                       "deviation, as far as half of them got. Off: one curve for every run.")
+        self.average_button.toggled.connect(lambda _: self.refresh_live())
+        self.average_button.hide()
+        view_row.insertWidget(0, self.average_button)
+        self._pinned: dict[str, str] = {}  # group -> the finished run its active ones are compared with
+        self.pin_button = QPushButton("Compare")
+        self.pin_button.setObjectName("monitorViewButton")
+        self.pin_button.setMenu(QMenu(self.pin_button))
+        self.pin_button.menu().aboutToShow.connect(
+            lambda: populate_choice_menu(self.pin_button.menu(), self._pin_choices))
+        view_row.insertWidget(1, self.pin_button)
         self._seen_site_tickets = set()
         self.queue_button = QPushButton("Queue")
         self.queue_button.setObjectName("monitorViewButton")
@@ -481,6 +500,42 @@ class MonitorPanel(QWidget):
             runs.append(selected)
         return runs
 
+    @staticmethod
+    def _group(run):
+        return ((run or {}).get("backend") or {}).get("group")
+
+    def _finished_runs(self, group):
+        """The finished runs of a group that have results to compare with, the newest first."""
+        return [run for run in self.host.runs if group and self._group(run) == group and not run["simulated"]
+                and run["backend"].get("experiment_id") and not self._belongs_in_monitor(run)]
+
+    def pinned_run(self, run):
+        """The finished run whose curves are drawn behind those of `run`, if any."""
+        group = self._group(run)
+        return next((each for each in self._finished_runs(group) if each["id"] == self._pinned[group]), None) \
+            if group in self._pinned else None
+
+    def _pin_choices(self):
+        run = self._current_run()
+        group, pinned = self._group(run), self.pinned_run(run)
+        if pinned is not None:
+            yield BreadcrumbChoice("Compare with nothing", lambda: self._pin(group, None))
+
+        def choice(each):
+            return BreadcrumbChoice(short_run_name(run_display_name(each)), lambda: self._pin(group, each["id"]),
+                                    current=each is pinned)
+
+        runs = self._finished_runs(group)
+        yield from map(choice, runs[:PINS_OFFERED])
+        if len(runs) > PINS_OFFERED:
+            yield BreadcrumbChoice("Older", children=lambda: map(choice, runs[PINS_OFFERED:]))
+
+    def _pin(self, group, run_id):
+        self._pinned.pop(group, None)
+        if run_id is not None:
+            self._pinned[group] = run_id
+        self.refresh_live()
+
     def _current_run(self):
         selected = self.host.selected
         if selected and self._belongs_in_monitor(selected):
@@ -556,7 +611,8 @@ class MonitorPanel(QWidget):
     def telemetry_changed(self, owner):
         """New telemetry of `owner`, a job or a run: redraw soon if it is on screen."""
         run = self._current_run()
-        if run is not None and owner in (run["id"], (run.get("backend") or {}).get("job_id")):
+        if run is not None and owner in (run["id"], (run.get("backend") or {}).get("job_id"),
+                                         (self.pinned_run(run) or {}).get("id")):
             self.live_changed()
 
     def _open_run_logs(self):
@@ -675,7 +731,8 @@ class MonitorPanel(QWidget):
             studies, reason = self._supported_studies(run, studies, lives)
             if run.get("simulated"):
                 lives = self._demo_lives(run)
-            self.view = monitor_view(self.focus, run["id"], studies, lives, pending=pending)
+            self.view = monitor_view(self.focus, run["id"], studies, lives, pending=pending,
+                                     averaged=self.average_button.isChecked())
         self._waiting = run is not None and not self.view.lives and (
             pending or any(not live.read for live in lives.values()))
         # The user's pick is kept until its run ends or it does: only then does the default replace it.
@@ -722,9 +779,12 @@ class MonitorPanel(QWidget):
         self._draw_problem(latest_problem(view.lives), self.status_note if run is not None else None)
         if self.yaml_overlay.isVisible():
             self._refresh_run_yaml()
-        self.method_legend.set_runs(run["id"] if run is not None else None,
-                                    {name: color for name, color in view.colors.items() if name in view.shown},
-                                    live_legend_labels)
+        averages = self.host.averages(run, view.averages) if view.averages else {}
+        listed = {**averages, **view.shown}
+        self._listed = {name: listed[name] for name in view.colors if name in listed}
+        self.average_button.setVisible(any(name.count(" · seed ") for name in view.shown) and view.trial == "")
+        self.method_legend.set_runs((run["id"], bool(averages)) if run is not None else None,
+                                    {name: view.colors[name] for name in self._listed}, live_legend_labels)
         dashboard = view.dashboard is not None and self.sweep_view is not None
         self.method_legend.setVisible(bool(view.shown) and not dashboard)
         self.views.setCurrentWidget(self.sweep_view if dashboard else self.overview_page)
@@ -741,14 +801,30 @@ class MonitorPanel(QWidget):
             else:
                 self._draw_curves()
 
+    def _behind(self, view):
+        """name -> (run, color) of each method of the pinned run, in the color it has among the active ones."""
+        pinned = self.pinned_run(self._current_run())
+        self.pin_button.setText("Compare" if pinned is None else f"Compared with {short_run_name(run_display_name(pinned))}")
+        if pinned is None:
+            return {}
+        methods = by_method(self.host.finished_processes(pinned))
+        averages = self.host.averages(pinned, {name: seeds for name, seeds in methods.items() if len(seeds) > 1})
+        colors = {method_of(name): color for name, color in view.colors.items()}
+        return {name: (averages.get(name) or next(iter(seeds.values())), colors.get(name, "comment"))
+                for name, seeds in methods.items()}
+
     def _draw_curves(self):
         """The shown processes, less those switched off in the legend."""
-        view = self.view
-        listed = {name: each for name, each in view.lives.items() if name in view.shown}
+        view, listed = self.view, self._listed
         hidden = {name for name in listed if not self.method_legend.includes(name)}
-        shown = {name: each for name, each in listed.items() if name not in hidden}
+        off = {method_of(name) for name in hidden} - {method_of(name) for name in listed.keys() - hidden}
+        self.charts_view.compare_with({name: each for name, each in self._behind(view).items() if name not in off})
         self.charts_view.show_lives(listed, view.colors, self._run_is_live(self._current_run()), comparing=False,
-                                    hidden=hidden, on_top=view.focus.source)
+                                    hidden=hidden, on_top=view.on_top, first=judged_metric(view.shown))
+        # What a process measures of itself has no average: a seed that still trains stands in for its method.
+        chosen = [next((seed for seed in view.averages[name] if seed in view.lives), None) if name in view.averages
+                  else name for name in listed if name not in hidden]
+        shown = {name: view.lives[name] for name in chosen if name in view.lives}
         self.visuals_view.show_lives(shown)
         self.diagnostics_section.setVisible(bool(self.visuals_view.references))
         self.system_view.show_lives(shown, view.colors)

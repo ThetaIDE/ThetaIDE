@@ -1,6 +1,8 @@
 """What the monitor shows is one function of the data and the user's pick."""
+from types import SimpleNamespace
+
 from frontend.live_run import LiveRun
-from frontend.monitor.selection import PALETTE, Focus, monitor_view
+from frontend.monitor.selection import PALETTE, Focus, judged_metric, monitor_view
 from monitor_host import logged
 
 
@@ -20,10 +22,10 @@ def study(name="search", *trials, **fields):
 def test_the_first_process_is_shown_over_its_siblings_until_another_is_picked():
     lives = {"a": running(), "b": running(), "silent": LiveRun()}
     view = monitor_view(Focus(), "run", [], lives)
-    assert view.focus == Focus("run", "a") and list(view.shown) == ["b", "a"]  # the last drawn is on top
+    assert view.focus == Focus("run", "a") and list(view.shown) == ["a", "b"] and view.on_top == "a"
     assert view.colors == {"a": PALETTE[0], "b": PALETTE[1]}
     view = monitor_view(view.methods[1].focus, "run", [], lives)
-    assert list(view.shown) == ["a", "b"] and picks(view.methods) == ["b"] and view.method == "b"
+    assert view.on_top == "b" and picks(view.methods) == ["b"] and view.method == "b"
     assert view.colors == {"a": PALETTE[0], "b": PALETTE[1]}  # a pick never recolors
 
 
@@ -70,3 +72,37 @@ def test_a_study_ends_when_it_stops_or_none_of_its_trials_run():
     for over in (study("search", "running", stop_reason="trial_limit"), study("search", "complete")):
         view = monitor_view(pick, "run", [("a", over)], {"a · search · trial 0": running()})
         assert view.dashboard is None and view.studies == []
+
+
+def done(live):
+    live.add([{"type": "finish", "status": "completed"}])
+    return live
+
+
+def test_methods_are_compared_by_the_average_of_all_their_seeds():
+    lives = {"a · seed 0": done(running()), "a · seed 1": running(), "a · seed 2": LiveRun(), "b": running(),
+             "c · seed 0": done(running())}
+    view = monitor_view(Focus(), "run", [], lives, averaged=True)
+    assert view.averages == {"a · average": {name: lives[name] for name in ("a · seed 0", "a · seed 1")}}
+    assert list(view.lives) == ["a · seed 1", "b"]  # only what still trains can be picked
+    assert set(view.shown) == {"a · seed 0", "a · seed 1", "b", "c · seed 0"}  # a method that is done stays
+    assert view.on_top == "a · average"
+    assert view.colors == {"a · average": PALETTE[0], "a · seed 0": PALETTE[0], "a · seed 1": PALETTE[0],
+                           "b": PALETTE[1], "c · seed 0": PALETTE[2]}
+
+
+def test_nothing_is_averaged_once_nothing_trains():
+    view = monitor_view(Focus(), "run", [], {f"a · seed {i}": done(running()) for i in range(2)}, averaged=True)
+    assert view.averages == {} and view.shown == {}
+
+
+def test_runs_are_judged_by_the_metric_they_name_or_their_evaluation_score():
+    def run(*metrics, **config):
+        return SimpleNamespace(metrics=dict.fromkeys(metrics), config=config)
+
+    logged = "train/reward", "losses/value_loss", "eval/greedy_reward", "eval/reward"
+    assert judged_metric({"a": run(*logged)}) == "eval/reward"
+    assert judged_metric({"a": run(*logged[:3])}) == "eval/greedy_reward"
+    assert judged_metric({"a": run(*logged, monitor_metric="train/reward")}) == "train/reward"
+    assert judged_metric({"a": run(*logged, monitor_metric="absent")}) == "eval/reward"
+    assert judged_metric({"a": run("losses/value_loss")}) is None
