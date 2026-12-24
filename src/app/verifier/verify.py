@@ -53,11 +53,11 @@ def verify(composed, *, resuming: bool = False, bound: frozenset[str] = frozense
 
 def with_sources(problems, composed, paths):
     """Name the config file that sets each faulty value, when it is not the experiment's own."""
-    from src.app.config_resolution import ConfigResolver
+    from src.app.config_resolution import shared_resolver
     from src.app.pipeline.inheritance import inherited_config
     selector = f"experiment/{composed.experiment}.yaml"
     resolver = (paths.config_resolver() if composed.config_dir in (None, paths.profiles)
-                else ConfigResolver(paths, config_root=composed.config_dir))
+                else shared_resolver(paths, config_root=composed.config_dir))
     found = resolver.resolve(selector)
     if found is None:
         return problems

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 
-from src.app.core.interfaces import BaseDataModule, BaseEvalProtocol, BaseParadigmRunner
+from src.app.core.interfaces import BaseDataModule, BaseEvalProtocol
 from src.app.core.paradigm_loader import register_component
 
 log = logging.getLogger(__name__)
@@ -38,15 +38,3 @@ class EpisodicRewardEvalProtocol(BaseEvalProtocol):
     def evaluate(self, agent, data_source, cfg) -> dict:
         # Online eval is handled by EnvironmentEvaluatorCallback during trainer.fit().
         return {}
-
-
-@register_component("OnlineRLRunner")
-class OnlineRLRunner(BaseParadigmRunner):
-    """Runs the online RL training loop for simulator-based agents.
-
-    Executes one resolved method through its declared backend.
-    """
-
-    def run(self, cfg, context):
-        from src.app.core.execution import execute_backend
-        return execute_backend(cfg, context)

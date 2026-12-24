@@ -3,7 +3,6 @@
 Implements domain-independent interfaces for supervised learning:
 - SupervisedDataModule: Manages PyTorch DataLoader instances for train/val/test.
 - ClassificationEvalProtocol: Domain-agnostic evaluation computing AUC-ROC, AUPRC, F1, and loss.
-- SupervisedRunner: Orchestrates model training using standard PyTorch Lightning Trainer.
 """
 
 from __future__ import annotations
@@ -19,7 +18,7 @@ import torch.nn as nn
 from sklearn.metrics import auc, f1_score, precision_recall_curve, roc_auc_score
 from torch.utils.data import DataLoader
 
-from src.app.core.interfaces import BaseDataModule, BaseEvalProtocol, BaseParadigmRunner
+from src.app.core.interfaces import BaseDataModule, BaseEvalProtocol
 from src.app.core.paradigm_loader import register_component
 
 log = logging.getLogger(__name__)
@@ -266,21 +265,3 @@ class ClassificationEvalProtocol(BaseEvalProtocol):
         sig = inspect.signature(model.forward)
         filtered_kwargs = {k: v for k, v in kwargs.items() if k in sig.parameters and v is not None}
         return model(x, **filtered_kwargs)
-
-
-# ---------------------------------------------------------------------------
-# 3. Generic Supervised Runner
-# ---------------------------------------------------------------------------
-
-
-@register_component("SupervisedRunner")
-class SupervisedRunner(BaseParadigmRunner):
-    """Domain-independent runner for supervised learning tasks.
-
-    Provides a standard training loop utilizing PyTorch Lightning Trainer,
-    handling optimizer stepping, epoch scheduling, and metric logging.
-    """
-
-    def run(self, cfg, context):
-        from src.app.core.execution import execute_backend
-        return execute_backend(cfg, context)

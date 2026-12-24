@@ -113,12 +113,13 @@ _COMPOSITION_SOURCE = ContextVar("theta_composition_source", default=None)
 _RECORDING = ContextVar("theta_config_recording", default=None)
 
 
-def _resolver(paths, config_root):
-    """Hydra rebuilds its sources several times per composition; one discovery read shares their resolver."""
+def shared_resolver(paths, config_root=None):
+    """The resolver for a workspace. One discovery read shares it: building one maps every package profile,
+    and Hydra alone rebuilds its sources several times per composition."""
     snapshot = current_snapshot()
     if snapshot is None:
         return ConfigResolver(paths, config_root=config_root)
-    key = ("config_resolver", paths, str(config_root or ""))
+    key = ("config_resolver", paths, str(config_root or paths.profiles))
     if key not in snapshot.values:
         snapshot.values[key] = ConfigResolver(paths, config_root=config_root)
     return snapshot.values[key]
@@ -136,7 +137,7 @@ def configuration_context(paths, config_root=None):
             if (paths.profiles / group).exists():
                 raise ConfigurationError(f"{paths.profiles / group} is not read: config group {group} lives in "
                                          f"{paths.relative(folder)}/. Move its contents there.")
-    resolver = _resolver(paths, config_root)
+    resolver = shared_resolver(paths, config_root)
     resolver.validate()
     token = _COMPOSITION_SOURCE.set(resolver.search_uri())
     try:
@@ -341,7 +342,7 @@ class ConfigResolver:
 def resolver_from_uri(value):
     context = json.loads(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)))
     config_root = context.pop("config_root", None)
-    return _resolver(WorkspacePaths(**context), config_root)
+    return shared_resolver(WorkspacePaths(**context), config_root)
 
 
 def register_results_resolver():

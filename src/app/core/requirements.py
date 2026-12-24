@@ -48,11 +48,9 @@ RULE_SCHEMA = {
 
 def rule_error(rule) -> str | None:
     """Describe what is wrong with one declared rule, or return None."""
-    import jsonschema
-    try:
-        jsonschema.validate(rule, RULE_SCHEMA)
-    except jsonschema.ValidationError as exc:
-        return exc.message
+    from src.app.core.manifest_schema import schema_error
+    if error := schema_error(rule, RULE_SCHEMA):
+        return error.message
     if ("config" in rule) == ("kind" in rule):
         return "a rule names exactly one of config or kind"
     if "config" in rule:

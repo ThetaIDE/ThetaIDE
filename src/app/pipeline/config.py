@@ -188,8 +188,8 @@ def load_model_base_config(model_name: str, config_dir=None, *, paths=None) -> d
 
     from src.app.workspace import WorkspacePaths
     paths = paths or (WorkspacePaths.for_process() if config_dir is None else WorkspacePaths.from_config_root(Path(config_dir).parent))
-    from src.app.config_resolution import ConfigResolver
-    resolver = ConfigResolver(paths, config_root=Path(config_dir).parent if config_dir else None)
+    from src.app.config_resolution import shared_resolver
+    resolver = shared_resolver(paths, config_root=Path(config_dir).parent if config_dir else None)
     resolved = resolver.resolve(f"model/{model_name}.yaml")
     if resolved is None:
         matches = [selector for selector in resolver.selectors("model") if Path(selector).stem == model_name]
@@ -519,8 +519,8 @@ def resolve_experiment_config_name(exp_input: str, *, paths=None, config_dir=Non
     """Resolve an experiment name (e.g. 'group_run' or 'group/run')
     to its experiment selector relative to the experiment config group."""
     paths = paths or WorkspacePaths.for_process()
-    from src.app.config_resolution import ConfigResolver
-    resolver = ConfigResolver(paths, config_root=config_dir)
+    from src.app.config_resolution import shared_resolver
+    resolver = shared_resolver(paths, config_root=config_dir)
     clean_input = exp_input[:-5] if exp_input.endswith(".yaml") else exp_input
     if resolver.resolve(f"experiment/{clean_input}.yaml"):
         return clean_input

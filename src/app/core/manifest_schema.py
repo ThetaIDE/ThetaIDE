@@ -341,6 +341,26 @@ def validate_config_selectors(data: Dict[str, Any]) -> None:
         config_selector(value)
 
 
+_VALIDATORS: Dict[int, Any] = {}
+
+
+def schema_error(instance: Any, schema: Dict[str, Any]) -> Any:
+    """The error ``jsonschema.validate`` would raise for ``instance``, or None.
+
+    ``schema`` is one of Theta's own module-level schemas. ``jsonschema.validate`` checks the schema itself
+    on every call, which took most of the time of reading the installed packages; here that happens once.
+    """
+    from jsonschema.exceptions import best_match
+    from jsonschema.validators import validator_for
+
+    validator = _VALIDATORS.get(id(schema))
+    if validator is None:
+        kind = validator_for(schema)
+        kind.check_schema(schema)
+        validator = _VALIDATORS[id(schema)] = kind(schema)
+    return best_match(validator.iter_errors(instance))
+
+
 def validate_manifest_data(data: Dict[str, Any]) -> Tuple[bool, str | None]:
     """Validate component manifest dictionary against schema.
 
@@ -386,14 +406,11 @@ def validate_manifest_data(data: Dict[str, Any]) -> Tuple[bool, str | None]:
             return False, f"Export {name!r} must come from a declared payload implementation, not {file!r}"
     # Try standard jsonschema library first
     try:
-        import jsonschema
-
-        try:
-            jsonschema.validate(instance=data, schema=COMPONENT_MANIFEST_SCHEMA)
-            error = reference_error(data)
-            return error is None, error
-        except jsonschema.ValidationError as err:
+        err = schema_error(data, COMPONENT_MANIFEST_SCHEMA)
+        if err is not None:
             return False, f"Manifest schema validation error at '{'.'.join(str(p) for p in err.path)}': {err.message}"
+        error = reference_error(data)
+        return error is None, error
     except ImportError:
         pass
 

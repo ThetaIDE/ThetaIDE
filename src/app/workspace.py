@@ -84,6 +84,23 @@ class NotAWorkspace(ValueError):
     """The folder has no ``.thetaide/workspace.json`` of the current layout."""
 
 
+def _package_manifests(root):
+    """The package manifests under ``root``. A package's own folders are not searched: discovery runs
+    before nearly every operation, and packages can hold thousands of files."""
+    import json
+    if any(part in ("__pycache__", ".git", "node_modules") for part in Path(root).parts):
+        return
+    for directory, names, files in os.walk(root):
+        if ".theta_component.json" in files:
+            manifest = Path(directory, ".theta_component.json")
+            yield manifest
+            try:
+                if json.loads(manifest.read_text()).get("storage_version") == STORAGE_VERSION:
+                    names.clear()
+            except (ValueError, OSError, AttributeError): pass
+        names[:] = [name for name in names if name not in ("__pycache__", ".git", "node_modules")]
+
+
 @dataclass(frozen=True)
 class WorkspacePaths:
     root: Path
@@ -169,16 +186,8 @@ class WorkspacePaths:
     def provider_config(self, package): return package.root / "configs"
 
     def config_resolver(self):
-        from src.app.config_resolution import ConfigResolver
-        from src.app.core.provider_discovery import current_snapshot
-        snapshot = current_snapshot()
-        if snapshot is None:
-            return ConfigResolver(self)
-        # One read operation shares one resolver; building it maps every package profile.
-        key = ("config_resolver", self)
-        if key not in snapshot.values:
-            snapshot.values[key] = ConfigResolver(self)
-        return snapshot.values[key]
+        from src.app.config_resolution import shared_resolver
+        return shared_resolver(self)
 
     def config_searchpath(self):
         resolver = self.config_resolver()
@@ -332,9 +341,8 @@ class WorkspacePaths:
         snapshot = current_snapshot()
         if snapshot is not None and self in snapshot.manifests:
             return list(snapshot.manifests[self])
-        candidates = sorted({p.resolve() for root in self.component_roots if root.is_dir()
-                       for p in root.rglob(".theta_component.json")
-                       if not any(part in ("__pycache__", ".git", "node_modules") for part in p.parts)}, key=lambda p: (len(p.parts), str(p)))
+        candidates = sorted({p.resolve() for root in self.component_roots for p in _package_manifests(root)},
+                            key=lambda p: (len(p.parts), str(p)))
         candidates += [(root / ".theta_component.json").resolve() for root in self.linked_packages
                        if (root / ".theta_component.json").is_file()]
         result, package_roots = [], []
