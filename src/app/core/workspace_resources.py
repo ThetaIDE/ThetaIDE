@@ -1,9 +1,11 @@
 """Workspace resource directories that packages declare they read.
 
-A package declares ``"workspace_resources": {"<name>": {"depth": N, "path": "<dir>"}}``.
-The user's entries live in the workspace's folder for the resource (``WorkspacePaths.resource``); ``path`` optionally names the
-package's own entries. An entry is a directory ``depth`` levels below a root,
-identified by its relative POSIX path (for example ``cartpole/default``). A
+A package declares ``"workspace_resources": {"<name>": {"depth": N, "path": "<dir>", "files": [...]}}``.
+``path`` optionally names the package's own entries. Entries the user adds for packages they did not
+author live in the workspace's folder for the resource (``WorkspacePaths.resource``). An entry is a
+directory ``depth`` levels below a root, identified by its relative POSIX path (for example
+``cartpole/default``). ``files`` optionally names the files every entry must hold: one without them is
+not offered, and selecting it says what is missing. A
 parameter with ``{"x-theta-resource": "<name>"}`` is a picker of these entries.
 Core attaches no meaning to a name or its entries.
 """
@@ -44,6 +46,16 @@ def depth(name, paths=None) -> int:
     return depths.pop()
 
 
+def missing_files(name, directory, paths=None) -> dict[str, list[str]]:
+    """Package ID -> the files it requires of every ``name`` entry that ``directory`` lacks."""
+    found = {}
+    for package, declaration in declarations(paths).get(name, []):
+        missing = [file for file in declaration.get("files", []) if not (Path(directory) / file).is_file()]
+        if missing:
+            found[package.id] = missing
+    return found
+
+
 def _entries_at(root: Path, levels: int):
     if not root.is_dir():
         return []
@@ -60,7 +72,23 @@ def _entries_at(root: Path, levels: int):
 
 
 def entries(name, paths=None) -> dict[str, Path]:
-    """Entry ID -> directory across every root. Differing duplicates are an error."""
+    """Entry ID -> directory of the complete entries across every root. Differing duplicates are an error."""
+    return {item: directory for item, directory in _all_entries(name, paths).items()
+            if not missing_files(name, directory, paths)}
+
+
+def incomplete_entries(name, paths=None) -> dict[str, str]:
+    """Entry ID -> what an entry that ``entries`` leaves out is missing."""
+    problems = {item: missing_files(name, directory, paths) for item, directory in _all_entries(name, paths).items()}
+    return {item: _describe(name, item, missing) for item, missing in problems.items() if missing}
+
+
+def _describe(name, entry_id, missing):
+    return f"The {name} entry {entry_id!r} is incomplete: " + "; ".join(
+        f"{package} needs {', '.join(files)}" for package, files in sorted(missing.items()))
+
+
+def _all_entries(name, paths=None) -> dict[str, Path]:
     from src.app.core.provider_catalog import content_hash
     paths = paths or WorkspacePaths.for_process()
     levels = depth(name, paths)
@@ -80,9 +108,11 @@ def entry(name, entry_id, paths=None) -> Path:
     if not isinstance(entry_id, str) or not entry_id or "\\" in entry_id or Path(entry_id).is_absolute() \
             or any(part in ("", ".", "..") for part in entry_id.split("/")):
         raise ValueError(f"Invalid {name} entry: {entry_id!r}")
-    found = entries(name, paths).get(entry_id)
+    found = _all_entries(name, paths).get(entry_id)
     if found is None:
         raise ValueError(f"No {name} entry {entry_id!r}")
+    if missing := missing_files(name, found, paths):
+        raise ValueError(_describe(name, entry_id, missing))
     return found
 
 

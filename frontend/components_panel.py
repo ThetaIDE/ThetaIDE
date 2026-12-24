@@ -20,6 +20,7 @@ from src.app.workspace import WorkspacePaths
 from .config_tree import ConfigTreeWidget
 from .config_viewer import ConfigViewer
 from .document_tabs import DocumentTabs
+from .trash import move_to_trash
 from .widgets import YamlHighlighter, label
 
 
@@ -108,6 +109,7 @@ class ComponentsPanel(QWidget):
         self.viewer.edit_code_requested.connect(self.open_active_component_in_editor)
         self.viewer.export_component_requested.connect(self.prompt_export_active_component)
         self.viewer.delete_component_requested.connect(self.prompt_delete_active_component)
+        self.viewer.override_requested.connect(self.edit_override)
         self.components_tree.refresh_requested.connect(self._reload_active_config)
         if self.btn_save is not None:
             self.viewer.dirty_changed.connect(self.btn_save.setEnabled)
@@ -221,6 +223,18 @@ class ComponentsPanel(QWidget):
             self.document_tabs.show_document(rel_path, file_path.stem, rel_path, new_tab=new_tab)
         self._update_raw_yaml_view()
         return True
+
+    def edit_override(self, rel_path):
+        """Open the user's version of an installed component's config file, copying it first if there is none."""
+        from src.app.components.configuration import ConfigurationFiles
+        paths = WorkspacePaths.from_config_root(self.components_tree.root_dir)
+        try:
+            target = ConfigurationFiles(paths).create_override(rel_path)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Could not copy the settings", str(exc))
+            return
+        self.components_tree.populate(ensure_expanded=Path(rel_path).parent.as_posix())
+        self._activate_tab(rel_path, target)
 
     def close_current_tab(self):
         return self.document_tabs.close_current_tab()
@@ -360,7 +374,7 @@ class ComponentsPanel(QWidget):
                 installer = self.hub_client.installer if self.hub_client else self.components_tree._get_installer()
                 installer.uninstall_by_metadata(assets["meta"])
             else:
-                target_cfg.unlink()
+                move_to_trash(target_cfg)
         except Exception as exc:
             QMessageBox.warning(self, "Uninstall failed" if is_hub else "Delete failed", str(exc))
             return

@@ -45,6 +45,7 @@ from .config_model import (
 )
 from .document_tabs import DocumentTree
 from .sidetabs import svg_icon
+from .trash import move_to_trash
 from .tree_tools import (
     TOOL_ICON_COLORS,
     DraggableToolButton,
@@ -1024,7 +1025,7 @@ class ConfigTreeWidget(FileTreeWidget):
 
     def location(self, rel_path) -> Path:
         """The workspace path of a tree path (a selector or folder such as ``experiment/cartpole``):
-        under ``experiments/`` for the experiment group, else under the profiles folder."""
+        under ``experiments/`` for the experiment group, else in the overrides."""
         rel_path = Path(str(rel_path)).as_posix().strip("/")
         return self._workspace_paths().config_location(rel_path) if rel_path not in ("", ".") else self.root_dir
 
@@ -1034,7 +1035,7 @@ class ConfigTreeWidget(FileTreeWidget):
             return ""
         selector = self._workspace_paths().config_selector(path)
         if selector is None:
-            raise ValueError(f"{path} is not in the workspace's experiments or profiles")
+            raise ValueError(f"{path} is not in the workspace's experiments or overrides")
         return selector
 
     def _config_file(self, rel_path) -> Path:
@@ -1088,10 +1089,11 @@ class ConfigTreeWidget(FileTreeWidget):
         """Subdirectories and YAML files of a config folder, including package profiles."""
         subdirs, files = {}, {}
         if dir_path.is_dir():
+            workflows = self._workspace_paths().workflows  # The Workflows panel lists these.
             for path in dir_path.iterdir():
                 if path.suffix in (".yaml", ".yml") and path.is_file():
                     files[path.name] = path
-                elif not path.name.startswith(".") and path.is_dir():
+                elif not path.name.startswith(".") and path.is_dir() and path != workflows:
                     subdirs[path.name] = path
         prefix = self._config_dir_selector(dir_path)
         for selector, file in getattr(self, "_package_profiles", {}).items():
@@ -1485,7 +1487,8 @@ class ConfigTreeWidget(FileTreeWidget):
         exp_dir = self.location("experiment")
         if not exp_dir.exists():
             return []
-        groups = [p.name for p in exp_dir.iterdir() if p.is_dir() and not p.name.startswith(".")]
+        workflows = self._workspace_paths().workflows
+        groups = [p.name for p in exp_dir.iterdir() if p.is_dir() and p != workflows and not p.name.startswith(".")]
         return sorted(groups)
 
     def get_active_group(self) -> str | None:
@@ -1555,6 +1558,11 @@ class ConfigTreeWidget(FileTreeWidget):
 
             exp_dir = self.location("experiment")
             target_group_dir = exp_dir / raw_name
+            if target_group_dir == self._workspace_paths().workflows:
+                QMessageBox.warning(self, "Reserved Name", f"'{raw_name}' is the folder of the Workflows panel. Choose another name.")
+                self._committing_group = False
+                editor.setFocus()
+                return
             if target_group_dir.exists():
                 QMessageBox.warning(self, "Group Already Exists", f"A group named '{raw_name}' already exists.")
                 self._committing_group = False
@@ -1943,7 +1951,7 @@ class ConfigTreeWidget(FileTreeWidget):
         if blocked:
             return False, blocked
         try:
-            path.unlink()
+            move_to_trash(path)
         except OSError as exc:
             return False, str(exc)
         if self.current_rel_path == rel_path:
@@ -1958,7 +1966,7 @@ class ConfigTreeWidget(FileTreeWidget):
         """Rename a config, keeping experiment_id in step. Returns (new_rel, error)."""
         path = self._config_file(rel_path)
         if self._get_installer().is_installed_file(path):
-            return None, "Hub component files are read-only. Make a component copy to edit them."
+            return None, "An installed component's files are read-only. Edit your version of its settings, or make a component copy."
         new_name = (new_name or "").strip()
         if not new_name:
             return None, "Give the file a name."
@@ -2086,7 +2094,7 @@ class ConfigTreeWidget(FileTreeWidget):
         source = self._config_file(rel_path)
         target_dir = self.location(target_dir_rel)
         if self._get_installer().is_installed_file(source):
-            return None, "Hub component files are read-only. Make a component copy to edit them."
+            return None, "An installed component's files are read-only. Edit your version of its settings, or make a component copy."
         if self.mode != "components":
             return None, "YAML moves are only available in the Components tree."
         if not source.is_file() or source.suffix.lower() not in (".yaml", ".yml"):
@@ -2134,7 +2142,7 @@ class ConfigTreeWidget(FileTreeWidget):
         if blocked:
             return False, blocked
         try:
-            shutil.rmtree(target)
+            move_to_trash(target)
         except OSError as exc:
             return False, str(exc)
         if self.current_rel_path and (self.current_rel_path == rel_path or self.current_rel_path.startswith(rel_path + "/")):
@@ -2174,8 +2182,7 @@ class ConfigTreeWidget(FileTreeWidget):
             return
         answer = QMessageBox.question(
             self, "Delete config",
-            f"Delete {rel_path}?\n\nThis file is tracked in git; deleting it here "
-            f"removes it from your working tree.",
+            f"Move {rel_path} to the system Trash?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -2194,7 +2201,7 @@ class ConfigTreeWidget(FileTreeWidget):
             return
         answer = QMessageBox.question(
             self, "Delete configs",
-            f"Delete these {len(rel_paths)} files?\n\n" + "\n".join(rel_paths),
+            f"Move these {len(rel_paths)} files to the system Trash?\n\n" + "\n".join(rel_paths),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -2256,8 +2263,7 @@ class ConfigTreeWidget(FileTreeWidget):
         answer = QMessageBox.question(
             self,
             "Delete folder",
-            f"Delete folder '{rel_path}' and all contents ({files_count} items)?\n\n"
-            f"This removes the folder from your working tree.",
+            f"Move folder '{rel_path}' and all contents ({files_count} items) to the system Trash?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -2394,7 +2400,7 @@ class ConfigTreeWidget(FileTreeWidget):
         if Path(cat).parts[:1] == ("experiment",):
             QMessageBox.information(self, "New Experiment", "Create experiments in the Experiments tree.")
             return
-        if (self.root_dir / cat).resolve().is_relative_to(self.root_dir.resolve() / "workflow"):
+        if Path(cat).parts[:1] == ("workflow",):
             QMessageBox.information(self, "New Workflow", "Create workflows in the Workflows panel.")
             return
 

@@ -832,7 +832,7 @@ class SettingsView(QWidget):
                             help_text="Hover over the left edge to reveal the sidebar.")
         self.start_panel_combos = {}
         for key, title, help_text in (
-            ("reopen_panel", "Panel on reopen", "The panel Theta shows when you open it or reopen its running window."),
+            ("reopen_panel", "Panel on reopen", "The panel Theta shows when you bring its running window back."),
             ("restart_panel", "Panel on restart", "The panel Theta shows after Restart ThetaIDE or Reload."),
         ):
             combo = QComboBox()
@@ -1784,8 +1784,24 @@ class SettingsView(QWidget):
         environment.add_widget(self.window.settings_backend_status)
         layout.addWidget(environment)
         layout.addWidget(self._build_resource_budget_card())
+        layout.addWidget(self._build_job_logs_card())
         layout.addWidget(self._build_run_notifications_card())
         return page
+
+    def _build_job_logs_card(self):
+        from src.app.services.job_logs import log_days
+        settings = self.window.settings_manager
+        card = SettingsSection("Job logs", "Run records and results are always kept. When a job starts, the output logs "
+                                           "of jobs that finished longer ago than this move to the system Trash.")
+        self.job_log_days = control = QSpinBox()
+        control.setObjectName("training_job_log_days")
+        control.setRange(0, 3650)
+        control.setSuffix(" days")
+        control.setSpecialValueText("Forever")
+        control.setValue(log_days(settings.settings_path))
+        control.valueChanged.connect(lambda value: settings.set("training", "job_log_days", value))
+        card.add_setting("Keep job logs for", control, compact=True)
+        return card
 
     def _build_resource_budget_card(self):
         from src.app.services.resource_budget import ResourceBudget, host_capacity, learned_usage, GIB
@@ -1994,6 +2010,7 @@ class SettingsView(QWidget):
 
     def refresh_styles(self):
         """Theme refresh: update custom styles, icons, and colors."""
+        self._refresh_pane_icons()
         panel_col = theme_color("panel")
         surface_col = theme_color("surface")
         border_col = theme_color("border")
@@ -2010,7 +2027,6 @@ class SettingsView(QWidget):
                 border-right: 1px solid {border_col};
             }}
             QToolButton#settingsSideTab {{
-        self._refresh_pane_icons()
                 text-align: left;
                 padding-left: 12px;
                 border: 1px solid transparent;

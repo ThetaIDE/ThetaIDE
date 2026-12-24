@@ -115,6 +115,18 @@ class TestDocumentationPlugin(unittest.TestCase):
         self.assertIsNone(instance.panel)
         self.assertIsNone(instance.context)
 
+    def test_a_plugin_panel_offers_icons(self):
+        """A choice saved while the plugin was off applies as its panel appears."""
+        self.window.settings_manager.set("sidebar", "icons", "documentation", "documentation_lined")
+        self.window.plugin_manager.enable_plugin("documentation")
+        entry = self.window.tabs.tabs["documentation"]
+        self.assertEqual(entry["icon"], "documentation_lined")
+        self.assertEqual([option.name for option in entry["icon_options"]],
+                         ["documentation", "documentation_lined", "documentation_simple"])
+        context = self.window.plugin_manager.instances["documentation"].context
+        with self.assertRaisesRegex(ValueError, "must include"):
+            context.add_sidebar_tab("other", QWidget(), "Other", icon_name="file", icon_options={"folder": "Folder"})
+
     def test_cannot_uninstall_core_plugin(self):
         """Core plugins ship with the IDE and cannot be deleted via uninstall."""
         manager = self.window.plugin_manager

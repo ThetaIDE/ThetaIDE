@@ -137,9 +137,11 @@ class TestSettingsViewStructureAndNavigation(unittest.TestCase):
         page = self.settings.page_widgets["appearance"]
         sections = [page.layout().itemAt(index).widget() for index in range(page.layout().count())]
         self.assertEqual([section.title_label.text() for section in sections],
-                         ["Themes", "Typography", "Layout"])
+                         ["Themes", "Typography", "Sidebar", "Layout"])
         self.assertTrue(sections[1].isAncestorOf(self.window.zoom_percent_label))
-        self.assertTrue(sections[2].isAncestorOf(self.settings.reload_button_toggle))
+        self.assertTrue(sections[3].isAncestorOf(self.settings.reload_button_toggle))
+        for pane_slider in self.window.pane_sliders.values():
+            self.assertTrue(sections[2].isAncestorOf(pane_slider))
 
         slider = next(iter(self.window.pane_sliders.values()))
         row = slider.parentWidget()
@@ -148,6 +150,23 @@ class TestSettingsViewStructureAndNavigation(unittest.TestCase):
         self.assertTrue(row.property("configBoxBody"))
         self.assertEqual(caption.x(), 0)
         self.assertEqual(slider.geometry().right(), row.rect().right())
+
+    def test_choosing_a_panel_icon_updates_the_sidebar_and_settings(self):
+        sm, tabs = self.window.settings_manager, self.window.tabs
+        self.assertEqual({pid for pid, buttons in self.settings.pane_icon_buttons.items() if buttons},
+                         {pid for pid, entry in tabs.tabs.items() if entry["icon_options"]})
+        buttons = self.settings.pane_icon_buttons["config"]
+        self.assertTrue(buttons["experiment"].isChecked())  # the default
+        before = tabs.tabs["config"]["button"].icon().cacheKey()
+        buttons["config"].click()
+        self.assertEqual(sm.sidebar_icons, {"config": "config"})
+        self.assertEqual(tabs.tabs["config"]["icon"], "config")
+        self.assertNotEqual(tabs.tabs["config"]["button"].icon().cacheKey(), before)
+        self.assertEqual([name for name, button in buttons.items() if button.isChecked()], ["config"])
+
+        sm.set("sidebar", "icons", {})  # settings.toml edited, or a preset applied
+        self.assertEqual(tabs.tabs["config"]["icon"], "experiment")
+        self.assertEqual([name for name, button in buttons.items() if button.isChecked()], ["experiment"])
 
     def test_clicking_the_active_tab_keeps_its_page(self):
         btn = self.settings.tab_buttons["hotkeys"]
@@ -182,7 +201,7 @@ class TestSettingsViewStructureAndNavigation(unittest.TestCase):
             name = entry.get("text") or entry.get("short")
             self.assertLessEqual(visible.count(name), 1, name)
 
-    def test_reopen_and_restart_each_choose_their_own_panel(self):
+    def test_fresh_launch_reopen_and_restart_choose_their_own_panels(self):
         sm, tabs = self.window.settings_manager, self.window.tabs
         reopen = self.settings.start_panel_combos["reopen_panel"]
         restart = self.settings.start_panel_combos["restart_panel"]
@@ -194,8 +213,12 @@ class TestSettingsViewStructureAndNavigation(unittest.TestCase):
         tabs.setCurrentWidget(tabs.tabs["results"]["widget"])
         self.window.save_session()
         self.assertFalse(sm.get("session", "restarting"))
+        tabs.setCurrentWidget(tabs.tabs["config"]["widget"])
         self.window.restore_session()
-        self.assertIs(tabs.currentWidget(), tabs.tabs["terminal"]["widget"])  # a reopen
+        self.assertIs(tabs.currentWidget(), tabs.tabs["results"]["widget"])
+
+        self.window.show_window()
+        self.assertIs(tabs.currentWidget(), tabs.tabs["terminal"]["widget"])
 
         tabs.setCurrentWidget(tabs.tabs["results"]["widget"])
         self.window._frontend_reload_pending = True
@@ -207,7 +230,7 @@ class TestSettingsViewStructureAndNavigation(unittest.TestCase):
         tabs.setCurrentWidget(tabs.tabs["config"]["widget"])
         self.window.restore_session()
         self.assertIs(tabs.currentWidget(), tabs.tabs["results"]["widget"])  # a restart: the last panel
-        self.assertFalse(sm.get("session", "restarting"))  # the next start is a reopen again
+        self.assertFalse(sm.get("session", "restarting"))
 
     def test_startup_zoom_posts_no_status_message_but_user_zoom_does(self):
         """A message posted before the window is visible doesn't hide the status bar's own widgets,

@@ -14,6 +14,7 @@ from functools import partial
 from PyQt6.QtCore import QObject, QRunnable, QThreadPool, pyqtSignal
 
 from src.app.services import catalog, config_service
+from .trash import move_to_trash
 
 Callback = Callable[[Any, "str | None"], None]
 
@@ -209,7 +210,7 @@ class LocalBackend(QObject):
         self._submit(partial(restore_entry, folder=folder), item, callback=callback)
 
     def delete_run(self, group: str, experiment_id: str, callback: Callback):
-        self._submit(partial(catalog.delete_run, workspace=self.paths), group, experiment_id, callback=callback)
+        self._submit(partial(catalog.delete_run, workspace=self.paths), group, experiment_id, move_to_trash, callback=callback)
 
     def rename_results(self, kind: str, group: str, experiment_id: str, new_name: str, callback: Callback):
         from src.app.services.result_rename import rename_results
@@ -219,7 +220,7 @@ class LocalBackend(QObject):
         self._submit(partial(catalog.archive_group, workspace=self.paths), group, destination, callback=callback)
 
     def delete_group(self, group: str, callback: Callback):
-        self._submit(partial(catalog.delete_group, workspace=self.paths), group, callback=callback)
+        self._submit(partial(catalog.delete_group, workspace=self.paths), group, move_to_trash, callback=callback)
 
     def run_metrics(self, group: str, experiment_id: str, agent: str, callback: Callback,
                     version: str | None = None, since: int = 0, *, completed_only=False):
@@ -237,7 +238,7 @@ class LocalBackend(QObject):
         self._submit(partial(catalog.rename_run_file, workspace=self.paths), group, experiment_id, path, new_name, callback=callback)
 
     def delete_run_file(self, group: str, experiment_id: str, path: str, callback: Callback):
-        self._submit(partial(catalog.delete_run_file, workspace=self.paths), group, experiment_id, path, callback=callback)
+        self._submit(partial(catalog.delete_run_file, workspace=self.paths), group, experiment_id, path, move_to_trash, callback=callback)
 
     def wait(self, msecs: int = 30000) -> bool:
         """Block until queued calls finish (tests and shutdown)."""

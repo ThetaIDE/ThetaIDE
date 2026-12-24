@@ -22,12 +22,14 @@ from src.app.pipeline.result_paths import iter_result_versions
 from src.app.pipeline.trial_artifacts import trial_metrics_version
 from src.app.workspace import WorkspacePaths
 from src.app.services.config_service import LaunchError, prepare_launch
+from src.app.services.job_logs import expired, log_days
 from src.app.services.job_store import JobStore
 from src.app.services.metrics import AgentFeed
 from src.app.services.processes import kill_process_tree, process_stats
 from src.app.services.resource_budget import ResourceBudget, ResourcePool, host_capacity, load_training_settings, tree_memory, managed_environment
 from src.app.services.terminal_runs import RUNNER_JOB_VARIABLE, announcements, is_terminal, process_alive, read as read_announcement
 from src.app.telemetry.records import metrics_row
+from .trash import move_together_to_trash
 
 ACTIVE_STATUSES = ("pending", "running")
 FINAL_STATUSES = ("completed", "failed", "cancelled", "error", "interrupted")
@@ -425,7 +427,17 @@ class JobManager(QObject):
         self._start(job)
         return self.public(job)
 
+    def trash_old_logs(self):
+        """Move the logs of long finished jobs to the system Trash. Runs whenever a job starts."""
+        unfinished = {job_id for job_id, job in self.jobs.items() if job.get("status") not in FINAL_STATUSES}
+        try:
+            move_together_to_trash(expired(self.jobs_dir, log_days(self.settings_path), unfinished),
+                                   self.jobs_dir / f"Theta job logs {datetime.now():%Y-%m-%d %H.%M.%S}")
+        except OSError as exc:  # the logs stay, and the next job tries again
+            print(f"Could not clear old job logs: {exc}", file=sys.stderr, flush=True)
+
     def _start(self, job: dict[str, Any]):
+        self.trash_old_logs()
         job_id = job["job_id"]
         request = job.get("request", {})
         process = QProcess(self)

@@ -493,7 +493,8 @@ class MonitorPanel(QWidget):
             if (ticket in self._seen_site_tickets or not job.get('request', {}).get('site_ticket')
                     or job['status'] not in ('completed', 'failed')):
                 continue
-            if (manager.jobs_dir / 'site-launch' / ticket / 'seen').exists():
+            directory = manager.jobs_dir / 'site-launch' / ticket
+            if not directory.is_dir() or (directory / 'seen').exists():  # a cleared record was old, not new
                 self._seen_site_tickets.add(ticket)
             else:
                 unread[ticket] = job

@@ -351,7 +351,7 @@ def test_a_plot_node_plots_each_method_of_this_runs_nodes(tmp_path):
 def test_run_workflow_binds_records_lineage_and_writes_the_figure(tmp_path, monkeypatch):
     from src.app.pipeline.workflow import executor
     paths = WorkspacePaths(tmp_path)
-    workflow = paths.profiles / "workflow" / "G" / "W.yaml"
+    workflow = paths.workflows / "G" / "W.yaml"
     graph(nodes={"online": {"experiment": "G/Online"}, "offline": {"experiment": "G/Offline"},
                  "compare": {"plot": "convergence", "label": "Curves", "params": {"x_quantity": "transitions"}}}
           ).save_yaml(workflow)
@@ -390,7 +390,7 @@ def test_run_workflow_binds_records_lineage_and_writes_the_figure(tmp_path, monk
 def test_a_failed_node_stops_the_workflow_and_is_recorded(tmp_path, monkeypatch):
     from src.app.pipeline.workflow import executor
     paths = WorkspacePaths(tmp_path)
-    graph().save_yaml(paths.profiles / "workflow" / "G" / "W.yaml")
+    graph().save_yaml(paths.workflows / "G" / "W.yaml")
     monkeypatch.setattr(executor, "preflight", lambda g, launches, paths: (Plan(launches, formats={0: (T,)}), []))
 
     def fail(node_id, args, context):
@@ -407,7 +407,7 @@ def test_a_failed_node_stops_the_workflow_and_is_recorded(tmp_path, monkeypatch)
 def test_preflight_problems_stop_the_run_before_any_node(tmp_path, monkeypatch):
     from src.app.pipeline.workflow import executor
     paths = WorkspacePaths(tmp_path)
-    graph().save_yaml(paths.profiles / "workflow" / "G" / "W.yaml")
+    graph().save_yaml(paths.workflows / "G" / "W.yaml")
     monkeypatch.setattr(executor, "preflight", lambda *a, **k: (None, ["Node 'offline': no"]))
     monkeypatch.setattr(executor, "_run_experiment_node", lambda *a: pytest.fail("ran a node"))
     with pytest.raises(ValueError, match="cannot run:\n  Node 'offline': no"):
@@ -445,7 +445,7 @@ def test_the_workflow_command(monkeypatch, capsys):
 def test_a_missing_workflow_lists_the_saved_ones(tmp_path):
     from src.app.pipeline.workflow.executor import load_workflow
     paths = WorkspacePaths(tmp_path)
-    graph().save_yaml(paths.profiles / "workflow" / "G" / "W.yaml")
+    graph().save_yaml(paths.workflows / "G" / "W.yaml")
     with pytest.raises(FileNotFoundError, match=r"Available: \['G/W'\]"):
         load_workflow("G/Nope", paths)
     assert load_workflow("G/W", paths).to_dict() == graph().to_dict()
@@ -456,7 +456,7 @@ def test_the_queue_launch_check_describes_one_job_for_the_workflow_run(tmp_path,
     from src.app.services import config_service
     from src.app.services.config_service import LaunchError, prepare_launch
     paths = WorkspacePaths(tmp_path)
-    graph().save_yaml(paths.profiles / "workflow" / "G" / "W.yaml")
+    graph().save_yaml(paths.workflows / "G" / "W.yaml")
     monkeypatch.setattr(executor, "preflight", lambda g, launches, paths: (Plan(launches), []))
     plan = prepare_launch("workflow", ["G/W", "--stamp", STAMP], workspace=paths)
     assert (plan["experiment"], plan["group"], plan["experiment_id"], plan["agents"], plan["overrides"]) == (

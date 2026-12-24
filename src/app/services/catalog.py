@@ -382,7 +382,8 @@ def _remote_result_record(run_dir: Path, *, workspace=None):
 def _remote_launches(workspace=None):
     """Synced site executions as remote runs: the jobs of one launch share a result folder and one view."""
     from src.app.sites.result_state import launch_view
-    state = _read_json(_workspace(workspace).data_dir / 'site_sync.json')
+    from src.app.sites.storage import syncs_path
+    state = _read_json(syncs_path(_workspace(workspace).root))
     launches = {}
     for site, sync in state.items():
         for record in sync.get('executions', []):
@@ -859,27 +860,25 @@ def archive_group(group: str, destination: str, *, workspace=None) -> None:
     _archive_dirs(_mutable_group_dirs(group, workspace=workspace), destination, workspace=workspace)
 
 
-def delete_group(group: str, *, workspace=None) -> None:
-    """Delete all of a group's folders across the results roots."""
+def delete_group(group: str, discard, *, workspace=None) -> None:
+    """Remove all of a group's folders across the results roots. ``discard(path)`` removes one of them:
+    the desktop moves it to the system Trash."""
     for path in _mutable_group_dirs(group, workspace=workspace).values():
-        shutil.rmtree(path)
+        discard(path)
 
 
-def delete_run(group: str, experiment_id: str, *, workspace=None) -> None:
-    """Delete the run's folders across the results roots."""
+def delete_run(group: str, experiment_id: str, discard, *, workspace=None) -> None:
+    """Remove the run's folders across the results roots, each with ``discard(path)``."""
     logs_dir = _logs_dir(workspace)
     dirs = _mutable_run_dirs(group, experiment_id, workspace=workspace)
     saved = nested_run_names(logs_dir / group / experiment_id)
     for path in dirs.values():
         if not saved:
-            shutil.rmtree(path)
+            discard(path)
             continue
-        for child in path.iterdir():
+        for child in list(path.iterdir()):
             if child.name not in saved:
-                if child.is_dir() and not child.is_symlink():
-                    shutil.rmtree(child)
-                else:
-                    child.unlink()
+                discard(child)
 
 def _readable_run_dirs(group: str, experiment_id: str, *, workspace=None):
     logs_dir = _logs_dir(workspace)
@@ -1034,9 +1033,9 @@ def rename_run_file(group: str, experiment_id: str, path: str, new_name: str, *,
     return (PurePosixPath(path).parent / new_name).as_posix()
 
 
-def delete_run_file(group: str, experiment_id: str, path: str, *, workspace=None) -> None:
-    """Delete a single local artifact belonging to this run."""
-    _mutable_run_file(group, experiment_id, path, workspace=workspace).unlink()
+def delete_run_file(group: str, experiment_id: str, path: str, discard, *, workspace=None) -> None:
+    """Remove a single local artifact belonging to this run with ``discard(path)``."""
+    discard(_mutable_run_file(group, experiment_id, path, workspace=workspace))
 
 
 def read_run_file(group: str, experiment_id: str, path: str, *, workspace=None) -> bytes:

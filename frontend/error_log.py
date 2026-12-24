@@ -19,8 +19,8 @@ _reporter = None
 _fault_stream = None
 
 
-def log_path(state_dir) -> Path:
-    return Path(state_dir) / "logs" / "desktop-errors.log"
+def log_path(paths) -> Path:
+    return paths.state("app_logs") / "desktop-errors.log"
 
 
 def set_reporter(callback):
@@ -40,10 +40,10 @@ def _append(path: Path, text: str):
         pass
 
 
-def install(state_dir) -> Path:
-    """Log uncaught exceptions to ``<state>/logs/desktop-errors.log`` and keep running."""
+def install(paths) -> Path:
+    """Log uncaught exceptions to the workspace's ``desktop-errors.log`` and keep running."""
     global _fault_stream
-    path = log_path(state_dir)
+    path = log_path(paths)
     stderr = sys.__stderr__
     if stderr is None or not stderr.isatty():
         # Native faults (segfaults, Qt aborts) have nowhere to go without a terminal.

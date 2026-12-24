@@ -41,8 +41,7 @@ def alive(pid):
 
 @contextmanager
 def workspace_lock(paths, *, wait=False):
-    # Always anchor the lock in the workspace even when state lives in a custom data directory.
-    lock = paths.root / ".thetaide/lifecycle.lock"
+    lock = paths.running("lifecycle.lock")
     lock.parent.mkdir(parents=True, exist_ok=True)
     with lock.open("a+b") as stream:
         if os.name == "nt":
@@ -92,7 +91,7 @@ def machine_id():
 
 
 def assert_idle(paths, package_id=None):
-    for lease in (paths.root / ".thetaide/provider_leases").glob("*.json"):
+    for lease in paths.running("provider_leases").glob("*.json"):
         record = json.loads(lease.read_text())
         if record.get("machine") != machine_id() or alive(record["pid"]):
             if package_id is None or not record.get("packages") or package_id in record["packages"]:
@@ -107,7 +106,7 @@ def provider_lease(paths, packages=(), purpose="active job"):
         # cannot replace its inputs and need not wait for the job to finish.
         yield None
         return
-    lease = paths.root / ".thetaide/provider_leases" / (uuid.uuid4().hex + ".json")
+    lease = paths.running("provider_leases") / (uuid.uuid4().hex + ".json")
     with workspace_lock(paths, wait=True):
         write_json(lease, {"pid": os.getpid(), "machine": machine_id(), "packages": list(packages), "purpose": purpose})
     try: yield lease
@@ -117,7 +116,7 @@ def provider_lease(paths, packages=(), purpose="active job"):
 class FileTransaction:
     def __init__(self, paths, operation, package_id):
         self.paths = paths
-        self.directory = paths.root / ".thetaide/transactions" / uuid.uuid4().hex
+        self.directory = paths.running("transactions") / uuid.uuid4().hex
         self.journal = self.directory / "journal.json"
         self.record = {"operation": operation, "package": package_id, "status": "preparing", "files": []}
 
@@ -162,7 +161,7 @@ def restore(record):
 
 
 def recover(paths):
-    for journal in (paths.root / ".thetaide/transactions").glob("*/journal.json"):
+    for journal in paths.running("transactions").glob("*/journal.json"):
         record = json.loads(journal.read_text())
         if record["status"] == "active": restore(record)
         remove(journal.parent)

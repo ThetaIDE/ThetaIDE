@@ -319,7 +319,9 @@ def test_path_traversal_rejected(tmp_path, relative):
 
 
 def test_destination_symlink_rejected(tmp_path):
-    (tmp_path / workspace_layout('results')).symlink_to(tmp_path.parent)
+    results = tmp_path / workspace_layout('results')
+    results.parent.mkdir(parents=True)
+    results.symlink_to(tmp_path.parent)
     with pytest.raises(ValueError): safe_path(tmp_path, workspace_layout('results', 'file'))
 
 
@@ -360,7 +362,7 @@ def test_changed_during_transfer_never_published(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match='changed during transfer'):
         transfer.sync(local_root, 'cluster')
     assert not (local_root / (logs / 'events.jsonl').relative_to(remote_root)).exists()
-    assert read_json(local_root / '.thetaide/site_sync.json')['cluster']['error']
+    assert read_json(local_root / '.thetaide/logs/clusters/syncs.json')['cluster']['error']
 
 
 def test_remote_identity_and_local_collision_protection(tmp_path, monkeypatch):

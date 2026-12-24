@@ -16,7 +16,7 @@ from pathlib import Path
 from src.app.core.provider_catalog import DuplicateProvider, get_catalog, owner_selected
 from src.app.core.provider_discovery import current_snapshot
 from src.app.pipeline.exceptions import ConfigurationError
-from src.app.workspace import EXPERIMENT_GROUP, WorkspacePaths
+from src.app.workspace import EXPERIMENT_GROUP, WORKFLOW_GROUP, WorkspacePaths
 
 # Group defaults: one file per experiment folder, at any depth. An experiment gets the group defaults
 # of its own folder and of every folder above it, nearest last (so nearest wins), before its own
@@ -132,9 +132,10 @@ def configuration_context(paths, config_root=None):
         if (paths.profiles / CORE_CONFIG).is_file():
             raise ConfigurationError(f"{paths.profiles / CORE_CONFIG} is Theta's own config; "
                                      f"move your defaults to {paths.relative(paths.experiments)}/{GROUP_DEFAULTS} and delete it.")
-        if (paths.profiles / EXPERIMENT_GROUP).exists():
-            raise ConfigurationError(f"{paths.profiles / EXPERIMENT_GROUP} is not read: experiments live in "
-                                     f"{paths.relative(paths.experiments)}/. Move its contents there.")
+        for group, folder in ((EXPERIMENT_GROUP, paths.experiments), (WORKFLOW_GROUP, paths.workflows)):
+            if (paths.profiles / group).exists():
+                raise ConfigurationError(f"{paths.profiles / group} is not read: config group {group} lives in "
+                                         f"{paths.relative(folder)}/. Move its contents there.")
     resolver = _resolver(paths, config_root)
     resolver.validate()
     token = _COMPOSITION_SOURCE.set(resolver.search_uri())
@@ -268,7 +269,18 @@ class ConfigResolver:
         """Where the workspace's own copy of selector ``relative`` can be, first found wins."""
         for prefix, root in self.user_trees:
             if relative.startswith(prefix):
-                yield root / relative[len(prefix):]
+                file = root / relative[len(prefix):]
+                if self._listed_under(prefix, root, file):
+                    yield file
+
+    def _listed_under(self, prefix, root, file):
+        """Whether ``file`` belongs to the config folder ``root``. Of the live workspace, workflows are not
+        experiments although their folder is among them, and the overrides hold neither group."""
+        if prefix == EXPERIMENT_GROUP + "/":
+            return not file.is_relative_to(self.paths.workflows)
+        if not prefix and root == self.paths.profiles and self.paths.launch_config_snapshot() is None:
+            return file.relative_to(root).parts[0] not in (EXPERIMENT_GROUP, WORKFLOW_GROUP)
+        return True
 
     def _user_selectors(self):
         """Selectors of the workspace's own config files."""
@@ -277,12 +289,8 @@ class ConfigResolver:
                 continue
             for file in root.rglob("*"):
                 if file.is_file() and file.suffix in (".yaml", ".yml"):
-                    relative = file.relative_to(root).as_posix()
-                    # The experiments of the live workspace come from their own tree only.
-                    if not prefix and root == self.paths.profiles and relative.startswith(EXPERIMENT_GROUP + "/") \
-                            and self.paths.launch_config_snapshot() is None:
-                        continue
-                    yield prefix + relative
+                    if self._listed_under(prefix, root, file):
+                        yield prefix + file.relative_to(root).as_posix()
 
     def resolve_file(self, file):
         """Find the effective selector for a file using config roots and declared sources."""

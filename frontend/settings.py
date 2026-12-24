@@ -87,9 +87,9 @@ visible = [
     "console",
 ]
 
-# Panel shown when Theta opens: "last" returns to the panel you left, or name a
-# panel id from order (e.g. "terminal"). reopen_panel applies when you open Theta;
-# restart_panel when Theta restarts itself (Restart ThetaIDE, the Reload button).
+# A fresh launch restores the last panel saved for the workspace. For a running
+# window (reopen_panel) or Restart ThetaIDE and Reload (restart_panel), choose
+# "last" to keep the last panel or use a panel id such as "terminal".
 reopen_panel = "last"
 restart_panel = "last"
 
@@ -174,6 +174,8 @@ memory_percent = 75
 # Maximum active training workers across experiments, seeds and trials. 0 = automatic.
 max_parallel = 0
 threads_per_job = 2
+# Days a finished job's output log is kept before it moves to the system Trash. 0 = forever.
+job_log_days = 30
 
 [shortcuts]
 # Application-wide keyboard shortcuts (customizable in Settings -> Hotkeys).
@@ -276,9 +278,7 @@ class SettingsManager(QObject):
 
         self.session_path = None
         if data_dir is not None:
-            p = Path(data_dir)
-            state = p.parent if p.name == "runs" or p.parent.name == ".thetaide" else p
-            self.session_path = state / "settings.toml"
+            self.session_path = Path(data_dir) / "settings.toml"
         self.settings_path = user_settings_path()
         self._data: dict = {}
 

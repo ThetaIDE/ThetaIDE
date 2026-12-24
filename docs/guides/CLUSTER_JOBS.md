@@ -55,7 +55,7 @@ venv/bin/python -m pip check
 
 Some clusters allow nothing but `salloc` and `sbatch` on the login node: no transfers, helpers or status commands. On such a site, point `connection.host` at an SSH alias for a compute node you hold, and keep the login node as a relay only. The alias's `ProxyCommand` runs `ssh -W <node>:22 <login>`, so the stream passes through the login node encrypted and every Theta command, rsync and `sbatch` runs on the node. The compute node needs the scheduler's client commands (`sbatch`, `sacct`, `squeue`) and the site's Python. Borrow the node for each operation and give it back afterwards: request it with `salloc --no-shell`, record its node where the alias reads it, run the launch or sync, then `scancel` it from the node. A small script in the site package can wrap those steps. The batch submission job stays a separate `sbatch` job, so releasing the borrowed node never interrupts a submission. Desktop Run and Sync buttons do not borrow a node themselves; use the command line for such a site.
 
-The local sync ledger (`.thetaide/site_transfers.json`) keys files by `host:remote_root:path`. If you change a site's `connection.host`, rewrite the old host prefix in the ledger once, or sync will refuse to overwrite the files it already fetched ("Local output collision").
+The local sync ledger (`.thetaide/logs/clusters/transfers.json`) keys files by `host:remote_root:path`. If you change a site's `connection.host`, rewrite the old host prefix in the ledger once, or sync will refuse to overwrite the files it already fetched ("Local output collision").
 
 ### Datasets
 
@@ -64,11 +64,11 @@ Datasets are excluded by default. Declare only required input copies in the site
 ```yaml
 execution:
   inputs:
-    - source: datasets/pilot.csv
-      target: datasets/pilot.csv
+    - source: data/datasets/pilot.csv
+      target: data/datasets/pilot.csv
 ```
 
-Sources are control-project-relative, links/traversal are rejected, and targets must be below `datasets/`. Every push and launch uploads the declared input sources to control storage (a missing source stops the push), and the bundle check accepts a dataset the experiment reads from a declared input target. `site push SITE EXPERIMENT --include-datasets` uploads every dataset instead. Submission stages only declared inputs to work, then the allocation copies them to scratch. Input byte/file/free-space limits apply. Relative runtime paths resolve from scratch.
+Sources are control-project-relative, links/traversal are rejected, and targets must be below `data/datasets/`. Every push and launch uploads the declared input sources to control storage (a missing source stops the push), and the bundle check accepts a dataset the experiment reads from a declared input target. `site push SITE EXPERIMENT --include-datasets` uploads every dataset instead. Submission stages only declared inputs to work, then the allocation copies them to scratch. Input byte/file/free-space limits apply. Relative runtime paths resolve from scratch.
 
 ## Launch
 
@@ -169,7 +169,7 @@ venv/bin/python run_pipeline.py site status cluster/cpu
 
 The CLI metrics mode defaults to scalars/status/logs; add `--diagnostics` for monitor arrays. Monitor Sync and the file-tree icon always request full results. Results retrieves every owned published artifact. The cluster applies the `--execution`, `--experiment` and `--launch` filters, so a scoped sync never lists unrelated history. Scheduler queries are batched and briefly cached; known terminal states are not queried again.
 
-Cluster Python stderr is retained in `results/sites/<execution_id>/pipeline.err` and in Slurm stderr; `pipeline.log` remains the combined stdout/stderr history. Nested training workers also retain a sibling `.err` file and forward stderr separately, preserving original dependency tracebacks. Error files are published with other metrics/logs and preview as text in Results → Files. Opening a failed run selects a nonempty Python error log, scheduler error preview, or legacy combined pipeline log without requiring a local job ID. Final publication failures are also written to Slurm stderr so they remain diagnosable when payload publication cannot finish.
+Cluster Python stderr is retained in `data/results/sites/<execution_id>/pipeline.err` and in Slurm stderr; `pipeline.log` remains the combined stdout/stderr history. Nested training workers also retain a sibling `.err` file and forward stderr separately, preserving original dependency tracebacks. Error files are published with other metrics/logs and preview as text in Results → Files. Opening a failed run selects a nonempty Python error log, scheduler error preview, or legacy combined pipeline log without requiring a local job ID. Final publication failures are also written to Slurm stderr so they remain diagnosable when payload publication cannot finish.
 
 ## Continue a study
 

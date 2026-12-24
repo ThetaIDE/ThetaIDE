@@ -6,7 +6,7 @@ from PyQt6.QtGui import QKeySequence
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
 from src.app.pipeline.launch_inputs import INPUTS_SNAPSHOT_ENV
-from src.app.workspace import CONFIG_SNAPSHOT_ENV, NotAWorkspace, WorkspacePaths, read_identity, workspace_layout
+from src.app.workspace import CONFIG_SNAPSHOT_ENV, NotAWorkspace, WorkspacePaths, read_identity
 from src.app.workspace_setup import init
 
 from .terminal_reloader import build_reload_command
@@ -17,7 +17,9 @@ def _recent_settings():
 
 
 def desktop_lock(root):
-    lock = QLockFile(str(root / workspace_layout("state", "desktop.lock")))
+    path = WorkspacePaths(root).running("desktop.lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = QLockFile(str(path))
     lock.setStaleLockTime(0)  # Qt still detects a dead owner. An open editor may stay idle indefinitely.
     return lock
 

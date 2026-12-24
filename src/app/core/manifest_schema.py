@@ -103,11 +103,14 @@ COMPONENT_MANIFEST_SCHEMA: Dict[str, Any] = {
                                               "They are valid only in experiments that select it."},
                            "parameter_schema": {"type": "object"}}}},
         "workspace_resources": {"type": "object", "description": "Workspace resource directories the package reads: "
-                                "name -> {path: package directory with its own entries (optional), depth: entry depth}.",
+                                "name -> {path: package directory with its own entries (optional), depth: entry depth, "
+                                "files: files every entry must hold (optional)}.",
                                 "propertyNames": {"pattern": "^[a-z][a-z0-9_]*$"},
                                 "additionalProperties": {"type": "object", "additionalProperties": False, "required": ["depth"],
                                     "properties": {"path": {"type": "string", "minLength": 1},
-                                                   "depth": {"type": "integer", "minimum": 1, "maximum": 4}}}},
+                                                   "depth": {"type": "integer", "minimum": 1, "maximum": 4},
+                                                   "files": {"type": "array", "minItems": 1, "uniqueItems": True,
+                                                             "items": {"type": "string", "pattern": r"^[^/\\]+$"}}}}},
         "exports": {"type": "object", "description": "Public cross-package objects: name -> 'file.py:attribute'.",
                     "propertyNames": {"pattern": r"^[A-Za-z_][A-Za-z0-9_.]*$"},
                     "additionalProperties": {"type": "string", "pattern": r"^[^:]+\.py:[A-Za-z_][A-Za-z0-9_.]*$"}},

@@ -103,6 +103,9 @@ Historical context for earlier ThetaIDE work; commands and paths in these docume
 - [Layer boundary implementation status](archive/LAYER_BOUNDARY_IMPLEMENTATION_STATUS.md) — November 2026 closeout, repository revisions and verification.
 - [Project organization and workspace separation proposal](archive/PROJECT_ORGANIZATION_PLAN.md) — superseded by the layer boundary plan.
 - [Local component development status](archive/LOCAL_COMPONENT_DEVELOPMENT_STATUS.md) — the pre-v3 checkout layout.
+- [Layer boundary handoff prompt](archive/LAYER_BOUNDARY_HANDOFF.md) — November 2026 working instructions for the refactor.
+- [Execution refactor status](archive/EXECUTION_ABSTRACTIONS_STATUS.md) — the November 2026 worker bootstrap, runner contract and backend adapters. [Plan](archive/plans/EXECUTION_ABSTRACTIONS_PLAN.md); [implementation prompt](archive/plans/EXECUTION_ABSTRACTIONS_IMPLEMENTATION_PROMPT.md).
+- [Launch isolation incident](archive/LAUNCH_ISOLATION_INCIDENT_20261119.md) — why launches run from private copies of their inputs.
 - [Configuration integration and training monitor change log](archive/CHANGES_M0_config_integration.md)
 
 ### Archived plans

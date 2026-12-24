@@ -1,7 +1,12 @@
 # Command-Line Workflows
 
-The desktop and terminal use the same experiment pipeline. Run `theta --help` for
-available commands and `theta launch --help` for orchestration overrides.
+The desktop and terminal use the same experiment pipeline. In a new shell, activate
+the virtual environment from the [installation guide](INSTALL.md#2-install) before
+running `theta --help` or `theta launch --help`.
+
+On macOS and Linux, use **Theta → Install 'theta' Command…** to run `theta` from any
+folder without activating the environment. The app links the command into
+`~/.local/bin`. Include that directory in your shell's `PATH`.
 
 ## Workspaces
 

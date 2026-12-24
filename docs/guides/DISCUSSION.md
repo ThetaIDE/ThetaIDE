@@ -50,7 +50,7 @@ Component errors appear in the chart pane.
 
 Right-click a figure in the tree to **Rename…**, **Duplicate** or **Delete…** it. **F2** renames the selected figure and **Delete** (or Backspace) deletes it after confirmation; clicking the parameter box title also renames. Names use letters, digits, spaces, `_` and `-`. Press Enter to apply a rename or Escape to cancel; a name already in use stays in the field with the reason. The discussion text always moves, copies and deletes with its figure. A duplicate is named `<name>_copy`.
 
-Select a folder and click the trash icon, or right-click it and choose **Delete…**, to delete all figures and discussion text in that branch. This includes figures hidden by search or inside collapsed folders. Experiment recipes and run results stay on disk.
+Select a folder and click the trash icon, or right-click it and choose **Delete…**, to delete all figures and discussion text in that branch. Deleted figures, text and documents move to the system Trash. This includes figures hidden by search or inside collapsed folders. Experiment recipes and run results stay on disk.
 
 ## Reports and presentations
 
@@ -110,15 +110,15 @@ Discussion text saves after about half a second without typing, and immediately 
 For experiment `group/subdir/example`, files live in:
 
 ```text
-discussion/group/subdir/example/convergence.yaml
-discussion/group/subdir/example/convergence.md
+data/discussion/group/subdir/example/convergence.yaml
+data/discussion/group/subdir/example/convergence.md
 ```
 
 A stamped run adds its identity below the experiment, for example:
 
 ```text
-discussion/group/subdir/example/20261116-120000/convergence.yaml
-discussion/group/subdir/example/20261116-120000/convergence.md
+data/discussion/group/subdir/example/20261116-120000/convergence.yaml
+data/discussion/group/subdir/example/20261116-120000/convergence.md
 ```
 
 Selecting this run before adding a figure scopes the chart to that run. Selecting another run and adding the same plotter creates a separate figure and discussion.
@@ -134,11 +134,11 @@ params:
 
 Only explicit parameter values are stored. Figure specs are generated when opened and never saved. Discussion text uses the matching `.md` file, created on the first nonempty edit. Adding the same plotter again produces names such as `convergence_2`.
 
-Documents are plain `.tex` files in the same folders, or directly in `discussion/` for top-level documents:
+Documents are plain `.tex` files in the same folders, or directly in `data/discussion/` for top-level documents:
 
 ```text
-discussion/summary.tex
-discussion/group/subdir/example/report.tex
+data/discussion/summary.tex
+data/discussion/group/subdir/example/report.tex
 ```
 
 A document cannot share a name with a figure in the same folder.

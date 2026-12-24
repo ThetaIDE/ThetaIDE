@@ -2,7 +2,7 @@
 
 Without a queue, every caller (the Monitor, a CLI sync, an agent) raced for the transfer lock
 and a loser either failed or blocked without knowing why. Here a caller adds its request to
-`.thetaide/site-sync-queue.json` and waits. Whoever holds the drainer lock runs queued requests
+`logs/clusters/queue.json` in the state folder and waits. Whoever holds the drainer lock runs queued requests
 oldest first until its own request is done, then hands the role to the next waiting caller.
 
 When a sync finishes, every waiting request it covers is answered with that sync's result and
@@ -23,11 +23,11 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import transfer_output
-from .storage import read_json, write_json
+from .storage import clusters, read_json, running, write_json
 
-QUEUE = '.thetaide/site-sync-queue.json'
-QUEUE_LOCK = '.thetaide/site-sync-queue.lock'
-DRAINER_LOCK = '.thetaide/site-sync-drainer.lock'
+QUEUE = 'queue.json'
+QUEUE_LOCK = 'site-sync-queue.lock'
+DRAINER_LOCK = 'site-sync-drainer.lock'
 TERMINAL = ('done', 'satisfied', 'failed', 'cancelled', 'abandoned')
 MODES = {'metrics': 0, 'results': 1}
 SCOPE_KEYS = ('execution_id', 'experiment', 'launch')
@@ -37,12 +37,12 @@ KEEP_SECONDS = 3600  # answered requests stay visible for an hour
 @contextmanager
 def _queue(root):
     """The queue document, read and written under its own short-held lock."""
-    lock = Path(root) / QUEUE_LOCK
+    lock = running(root, QUEUE_LOCK)
     lock.parent.mkdir(parents=True, exist_ok=True)
     with lock.open('a') as stream:
         fcntl.flock(stream, fcntl.LOCK_EX)
         try:
-            path = Path(root) / QUEUE
+            path = clusters(root, QUEUE)
             state = read_json(path) or {}
             state.setdefault('requests', [])
             yield state
@@ -54,7 +54,7 @@ def _queue(root):
 @contextmanager
 def _drainer(root):
     """Yield True to the one process allowed to run syncs, False to everyone else."""
-    path = Path(root) / DRAINER_LOCK
+    path = running(root, DRAINER_LOCK)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('a') as stream:
         try:

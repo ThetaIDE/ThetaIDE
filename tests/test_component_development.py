@@ -148,7 +148,7 @@ def test_context_does_not_write_into_hub_payload(installed_model):
     process, result = cli(root, "context", "original")
     assert process.returncode == 0, result
     context = Path(result["context"])
-    assert context.is_relative_to(root / ".thetaide/components/context")
+    assert context.is_relative_to(root / ".thetaide/archive/components/context")
     assert "Hub originals are read-only" in context.read_text()
     assert not (source / "COMPONENT_CONTEXT.md").exists()
 

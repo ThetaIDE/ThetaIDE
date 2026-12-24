@@ -518,7 +518,7 @@ class ArtifactBrowser(FileTreeWidget):
     def _prompt_delete_targets(self, targets):
         run_key, path = targets[0]
         answer = QMessageBox.question(
-            self, "Delete result file", f"Permanently delete {_results_label()}/{path}?",
+            self, "Delete result file", f"Move {_results_label()}/{path} to the system Trash?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:

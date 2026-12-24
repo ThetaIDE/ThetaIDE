@@ -21,7 +21,8 @@ def test_terminal_snapshot_without_worker_end_marker_is_readable(tmp_path, monke
     (directory / 'metrics.csv').write_text('step,loss\n1,0.5\n')
     remote = dict(group='group', result_experiment_id='run', execution_id='execution',
                   state='running', scheduler_state=scheduler, publication_manifest={'sealed': False})
-    path = tmp_path / '.thetaide/site_sync.json'
+    path = tmp_path / '.thetaide/logs/clusters/syncs.json'
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({'cluster': {'executions': [remote]}}))
     entries = catalog.list_runs(completed_only=True)
     assert entries[0]['finished'] and entries[0]['incomplete_results']

@@ -69,7 +69,7 @@ Schedulers use the SDK (`src.app.api.sites`): `prepare_bundle(root, experiment, 
 
 ## Receipts
 
-Receipts live in `results/sites/<execution>` for every scheduler. Each records the `scheduler_component` that owns it and its `tuner_execution` plan (or `null`); a receipt without either is refused. Scripts use the installed scheduler through these runtime methods; SSH shortcuts use `run_pipeline.py site ssh`.
+Receipts live in `data/results/sites/<execution>` for every scheduler. Each records the `scheduler_component` that owns it and its `tuner_execution` plan (or `null`); a receipt without either is refused. Scripts use the installed scheduler through these runtime methods; SSH shortcuts use `run_pipeline.py site ssh`.
 Schedulers can add `submission_files` to the receipt to include named files next to it in incremental publication and metrics sync. Keep entries to basenames, such as the generated submission script.
 
 ## Installing a scheduler

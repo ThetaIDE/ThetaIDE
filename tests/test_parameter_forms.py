@@ -1064,6 +1064,7 @@ def resource_menu_action(combo, *parts):
 
 def offer_entries(tree, *entries):
     tree.resource_entries = lambda name: list(entries) if name == "lemmas" else pytest.fail(f"unexpected resource {name}")
+    tree.incomplete_resource_entries = lambda name: {}
 
 
 def test_resource_menu_handles_directory_levels_cancellation_and_duplicate_names(viewer):

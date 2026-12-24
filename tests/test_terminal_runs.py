@@ -30,7 +30,7 @@ def composed(tmp_path, monkeypatch):
     monkeypatch.delenv("THETA_CANCEL_DIR", raising=False)
     monkeypatch.setattr(compose, "method_plans", lambda composed: {})
     monkeypatch.setattr(config_service, "describe_launch", lambda composed, plans: dict(DESCRIPTION))
-    return SimpleNamespace(workspace=SimpleNamespace(jobs=tmp_path / "data/runs/jobs"), extra_args=["seed=1"])
+    return SimpleNamespace(workspace=SimpleNamespace(jobs=tmp_path / "data/logs/history/jobs"), extra_args=["seed=1"])
 
 
 def only_announcement(composed):
@@ -204,8 +204,8 @@ def test_desktop_launches_tell_their_pipeline_not_to_announce():
 
 def test_desktop_runner_and_terminal_share_one_job_folder(tmp_path):
     from src.app.workspace import WorkspacePaths
-    assert WorkspacePaths(tmp_path).jobs == (tmp_path / ".thetaide/runs/jobs").resolve()
-    assert WorkspacePaths(tmp_path, tmp_path / "state").jobs == (tmp_path / "state/runs/jobs").resolve()
+    assert WorkspacePaths(tmp_path).jobs == (tmp_path / ".thetaide/logs/history/jobs").resolve()
+    assert WorkspacePaths(tmp_path, tmp_path / "state").jobs == (tmp_path / "state/logs/history/jobs").resolve()
 
 
 def test_macos_process_identity_survives_clock_adjustment(monkeypatch):

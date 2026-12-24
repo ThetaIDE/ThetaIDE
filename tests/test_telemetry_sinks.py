@@ -6,6 +6,7 @@ import pytest
 from src.app import telemetry
 from src.app.services import catalog
 from src.app.workspace import WorkspacePaths
+from workspace_helpers import discard
 
 RECORDER = '''import json
 
@@ -151,7 +152,7 @@ def test_a_declared_results_category_joins_the_run_and_names_its_files(paths):
     kinds = {a["path"]: a["kind"] for a in catalog.run_manifest("g", "e", workspace=paths)["artifacts"]}
     assert kinds["traces/g/e/agent/version_0/run.trace"] == "traces"
     assert kinds["traces/g/e/agent/version_0/notes.txt"] == "report"
-    catalog.delete_run("g", "e", workspace=paths)
+    catalog.delete_run("g", "e", discard, workspace=paths)
     assert not (paths.results / "traces/g/e").exists()
 
 

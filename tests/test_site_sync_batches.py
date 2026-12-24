@@ -195,7 +195,7 @@ def test_ledger_is_written_in_batches_not_once_per_file(tmp_path, monkeypatch):
     ledger_writes = []
     original = transfer.write_json
     def counting(path, value):
-        if path.name == 'site_transfers.json': ledger_writes.append(len(value))
+        if path.name == 'transfers.json': ledger_writes.append(len(value))
         return original(path, value)
     monkeypatch.setattr(transfer, 'write_json', counting)
     assert transfer.sync_objects(local, 'cluster', config, listing)['transferred'] == 6

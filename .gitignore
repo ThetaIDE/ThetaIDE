@@ -22,6 +22,7 @@ venv/
 # Large Data & Logs
 out/
 logs/
+!/tests/fixtures/discussion/data/results/logs/
 plots/
 offline_dataset/
 cache/

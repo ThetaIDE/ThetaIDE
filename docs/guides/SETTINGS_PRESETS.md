@@ -15,7 +15,7 @@ exactly as `settings.toml` spells it, so you can read a preset the way you read 
 | Group | Sections | Notes |
 |---|---|---|
 | Appearance | `[appearance]` | When your theme is a custom one, its colors travel with the preset. |
-| Sidebar layout | `[sidebar]` | Panel order, shown panels, bins, and the panels Theta opens on. |
+| Sidebar layout | `[sidebar]` | Panel order, shown panels, panel icons, bins, and the panels Theta opens on. |
 | Plugins | `[plugins] enabled` | The plugins that are on. Applying the preset turns on exactly these: installed plugins it leaves out are turned off, and missing ones install from Theta Hub. |
 | Hotkeys | `[hotkeys]`, `[shortcuts]` | |
 | Editor | `[editor]`, `[components]` | |

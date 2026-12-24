@@ -357,13 +357,13 @@ def duplicate_figure(figure_path: Path) -> Path:
     return target
 
 
-def delete_figure(figure_path: Path) -> None:
-    """Delete a figure and its discussion text."""
+def delete_figure(figure_path: Path, discard) -> None:
+    """Remove a figure and its discussion text, each with ``discard(path)``."""
     figure_path = Path(figure_path)
     text = discussion_path(figure_path)
-    figure_path.unlink()
+    discard(figure_path)
     if text.is_file():
-        text.unlink()
+        discard(text)
 
 
 def _figure_name(capability_id: str) -> str:

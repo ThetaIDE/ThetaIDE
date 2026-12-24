@@ -11,19 +11,24 @@ STORAGE_VERSION = 3
 # The workspace layout: the only place workspace-relative paths are spelled out.
 # Every other module asks WorkspacePaths (or ``workspace_layout``) for a path.
 # A workspace is any folder whose ``.thetaide/workspace.json`` names this layout version.
-LAYOUT_VERSION = 3
+LAYOUT_VERSION = 5
 WORKSPACE_LAYOUT = {
     # Experiment recipes and group defaults: the files of config group ``experiment``.
     "experiments": "experiments",
-    # Authored packages, one folder each, whatever their kind.
+    # Workflows chain experiments, so config group ``workflow`` is a folder beside the experiment groups.
+    "workflows": "experiments/workflows",
+    # Authored packages, one folder each, whatever their kind. A package keeps its configs, rules and
+    # other resources with its code.
     "components": "components",
-    # Every other config group (site, paradigms, plot, workflow, ...), maintained apart from any package.
-    "profiles": "shared/profiles",
-    # Folders of the resources packages declare in ``workspace_resources`` (rules, world models).
-    "resources": "shared/resources",
-    "datasets": "datasets",
-    "results": "results",
-    "discussion": "discussion",
+    # What the user changes about packages they did not author, and about the app: their versions of
+    # config files (every group but ``experiment`` and ``workflow``)...
+    "profiles": "overrides/configs",
+    # ...and their entries for the resources such packages declare in ``workspace_resources``.
+    "resources": "overrides/resources",
+    # What the app's panels show: inputs, run output, and the discussion of it.
+    "datasets": "data/datasets",
+    "results": "data/results",
+    "discussion": "data/discussion",
     "docs": "docs",
     "scripts": "scripts",
     "state": ".thetaide",
@@ -32,8 +37,30 @@ WORKSPACE_LAYOUT = {
     # this machine's, so the file stays local state.
     "links": ".thetaide/linked_packages.json",
 }
-# The config group whose workspace files live in ``experiments/`` rather than ``shared/profiles/``.
+# Theta's own files, relative to the state folder. Small settings files sit at its top; everything
+# else belongs to one of these folders.
+STATE_LAYOUT = {
+    # Kept until the user removes it: what they archived in the app, packages Theta replaced that held
+    # their edits, retained component packages, and backups made before a large change.
+    "archived_items": "archive/items",
+    "retained_packages": "archive/retained_packages",
+    "collection": "archive/components",
+    "backups": "archive/backups",
+    # What happened: the app's errors, past runs with their jobs, and cluster syncs.
+    "app_logs": "logs/app",
+    "history": "logs/history",
+    "jobs": "logs/history/jobs",
+    "clusters": "logs/clusters",
+    # What plugins save.
+    "plugins": "plugins",
+    # Rebuilt when missing, so it can be deleted at any time.
+    "cache": "cache",
+    # Locks, leases and working copies of processes that are running now.
+    "running": "running",
+}
+# The config groups whose workspace files live in ``experiments/`` rather than ``overrides/configs/``.
 EXPERIMENT_GROUP = "experiment"
+WORKFLOW_GROUP = "workflow"
 # Installed packages belong to the application, not to a workspace: they live in its store,
 # ``src/plugins`` of the application unless THETA_STORE names another (a release build's
 # per-user store, a test's temporary one). Paths below are relative to the store.
@@ -76,8 +103,8 @@ class WorkspacePaths:
 
     @property
     def profiles(self):
-        """The root of the workspace's config groups other than ``experiment``. Inside a launch it is the
-        snapshot taken when the launch started, which holds the experiments too (under ``experiment/``)."""
+        """The root of the user's versions of config files: every group but ``experiment`` and ``workflow``.
+        Inside a launch it is the snapshot taken when the launch started, which holds those two groups too."""
         frozen = self.launch_config_snapshot()
         return frozen if frozen is not None else self.root / WORKSPACE_LAYOUT["profiles"]
 
@@ -88,28 +115,35 @@ class WorkspacePaths:
         return frozen / EXPERIMENT_GROUP if frozen is not None else self.root / WORKSPACE_LAYOUT["experiments"]
 
     @property
+    def workflows(self):
+        """The workspace's workflows: config group ``workflow``. The folder is never an experiment group."""
+        frozen = self.launch_config_snapshot()
+        return frozen / WORKFLOW_GROUP if frozen is not None else self.root / WORKSPACE_LAYOUT["workflows"]
+
+    @property
     def config_trees(self):
         """Where the workspace's own config files live, as (selector prefix, folder) pairs: a selector
-        ``experiment/a/b`` is ``experiments/a/b.yaml``, any other selector a file under ``shared/profiles``."""
-        return ((EXPERIMENT_GROUP + "/", self.experiments), ("", self.profiles))
+        ``experiment/a/b`` is ``experiments/a/b.yaml``, ``workflow/a/b`` is ``experiments/workflows/a/b.yaml``
+        and any other selector a file under ``overrides/configs``. A file belongs to the first folder that holds it."""
+        return ((WORKFLOW_GROUP + "/", self.workflows), (EXPERIMENT_GROUP + "/", self.experiments), ("", self.profiles))
 
     def config_location(self, selector) -> Path:
         """The workspace file for config ``selector`` (``group/name[.yaml]``), whether or not it exists."""
         selector = Path(str(selector)).as_posix()
-        if selector.startswith(EXPERIMENT_GROUP + "/"):
-            return self.experiments / selector[len(EXPERIMENT_GROUP) + 1:]
-        if selector == EXPERIMENT_GROUP:
-            return self.experiments
-        return self.profiles / selector
+        for prefix, folder in self.config_trees:
+            if f"{selector}/" == prefix:
+                return folder
+            if selector.startswith(prefix):
+                return folder / selector[len(prefix):]
+        raise AssertionError("the last tree takes every selector")
 
     def config_selector(self, file):
         """The selector of a workspace config file or folder (``experiment/...`` or ``group/...``), or None."""
         file = Path(file).resolve()
-        experiments, profiles = self.experiments.resolve(), self.profiles.resolve()
-        if file == experiments or file.is_relative_to(experiments):
-            return "/".join((EXPERIMENT_GROUP, *file.relative_to(experiments).parts))
-        if file.is_relative_to(profiles) and file != profiles:
-            return file.relative_to(profiles).as_posix()
+        for prefix, folder in self.config_trees:
+            folder = folder.resolve()
+            if file.is_relative_to(folder):
+                return (prefix + file.relative_to(folder).as_posix()).removesuffix("/.") if prefix or file != folder else None
         return None
 
     def launch_config_snapshot(self):
@@ -161,8 +195,8 @@ class WorkspacePaths:
         return Path(inputs["framework_config"]) if inputs is not None and "framework_config" in inputs else self.application / "src/app/config_defaults"
 
     def config_roots(self):
-        """Folders laid out by selector (``group/name.yaml``): the workspace's profiles, each package's
-        ``configs`` and the core's defaults. The workspace's experiments are in ``experiments``."""
+        """Folders laid out by selector (``group/name.yaml``): the user's versions, each package's
+        ``configs`` and the core's defaults. The workspace's experiments and workflows are in ``experiments``."""
         from src.app.core.provider_catalog import get_catalog
         roots = [self.profiles]
         for package in get_catalog(self).packages:
@@ -202,17 +236,28 @@ class WorkspacePaths:
     @property
     def discussion(self): return self.root / WORKSPACE_LAYOUT["discussion"]
     @property
-    def knowledge_archive(self): return self.data_dir / "archive"
+    def knowledge_archive(self): return self.state("archived_items")
+    def state(self, name, *tail) -> Path:
+        """A path in the state folder: a ``STATE_LAYOUT`` entry followed by ``tail``."""
+        return self.data_dir.joinpath(STATE_LAYOUT[name], *tail)
+    def running(self, *tail) -> Path:
+        """Locks, leases and working copies. Always in the workspace, even when the state folder is
+        elsewhere: every process that uses this workspace has to see the same ones."""
+        return self.root.joinpath(WORKSPACE_LAYOUT["state"], STATE_LAYOUT["running"], *tail)
     @property
     def results_relative(self):
         """The results root as a workspace-relative POSIX path, the prefix of portable result paths."""
         return self.results.relative_to(self.root).as_posix()
     @property
-    def collection(self): return self.data_dir / "components"
+    def collection(self): return self.state("collection")
+    @property
+    def history(self):
+        """The desktop's run records, one folder per run."""
+        return self.state("history")
     @property
     def jobs(self):
         """The training runner's job store, logs and terminal-run announcements."""
-        return self.data_dir / "runs" / "jobs"
+        return self.state("jobs")
     @property
     def bundled_components(self): return self.application / "src/plugins/components/bundled"
     @property
@@ -307,7 +352,7 @@ class WorkspacePaths:
 
     def config_file(self, value: str | Path) -> Path:
         """A workspace config file from a selector (``experiment/a/b``, ``site/arc/turin``) or a path
-        to a YAML file in ``experiments/`` or ``shared/profiles/``."""
+        to a YAML file in ``experiments/`` or ``overrides/configs/``."""
         path = Path(value).expanduser()
         if not path.is_absolute():
             relative = path.as_posix()

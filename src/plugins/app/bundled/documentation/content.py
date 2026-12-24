@@ -77,7 +77,7 @@ ARTICLES: List[DocArticle] = [
 
 <h3>Framework Architecture</h3>
 <ul>
-  <li><b>Hydra Configuration Layer (the workspace's <code>experiments/</code> and <code>shared/profiles/</code>, and package profiles):</b> Declarative, three-tier hierarchical configuration defining environments, agents, models, cluster resources, and experiment recipes.</li>
+  <li><b>Hydra Configuration Layer (the workspace's <code>experiments/</code> and <code>overrides/configs/</code>, and package profiles):</b> Declarative, three-tier hierarchical configuration defining environments, agents, models, cluster resources, and experiment recipes.</li>
   <li><b>In-process pipeline services (<code>src/app/services/</code>) &amp; job manager (<code>frontend/job_manager.py</code>):</b> The app composes and validates configs in-process. A detached runner owns training child processes and queue scheduling; the desktop reconnects to durable status, logs and metrics. There is no HTTP server to start.</li>
   <li><b>Training runtimes:</b> The built-in PyTorch Lightning driver (<code>src/app/train.py</code>) provides automated checkpointing, device acceleration (CUDA/MPS/CPU), and structured logging. Method plugins can declare their own runner entrypoint in each agent profile.</li>
   <li><b>Components from the Theta Hub:</b> A fresh clone provides the framework and generic IDE features without research algorithms, experiment recipes, trained results, or domain environments. Install the components required by an experiment from the <a href="ide://component_hub">Component Hub</a>, or create your own with the <a href="authoring_plugins">Authoring Guide</a>. Each component supplies its own dependencies and integration points.</li>
@@ -112,7 +112,7 @@ ARTICLES: List[DocArticle] = [
 
 <h3>Processes and the files between them</h3>
 <p><a href="diagram:architecture_overview"><img src="diagram:architecture_overview"></a></p>
-<p><i>Training never talks to the IDE except through its stdout. Everything else crosses through files. The highlighted path is the live one: the engine appends telemetry to <code>results/logs</code>, the IDE's file watcher picks it up, and the Monitor redraws. Runs started from the command line land in the same folders, so Results lists them too. The Theta Hub is the only network dependency.</i></p>
+<p><i>Training never talks to the IDE except through its stdout. Everything else crosses through files. The highlighted path is the live one: the engine appends telemetry to <code>data/results/logs</code>, the IDE's file watcher picks it up, and the Monitor redraws. Runs started from the command line land in the same folders, so Results lists them too. The Theta Hub is the only network dependency.</i></p>
 
 <h3>What happens when you launch training</h3>
 <p><a href="diagram:launch_sequence"><img src="diagram:launch_sequence"></a></p>
@@ -129,15 +129,15 @@ ARTICLES: List[DocArticle] = [
   <tr><td><code>src/app/telemetry/</code></td><td>One logging API for every engine: <code>run.log()</code> writes <code>metrics.csv</code> and the <code>events.jsonl</code> live feed.</td></tr>
   <tr><td><code>src/app/core/</code></td><td>Model, plotter, data-module and evaluator registries, the paradigm loader, Lightning builder, callbacks and checkpoints. The canonical agent registry lives in <code>src/app/core/agent_registry.py</code>.</td></tr>
   <tr><td><code>src/app/train.py</code>, component runner entry points</td><td>The built-in Lightning driver and runner entry points provided by installed components.</td></tr>
-  <tr><td>The workspace: <code>experiments/</code>, <code>components/</code>, <code>shared/</code></td><td>Your workspace is a folder of its own, outside the application. <code>experiments/</code> holds your recipes and group defaults; <code>components/</code> holds the packages you author, one folder each with their own profiles; <code>shared/profiles/</code> holds site variants, paradigms, workflows and overrides of package profiles; <code>shared/resources/</code> holds resources such as rules. Managed packages are the application's, shared by every workspace: <code>src/plugins/components/installed</code>; bundled providers ship in <code>src/plugins/components/bundled</code>.</td></tr>
+  <tr><td>The workspace: <code>experiments/</code>, <code>components/</code>, <code>overrides/</code></td><td>Your workspace is a folder of its own, outside the application. <code>experiments/</code> holds your recipes and group defaults; <code>components/</code> holds the packages you author, one folder each with their own profiles; <code>overrides/configs/</code> holds your versions of settings that come with the app or an installed component, and <code>overrides/resources/</code> the entries, such as rules, you add for one. Workflows are in <code>experiments/workflows/</code>. Managed packages are the application's, shared by every workspace: <code>src/plugins/components/installed</code>; bundled providers ship in <code>src/plugins/components/bundled</code>.</td></tr>
   <tr><td><code>src/app/core/plotting/</code></td><td><code>manager.py</code> runs the selected research plotters, supplied by installed components such as a figures suite.</td></tr>
-  <tr><td><code>results/</code>, <code>.thetaide/</code></td><td>Research outputs live under the workspace's <code>results/</code>. Editor session state, run records, the queue (by default <code>.thetaide/runs/jobs/jobs.db</code>), retained component snapshots and cache live under its <code>.thetaide/</code>; <code>.thetaide/workspace.json</code> marks the folder as a workspace. These do not contain all active research source/configuration files.</td></tr>
+  <tr><td><code>data/results/</code>, <code>.thetaide/</code></td><td>Research outputs live under the workspace's <code>data/results/</code>. Its <code>.thetaide/</code> holds Theta's own files: <code>archive/</code> (the Archive, retained packages and backups), <code>logs/</code> (app errors, run history with the job queue, cluster syncs), <code>plugins/</code>, <code>cache/</code> (safe to delete at any time) and <code>running/</code> (locks); <code>.thetaide/workspace.json</code> marks the folder as a workspace. These do not contain all active research source/configuration files.</td></tr>
 </table>
 
 <h3>Things that are easy to miss</h3>
 <ul>
   <li><b>One worker thread.</b> Composition and the run catalog run on <code>LocalBackend</code>'s single background thread, because Hydra's global state is not thread-safe. Results come back to the window as callbacks.</li>
-  <li><b>Files are the interface.</b> Apart from stdout, the IDE learns about a run only from <code>results/logs</code>.</li>
+  <li><b>Files are the interface.</b> Apart from stdout, the IDE learns about a run only from <code>data/results/logs</code>.</li>
   <li><b>Two interpreters can be involved.</b> The IDE starts <code>run_pipeline.py</code> with its own Python, but <code>run_pipeline.py</code> starts each engine with <code>venv/bin/python3</code> when that exists (a site profile can name another venv with <code>venv_dir</code>). A project venv on an unsupported Python breaks training even when the IDE itself runs on a good one. On Windows a venv has no <code>bin/python3</code>, so the engine runs on the IDE's Python.</li>
   <li><b>Shared preferences:</b> themes, shortcuts, and other IDE preferences live in <code>~/.config/thetaide/</code>. Each workspace saves its own open files and editor session.</li>
 </ul>
@@ -153,6 +153,7 @@ ARTICLES: List[DocArticle] = [
 <h2>Installing & Launching</h2>
 <p>Use the <a href="first_experiment">first experiment guide</a> to open a workspace and run the example. See the <a href="{INSTALL_GUIDE_URL}">installation guide</a> for platform setup and optional dependencies.</p>
 <p>Use <code>theta-ide --workspace PATH</code> to open a workspace directly, or <code>theta workspace init PATH</code> to create one from the terminal. The embedded terminal starts in the current workspace.</p>
+<p>Run <code>theta --help</code> with the install's virtual environment active. On macOS and Linux, <b>Theta → Install 'theta' Command…</b> adds a link in <code>~/.local/bin</code>. With that directory on your shell's <code>PATH</code>, you can run <code>theta</code> from any folder.</p>
 <p>The active experiment opens first; other saved config tabs load their forms when selected. You can edit while the active experiment validates. <b>Run</b> stays disabled until that experiment passes validation and the local runner connects. Run summaries load in the background; Settings categories, terminal shells, and the text editor renderer initialize when opened.</p>
 
 <h3>Launch Options</h3>
@@ -162,7 +163,7 @@ ARTICLES: List[DocArticle] = [
     <th>Default</th>
     <th>Purpose</th>
   </tr>
-  <tr><td><code>--data-dir &lt;path&gt;</code></td><td><code>.thetaide/runs/</code></td><td>Where run records and the job database are stored.</td></tr>
+  <tr><td><code>--data-dir &lt;path&gt;</code></td><td><code>.thetaide/</code></td><td>The folder for Theta's own files: run records, the job database, logs and caches.</td></tr>
   <tr><td><code>--install-desktop-entry</code></td><td></td><td><b>Linux only:</b> add Theta-IDE to the application menu, then exit.</td></tr>
 </table>
 
@@ -177,7 +178,7 @@ ARTICLES: List[DocArticle] = [
 <p>The status bar shows <b>Pipeline unavailable</b> when the app isn't running from the project venv. You can still browse and edit configs (the preview shows an unvalidated local draft) and run <b>Start simulated demo</b> in the Queue tab (<code>Ctrl+F5</code>). Reinstall with <code>pip install -e ".[gui]"</code> and start the app again with <code>python -m frontend</code>.</p>
 
 <h3>Stopping</h3>
-<p>Closing or quitting the desktop disconnects it from the independent training runner. Active training and a started queue continue; reopen ThetaIDE to reconnect to durable status, logs and metrics. Use the run/queue cancellation controls to stop work explicitly. Queued jobs and runner state are stored under the app data directory (by default <code>.thetaide/runs/jobs/</code>, including <code>jobs.db</code>). TensorBoard and other desktop-owned plugins stop with the app.</p>
+<p>Closing or quitting the desktop disconnects it from the independent training runner. Active training and a started queue continue; reopen ThetaIDE to reconnect to durable status, logs and metrics. Use the run/queue cancellation controls to stop work explicitly. Queued jobs and runner state are stored under the app data directory (by default <code>.thetaide/logs/history/jobs/</code>, including <code>jobs.db</code>). TensorBoard and other desktop-owned plugins stop with the app.</p>
 <p><b>Run notifications:</b> when a run completes, fails or is stopped, a toast appears in the window's bottom-right corner (&#10003; completed, &#10007; failed, &#9632; stopped, with how long it took) and a short chime plays, brighter for completed and lower for failed. <i>View results</i> on the toast opens the run in Results. If ThetaIDE isn't in front (minimised, in the tray, or another app has focus) the toast becomes a system notification instead. Switch the toast and the sound on or off in <i>Settings &rarr; Training pipeline &rarr; Run notifications</i>; <i>Try it</i> there shows a sample.</p>
 """,
     ),
@@ -289,7 +290,7 @@ ARTICLES: List[DocArticle] = [
 <ul>
   <li>Enable <b>Run methods in parallel</b> in Experiment Inputs to give each configured method its own concurrent training process and queue card. Clicking a method card opens the Training Monitor focused on that method.</li>
   <li>Launch the selected experiment with <code>F5</code>, stop the active run with <code>Shift+F5</code>, add an experiment to the queue with <code>Ctrl+Shift+Q</code>, and start or pause the queue with <code>Ctrl+Shift+R</code>. Start a simulated demo with <code>Ctrl+F5</code>.</li>
-  <li>Queued jobs are saved under the app data directory, by default <code>.thetaide/runs/jobs/jobs.db</code>. The detached runner owns training and resource-based queue admission; closing the desktop does not cancel jobs. Reopen to reconnect, or cancel work explicitly.</li>
+  <li>Queued jobs are saved under the app data directory, by default <code>.thetaide/logs/history/jobs/jobs.db</code>. The detached runner owns training and resource-based queue admission; closing the desktop does not cancel jobs. Reopen to reconnect, or cancel work explicitly.</li>
 </ul>
 
 <h3>4. Embedded Terminal (<code>terminal</code>)</h3>
@@ -310,7 +311,7 @@ ARTICLES: List[DocArticle] = [
   <li><b>Components Tree &amp; Viewer:</b> Browse component configurations, including agent profiles, environment definitions, model architectures, data loaders, plotters, paradigms and site profiles. Hub-installed components are read-only in the IDE; make a component copy to edit its code and configurations. Components are grouped by package.</li>
   <li><b>Paradigms</b> lists learning paradigm profiles. Defaults for every experiment in the workspace, such as a default site, go in the group defaults of the top <code>experiments</code> folder (<code>experiments/_base.yaml</code>). <b>Targets</b> groups site profiles by where jobs run, and <b>Tuners</b> contains hyperparameter sweeper configs. Open saved workflows in the <b>Workflows</b> panel.</li>
   <li><b>Terminal development:</b> <code>python run_pipeline.py component --help</code> exposes shared headless inspection, model copying, configuration editing/validation, and export. Deep Copy and Copy YAML use the same services as terminal commands. Copying a model creates an independent implementation; copying YAML keeps its implementation shared. Active files remain in the existing research/configuration directories.</li>
-  <li>A component's profiles stay inside its package. Uninstalling it removes them from the tree; your own copies and overrides under the workspace's <code>shared/profiles/</code> are kept.</li>
+  <li>A component's profiles stay inside its package. Uninstalling it removes them from the tree; your own copies and overrides under the workspace's <code>overrides/configs/</code> are kept.</li>
 </ul>
 
 <h3>Component Hub (<code>component_hub</code>)</h3>
@@ -380,7 +381,7 @@ ARTICLES: List[DocArticle] = [
     <td>Algorithms forbidden; unlabeled static data; budget in epochs</td>
   </tr>
 </table>
-<p>The rules live in the <code>paradigms/&lt;name&gt;.yaml</code> profiles (override one by saving a copy in the workspace's <code>shared/profiles/paradigms/</code>): what each method needs, the training budget, the default data module and callbacks, and the constraints the pre-flight check enforces before a run starts.</p>
+<p>The rules live in the <code>paradigms/&lt;name&gt;.yaml</code> profiles (override one by saving a copy in the workspace's <code>overrides/configs/paradigms/</code>): what each method needs, the training budget, the default data module and callbacks, and the constraints the pre-flight check enforces before a run starts.</p>
 
 <h3>Transition Datasets</h3>
 <p>Online and offline RL exchange experience as <code>theta.transitions/v1</code> datasets. An online run writes its training experience when the experiment sets <code>save_dataset: true</code> and its algorithm declares the format; the dataset lives in the run's own <code>dataset/</code> folder beside its checkpoints, so the run implies its address. An offline method reads one through <code>dataset_path</code>.</p>
@@ -665,7 +666,7 @@ the current pane's shortcut again. The repeat setting is off by default.</p>
 <p>Configurations in Theta-IDE use a strict 3-tier hierarchy that eliminates parameter duplication while allowing granular per-method overrides.</p>
 
 <h3>Tier 1: Defaults & Base Profiles</h3>
-<p>Provided by each installed package as the profiles <code>agent/&lt;package&gt;/&lt;algo&gt;.yaml</code> and <code>model/&lt;package&gt;/&lt;arch&gt;.yaml</code> (for example <code>agent/sb3/ppo.yaml</code> and <code>model/basics/dnn.yaml</code>). They are read from the package; to change one, create an override in the workspace's <code>shared/profiles/</code> at the same path. These define the baseline algorithm and model parameters (e.g. default batch size, discount factor \(\gamma\), network layer dimensions). Experiments refer to them by that path: <code>agent: sb3/ppo</code>, <code>model: basics/dnn</code>.</p>
+<p>Provided by each installed package as the profiles <code>agent/&lt;package&gt;/&lt;algo&gt;.yaml</code> and <code>model/&lt;package&gt;/&lt;arch&gt;.yaml</code> (for example <code>agent/sb3/ppo.yaml</code> and <code>model/basics/dnn.yaml</code>). They are read from the package. To change one, open it in Components and choose <b>Edit your version</b>: Theta copies it to the workspace's <code>overrides/configs/</code> at the same path, uses your copy from then on, and keeps it when the component updates. These define the baseline algorithm and model parameters (e.g. default batch size, discount factor \(\gamma\), network layer dimensions). Experiments refer to them by that path: <code>agent: sb3/ppo</code>, <code>model: basics/dnn</code>.</p>
 <p>Group defaults sit between Tier 1 and the experiment: the <code>_base.yaml</code> of each folder from <code>experiment/</code> down to the experiment's own, nearest last. They set the paradigm, environment and anything the experiments share. Next come the experiments a file names in its <code>defaults</code> (their own settings only), then the file itself.</p>
 
 <h3>Tier 2: Universal Experiment Parameters (<code>methods.params</code>)</h3>
@@ -741,7 +742,7 @@ the current pane's shortcut again. The repeat setting is off by default.</p>
 <ul>
   <li><b>Email notifications:</b> set <code>mail_user</code> in the site profile to get mail when a job ends or fails (<code>mail_type</code> changes which events).</li>
 </ul>
-<p>Runs that finish on the cluster land in the same <code>results/</code> folders, so once they are synced back the <a href="ide://results">Results</a> browser lists them alongside local runs.</p>
+<p>Runs that finish on the cluster land in the same <code>data/results/</code> folders, so once they are synced back the <a href="ide://results">Results</a> browser lists them alongside local runs.</p>
 """,
     ),
     DocArticle(
@@ -865,7 +866,7 @@ python run_pipeline.py component copy blendrl my_blendrl
 python run_pipeline.py component inspect my_blendrl
 python run_pipeline.py component config --help</code></pre>
 <p>Use profile paths returned by inspection with <code>component config show</code>, <code>set</code>, <code>copy</code> and <code>validate</code>. To check a configured experiment, use <code>component validate-experiment &lt;group&gt;/&lt;experiment&gt;</code>; it performs preflight and reports effective method model sources without starting training. Static validation is not a forward-pass or shape guarantee.</p>
-<p>GUI and terminal share headless component services in <code>src/app/components/</code>. Authored code lives in the workspace; managed code lives in <code>src/plugins/components/installed</code>; your experiments live in the workspace's <code>experiments/</code> and your profiles and overrides in its <code>shared/profiles/</code>, while package profiles are read from their package. Retained packages under <code>.thetaide/components/packages/</code> are snapshots; generated context is refreshed under <code>.thetaide/components/context/&lt;id&gt;.md</code>. Managed uninstall leaves the workspace's <code>experiments/</code> and <code>shared/</code> untouched and never removes authored source.</p>
+<p>GUI and terminal share headless component services in <code>src/app/components/</code>. Authored code lives in the workspace; managed code lives in <code>src/plugins/components/installed</code>; your experiments live in the workspace's <code>experiments/</code> and your versions of installed settings in its <code>overrides/configs/</code>, while package profiles are read from their package. Retained packages under <code>.thetaide/archive/components/packages/</code> are snapshots; generated context is refreshed under <code>.thetaide/archive/components/context/&lt;id&gt;.md</code>. Managed uninstall leaves the workspace's <code>experiments/</code> and <code>overrides/</code> untouched and never removes authored source.</p>
 
 <h3>A package in a repository of its own</h3>
 <p>A package can live in any folder, such as its own Git repository. Scaffold it there, link it into a workspace to run it, check it as the installer would, and export an archive to release it:</p>
@@ -1200,7 +1201,7 @@ my_component = "my_pkg.components:MyRunnerOrCallback"</code></pre>
                   "inspector", "tables", "figures", "reports", "config", "files", "live"],
         html_content=r"""
 <h2>Results Browser</h2>
-<p>The <a href="ide://results">Results</a> pane (<code>Action + 4</code>) shows everything your runs produced, from every logged value to every file, whichever engine trained them and however they were launched (Theta-IDE, the command line, or Slurm). It reads <code>results/</code> directly; the refresh button re-reads it.</p>
+<p>The <a href="ide://results">Results</a> pane (<code>Action + 4</code>) shows everything your runs produced, from every logged value to every file, whichever engine trained them and however they were launched (Theta-IDE, the command line, or Slurm). It reads <code>data/results/</code> directly; the refresh button re-reads it.</p>
 <p>Drag the tabs across the top of Results to reorder them. Theta remembers the order and selects the first available tab when you open Results.</p>
 
 <h3>Choosing Runs</h3>
@@ -1222,7 +1223,7 @@ my_component = "my_pkg.components:MyRunnerOrCallback"</code></pre>
         keywords=["tensorboard", "logs", "dashboard", "scalars", "webengine", "browser"],
         html_content=r"""
 <h2>TensorBoard Tab</h2>
-<p>Add <b>Log to TensorBoard</b> from the experiment's <b>Destinations</b> box, or set <code>telemetry.sinks.tensorboard: {}</code> in YAML. Every runner's metrics then go to event files under <code>results/tensorboard/</code>. To view them, enable the TensorBoard core plugin in <i>Settings &rarr; Plugins</i> and open the <a href="ide://tensorboard">TensorBoard</a> tab from the View menu.</p>
+<p>Add <b>Log to TensorBoard</b> from the experiment's <b>Destinations</b> box, or set <code>telemetry.sinks.tensorboard: {}</code> in YAML. Every runner's metrics then go to event files under <code>data/results/tensorboard/</code>. To view them, enable the TensorBoard core plugin in <i>Settings &rarr; Plugins</i> and open the <a href="ide://tensorboard">TensorBoard</a> tab from the View menu.</p>
 
 <h3>How It Works</h3>
 <ul>
@@ -1312,14 +1313,14 @@ my_component = "my_pkg.components:MyRunnerOrCallback"</code></pre>
   <tr><td><b>Appearance</b></td><td>Browse Themes, adjust display scale and fonts under Typography, or change sidebar behavior, panel visibility, and experiment defaults under Layout.</td></tr>
   <tr><td><b>Plugins</b></td><td>Enable and configure bundled and community plugins. Use <b>Browse plugins on the Hub</b> below the plugin cards to find more. Experiment components (models, algorithms, environments, suites) are in the <b>Component Hub</b> sidebar panel.</td></tr>
   <tr><td><b>Hotkeys</b></td><td>Action key, terminal precedence, the <code>Action + digit</code> pane mapping, and menu shortcuts</td></tr>
-  <tr><td><b>Training Pipeline</b></td><td>The Python environment that composes configs and runs training, with a <b>Check pipeline</b> button</td></tr>
+  <tr><td><b>Training Pipeline</b></td><td>The Python environment that composes configs and runs training, with a <b>Check pipeline</b> button. <b>Job logs</b> sets how many days the output logs of finished jobs are kept (30 by default) before they move to the system Trash; run records and results always stay</td></tr>
   <tr><td><b>Terminal</b></td><td>The shell the Terminal tab starts, and whether the project venv comes first on PATH</td></tr>
   <tr><td><b>Text Editor</b></td><td>Default text editor for files opened inside Theta, and line wrapping. Enable the Text Editor core plugin for the built-in CodeMirror 6 Editor panel.</td></tr>
   <tr><td><b>Workspaces</b></td><td>The workspace data folder and run records, open the settings file, and settings presets: export your setup as a preset file, apply a preset from a file or from Theta Hub, and restore your settings from before the last preset</td></tr>
 </table>
 
 <p>Uninstalling a component hides its configurations. Reinstall it to restore your edits and copied profiles.</p>
-<p>The editor opens at the workspace root. <code>experiments/</code> holds your recipes and group defaults, <code>components/</code> the packages you author, and <code>shared/</code> the profiles and resources kept apart from any package. Theta creates a folder the first time something is saved there.</p>
+<p>The editor opens at the workspace root. <code>experiments/</code> holds your recipes and group defaults, <code>components/</code> the packages you author, <code>overrides/</code> your versions of settings that come with the app or an installed component, and <code>data/</code> the datasets, results and discussion the other panels show. Theta creates a folder the first time something is saved there.</p>
 <p>Use <b>Open folder</b> in the Text Editor toolbar to browse a specific folder. Its name appears above the file tree. When a component owns files outside that folder, the editor lists them under <b>Related Files</b>.</p>
 
 <h3>Presets</h3>
@@ -1413,8 +1414,11 @@ my_component = "my_pkg.components:MyRunnerOrCallback"</code></pre>
 <p>Click an icon in the left sidebar to open its panel. A bright marker along the left edge identifies the active panel. Hover over an icon to see the panel's name.</p>
 
 <h3>Showing and Hiding Panels</h3>
-<p>To keep the sidebar short, some panels are <b>hidden by default</b>, such as Plots, TensorBoard and Queue. Turn any panel on or off with its switch in <i>Settings &rarr; Appearance &rarr; Layout &rarr; Sidebar panels</i>. At least one panel must stay visible, so the last switch can't be turned off.</p>
+<p>To keep the sidebar short, some panels are <b>hidden by default</b>, such as Plots, TensorBoard and Queue. Turn any panel on or off with its switch in <i>Settings &rarr; Appearance &rarr; Sidebar</i>. At least one panel must stay visible, so the last switch can't be turned off.</p>
 <p>A hidden panel is still reachable: choose it from the <i>View</i> menu, or press its <code>Action + digit</code> hotkey.</p>
+
+<h3>Choosing Icons</h3>
+<p>Components, Component Hub, Experiment and Documentation each come with a few icons. Click the one you want beside the panel's switch in <i>Settings &rarr; Appearance &rarr; Sidebar</i>. In <code>settings.toml</code> your choices are under <code>[sidebar.icons]</code>. A plugin can offer icons for its panel too.</p>
 
 <h3>Reordering Tabs</h3>
 <p>Drag a sidebar tab up or down to move it: drop it on the top or bottom edge of another tab. The new order is saved as <code>order</code> under <code>[sidebar]</code> in <code>settings.toml</code>.</p>
@@ -1431,7 +1435,7 @@ my_component = "my_pkg.components:MyRunnerOrCallback"</code></pre>
 <p>Turn on <i>View &rarr; Auto-hide sidebar</i> (or the switch in <i>Settings &rarr; Appearance</i>) to give the panels the full window width. Hover over the left edge of the window to bring the sidebar back.</p>
 
 <h3>Panel on Reopen and Restart</h3>
-<p>Theta opens on the panel you last used. To land on one panel instead, pick it under <i>Settings &rarr; Appearance &rarr; Panel on reopen</i>. This applies when you launch Theta, reopen it from the macOS Dock or with a shortcut that opens the app, or choose <i>Show ThetaIDE</i> from the system tray. <i>Panel on restart</i> applies after <i>Restart ThetaIDE</i> or <i>Reload</i>. In <code>settings.toml</code> these are <code>reopen_panel</code> and <code>restart_panel</code> under <code>[sidebar]</code>; <code>"last"</code> keeps the last panel.</p>
+<p>A fresh launch restores the last panel saved for the workspace. To choose the panel shown when you bring back a running window from the macOS Dock or system tray, use <i>Settings &rarr; Appearance &rarr; Panel on reopen</i>. <i>Panel on restart</i> applies after <i>Restart ThetaIDE</i> or <i>Reload</i>. In <code>settings.toml</code> these are <code>reopen_panel</code> and <code>restart_panel</code> under <code>[sidebar]</code>; <code>"last"</code> keeps the last panel.</p>
 
 <h3>Restoring Defaults</h3>
 <table width="100%" border="1" cellpadding="9" cellspacing="0">
@@ -1439,7 +1443,7 @@ my_component = "my_pkg.components:MyRunnerOrCallback"</code></pre>
     <th>To reset</th>
     <th>Use</th>
   </tr>
-  <tr><td>Tab order and visibility</td><td><i>Settings &rarr; Appearance &rarr; Layout &rarr; Sidebar panels &rarr; Restore default sidebar</i> (the original order, with the default panels shown)</td></tr>
+  <tr><td>Tab order and visibility</td><td><i>Settings &rarr; Appearance &rarr; Sidebar &rarr; Restore default sidebar</i> (the original order, with the default panels shown)</td></tr>
   <tr><td>Pane sizes and docking</td><td><i>View &rarr; Restore default layout</i>, or <i>Settings &rarr; Appearance &rarr; Layout &rarr; Reset UI layout</i></td></tr>
 </table>
 """,
@@ -1476,15 +1480,15 @@ my_component = "my_pkg.components:MyRunnerOrCallback"</code></pre>
 <h3>4. Where are my training results and logs stored?</h3>
 <p>Each launch gets its own <code>[RUN]</code> folder inside its experiment (a sweep adds <code>trial_[N]/</code> above the seed):</p>
 <ul>
-  <li><b>Metrics & Logs:</b> <code>results/logs/[GROUP]/[EXP_ID]/[RUN]/[METHOD]/seed_[SEED]/</code></li>
-  <li><b>Checkpoints:</b> <code>results/checkpoints/[GROUP]/[EXP_ID]/[RUN]/[METHOD]/seed_[SEED]/</code></li>
+  <li><b>Metrics & Logs:</b> <code>data/results/logs/[GROUP]/[EXP_ID]/[RUN]/[METHOD]/seed_[SEED]/</code></li>
+  <li><b>Checkpoints:</b> <code>data/results/checkpoints/[GROUP]/[EXP_ID]/[RUN]/[METHOD]/seed_[SEED]/</code></li>
   <li><b>Transition datasets:</b> the <code>dataset/</code> folder beside the run's checkpoints</li>
-  <li><b>Plots & Reports:</b> <code>results/plots/[GROUP]/[EXP_ID]/[RUN]/</code></li>
+  <li><b>Plots & Reports:</b> <code>data/results/plots/[GROUP]/[EXP_ID]/[RUN]/</code></li>
 </ul>
 
 <h3>5. How do I reset the IDE's layout or cached settings?</h3>
 <ul>
-  <li><b>Sidebar tabs:</b> <i>Settings &rarr; Appearance &rarr; Layout &rarr; Sidebar panels &rarr; Restore default sidebar</i> restores the original tab order and shows the default panels.</li>
+  <li><b>Sidebar tabs:</b> <i>Settings &rarr; Appearance &rarr; Sidebar &rarr; Restore default sidebar</i> restores the original tab order and shows the default panels.</li>
   <li><b>Pane sizes and docking:</b> <i>Settings &rarr; Appearance &rarr; Layout &rarr; Reset UI layout</i>, or <i>View &rarr; Restore default layout</i>.</li>
   <li><b>Everything else:</b> edit or delete <code>.thetaide/settings.toml</code>. Theta-IDE recreates it with defaults. See <a href="settings_guide">Settings &amp; settings.toml</a>.</li>
 </ul>

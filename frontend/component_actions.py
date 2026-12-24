@@ -79,7 +79,7 @@ def open_in_editor(path: Path) -> bool:
 class DeleteComponentDialog(QDialog):
     """Confirmation dialog when uninstalling a component or deleting a config from the components panel.
 
-    Prompts to confirm, lists all files/folders that will be permanently removed,
+    Prompts to confirm, lists all files/folders that will be removed,
     and includes a 'Don't ask again' checkbox.
     """
 
@@ -128,7 +128,7 @@ class DeleteComponentDialog(QDialog):
         else:
             desc_text = (
                 f"Are you sure you want to delete configuration <b>'{comp_name}'</b>?<br>"
-                "This action cannot be undone. The configuration file will be permanently removed from disk:"
+                "The configuration file moves to the system Trash:"
             )
 
         desc = QLabel(desc_text)
@@ -172,7 +172,7 @@ class DeleteComponentDialog(QDialog):
 
         btn_row.addStretch()
 
-        btn_action = QPushButton(f"{action_verb} Permanently")
+        btn_action = QPushButton(action_verb)
         btn_action.setStyleSheet(
             "background-color: #cc241d; color: #ebdbb2; font-weight: bold; padding: 6px 14px; border-radius: 4px;"
         )

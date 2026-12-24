@@ -6,13 +6,14 @@ from PyQt6.QtWidgets import QApplication, QHBoxLayout, QMenu, QMessageBox, QPush
 
 from src.app.core.provider_discovery import provider_discovery_snapshot
 from src.app.sites import transfer
+from src.app.sites.storage import syncs_path
 from src.app.workspace import WorkspacePaths
 from .local_backend import LocalBackend
 from .widgets import label
 
 
 class SiteSyncRecords(QObject):
-    """Announces each sync recorded in ``.thetaide/site_sync.json``, by this window or any other process.
+    """Announces each sync recorded in the workspace's sync records, by this window or any other process.
 
     ``transfer.sync`` writes that file once, when a pull finishes. Watching it lets a
     ``run_pipeline.py site sync`` from a terminal update an open desktop the way its own Sync
@@ -25,7 +26,7 @@ class SiteSyncRecords(QObject):
 
     def __init__(self, paths, parent=None):
         super().__init__(parent)
-        self.path = paths.root / '.thetaide' / 'site_sync.json'
+        self.path = syncs_path(paths.root)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._seen = self._stamp()
         self._watcher = QFileSystemWatcher([str(self.path.parent)], self)
@@ -79,7 +80,7 @@ class SiteSyncControl(QWidget):
         self.cancel_button.hide()
         self.cancel_button.clicked.connect(lambda: self.cancel_event.set())
         from src.app.sites.storage import read_json
-        previous = read_json(self.paths.root / '.thetaide/site_sync.json')
+        previous = read_json(syncs_path(self.paths.root))
         latest = max((value.get('last_sync', '') for value in previous.values()), default='')
         if latest:
             self.status.setText('Last synced ' + latest[11:19])

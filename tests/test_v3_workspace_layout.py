@@ -107,7 +107,7 @@ def test_experiments_in_the_profiles_folder_are_refused(tmp_path):
     (paths.profiles / "experiment").mkdir(parents=True)
     (paths.profiles / "experiment/stray.yaml").write_text("# @package _global_\n{}\n")
     assert "experiment/stray.yaml" not in paths.config_resolver().selectors("experiment")
-    with pytest.raises(ConfigurationError, match="experiments live in experiments/"):
+    with pytest.raises(ConfigurationError, match="config group experiment lives in experiments/"):
         compose_experiment("run", workspace=paths)
 
 

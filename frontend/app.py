@@ -258,11 +258,13 @@ class Window(QMainWindow):
             self.make_empty_frontend()
             return
         self._startup_validation_pending = True
-        self.store = Store(data_dir)
+        from src.app.workspace import WorkspacePaths
+        paths = WorkspacePaths(workspace or WorkspacePaths.for_process().root, data_dir)
+        self.store = Store(paths.history)
 
         # --- Unified settings (must be first; everything else reads from it) ---
         step("Loading settings…", 0.02)
-        self.settings_manager = SettingsManager(Path(data_dir))
+        self.settings_manager = SettingsManager(paths.data_dir)
         self.editor_service = EditorService(self.settings_manager, self)
         self.settings_manager.changed.connect(self._on_settings_changed)
         self.zoom_factor = self.settings_manager.zoom
@@ -278,10 +280,6 @@ class Window(QMainWindow):
         )
         self.pane_sliders = {}
         self.plugin_sliders = {}
-        from src.app.workspace import WorkspacePaths
-        data_p = Path(data_dir).resolve()
-        ide_data_dir = data_p.parent if data_p.name == "runs" and data_p.parent.name == ".thetaide" else data_p
-        paths = WorkspacePaths(workspace or WorkspacePaths.for_process().root, ide_data_dir)
         self.workspace_paths = paths
         workspace_dir = paths.root
         self.setWindowTitle(f"{workspace_dir.name or workspace_dir} · ThetaIDE")
@@ -299,7 +297,7 @@ class Window(QMainWindow):
         self.plugin_manager.discover()
         self.hub_client = HubClient(
             workspace_dir=workspace_dir,
-            data_dir=ide_data_dir,
+            data_dir=paths.data_dir,
             on_change_callback=self._on_hub_component_changed,
             settings_manager=self.settings_manager,
         )
@@ -321,7 +319,7 @@ class Window(QMainWindow):
         self.backend = LocalBackend(self, isolate_validation=True, workspace=paths)
         self.jobs = JobManager(
             project_root=workspace_dir,
-            logs_dir=WorkspacePaths(workspace_dir, ide_data_dir).results / "logs",
+            logs_dir=paths.results / "logs",
             store_path=paths.jobs / "jobs.db",
             settings_path=self.settings_manager.settings_path,
             enabled_plugins_provider=lambda: list(self.plugin_manager.instances),
@@ -444,9 +442,9 @@ class Window(QMainWindow):
         button.clicked.connect(callback)
         return button
 
-        self.tabs.set_icon_choices(self.settings_manager.sidebar_icons)
     def _create_sidebar(self):
         self.tabs = SideTabs()
+        self.tabs.set_icon_choices(self.settings_manager.sidebar_icons)
         self.setCentralWidget(self.tabs)
 
     def _add_panel(self, name, widget):
@@ -679,6 +677,7 @@ class Window(QMainWindow):
         candidates = sorted(
             p for p in exp_dir.rglob("*.yaml")
             if not p.name.startswith("_") and p.is_file() and "/methods/" not in p.as_posix()
+            and not p.is_relative_to(self.workspace_paths.workflows)
         ) if exp_dir.is_dir() else []
         if candidates:
             default_exp = self.workspace_paths.config_selector(candidates[0])
@@ -940,8 +939,8 @@ class Window(QMainWindow):
             self.reload_button.setVisible(self.settings_manager.show_reload_button)
 
         if hasattr(self, "tabs"):
-            self.tabs.set_icon_choices(self.settings_manager.sidebar_icons)
             self.tabs.set_settings_button_logo(self.settings_manager.settings_button_logo)
+            self.tabs.set_icon_choices(self.settings_manager.sidebar_icons)
 
         # --- Terminal: appearance applies immediately, shell settings on launch ---
         if hasattr(self, "terminal_panel"):
@@ -1433,14 +1432,15 @@ class Window(QMainWindow):
             restarting = sm.get("session", "restarting", default=False) is True
             if restarting:
                 sm.persist_key("session", "restarting", False)
-            self._select_start_panel(restart=restarting, fallback=sm.get("session", "active_pane", default="config"))
+            preferred = sm.start_panel(restart=True) if restarting else "last"
+            self._select_start_panel(preferred, fallback=sm.get("session", "active_pane", default="config"))
         except Exception as exc:
             self.log(f"Failed to restore workspace session: {exc}")
         finally:
             self._restoring_session = False
 
-    def _select_start_panel(self, *, restart=False, fallback=None):
-        pane = self.tabs.tabs.get(self.settings_manager.start_panel(restart)) or self.tabs.tabs.get(fallback)
+    def _select_start_panel(self, preferred, *, fallback=None):
+        pane = self.tabs.tabs.get(preferred) or self.tabs.tabs.get(fallback)
         if pane is not None:
             self.tabs.setCurrentWidget(pane["widget"])
 
@@ -1449,7 +1449,7 @@ class Window(QMainWindow):
         if self._shutting_down:
             return
         if reopen:
-            self._select_start_panel()
+            self._select_start_panel(self.settings_manager.start_panel(restart=False))
         if self.isMinimized():
             self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
         self.show()
@@ -2556,7 +2556,8 @@ class Window(QMainWindow):
         try:
             return path.read_text(encoding="utf-8", errors="replace").splitlines(), ""
         except OSError:
-            return [], f"No output was saved for this run ({path.name} is missing)."
+            return [], ("There is no saved output for this run. Settings > Training Pipeline sets how many days "
+                        "job logs are kept; older ones are in the system Trash.")
 
     def run_folder(self, run):
         backend = (run or {}).get("backend") or {}
@@ -3481,20 +3482,25 @@ def main():
         if args.workspace is None:
             return 0
 
-    paths = WorkspacePaths(args.workspace)
+    paths = WorkspacePaths(args.workspace, args.data_dir)
     app.aboutToQuit.connect(lock.unlock)
     from src.app.workspace_guidance import refresh_guidance
     refresh_guidance(paths)
-    if args.data_dir is None:
-        args.data_dir = paths.data_dir / "runs" if paths.data_dir.name == ".thetaide" else paths.data_dir
     from . import error_log
-    error_log.install(paths.data_dir)
+    error_log.install(paths)
 
+    from .splash import SplashScreen, splash_theme
+
+    splash = SplashScreen(splash_theme(paths.data_dir))
+    splash.show()
+    app.processEvents()  # Paint before building the main window.
     try:
-        window = Window(args.data_dir, workspace=args.workspace)
+        window = Window(paths.data_dir, progress=splash.set_progress, workspace=args.workspace)
     except OSError as exc:
+        splash.close()
         QMessageBox.critical(empty, "Workspace unavailable", f"Could not open local run storage:\n{exc}")
         return 1
+    splash.set_progress("Opening window…", 0.88)
     window.release_workspace = lock.unlock
     if QApplication.platformName() != "offscreen":
         remember_workspace(paths.root)
@@ -3507,6 +3513,7 @@ def main():
     app.aboutToQuit.connect(lambda: error_log.set_reporter(None))
     window.setWindowIcon(window_icon())
     window.show()
+    splash.finish(window)
     if empty is not None:
         empty.close()
     if args.startup_diagnostics:

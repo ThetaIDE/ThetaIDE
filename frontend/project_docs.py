@@ -10,7 +10,7 @@ from pathlib import Path
 from stat import S_ISDIR
 import re
 
-from PyQt6.QtCore import QEvent, QFile, QPoint, QSignalBlocker, Qt, QUrl, pyqtSignal
+from PyQt6.QtCore import QEvent, QPoint, QSignalBlocker, Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import (QColor, QDesktopServices, QFont, QKeySequence, QPalette, QSyntaxHighlighter,
                          QTextBlockFormat, QTextCharFormat, QTextCursor)
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
@@ -24,6 +24,7 @@ from .breadcrumbs import tree_choices
 from .document_tabs import DocumentTabs, DocumentTree
 from .sidetabs import svg_icon
 from .theme import theme_color
+from .trash import move_to_trash
 from .tree_tools import TOOL_ICON_COLORS, FileTreeItem, FileTreeWidget, folder_icon, refresh_tool_icons
 
 TEXT_SUFFIXES = {".md", ".markdown", ".txt", ".rst", ".yaml", ".yml", ".json", ".toml", ".csv", ".log", ".py"}
@@ -403,9 +404,9 @@ class DocsTree(FileTreeWidget):
         for path in targets:
             try:
                 if self.archive:
-                    trash_entry(path, lambda item: QFile.moveToTrash(str(item))[0])
-                elif not QFile.moveToTrash(str(path))[0]:
-                    raise OSError(f"Could not move {path} to the system Trash.")
+                    trash_entry(path, move_to_trash)
+                else:
+                    move_to_trash(path)
             except OSError as exc:
                 QMessageBox.warning(self, "Delete failed", str(exc))
                 continue

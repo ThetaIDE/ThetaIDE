@@ -24,7 +24,7 @@ def tree(tmp_path_factory):
 
 def test_discover_finds_config_tree(tree):
     assert tree.config_root.is_dir()
-    assert tree.config_root.name == "profiles"
+    assert tree.config_root == tree.workspace.profiles
 
 
 def test_known_paradigms_load(tree):

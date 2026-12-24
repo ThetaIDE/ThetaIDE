@@ -68,7 +68,7 @@ from .config_panel.controls import (
 
 
 from src.app.pipeline.inheritance import Inheritance, inherited_config
-from src.app.workspace import WorkspacePaths
+from src.app.workspace import WorkspacePaths, workspace_layout
 
 from .config_panel.sections.problems import mark_fields, show as show_problems
 from .config_panel.document import _parse_yaml_value
@@ -92,6 +92,7 @@ class ConfigViewer(QWidget):
     edit_code_requested = pyqtSignal(object, str)
     export_component_requested = pyqtSignal(object, str)
     delete_component_requested = pyqtSignal(object, str)
+    override_requested = pyqtSignal(str)  # the selector of a read-only component file to make the user's version of
 
     INHERIT = "Default"
 
@@ -782,11 +783,23 @@ class ConfigViewer(QWidget):
             if box is not None and box is not self.reference_box:
                 box.setEnabled(not read_only)
         if read_only:
-            notice = QLabel("Hub component · Read-only. Make a component copy to edit.")
-            notice.setWordWrap(True)
-            self.boxes_layout.insertWidget(0, notice)
-            self.file_title.setToolTip("Hub component is read-only. Make a component copy to edit it.")
+            self.boxes_layout.insertWidget(0, self._read_only_notice())
+            self.file_title.setToolTip("An installed component's own settings are read-only. Edit your version of them instead.")
         self._block_updates = False
+
+    def _read_only_notice(self):
+        """An installed component's settings change through the user's own version of the file."""
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        notice = QLabel("Installed component · Read-only. Your version replaces these settings and is kept when the component updates.")
+        notice.setWordWrap(True)
+        layout.addWidget(notice, 1)
+        button = QPushButton("Edit your version")
+        button.setToolTip(f"Copy this file to {workspace_layout('profiles')}/ in your workspace and edit it there")
+        button.clicked.connect(lambda: self.override_requested.emit(self.current_rel_path))
+        layout.addWidget(button)
+        return row
 
     def _render_references(self):
         """The Reference box of a component's profile: the papers its manifest declares."""
@@ -1401,6 +1414,8 @@ class ConfigViewer(QWidget):
         combo.addItem("", None)
         try:
             choices = tree.resource_entries(name) if tree is not None else []
+            if incomplete := tree.incomplete_resource_entries(name) if tree is not None else {}:
+                combo.setProperty("resourceError", incomplete.get(value) or "\n".join(incomplete.values()))
         except ValueError as exc:
             choices = []
             combo.setProperty("resourceError", str(exc))
@@ -2580,7 +2595,7 @@ class ConfigViewer(QWidget):
             return False
         if self._hub_read_only():
             if show_error:
-                QMessageBox.warning(self, "Read-only component", "Hub components are read-only. Make a component copy to edit it.")
+                QMessageBox.warning(self, "Read-only component", "An installed component's own settings are read-only. Edit your version of them instead.")
             return False
         try:
             from src.app.components.configuration import ConfigurationFiles

@@ -11,6 +11,7 @@ from omegaconf import OmegaConf
 from src.app.pipeline.result_paths import format_run_path, iter_run_dirs, result_experiment_id, saved_run_id, saved_run_label
 from src.app.services import catalog
 from src.app.workspace import workspace_layout
+from workspace_helpers import discard
 
 
 @pytest.mark.parametrize('identity', ['run', 'nested/run'])
@@ -65,7 +66,7 @@ def test_direct_and_nested_runs_are_discovered_without_mixing_artifacts(mixed_re
     catalog.archive_run('g', 'run', str(destination))
     with zipfile.ZipFile(destination) as archive:
         assert all('/20261112-120000/' not in name for name in archive.namelist())
-    catalog.delete_run('g', 'run')
+    catalog.delete_run('g', 'run', discard)
     for root in catalog.RESULT_ROOTS:
         assert (mixed_results / workspace_layout('results') / root / 'g/run/20261112-120000/config.yaml').exists()
         assert not (mixed_results / workspace_layout('results') / root / 'g/run/config.yaml').exists()

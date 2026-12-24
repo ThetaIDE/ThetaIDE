@@ -74,7 +74,7 @@ class Tabs:
         self.tabs = {}
         self.current = None
 
-    def addTab(self, widget, text, icon=None, short=None, tab_id=None, visible=True, knowledge=None):
+    def addTab(self, widget, text, icon=None, short=None, tab_id=None, visible=True, knowledge=None, icon_options=()):
         self.tabs[tab_id] = {"widget": widget, "text": text, "visible": visible, "knowledge": knowledge}
 
     def removeTab(self, tab_id):
@@ -297,7 +297,7 @@ def test_dock_and_hotkey_services_follow_settings_and_cleanup(qapp, tmp_path):
 
 def test_sdk_3_requirements_are_satisfied():
     from src.app.api import SDK_VERSION, sdk_requirement_error
-    assert SDK_VERSION == "3.11"
+    assert SDK_VERSION == "3.13"
     assert sdk_requirement_error(">=3.0,<4") is None
     assert sdk_requirement_error(">=3.1,<4") is None
     assert "requires Theta SDK" in sdk_requirement_error(">=2.4,<3")  # 3.0 removed the source snapshot exports

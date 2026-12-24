@@ -26,7 +26,7 @@ def test_hub_update_replaces_modified_source_and_reinstall_uses_release(tmp_path
     manifest = source.parent / ".theta_component.json"
     assert installer.install(component)
     assert source.read_text() == 'VALUE = "published"\n'
-    assert any(p.read_text() == 'VALUE = "old local edit"\n' for p in installer.paths.data_dir.glob('retained_packages/example/*/model.py'))
+    assert any(p.read_text() == 'VALUE = "old local edit"\n' for p in installer.paths.state('retained_packages').glob('example/*/model.py'))
     assert not stat.S_IMODE(source.stat().st_mode) & 0o222
     service = LocalComponents(workspace)
     service.snapshot(manifest, source='hub')

@@ -9,7 +9,7 @@ import uuid
 from collections.abc import Sequence
 from pathlib import Path
 
-from src.app.workspace import EXPERIMENT_GROUP, WorkspacePaths, workspace_layout
+from src.app.workspace import EXPERIMENT_GROUP, WORKFLOW_GROUP, WorkspacePaths, workspace_layout
 
 from . import bundle, transfer
 from .storage import digest, read_json, record_lock, safe_path, transfer_lock, workspace_id, write_json
@@ -78,7 +78,7 @@ def freeze(root, directory, site, experiment, overrides=()):
         if source.is_dir():
             # A launch's config snapshot keeps its experiments inside the profiles; they are copied apart.
             shutil.copytree(source, shadow / relative, symlinks=True, dirs_exist_ok=True,
-                            ignore=lambda folder, names: [EXPERIMENT_GROUP] if Path(folder) == paths.profiles else [])
+                            ignore=lambda folder, names: [EXPERIMENT_GROUP, WORKFLOW_GROUP] if Path(folder) == paths.profiles else [])
         elif source.is_file():
             target = shadow / relative
             target.parent.mkdir(parents=True, exist_ok=True)

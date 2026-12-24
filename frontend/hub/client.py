@@ -54,11 +54,6 @@ class HubClient(QObject):
         self.registry_url = registry_url
         self.settings_manager = settings_manager
 
-        self.cache_dir = self.data_dir / "cache" / "hub"
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
-        self.cache_file = self.cache_dir / "index.json"
-        self.meta_file = self.cache_dir / "meta.json"
-
         self.installer = HubInstaller(
             workspace_dir=self.workspace_dir,
             data_dir=self.data_dir,
@@ -66,6 +61,10 @@ class HubClient(QObject):
             settings_manager=self.settings_manager,
             lookup_component_fn=self.get_component,
         )
+        self.cache_dir = self.installer.paths.state("cache", "hub")
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self.cache_file = self.cache_dir / "index.json"
+        self.meta_file = self.cache_dir / "meta.json"
         self.installer.protect_installed_components()
         if on_change_callback:
             self.componentChanged.connect(on_change_callback)

@@ -347,7 +347,7 @@ class ResultsPanel(QWidget):
         warning = "\nSome selected runs may still be training." if live else ""
         answer = QMessageBox.question(
             self, "Delete selected folders",
-            "Permanently delete these results and their files across results folders?\n\n"
+            "Move these results and their files across results folders to the system Trash?\n\n"
             + "\n".join(names) + warning,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
         )
@@ -376,7 +376,7 @@ class ResultsPanel(QWidget):
         warning = " This run may still be training." if live else ""
         answer = QMessageBox.question(
             self, "Delete run",
-            f"Permanently delete {group}/{format_run_path(experiment)} and its files across results folders?{warning}",
+            f"Move {group}/{format_run_path(experiment)} and its files across results folders to the system Trash?{warning}",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
@@ -400,7 +400,7 @@ class ResultsPanel(QWidget):
         warning = " Some runs in this group may still be training." if live else ""
         answer = QMessageBox.question(
             self, "Delete group",
-            f"Permanently delete group {group} and all its runs and files across results folders?{warning}",
+            f"Move group {group} and all its runs and files across results folders to the system Trash?{warning}",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:

@@ -53,6 +53,7 @@ def enqueue(manager, site, experiment, overrides=(), *, start=True, _request_id=
     directory = manager.jobs_dir / 'site-launch' / ticket
     log = manager.jobs_dir / (ticket + '.log')
     if ticket not in manager.jobs:
+        manager.trash_old_logs()
         try:
             request = detached.freeze(manager.project_root, directory, site, experiment, overrides)
             detached.status(directory, 'queued', site=request['site'], experiment=experiment, log=str(log))
