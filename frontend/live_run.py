@@ -89,6 +89,8 @@ class History:
 class RunState:
     """The state of one run that views read, however it is kept up to date."""
 
+    read = True  # whether its telemetry has been looked at yet
+
     def __init__(self, budget: float | None = None, stall_seconds: float = STALL_SECONDS):
         self.budget = budget  # total transitions (or steps) the run will train for, if known
         self.stall_seconds = stall_seconds
@@ -277,11 +279,12 @@ class LiveRun(RunState):
 
 
 class MirroredRun(RunState):
-    """The desktop's copy of a run the telemetry reader follows: its state, and the curves on screen."""
+    """The desktop's copy of a run the telemetry reader follows: its state, and the curves its views have shown."""
 
     def __init__(self, budget: float | None = None, on_shown: Callable[[], None] = lambda: None):
         self._views: dict[Any, frozenset[tuple[str, str]]] = {}
         self._on_shown = on_shown
+        self.read = False
         super().__init__(budget)
 
     def clear(self):
@@ -291,6 +294,7 @@ class MirroredRun(RunState):
 
     def apply(self, update: dict[str, Any]):
         """Take in one update from the reader (telemetry_reader.Follower.update)."""
+        self.read = True
         if update["reset"]:
             self.clear()
         for name, value in update["state"].items():
@@ -299,7 +303,9 @@ class MirroredRun(RunState):
         self.system.extend(update["system"])
         self.artifacts.extend(update["artifacts"])
         self.events.extend(update["events"])
-        self._curves.update(update["curves"])
+        for key, points in update["curves"].items():
+            if self._curves.get(key) != points:  # the same curve again keeps its list: nothing is drawn anew
+                self._curves[key] = points
 
     @property
     def shown(self) -> frozenset[tuple[str, str]]:
@@ -315,10 +321,8 @@ class MirroredRun(RunState):
         if self.shown != before:
             self._on_shown()
 
-    def drop_hidden_curves(self):
-        self._curves = {key: points for key, points in self._curves.items() if key in self.shown}
-
     def points(self, metric, axis="step"):
+        """As it was last sent: a curve switched off stays, to be drawn at once when it is switched on again."""
         return self._curves.get((metric, axis))
 
     def rate(self):

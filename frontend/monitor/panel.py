@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import (
 from src.app.pipeline.result_paths import SAVED_RUN_NAME, format_run_path, result_experiment_id, saved_run_label
 
 from ..breadcrumbs import BreadcrumbButton, BreadcrumbTitle, BreadcrumbChoice
+from ..charts.chart import Allowance
 from ..live_run import LiveRun
 from ..method_labels import live_legend_labels, parent_trial_label
 from ..model import LIVE_STATUSES, METRIC_COLUMNS, remote_run_is_active
@@ -40,6 +41,7 @@ if TYPE_CHECKING:
 
 SECTION_COLUMNS = {"losses": 4}  # losses are small multiples, four to a row; other sections have two
 LIVE_REFRESH_MS = 400  # the live views redraw at most this often while records stream in
+DRAWING_SHARE = 4  # and wait this many times as long as the last redraw took, leaving the window time for the rest
 
 
 def run_setup_label(run, config):
@@ -92,6 +94,9 @@ class MonitorPanel(QWidget):
         self.focus = Focus()  # what the user picked
         self.view = MonitorView()  # what is shown for it
         self._refreshed_at = float("-inf")
+        self._drawing_before = 0.0  # Allowance.spent at the last refresh
+        self._drawn_run: str | None = None
+        self._waiting = False  # nothing has been read of the run to show yet
         self._demo = (None, LiveRun())  # (id, curves) of the simulated run being shown
         self._yaml_shown = None
         content = QWidget()
@@ -468,7 +473,7 @@ class MonitorPanel(QWidget):
     def _belongs_in_monitor(run):
         return remote_run_is_active(run) if run.get('remote') else run.get('status') in (*LIVE_STATUSES, 'queued')
 
-    def _monitor_runs(self):
+    def active_runs(self):
         runs = [run for run in getattr(self.host, "runs", []) if self._belongs_in_monitor(run)]
         selected = self.host.selected
         if (selected and self._belongs_in_monitor(selected)
@@ -480,7 +485,7 @@ class MonitorPanel(QWidget):
         selected = self.host.selected
         if selected and self._belongs_in_monitor(selected):
             return selected
-        return next(iter(self._monitor_runs()), None)
+        return next(iter(self.active_runs()), None)
 
     def _refresh_run_selectors(self):
         if hasattr(self, 'site_sync'):
@@ -506,7 +511,7 @@ class MonitorPanel(QWidget):
 
     def _run_choices(self, parent, selected_id):
         children = {}
-        for run in self._monitor_runs():
+        for run in self.active_runs():
             path = self._run_path(run)
             if path[:len(parent)] == parent and len(path) > len(parent):
                 children.setdefault(path[len(parent)], []).append((path, run))
@@ -540,20 +545,13 @@ class MonitorPanel(QWidget):
         getattr(self, f"{level}_title").setVisible(bool(text))
 
     def _select_monitor_id(self, run_id):
-        run = next((item for item in self._monitor_runs() if item["id"] == run_id), None)
+        run = next((item for item in self.active_runs() if item["id"] == run_id), None)
         if run is not None:
             self._select_monitor_run(run)
 
     def _select_monitor_run(self, run):
+        self.focus = Focus(run["id"])
         self.host.select_run(run)
-        self.focus_agent("")
-        self._refresh_run_selectors()
-
-    def show_selected(self, run):
-        """`run` is now the one shown here."""
-        self._refresh_run_selectors()
-        if self.isVisible():
-            self.refresh_live()
 
     def telemetry_changed(self, owner):
         """New telemetry of `owner`, a job or a run: redraw soon if it is on screen."""
@@ -617,7 +615,10 @@ class MonitorPanel(QWidget):
             if remote.get('status_error'):
                 note += " · scheduler status unavailable"
         self.status_note = note
-        self.live_changed()
+        if run["id"] == self._drawn_run:
+            self.live_changed()
+        elif self.isVisible():
+            self.refresh_live()  # another run: show it now
 
     # ── Live views ───────────────────────────────────────────────────────────
 
@@ -625,7 +626,8 @@ class MonitorPanel(QWidget):
         """New records (or another run selected): redraw the live views soon, once for many changes."""
         if self.isVisible() and not self._refresh_timer.isActive():
             waited = (monotonic() - self._refreshed_at) * 1000
-            self._refresh_timer.start(int(max(0, LIVE_REFRESH_MS - waited)))
+            drawing = (Allowance.spent - self._drawing_before) * 1000  # since the last refresh
+            self._refresh_timer.start(int(max(0, LIVE_REFRESH_MS - waited, DRAWING_SHARE * drawing - waited)))
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -662,6 +664,8 @@ class MonitorPanel(QWidget):
             return
         self._refreshed_at = monotonic()
         run = self._current_run()
+        self._drawn_run = run["id"] if run is not None else None
+        self._drawing_before = Allowance.spent
         studies, lives, pending = self.host.monitored(run)
         if run is None:
             self._tuning_monitors.close()
@@ -672,6 +676,8 @@ class MonitorPanel(QWidget):
             if run.get("simulated"):
                 lives = self._demo_lives(run)
             self.view = monitor_view(self.focus, run["id"], studies, lives, pending=pending)
+        self._waiting = run is not None and not self.view.lives and (
+            pending or any(not live.read for live in lives.values()))
         # The user's pick is kept until its run ends or it does: only then does the default replace it.
         self.focus = self.view.focus
         self._draw(run, reason)
@@ -730,13 +736,19 @@ class MonitorPanel(QWidget):
         else:
             if self.sweep_view is not None:
                 self.sweep_view.set_lives({})
-            self._draw_curves()
+            if self._waiting:
+                self.charts_view.show_waiting("Reading what this run has logged…")
+            else:
+                self._draw_curves()
 
     def _draw_curves(self):
         """The shown processes, less those switched off in the legend."""
         view = self.view
-        shown = {name: each for name, each in view.shown.items() if self.method_legend.includes(name)}
-        self.charts_view.show_lives(shown, view.colors, self._run_is_live(self._current_run()), comparing=False)
+        listed = {name: each for name, each in view.lives.items() if name in view.shown}
+        hidden = {name for name in listed if not self.method_legend.includes(name)}
+        shown = {name: each for name, each in listed.items() if name not in hidden}
+        self.charts_view.show_lives(listed, view.colors, self._run_is_live(self._current_run()), comparing=False,
+                                    hidden=hidden, on_top=view.focus.source)
         self.visuals_view.show_lives(shown)
         self.diagnostics_section.setVisible(bool(self.visuals_view.references))
         self.system_view.show_lives(shown, view.colors)

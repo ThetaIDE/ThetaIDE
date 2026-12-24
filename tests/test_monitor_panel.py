@@ -70,7 +70,8 @@ def test_config_preview_is_nonmodal_and_follows_selected_run(tmp_path):
     assert "Saved experiment configuration" in monitor.yaml_viewer.toPlainText()
     host.selected = {"id": "second", "status": "running"}
     host.runs = [host.selected]
-    monitor.show_selected(host.selected)
+    monitor.runs_changed()
+    monitor.refresh_live()
     assert monitor.yaml_viewer.toPlainText().endswith("method: dqn\n")
     QTest.mouseClick(monitor, Qt.MouseButton.LeftButton)
     assert not monitor.yaml_overlay.isVisible()
@@ -544,10 +545,10 @@ def test_monitor_title_selects_groups_and_running_or_queued_experiments():
 
     def select(run):
         host.selected = run
-        monitor.show_selected(run)
+        monitor.runs_changed()
 
     host.select_run = select
-    monitor.show_selected(first)
+    monitor.runs_changed()
     def open_menu(button):
         menu = button.menu()
         menu.popup(monitor.mapToGlobal(monitor.rect().center()))

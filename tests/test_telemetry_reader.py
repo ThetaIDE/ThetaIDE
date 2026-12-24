@@ -127,7 +127,7 @@ def test_the_desktop_gets_the_state_and_only_the_curves_it_shows(tmp_path):
     assert update["curves"] == {} and update["metrics"] == []  # the curve on screen did not grow
     assert run.progress() == 5000
 
-    # A curve no longer shown is dropped by the desktop, so showing it again sends it again.
+    # It may have grown while it was not shown, so showing it again sends it again.
     desktop.reader.want(Wanted(source))
     desktop.reader.want(Wanted(source, {key: LOSS}))
     desktop.reader.step()
@@ -185,8 +185,8 @@ def test_a_run_from_elsewhere_is_found_and_a_newer_sync_keeps_what_was_read(tmp_
     (folder / "events.jsonl").write_text(metric(0, 1))
 
     def monitored(sync, owner="run"):
-        return Wanted(monitored=Monitored(owner, str(logs), {"group": "g", "experiment_id": "e", "agents": ["a"]},
-                                          {"last_sync": sync}, False))
+        return Wanted(monitored=(Monitored(owner, str(logs), {"group": "g", "experiment_id": "e", "agents": ["a"]},
+                                           {"last_sync": sync}, False),), shown=owner)
 
     monkeypatch.setattr("src.app.pipeline.tuning_monitor.study_summaries", lambda *args, **kwargs: [])
     monkeypatch.setattr("src.app.pipeline.execution_data.synced_execution_sources", lambda *args: (False, []))
@@ -238,3 +238,47 @@ def test_messages_survive_being_cut_anywhere():
     for size in (1, 7, 8, 9, len(data)):
         frames = Frames()
         assert [message for i in range(0, len(data), size) for message in frames.feed(data[i:i + size])] == messages
+
+
+def test_every_active_run_is_followed_and_the_one_on_screen_is_read_first(tmp_path, monkeypatch):
+    from frontend import telemetry_reader
+
+    logs = tmp_path / "logs"
+    for name in ("one", "two"):
+        folder = logs / "g" / name / "a" / "version_0"
+        folder.mkdir(parents=True)
+        (folder / "events.jsonl").write_text("".join(metric(i, i) for i in range(50)))
+    monkeypatch.setattr("src.app.pipeline.tuning_monitor.study_summaries", lambda *args, **kwargs: [])
+    runs = tuple(Monitored(name, str(logs), {"group": "g", "experiment_id": name, "agents": ["a"]}, {}, False)
+                 for name in ("one", "two"))
+    desktop = Desktop(tmp_path)
+    desktop.reader.want(Wanted(monitored=runs, shown="two"))
+    desktop.reader.step()
+    desktop.reader.step()  # each step looks one run up
+    assert set(desktop.runs) == {("one", "a"), ("two", "a")}
+    followers = dict(desktop.reader.followers)
+    desktop.reader.want(Wanted(monitored=runs, shown="one"))  # switching reads nothing again
+    assert desktop.reader.followers == followers
+
+    # While the run on screen has more to read, the others wait.
+    monkeypatch.setattr(telemetry_reader, "READ_BYTES", 200)
+    for name in ("one", "two"):
+        with (logs / "g" / name / "a" / "version_0" / "events.jsonl").open("a") as output:
+            output.write("".join(metric(i, i) for i in range(50, 100)))
+    desktop.reader.step()
+    while followers["one", "a"].behind:
+        desktop.reader.step()
+    assert followers["one", "a"].run.progress() == 99 and followers["two", "a"].run.progress() < 99
+
+
+def test_a_turn_ends_on_time_and_the_next_goes_on_from_there(tmp_path):
+    version_dir(tmp_path)
+    (tmp_path / "a/version_0/events.jsonl").write_text(metric(0, 1))
+    keys = [("job", str(i)) for i in range(3)]
+    desktop = Desktop(tmp_path)
+    desktop.reader.want(Wanted({key: Source(str(tmp_path / "a")) for key in keys}))
+    desktop.reader.step(0)
+    assert list(desktop.runs) == keys[:1] and desktop.reader.behind
+    desktop.reader.step(0)
+    desktop.reader.step(0)
+    assert list(desktop.runs) == keys and not desktop.reader.behind

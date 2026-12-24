@@ -247,7 +247,7 @@ def test_a_live_charts_y_axis_grows_with_headroom_but_never_shrinks():
 
     def extent(values, name="a"):
         chart.set_series([(name, [{"step": i, "v": v} for i, v in enumerate(values)], "#ffffff")])
-        return chart._y_extent([m for _, metrics, _ in chart.series for m in metrics])
+        return chart._y_extent()
 
     first = extent([1.0, 2.0])
     assert extent([1.4, 1.6]) == first  # a narrower spread keeps the axis

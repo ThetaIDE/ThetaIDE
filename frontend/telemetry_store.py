@@ -1,6 +1,6 @@
 """The desktop's one store of live telemetry: what every followed run has reported.
 
-Views read `runs(owner)` and `monitored(...)`, and redraw on `changed`. Reading and decoding happen in the telemetry
+Views read `runs(owner)` and `monitored(owner)`, and redraw on `changed`. Reading and decoding happen in the telemetry
 reader's process (telemetry_reader.py); this side only takes in the small updates it sends.
 """
 
@@ -28,10 +28,11 @@ class TelemetryStore(QObject):
         super().__init__(parent)
         self._paths = paths
         self._followed: dict[str, dict[str, Source]] = {}  # owner -> label -> source
-        self._found: dict[str, MirroredRun] = {}  # processes the reader found for the monitored run
+        self._found: dict[str, dict[str, MirroredRun]] = {}  # owner -> processes the reader found for an active run
         self._runs: dict[str, dict[str, MirroredRun]] = {}
-        self._monitored: Monitored | None = None
-        self._studies: list | None = None  # of the monitored run; None until the reader has looked
+        self._watched: dict[str, Monitored] = {}  # owner -> every active run
+        self._shown: str | None = None  # the owner on screen
+        self._studies: dict[str, list] = {}  # owner -> its tuning studies, once the reader has looked
         self._process: QProcess | None = None
         self._frames = Frames()
         self._failures = 0
@@ -63,17 +64,18 @@ class TelemetryStore(QObject):
         """label -> run, for every followed process of a job."""
         return self._runs.get(owner, {})
 
-    def monitored(self, run: Monitored | None) -> tuple[list, dict[str, MirroredRun], bool]:
-        """(tuning studies, processes, whether they are still being looked up) of the run being shown."""
-        if run != self._monitored:
-            if run is None or self._monitored is None or run.owner != self._monitored.owner:
-                self._found, self._studies = {}, None
-            self._monitored = run
+    def watch(self, runs: list[Monitored], shown: str | None):
+        """Look these active runs up and follow them, so that any can be shown at once; `shown` is on screen."""
+        watched = {run.owner: run for run in runs}
+        if watched != self._watched or shown != self._shown:
+            self._watched, self._shown = watched, shown
             self._telling.start()
-        if run is None:
-            return [], {}, False
-        found = self.runs(run.backend.get("job_id")) if run.owned else self._found
-        return self._studies or [], found, self._studies is None
+
+    def monitored(self, owner: str) -> tuple[list, dict[str, MirroredRun], bool]:
+        """(tuning studies, processes, whether they are still being looked up) of an active run."""
+        run = self._watched[owner]
+        found = self.runs(run.backend.get("job_id")) if run.owned else self._found.get(owner, {})
+        return self._studies.get(owner, []), found, owner not in self._studies
 
     def _new_run(self, budget=None) -> MirroredRun:
         return MirroredRun(budget, on_shown=self._telling.start)
@@ -82,9 +84,9 @@ class TelemetryStore(QObject):
         for owner, runs in self._runs.items():
             for label, run in runs.items():
                 yield (owner, label), run
-        if self._monitored is not None:
-            for label, run in self._found.items():
-                yield (self._monitored.owner, label), run
+        for owner, runs in self._found.items():
+            for label, run in runs.items():
+                yield (owner, label), run
 
     # ── The reader ───────────────────────────────────────────────────────────
 
@@ -92,15 +94,15 @@ class TelemetryStore(QObject):
         """Send the reader everything wanted now, starting it when there is something to read."""
         if self._closed:
             return
-        curves = {}
-        for key, run in self._every_run():
-            run.drop_hidden_curves()
-            if run.shown:
-                curves[key] = run.shown
+        # Forgotten only here, as the reader is told: both sides then know the same about every run.
+        for known in (self._found, self._studies):
+            for owner in known.keys() - self._watched.keys():
+                del known[owner]
+        curves = {key: run.shown for key, run in self._every_run() if run.shown}
         wanted = Wanted({(owner, label): source for owner, sources in self._followed.items()
-                         for label, source in sources.items()}, curves, self._monitored)
+                         for label, source in sources.items()}, curves, tuple(self._watched.values()), self._shown)
         if self._process is None:
-            if not wanted.sources and wanted.monitored is None:
+            if not wanted.sources and not wanted.monitored:
                 return
             self._start()
         self._process.write(frame(wanted))
@@ -147,18 +149,16 @@ class TelemetryStore(QObject):
                         changed[owner] = None
                     if update["events"]:
                         self.reported.emit(owner, label, update["events"])
-            elif self._monitored is not None and message["owner"] == self._monitored.owner:
-                self._studies = message["studies"]
-                self._found = {label: self._found.get(label) or self._new_run() for label in message["labels"]}
-                changed[message["owner"]] = None
+            elif (owner := message["owner"]) in self._watched:
+                self._studies[owner] = message["studies"]
+                known = self._found.get(owner, {})
+                self._found[owner] = {label: known.get(label) or self._new_run() for label in message["labels"]}
+                changed[owner] = None
         for owner in changed:
             self.changed.emit(owner)
 
     def _find(self, owner, label) -> MirroredRun | None:
-        run = self._runs.get(owner, {}).get(label)
-        if run is None and self._monitored is not None and owner == self._monitored.owner:
-            run = self._found.get(label)
-        return run
+        return self._runs.get(owner, {}).get(label) or self._found.get(owner, {}).get(label)
 
     def shutdown(self):
         self._closed = True

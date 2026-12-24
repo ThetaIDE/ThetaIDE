@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 import traceback
+from collections import deque
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,7 +30,9 @@ from src.app.services.metrics import AgentFeed
 from .live_run import EVENTS_KEPT, LiveRun
 
 POLL_SECONDS = 0.4  # how often followed files are checked for more
-DISCOVER_SECONDS = 5.0  # how often the monitored run is searched for new trials and seeds
+DISCOVER_SECONDS = 5.0  # how often the run on screen is searched for new trials and seeds
+DISCOVER_OTHERS_SECONDS = 30.0  # and the other active runs
+TURN_SECONDS = 0.15  # read this long before sending what is new and listening again
 READ_BYTES = 2 * 1024 * 1024  # read from one run before the others get their turn
 LENGTH = struct.Struct("<Q")
 
@@ -48,7 +51,7 @@ class Source:
 
 @dataclass
 class Monitored:
-    """The run shown in the monitor, whose tuning studies the reader looks up.
+    """An active run the monitor can show, whose tuning studies the reader looks up.
 
     The processes of a run this desktop's job runner owns are followed as `Wanted.sources`. Those of any other
     run (synced from a cluster, started elsewhere) are found by the reader."""
@@ -67,7 +70,8 @@ class Wanted:
 
     sources: dict[Key, Source] = field(default_factory=dict)
     curves: dict[Key, frozenset[Curve]] = field(default_factory=dict)
-    monitored: Monitored | None = None
+    monitored: tuple[Monitored, ...] = ()  # every active run, the one on screen first
+    shown: str | None = None  # the owner on screen: read before the others
 
 
 # ── Messages ─────────────────────────────────────────────────────────────────
@@ -229,29 +233,37 @@ class Reader:
         self.paths, self.send = paths, send
         self.wanted = Wanted()
         self.followers: dict[Key, Follower] = {}
-        self._discovered: dict[Key, Source] = {}
-        self._studies = None  # what was last sent about the monitored run
-        self._discover_at = 0.0
+        self._discovered: dict[str, dict[str, Source]] = {}  # owner -> label -> source
+        self._studies: dict[str, tuple] = {}  # owner -> what was last sent about it
+        self._discover_at: dict[str, float] = {}
+        self._round: deque[Key] = deque()  # processes not looked at yet in this round
 
     @property
     def behind(self) -> bool:
-        return any(follower.behind for follower in self.followers.values())
+        """Whether there is more to read already."""
+        return bool(self._round) or any(follower.behind for follower in self.followers.values())
 
     def want(self, wanted: Wanted):
-        before, self.wanted = self.wanted.monitored, wanted
-        if wanted.monitored != before:
-            self._studies, self._discover_at = None, 0.0
-            if wanted.monitored is None or before is None or wanted.monitored.owner != before.owner:
-                self._discovered = {}  # another run; the same one with a newer sync keeps what was read
+        before, self.wanted = {each.owner: each for each in self.wanted.monitored}, wanted
+        owners = {each.owner for each in wanted.monitored}
+        for known in (self._discovered, self._studies, self._discover_at):
+            for owner in known.keys() - owners:
+                del known[owner]
+        for each in wanted.monitored:
+            if each != before.get(each.owner):  # new, or synced since: look again, keeping what was read
+                self._discover_at.pop(each.owner, None)
         for key, follower in self.followers.items():
             follower.keep_curves(wanted.curves.get(key, frozenset()))
         self._follow()
+        self._round.clear()  # start again with what is on screen
 
     def _follow(self):
-        sources = {**self._discovered, **self.wanted.sources}
-        for key in [key for key in self.followers if key not in sources]:
-            self._tell([key])  # what it wrote before it ended
-            del self.followers[key]
+        sources = {(owner, label): source for owner, found in self._discovered.items()
+                   for label, source in found.items()} | self.wanted.sources
+        if gone := [key for key in self.followers if key not in sources]:
+            self._send([update for key in gone for update in self._read(key)])  # what they wrote before they ended
+            for key in gone:
+                del self.followers[key]
         for key, source in sources.items():
             follower = self.followers.get(key)
             if follower is None or (follower.source.directory, follower.source.version) != (
@@ -260,42 +272,60 @@ class Reader:
             else:
                 follower.run.budget = source.budget
 
-    def step(self):
-        """Look once at everything followed, and send what is new."""
-        if self.wanted.monitored is not None and time.monotonic() >= self._discover_at:
-            self._discover()
-            self._discover_at = time.monotonic() + DISCOVER_SECONDS
-        self._tell(list(self.followers))
+    def step(self, seconds: float = float("inf")):
+        """Look at everything followed, for up to `seconds`, and send what is new. The next step goes on from there."""
+        self._discover()
+        if not self._round:
+            on_screen = [key for key in self.followers if self.wanted.curves.get(key) or key[0] == self.wanted.shown]
+            if not any(self.followers[key].behind for key in on_screen):
+                on_screen += [key for key in self.followers if key not in on_screen]
+            self._round.extend(on_screen)
+        until, updates = time.monotonic() + seconds, []
+        while self._round:
+            updates += self._read(self._round.popleft())
+            if time.monotonic() >= until:
+                break
+        self._send(updates)
         if not self.behind:  # it takes a while, and the curves do not need it
             next((True for follower in self.followers.values() if follower.describe()), None)
 
     def _discover(self):
-        monitored = self.wanted.monitored
+        """Look up the studies and processes of the active run that has waited longest, if it is due."""
+        now = time.monotonic()
+        monitored = min(self.wanted.monitored, key=lambda each: self._discover_at.get(each.owner, 0.0), default=None)
+        if monitored is None or now < self._discover_at.get(monitored.owner, 0.0):
+            return
+        owner = monitored.owner
         try:
             studies, sources = discover(self.paths, monitored)
         except Exception:  # a study file being written, or damaged: keep what is known and look again
             traceback.print_exc()
-            studies, sources = (self._studies or ([], []))[0], None
-        if sources is not None:
-            self._discovered = {(monitored.owner, label): source for label, source in sources.items()}
+            studies, sources = self._studies.get(owner, ([], []))[0], None
+        self._discover_at[owner] = time.monotonic() + (
+            DISCOVER_SECONDS if owner == self.wanted.shown else DISCOVER_OTHERS_SECONDS)
+        if sources is not None and sources != self._discovered.get(owner):
+            self._discovered[owner] = sources
             self._follow()
-        found = studies, [label for _, label in self._discovered]
-        if found != self._studies:
-            self._studies = found
-            self.send({"owner": monitored.owner, "studies": studies, "labels": found[1]})
+            self._round.clear()
+        found = studies, list(self._discovered.get(owner, {}))
+        if found != self._studies.get(owner):
+            self._studies[owner] = found
+            self.send({"owner": owner, "studies": studies, "labels": found[1]})
 
-    def _tell(self, keys):
-        updates = []
-        for key in keys:
-            follower = self.followers[key]
-            try:
-                follower.read()
-                update = follower.update(self.wanted.curves.get(key, frozenset()))
-            except Exception:  # one unreadable run must not stop the others
-                traceback.print_exc()
-                continue
-            if update is not None:
-                updates.append((key, update))
+    def _read(self, key) -> list:
+        """Read more of one process: [(key, what is new)], or nothing."""
+        follower = self.followers.get(key)
+        if follower is None:
+            return []
+        try:
+            follower.read()
+            update = follower.update(self.wanted.curves.get(key, frozenset()))
+        except Exception:  # one unreadable run must not stop the others
+            traceback.print_exc()
+            return []
+        return [(key, update)] if update is not None else []
+
+    def _send(self, updates):
         if updates:
             self.send({"updates": updates})
 
@@ -335,7 +365,7 @@ def main():
                 message = requests.get_nowait()
         except queue.Empty:
             pass
-        reader.step()
+        reader.step(TURN_SECONDS)
 
 
 if __name__ == "__main__":

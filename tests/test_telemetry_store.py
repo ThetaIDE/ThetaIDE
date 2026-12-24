@@ -46,7 +46,7 @@ def store():
 
 
 def test_no_process_is_started_until_there_is_something_to_read(store):
-    store.monitored(None)
+    store.watch([], None)
     for _ in range(5):
         app.processEvents()
     assert store._process is None
@@ -75,7 +75,11 @@ def test_views_get_what_is_written_and_a_killed_reader_starts_again(store, strea
 
     run.show("a view", ())
     store._tell()
-    assert run.points("loss") is None  # a curve nobody shows is not kept
+    points = run.points("loss")
+    assert points  # a curve switched off stays, so switching it on again draws it at once
+    run.apply({"reset": False, "state": {}, "metrics": [], "system": [], "artifacts": [], "events": [],
+               "curves": {("loss", "step"): list(points)}})
+    assert run.points("loss") is points  # and what did not change is not drawn anew
 
 
 def test_a_reader_that_keeps_failing_is_restarted_ever_later(store, monkeypatch):

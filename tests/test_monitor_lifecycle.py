@@ -48,7 +48,7 @@ def test_monitor_removes_finished_curves_and_clears_after_parent_finishes():
     monitor.refresh_live()
     assert charted(monitor) == set()
     assert monitor.method_legend.names() == ()
-    assert monitor._monitor_runs() == []
+    assert monitor.active_runs() == []
     monitor.close()
     assert app is not None
 

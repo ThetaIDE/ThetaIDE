@@ -28,4 +28,4 @@ def monitor_host(selected, lives=None, studies=(), pending=False, **more):
 
 def charted(panel):
     """The processes whose curves the panel draws, by label."""
-    return set(panel.charts_view._lives)
+    return set(panel.charts_view._visible())

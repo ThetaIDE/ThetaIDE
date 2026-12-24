@@ -189,7 +189,9 @@ class ChartsView(QWidget):
         self.hidden: set[str] = set()
         self.exclude: set[str] = set()
         self.axis_name = "step"
-        self._lives: dict[str, RunState] = {}
+        self._lives: dict[str, RunState] = {}  # everything the legend lists
+        self._hidden_lives: frozenset[str] = frozenset()  # those switched off in it
+        self._on_top: str | None = None
         self._colors: dict[str, str] | None = None
         self._live = False
         self._comparing = False
@@ -197,6 +199,7 @@ class ChartsView(QWidget):
         self._series_colors: dict[str, str] = {}
         self._drawn: dict[tuple[str, str], tuple[list, list]] = {}  # (series, metric) -> (points, as drawn)
         self._scroll_viewport = None
+        self._near: dict = {}  # the charts in view when they were last drawn
         self._chart_state = None
         self._viewport_timer = QTimer(self)
         self._viewport_timer.setSingleShot(True)
@@ -225,23 +228,30 @@ class ChartsView(QWidget):
 
     def _hide(self, metric):
         self.hidden.add(metric)
-        self.show_lives(self._lives, self._colors, self._live, comparing=self._comparing)
+        self._show_again()
 
     def _show_all(self):
         self.hidden.clear()
-        self.show_lives(self._lives, self._colors, self._live, comparing=self._comparing)
+        self._show_again()
+
+    def _show_again(self):
+        self.show_lives(self._lives, self._colors, self._live, comparing=self._comparing,
+                        hidden=self._hidden_lives, on_top=self._on_top)
 
     def show_lives(self, lives: dict[str, RunState], colors: dict[str, str] | None = None, live: bool = False,
-                   *, comparing: bool | None = None):
+                   *, comparing: bool | None = None, hidden=frozenset(), on_top: str | None = None):
         """One series per entry of `lives` (label -> run), in `colors[label]` when given.
 
         `colors` is given when several runs are compared; `live` draws for a run still training: the
-        x-axis fixed to its budget, a y-axis that only grows, and each curve's newest point marked.
+        x-axis fixed to its budget, a y-axis that only grows, and each curve's newest point marked. Entries
+        named in `hidden` are switched off; `on_top` is drawn over the others.
         """
         for name, before in self._lives.items():
             if lives.get(name) is not before:
                 before.show(self, ())
         self._lives, self._colors, self._live = lives, colors, live
+        self._hidden_lives, self._on_top = frozenset(hidden), on_top
+        everything, lives = lives, self._visible()
         self._comparing = colors is not None if comparing is None else comparing
         by_updates = any(reads_static_dataset(each.config.get("paradigm")) for each in lives.values())
         # One axis for every curve, so that they line up. A row without it is left out: Lightning repeats
@@ -251,7 +261,7 @@ class ChartsView(QWidget):
         self.axis_name = ("environment steps" if self._axis == "transitions"
                           else "training updates" if by_updates else "logged step")
         self._series_colors = {
-            name: (colors or {}).get(name) or PALETTE[i % len(PALETTE)] for i, name in enumerate(lives)
+            name: (colors or {}).get(name) or PALETTE[i % len(PALETTE)] for i, name in enumerate(everything)
         }
         shown = [m for m in metrics if m not in self.hidden]
         hidden = len(metrics) - len(shown)
@@ -284,6 +294,19 @@ class ChartsView(QWidget):
         else:
             self._schedule_viewport()  # Qt may still be assigning geometry to new cards.
 
+    def _visible(self) -> dict[str, RunState]:
+        return {name: each for name, each in self._lives.items() if name not in self._hidden_lives}
+
+    def show_waiting(self, text: str):
+        """Nothing is known of the run to show yet: empty charts, laid out as they are."""
+        self.release()
+        self._lives, self._drawn, self._chart_state = {}, {}, None
+        self._redrawing.stop()
+        for chart in self.grid.charts().values():
+            chart.empty_text = text
+            chart._monitor_state = None, ()
+            chart.set_series([])
+
     def release(self):
         """The view went out of sight: no curve needs to be sent to it until it is shown again."""
         for each in self._lives.values():
@@ -293,13 +316,18 @@ class ChartsView(QWidget):
         if self._chart_state is None:
             return
         charts = self._charts_in_view()
+        for chart in self._near.values():
+            if chart not in charts.values():
+                chart.forget_pictures()
+        self._near = charts
         wanted = {(metric, self._axis) for metric in charts}
-        for each in self._lives.values():
-            each.show(self, {curve for curve in wanted if curve[0] in each.metrics})
+        lives = self._visible()
+        for name, each in self._lives.items():
+            each.show(self, {curve for curve in wanted if curve[0] in each.metrics} if name in lives else ())
         drawn, self._drawn = self._drawn, {}
         self._to_redraw = []
         for metric, chart in charts.items():
-            curves = {name: each.points(metric, self._axis) for name, each in self._lives.items()
+            curves = {name: each.points(metric, self._axis) for name, each in lives.items()
                       if metric in each.metrics}
             if None in curves.values():
                 continue  # on its way: the chart keeps what it shows until then
@@ -313,7 +341,7 @@ class ChartsView(QWidget):
                 self._drawn[name, metric] = before
                 series.append((name, before[1], self._series_colors[name]))
             title = chart_title(metric)
-            state = (self._chart_state, title, [(name, color) for name, _, color in series])
+            state = (self._chart_state, title, [(name, color) for name, _, color in series], self._on_top)
             points = [points for _, points, _ in series]
             before = getattr(chart, "_monitor_state", (None, ()))
             if state == before[0] and all(new is old for new, old in zip(points, before[1])):
@@ -335,6 +363,9 @@ class ChartsView(QWidget):
         chart.hold_y = live
         chart.live_series = training
         chart.show_future = live and xmax is not None  # a stopped run will not reach the rest
+        chart.roster, chart.on_top = tuple(self._lives), self._on_top
+        chart.patient = self._scroll_viewport is not None
+        chart.empty_text = "No data for the runs shown"
         chart.set_series(series, xmax)
 
     def _charts_in_view(self):

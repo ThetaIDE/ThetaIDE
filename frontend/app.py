@@ -2439,15 +2439,18 @@ class Window(QMainWindow):
                 if live.has_data and not live.is_finished()}
 
     def monitored(self, run):
-        """(tuning studies, label -> process, whether they are still being looked up) of the run being shown."""
-        if run is None or run["simulated"]:
-            self.telemetry.monitored(None)
-            return [], {}, False
+        """(tuning studies, label -> process, whether they are still being looked up) of the run being shown.
+
+        Every other active run is followed as well, so that switching to one shows it at once."""
+        shown = run["id"] if run is not None and not run["simulated"] else None
+        self.telemetry.watch([self._watched(each) for each in self.monitor.active_runs() if not each["simulated"]], shown)
+        return self.telemetry.monitored(shown) if shown else ([], {}, False)
+
+    def _watched(self, run):
         backend, remote = run.get("backend") or {}, run.get("remote") or {}
         job = None if remote else self.jobs.job(backend.get("job_id"))
-        return self.telemetry.monitored(Monitored(
-            run["id"], str(self.jobs.logs_dir), dict(backend), dict(remote), job is not None,
-            job.get("started") if job is not None else None))
+        return Monitored(run["id"], str(self.jobs.logs_dir), dict(backend), dict(remote), job is not None,
+                         job.get("started") if job is not None else None)
 
     def run_folder(self, run):
         backend = (run or {}).get("backend") or {}
@@ -2820,8 +2823,6 @@ class Window(QMainWindow):
 
     def select_run(self, run):
         self.selected = run
-        if hasattr(self, "monitor"):
-            self.monitor.show_selected(run)
         self.render_run()
 
     # ── Training monitor (widgets and drawing live in MonitorPanel) ──────────
