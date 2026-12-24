@@ -1,82 +1,103 @@
-"""Synthetic monitor refresh timings; run with venv/bin/python scripts/benchmark_monitor_refresh.py.
+"""How long the monitor takes to show a long run, and how long the window stops answering meanwhile.
 
-Measures synchronous refresh/data work without painting a desktop window. No user
-runs are read or changed. --baseline loads these modules from Git HEAD in memory.
+Writes a synthetic telemetry stream to a temporary folder and follows it as the desktop does: the reader's
+process, the store and the monitor panel. No user runs are read or changed.
+
+    venv/bin/python scripts/benchmark_monitor_refresh.py [--rows 50000] [--metrics 12] [--seconds 10]
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
-from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import time
-import types
+from pathlib import Path
+from types import SimpleNamespace
 
-os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-
-
-def head_module(name, path):
-    source = subprocess.check_output(['git', 'show', f'HEAD:{path}'], cwd=ROOT, text=True)
-    module = types.ModuleType(name)
-    sys.modules[name] = module
-    exec(compile(source, path, 'exec'), module.__dict__)
-    return module
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--baseline', action='store_true')
-    parser.add_argument('--rows', type=int, default=50000)
-    parser.add_argument('--metrics', type=int, default=12)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--rows", type=int, default=50000)
+    parser.add_argument("--metrics", type=int, default=12)
+    parser.add_argument("--seconds", type=float, default=10, help="how long to keep streaming")
     args = parser.parse_args()
+    from PyQt6.QtCore import QTimer
     from PyQt6.QtWidgets import QApplication
-    from frontend import live_run
-    from frontend.monitor import live_view
-    app = QApplication.instance() or QApplication([])
-    if args.baseline:
-        live_run = head_module('frontend._benchmark_live_run', 'frontend/live_run.py')
-        live_view = head_module('frontend.monitor._benchmark_live_view', 'frontend/monitor/live_view.py')
 
-    def timed(label, operation):
-        start = time.perf_counter()
-        operation()
-        print(f'{label}: {(time.perf_counter() - start) * 1000:.2f} ms')
+    from frontend.config_panel.catalogs import config_tree
+    from frontend.monitor.panel import MonitorPanel
+    from frontend.telemetry_reader import Source
+    from frontend.telemetry_store import TelemetryStore
+    from src.app.workspace import WorkspacePaths
 
-    run = live_run.LiveRun()
-    run.rows = [{'step': i, **{f'loss/{j}': float((i + j) % 100) for j in range(args.metrics)}}
-                for i in range(args.rows)]
-    view = live_view.ChartsView()
-    timed('initial chart history', lambda: view.show_lives({'a': run}))
-    for dense in (False, True):
-        for iteration in range(3):
-            row = {'step': len(run.rows), **{f'loss/{j}': 1. for j in range(args.metrics if dense else 1)}}
-            run.rows.append(row)
-            timed(f'{"dense" if dense else "sparse"} append {iteration + 1}', lambda: view.show_lives({'a': run}))
-    timed('unchanged charts', lambda: view.show_lives({'a': run}))
-    view.close()
+    app = QApplication([])
+    config_tree()  # the desktop has read the installed components by the time a monitor opens
+    beats = []  # (how long the event loop took to come round, this thread's CPU time in it), in ms
+
+    last = []
+
+    def beat():
+        now = time.perf_counter(), time.thread_time()
+        beats.append(((now[0] - last[0]) * 1000, (now[1] - last[1]) * 1000))
+        last[:] = now
+
+    def report(what):
+        waits = sorted(wait for wait, _ in beats)
+        print(f"{what}: longest wait {waits[-1]:.0f} ms ({max(cpu for _, cpu in beats):.0f} ms of work at most), "
+              f"99.9% under {waits[int(len(waits) * .999)]:.0f} ms")
+        beats.clear()
+
+    def record(step):
+        data = {f"loss/{i}": float((step * (i + 3)) % 97) for i in range(args.metrics)}
+        return json.dumps({"v": 1, "type": "metrics", "step": step, "data": data}) + "\n"
+
     with tempfile.TemporaryDirectory() as directory:
-        version = Path(directory) / 'g/e/a/version_0'
-        version.mkdir(parents=True)
-        stream = version / 'events.jsonl'
+        stream = Path(directory) / "a" / "version_0" / "events.jsonl"
+        stream.parent.mkdir(parents=True)
+        stream.write_text("".join(map(record, range(args.rows))))
+        store = TelemetryStore(WorkspacePaths.for_process())
+        run = {"id": "run", "status": "running", "simulated": False, "config": {}, "backend": {"job_id": "job"}}
+        panel = MonitorPanel(SimpleNamespace(
+            selected=run, runs=[run], run_folder=lambda run: None, job_lives=store.runs,
+            monitored=lambda run: ([], store.runs("job"), False)))
+        store.changed.connect(panel.telemetry_changed)
+        panel.resize(1300, 850)
+        panel.show()
+        timer = QTimer()
+        timer.timeout.connect(beat)
+        last[:] = time.perf_counter(), time.thread_time()
+        timer.start(0)
 
-        def record(step):
-            return json.dumps({'v': 1, 'type': 'metrics', 'step': step, 'data': {'loss': float(step)}}) + '\n'
+        def drawn(step):
+            """Whether every process is read up to `step` and every chart in view shows a curve."""
+            live = store.runs("job").get("a")
+            charts = panel.charts_view._charts_in_view().values()
+            return live is not None and live.progress() == step and charts and all(chart.series for chart in charts)
 
-        stream.write_text(''.join(record(i) for i in range(args.rows)))
-        cache = live_run.LiveRunCache()
-        load = lambda: cache.load(directory, 'g', 'e', ['a'])
-        timed('initial stream history', load)
-        for iteration in range(3):
-            with stream.open('a') as output:
-                output.write(record(args.rows + iteration))
-            timed(f'stream append {iteration + 1}', load)
-    app.processEvents()
+        start = time.perf_counter()
+        store.follow("job", {"a": Source(str(stream.parent.parent))})
+        while not drawn(args.rows - 1) and time.perf_counter() - start < 60:
+            app.processEvents()
+        print(f"{args.rows:,} rows of {args.metrics} metrics ({stream.stat().st_size / 1e6:.0f} MB) "
+              f"shown after {time.perf_counter() - start:.2f} s")
+        report("Loading")
+        step, until, after = args.rows, time.perf_counter() + args.seconds, 0.0
+        with stream.open("a") as output:
+            while time.perf_counter() < until:
+                if time.perf_counter() > after:  # 50 rows a second
+                    output.write("".join(record(step + i) for i in range(20)))
+                    output.flush()
+                    step, after = step + 20, time.perf_counter() + .4
+                app.processEvents()
+        report("Streaming")
+        store.shutdown()
+        panel.close()
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

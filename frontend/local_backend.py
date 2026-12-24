@@ -52,12 +52,8 @@ class LocalBackend(QObject):
             self._validator = ValidationProcess(workspace=self.paths)
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(1)
-        self._history_pool = QThreadPool(self)
-        self._history_pool.setMaxThreadCount(1)
         self._view_pool = QThreadPool(self)
         self._view_pool.setMaxThreadCount(1)
-        from .live_run import LiveRunCache
-        self._monitor_cache = LiveRunCache(snapshots=True)
         self._validation_pool = QThreadPool(self) if isolate_validation else None
         if self._validation_pool is not None:
             self._validation_pool.setMaxThreadCount(1)
@@ -190,11 +186,6 @@ class LocalBackend(QObject):
 
         self._submit(read, callback=callback)
 
-    def monitor_history(self, logs_dir, run, job, callback: Callback):
-        from .live_run import load_monitor_history
-        self._submit(load_monitor_history, self._monitor_cache, self.paths, logs_dir, run, job,
-                     callback=callback, pool=self._history_pool)
-
     def archive_run(self, group: str, experiment_id: str, destination: str, callback: Callback):
         self._submit(partial(catalog.archive_run, workspace=self.paths), group, experiment_id, destination, callback=callback)
 
@@ -242,7 +233,7 @@ class LocalBackend(QObject):
     def wait(self, msecs: int = 30000) -> bool:
         """Block until queued calls finish (tests and shutdown)."""
         started = time.monotonic()
-        for pool in (self.pool, self._history_pool, self._view_pool, self._validation_pool):
+        for pool in (self.pool, self._view_pool, self._validation_pool):
             if pool is not None:
                 remaining = -1 if msecs < 0 else max(0, msecs - int((time.monotonic() - started) * 1000))
                 if not pool.waitForDone(remaining):

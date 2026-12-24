@@ -2,7 +2,8 @@
 
 Runners produce training metrics; models, evaluators and tuners can produce
 additional diagnostics. `src.app.telemetry.Run` transports them to sinks. The
-desktop monitor reads `events.jsonl` (or falls back to CSV for older runners).
+desktop monitor shows `events.jsonl` (or falls back to CSV for older runners);
+[How the desktop reads a run](#how-the-desktop-reads-a-run) says how.
 
 The experiment panel's **Monitors** box lists outputs declared by its selected
 components, intersected with the hooks supported by each selected runner. It
@@ -85,8 +86,35 @@ live-monitor selection must do the same. Archival sinks receive the original
 records. CSV declares `records_system = False`; other sinks default to
 consuming resource records.
 When no destination consumes system samples, the sampler is never started.
-The IDE also stops its legacy external resource probe once a telemetry run
-starts, including runs that deliberately omit system samples.
+The desktop never samples a training process from outside: a run that reports no
+system samples shows none.
+
+## How the desktop reads a run
+
+Decoding telemetry holds Python's interpreter lock, on whichever thread it
+happens, so the desktop does not do it. Data flows one way:
+
+1. The job manager says which processes train now and where they write
+   (`JobManager.sources_changed`). It reads none of it.
+2. The telemetry reader (`frontend/telemetry_reader.py`), a process of its own,
+   follows those files. It also looks up the monitored run's tuning studies, the
+   processes of a run no local runner owns, and metric descriptions. It keeps each
+   run's whole history (`LiveRun`) and sends the desktop what changed.
+3. The store (`frontend/telemetry_store.py`) starts the reader, restarts it if it
+   ends, and applies its updates to one `MirroredRun` per process. A mirror has a
+   run's whole state, but only the curves some view shows, thinned to about 1,200
+   points: views ask with `run.show(view, curves)`, and `run.points()` is `None`
+   until the curve arrives.
+4. The panel holds what the user picked in one `Focus`. `monitor_view()`
+   (`frontend/monitor/selection.py`) is a plain function from that and the newest
+   data to everything on screen, and the panel draws its result.
+
+So a view must not read files, decode records or keep its own copy of the
+selection. Every curve of a run uses one axis: `transitions` once the run has
+logged any, and otherwise `step`; rows without it are left out of the curve.
+
+`scripts/benchmark_monitor_refresh.py` measures this end to end: how long a long
+stream takes to appear, and how long the window goes without answering.
 
 ## Telemetry sinks
 
@@ -170,8 +198,8 @@ what is measured, units, sampling scope, and how to interpret the value in each
 component's declarations or catalog. Exact-name descriptions take precedence
 over namespace-prefix descriptions; the longest matching prefix wins. Older
 metrics use the shared display catalog when available, otherwise the tooltip
-states that the component has not supplied a description. Discovery is cached
-until the displayed run configurations change.
+states that the component has not supplied a description. Descriptions are
+looked up again when a run's configuration changes.
 
 Live chart sections follow the complete metric namespace: for example,
 `blend/train/logic/weight_mean` appears under **blend → train → logic**.

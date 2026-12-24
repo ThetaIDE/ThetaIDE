@@ -12,7 +12,8 @@ from pathlib import Path
 from PyQt6.QtCore import QObject, Qt, QUrl
 from PyQt6.QtWidgets import QApplication
 
-from .monitor.runs_sidebar import run_label
+from src.app.pipeline.result_paths import format_run_path
+
 from .toast import Toast, ToastStack
 
 SOUNDS_DIR = Path(__file__).parent / "sounds"
@@ -42,6 +43,11 @@ def duration_text(seconds: float | None) -> str:
         return f"{minutes}m {seconds:02d}s"
     hours, minutes = divmod(minutes, 60)
     return f"{hours}h {minutes:02d}m"
+
+
+def run_label(run) -> str:
+    name = run["config"]["name"] if run.get("simulated") else (run.get("backend") or {}).get("experiment_id")
+    return format_run_path(str(name or run["config"].get("name") or run["id"]))
 
 
 def describe(status: str, name: str, seconds: float | None = None, exit_code: int | None = None) -> dict:

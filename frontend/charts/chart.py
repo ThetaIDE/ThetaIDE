@@ -326,7 +326,7 @@ class Chart(QWidget):
 
         painter.setFont(paint_font(self, 8))
         value = lo
-        while value <= hi + step / 2:
+        while value <= hi + step * 1e-6:
             y = y_of(value)
             painter.setPen(QColor(theme_color("raised")))
             painter.drawLine(int(area.left()), int(y), int(area.right()), int(y))

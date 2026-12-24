@@ -99,8 +99,7 @@ the worker. A multi-seed trial may have pending seeds while its admitted seeds c
 |---|---|
 | `job_changed` | the job's public record after any status change (`pending` → `running` → `completed` / `failed` / `cancelled` / `error`) |
 | `job_output` | `job_id`, new log lines (also written to `<data dir>/runs/jobs/<job_id>.log`) |
-| `job_metrics` | `job_id`, agent, new metric rows, `reset` |
-| `job_hardware` | `job_id`, `{cpu_percent, memory_mb}`, sampled at most once a second while output arrives |
+| `sources_changed` | `job_id`, `{label: Source}`: where each process training now writes its telemetry (empty when the job ends) |
 | `queue_changed` | the same dictionary as `queue_state()` |
 
 Jobs belong to the detached runner. The desktop can reconnect to persisted jobs after reopening; queued

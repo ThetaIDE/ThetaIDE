@@ -126,6 +126,7 @@ def test_ordinary_method_counts_all_runs_and_seed_shows_training_steps():
     from types import SimpleNamespace
     from frontend.runner_manager import JobManager
     from frontend.queue_panel import QueuePanel
+    from monitor_host import logged
     from PyQt6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])
     runs = [dict(run_id=str(i), method='m', training_seed=i, status=state)
@@ -133,8 +134,7 @@ def test_ordinary_method_counts_all_runs_and_seed_shows_training_steps():
     manager = SimpleNamespace(_sweep_summaries=lambda _: [],
                               _execution_manifests=lambda _: [{'runs': runs}],
                               _replicate_state=lambda r: r['status'])
-    live = SimpleNamespace(start=None, events=[], rows=[{}], finish=None, budget=100,
-                           progress=lambda: 40, rate=lambda: 2, artifacts=[])
+    live = logged({'step': 40, 'loss': 1}, budget=100)
     panel = QueuePanel(lambda *_: None, lives_for_job=lambda _: {'m · seed 1': live})
     panel.set_data({'active': JobManager._execution_queue_items(manager,
                     dict(job_id='j', status='running', experiment_id='e'))})

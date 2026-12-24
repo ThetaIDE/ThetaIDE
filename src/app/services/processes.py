@@ -59,16 +59,3 @@ def kill_process_tree(pid: int) -> None:
             os.killpg(pid, signal.SIGTERM)
         except (ProcessLookupError, PermissionError):
             pass
-
-
-def process_stats(pid: int) -> dict[str, float]:
-    """CPU percent and resident memory (MB) for a running process; empty if unavailable."""
-    if psutil is None or not pid:
-        return {}
-    try:
-        proc = psutil.Process(pid)
-        if not proc.is_running() or proc.status() == psutil.STATUS_ZOMBIE:
-            return {}
-        return {"cpu_percent": proc.cpu_percent(), "memory_mb": round(proc.memory_info().rss / (1024 * 1024), 1)}
-    except (psutil.NoSuchProcess, psutil.AccessDenied):
-        return {}

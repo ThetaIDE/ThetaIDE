@@ -5,8 +5,7 @@ the queue) stays on the host window, which the rest of the app also reads.
 """
 from __future__ import annotations
 
-from ..method_labels import live_legend_labels, parent_trial_label
-
+from time import monotonic
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QEvent, Qt, QTimer
@@ -26,96 +25,21 @@ from PyQt6.QtWidgets import (
 
 from src.app.pipeline.result_paths import SAVED_RUN_NAME, format_run_path, result_experiment_id, saved_run_label
 
-from ..model import LIVE_STATUSES, METRIC_COLUMNS, available_metrics, remote_run_is_active
-from ..results.metrics_catalog import describe, group_sort_key, metric_group
-from ..queue_panel import QueuePanel
 from ..breadcrumbs import BreadcrumbButton, BreadcrumbTitle, BreadcrumbChoice
-from ..widgets import ElidedLabel, label
-from .live_view import PALETTE, ChartsView, StatusStrip, SystemView, latest_problem
-from .pipeline_strip import PipelineStrip, pipeline_segments
+from ..live_run import LiveRun
+from ..method_labels import live_legend_labels, parent_trial_label
+from ..model import LIVE_STATUSES, METRIC_COLUMNS, remote_run_is_active
+from ..queue_panel import QueuePanel
 from ..run_legend import RunLegend
-from .runs_sidebar import RunsSidebar
+from ..widgets import ElidedLabel, label
+from .live_view import ChartsView, StatusStrip, SystemView, latest_problem
+from .selection import Focus, MonitorView, monitor_view
 
 if TYPE_CHECKING:
     from ..app import Window
 
-# Second-chart metrics with hand-written text: (card title, chart title, card subtitle, number format).
-# Any other metric a run logged is offered too, described by the metrics catalog.
-SECOND_METRICS = {
-    "loss": ("TRAINING LOSS", "Total loss", "Combined training objective", ".4f"),
-    "value_loss": ("VALUE LOSS", "Value loss", "value-function error · critic MSE loss", ".3f"),
-    "policy_loss": ("POLICY LOSS", "Policy loss", "Policy optimization objective", ".4f"),
-    "entropy": ("POLICY ENTROPY", "Policy entropy", "how random actions are · ln 2 ≈ 0.693 is uniform", ".3f"),
-    "approx_kl": ("APPROX. KL", "Approximate KL per update", "size of each policy update", ".5f"),
-}
 SECTION_COLUMNS = {"losses": 4}  # losses are small multiples, four to a row; other sections have two
-SIDEBAR_MIN_WIDTH = 250
 LIVE_REFRESH_MS = 400  # the live views redraw at most this often while records stream in
-# Shown in the reward chart, so not offered for the second one.
-_REWARD_KEYS = {"reward", "reward_std"}
-
-
-#: Run-record key for each metrics.csv column, so a declared monitor_metric can be
-#: looked up in the points metric_points() builds (eval/reward is stored as "reward").
-_RECORD_KEY = {column: key for key, column in METRIC_COLUMNS.items()}
-
-
-def headline_metric(run, config):
-    """The metric this run is judged by, as a run-record key, and its description.
-
-    Taken from the environment's `monitor_metric`, which is already the number
-    the backend selects `best_model.ckpt` on. The headline card used to be
-    episode reward whatever the run was, so a supervised run - which has no
-    environment, no episodes and no reward - showed a dash above an empty chart
-    while the value it was actually scored by sat in the second slot.
-
-    Falls back to reward, so a run whose environment declares nothing, or whose
-    environment is no longer on disk, looks exactly as it did before.
-    """
-    declared = None
-    env_name = (config or {}).get("env")
-    if env_name:
-        from ..config_panel.catalogs import config_tree
-
-        tree = config_tree()
-        env = tree.environments.get(env_name) if tree else None
-        if env is not None:
-            declared = env.raw.get("monitor_metric")
-    if (declared in (None, "eval/reward") and run.get("metrics")
-            and "eval/greedy_reward" in available_metrics(run)):
-        return "reward", describe("eval/greedy_reward")
-    if not declared:
-        return "reward", describe("eval/reward")
-    key = _RECORD_KEY.get(str(declared), str(declared))
-    return key, describe(str(declared))
-
-
-def measures_environment_steps(run):
-    """Whether this run's progress is counted in steps through an environment.
-
-    Asked of the paradigm rather than hardcoded. One that declares agents has a
-    policy acting in an environment, so a step budget is its real extent.
-    Supervised and unsupervised declare none and train by epochs: for them the
-    budget is a number the run never approaches, and using it as the chart's
-    x-extent squeezes the whole curve into the first few percent.
-
-    Runs recorded before the paradigm was stored, and those found on disk, keep
-    the previous behaviour.
-    """
-    paradigm = run.get("paradigm")
-    if not paradigm:
-        return True
-    from ..config_panel.catalogs import config_tree
-
-    tree = config_tree()
-    if tree is None or paradigm not in tree.paradigms:
-        return True
-    p_obj = tree.paradigms.get(paradigm)
-    if p_obj and hasattr(p_obj, "field_enabled") and p_obj.field_enabled("eval_episodes"):
-        return True
-    if paradigm in ("online_rl", "offline_rl", "rl"):
-        return True
-    return bool(tree.agents_for(paradigm))
 
 
 def run_setup_label(run, config):
@@ -128,22 +52,6 @@ def run_setup_label(run, config):
     env = (config or {}).get("env") or "?"
     methods = (run.get("backend") or {}).get("agents") or ["?"]
     return f"{env}  /  {' + '.join(methods).upper()}"
-
-
-def second_metric_choices(run) -> list[str]:
-    """Every metric this run logged except reward: the hand-described ones first, then the rest by group."""
-    available = available_metrics(run) - _REWARD_KEYS
-    known = [key for key in SECOND_METRICS if key in available]
-    others = sorted(available - set(SECOND_METRICS), key=lambda n: (group_sort_key(metric_group(n)), n))
-    return known + others or ["loss"]
-
-
-def second_metric_text(key: str) -> tuple[str, str, str, str]:
-    """(card title, chart title, card subtitle, number format) for any metric key."""
-    if key in SECOND_METRICS:
-        return SECOND_METRICS[key]
-    info = describe(key)
-    return info.label.upper(), info.label, info.description or key, info.fmt
 
 
 def run_display_name(run) -> str:
@@ -175,26 +83,17 @@ class MonitorPanel(QWidget):
     EXPOSED = (
         "run_title", "run_caption",
     )
-    # The views besides the workspace, opened from the status row in its place.
-    VIEW_NAMES = ()
 
     def __init__(self, host: Window):
         super().__init__()
         self.host = host
         self._closed = False
         self._status_inputs = ("", {}, None, False)
-        self._next_discovery = 0.0
-        self._history_key = None
-        self._history_pending = False
-        self._history = ([], {})
-        self._display_lives = {}
-        self._overview_inputs = ({}, {}, False)
-        self._deferred_sweep_view = False
-        # The runs list lives in the Plots tab (the window places it there): its ticks choose what the Plot
-        # Viewer draws. This panel shows only the current or most recent run (host.selected).
-        self.sidebar = RunsSidebar()
-        self.sidebar.setParent(self)
-        self.sidebar.hide()
+        self.focus = Focus()  # what the user picked
+        self.view = MonitorView()  # what is shown for it
+        self._refreshed_at = float("-inf")
+        self._demo = (None, LiveRun())  # (id, curves) of the simulated run being shown
+        self._yaml_shown = None
         content = QWidget()
         layout = QVBoxLayout(content)
         layout.setContentsMargins(16, 0, 0, 0)
@@ -245,15 +144,6 @@ class MonitorPanel(QWidget):
         self.site_sync.button.setObjectName("monitorViewButton")
         self.site_sync.layout().setSpacing(4)
         view_row.addWidget(self.site_sync)
-        self.view_buttons: dict[str, QPushButton] = {}
-        for name in self.VIEW_NAMES:
-            button = QPushButton(name)
-            button.setObjectName("monitorViewButton")
-            button.setCheckable(True)
-            button.setToolTip(f"Show {name} in place of the charts; click again to go back")
-            button.clicked.connect(lambda checked, n=name: self.show_view(n if checked else "Overview"))
-            view_row.addWidget(button)
-            self.view_buttons[name] = button
         self.yaml_button = QPushButton("Config")
         self.yaml_button.setObjectName("monitorViewButton")
         self.yaml_button.setCheckable(True)
@@ -269,10 +159,6 @@ class MonitorPanel(QWidget):
         self.status_strip.add_trailing(view_buttons)
         layout.addWidget(self.status_strip)
 
-        # The run's methods in training order; clicking one shows only its curves.
-        self.pipeline_strip = PipelineStrip(content)
-        self.pipeline_strip.segment_clicked.connect(self.focus_agent)
-        self.pipeline_strip.hide()
         self.queue_overlay = QFrame(content)
         self.queue_overlay.setObjectName("card")
         self.queue_overlay.setFrameShape(QFrame.Shape.StyledPanel)
@@ -296,9 +182,6 @@ class MonitorPanel(QWidget):
         yaml_layout.addWidget(self.yaml_viewer)
         self.yaml_overlay.hide()
         QApplication.instance().installEventFilter(self)
-        self.focused_agent: str | None = None
-        self._focused_sweep: str | None = None
-        self._focus_run_id: str | None = None  # the run whose method is focused
 
         # One grouped chart for each logged metric.
         self.charts_view = ChartsView(
@@ -317,12 +200,9 @@ class MonitorPanel(QWidget):
         self.overview_scroll = self.overview_page
         self.sweep_view = None
         self.views = QStackedWidget()
-        self._views = {"Overview": self.overview_page}
-        for view in self._views.values():
-            self.views.addWidget(view)
-        self.views.currentChanged.connect(lambda _: self.refresh_live())
+        self.views.addWidget(self.overview_page)
         self.method_legend = RunLegend()
-        self.method_legend.visibility_changed.connect(self._draw_overview)
+        self.method_legend.visibility_changed.connect(self._draw_curves)
         self.method_legend.hide()
         layout.addWidget(self.method_legend)
         layout.addWidget(self.views, 1)
@@ -362,16 +242,13 @@ class MonitorPanel(QWidget):
         # and tick the status strip ("updated 3 s ago") once a second.
         self._refresh_timer = QTimer(self)
         self._refresh_timer.setSingleShot(True)
-        self._refresh_timer.setInterval(LIVE_REFRESH_MS)
         self._refresh_timer.timeout.connect(self._refresh_if_visible)
         self._clock = QTimer(self)
         self._clock.setInterval(1000)
         self._clock.timeout.connect(self._tick_status)
         self._clock.start()
-        self._log_run_id = None
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 18, 20, 14)
-        self.sidebar.setMinimumWidth(SIDEBAR_MIN_WIDTH)
         root.addWidget(content)
 
     def resizeEvent(self, event):
@@ -477,14 +354,11 @@ class MonitorPanel(QWidget):
     def _queue_lives_for_job(self, job_id):
         if job_id.startswith("remote:"):
             from .remote_queue import queue_id
-            return self._display_lives if queue_id(self._current_run() or {}) == job_id else {}
-        run = self.host.run_for_job(job_id)
-        return self.host.live_for_run(run, load=False) if run else {}
+            return self.view.lives if queue_id(self._current_run() or {}) == job_id else {}
+        return self.host.job_lives(job_id)
 
     def _queue_phases_for_job(self, job_id):
-        lives = (self._queue_lives_for_job(job_id) if job_id.startswith("remote:") else
-                 getattr(self.host, 'live_runs_for_job', lambda _: {})(job_id))
-        return {name: live.stage for name, live in lives.items() if not live.is_finished()}
+        return {name: live.stage for name, live in self._queue_lives_for_job(job_id).items()}
 
     def unread_site_tickets(self):
         manager = self.host.jobs
@@ -516,7 +390,6 @@ class MonitorPanel(QWidget):
         if run is not None:
             self.host.select_run(run)
             self.focus_agent(method or '')
-            self.show_view('Overview')
         else:
             self.host.open_job(job_id, method)
         self.queue_button.setChecked(False)
@@ -527,40 +400,36 @@ class MonitorPanel(QWidget):
         if not checked:
             self.yaml_overlay.hide()
             return
+        self.refresh_live()
         self._refresh_run_yaml()
         self._place_yaml_overlay()
         self.yaml_overlay.show()
         self.yaml_overlay.raise_()
 
-    def _refresh_run_yaml(self, lives=None):
+    def _refresh_run_yaml(self):
+        """The resolved configuration of the process in focus, or the saved one before any has reported."""
         import yaml
 
-        run = self._current_run()
-        if lives is None:
-            lookup = getattr(self.host, "live_for_run", None)
-            lives = lookup(run, load=True) if run and callable(lookup) else {}
-            lives = {name: live for name, live in lives.items()
-                     if (live.start or live.rows) and not live.is_finished()}
-        candidates = lives
-        if self._focused_sweep and self.views.currentWidget() is self.sweep_view:
-            method, study = self._focused_sweep.split(":", 1)
-            prefix = f"{method} · {study} · trial "
-            candidates = {name: live for name, live in lives.items() if name.startswith(prefix)}
-        source = (self.focused_agent if self._focus_run_id == (run or {}).get("id")
-                  and self.focused_agent in candidates else next(iter(candidates), None))
+        run, view = self._current_run(), self.view
+        candidates = view.lives
+        if view.dashboard is not None:
+            method, study = view.dashboard.split(":", 1)
+            candidates = {name: live for name, live in view.lives.items()
+                          if name.startswith(f"{method} · {study} · trial ")}
+        source = view.focus.source if view.focus.source in candidates else next(iter(candidates), None)
         if source is not None:
             live = candidates[source]
+            state = source, live.start, live.runtime, live.config
+            if state == self._yaml_shown:
+                return
+            self._yaml_shown = state
             identity = (live.start or {}).get("run") or {}
             header = [f"Process: {source}"]
-            for key in ("host", "pid", "version"):
-                if identity.get(key) is not None:
-                    header.append(f"{key.capitalize()}: {identity[key]}")
-            runtime = next((event.get("data") or {} for event in reversed(live.events)
-                            if event.get("kind") == "model"), {})
-            if runtime:
-                for key in ("algorithm_class", "policy_class", "model_class", "model_components"):
-                    if runtime.get(key):
-                        header.append(f"Runtime {key}: {runtime[key]}")
+            header += [f"{key.capitalize()}: {identity[key]}" for key in ("host", "pid", "version")
+                       if identity.get(key) is not None]
+            if live.runtime:
+                header += [f"Runtime {key}: {live.runtime[key]}" for key in (
+                    "algorithm_class", "policy_class", "model_class", "model_components") if live.runtime.get(key)]
             else:
                 header.append("Runtime policy/model has not been reported by this process yet.")
             text = "\n".join("# " + line for item in header for line in item.splitlines()) + "\n\n"
@@ -568,7 +437,8 @@ class MonitorPanel(QWidget):
                      "Configuration has not been reported by this process yet.")
             self._set_run_yaml(text)
             return
-        if lives:
+        self._yaml_shown = None
+        if view.lives:
             self._set_run_yaml("Configuration is not available yet for the monitored sweep's process.")
             return
         folder = self.host.run_folder(run) if run else None
@@ -585,22 +455,10 @@ class MonitorPanel(QWidget):
         if self.yaml_viewer.toPlainText() != text:
             self.yaml_viewer.setPlainText(text)
 
-    def show_view(self, name: str, *, refresh=True):
-        """Show one of the views ("Overview" is the charts workspace) and mark its button."""
-        if name == 'Sweep':
-            if refresh:
-                self.refresh_live()
-            if name not in self._views:
-                return False
-        self.views.setCurrentWidget(self._views[name])
-        for each, button in self.view_buttons.items():
-            button.setChecked(each == name)
-
     # ── Run navigation ───────────────────────────────────────────────────────
 
-    def set_runs(self, runs, selected=None):
-        """Refill the runs list (its ticks are kept)."""
-        self.sidebar.set_runs(runs)
+    def runs_changed(self):
+        """A run started, ended or was renamed: the run menus list the current ones."""
         self._refresh_run_selectors()
         self.live_changed()
         if self.queue_overlay.isVisible():
@@ -689,24 +547,19 @@ class MonitorPanel(QWidget):
     def _select_monitor_run(self, run):
         self.host.select_run(run)
         self.focus_agent("")
-        self.show_view("Overview")
         self._refresh_run_selectors()
 
     def show_selected(self, run):
         """`run` is now the one shown here."""
         self._refresh_run_selectors()
-        if run and run.get("id") != self._log_run_id:
-            self._log_run_id = None  # its output may have grown while another run was shown: read it again
-        if self.yaml_overlay.isVisible():
-            self._refresh_run_yaml()
+        if self.isVisible():
+            self.refresh_live()
 
-    def update_run_row(self, run):
-        """A run's metrics or status changed: refresh its sidebar row."""
-        self.sidebar.update_run(run)
-
-    def show_hardware(self, hw):
-        """Keep the System navigation label stable as hardware samples arrive."""
-        self.live_changed()
+    def telemetry_changed(self, owner):
+        """New telemetry of `owner`, a job or a run: redraw soon if it is on screen."""
+        run = self._current_run()
+        if run is not None and owner in (run["id"], (run.get("backend") or {}).get("job_id")):
+            self.live_changed()
 
     def _open_run_logs(self):
         run = self._current_run()
@@ -715,11 +568,6 @@ class MonitorPanel(QWidget):
             self.host.results_view.open_run(backend["group"], backend["experiment_id"], failure=True,
                                             job_id=backend.get("job_id"))
             self.host.tabs.setCurrentWidget(self.host.results_view)
-
-    def _switch_to(self, run_id):
-        run = self.host.by_id(run_id)
-        if run is not None and run is not self.host.selected:
-            self.host.select_run(run)
 
     def render(self):
         host = self.host
@@ -769,7 +617,6 @@ class MonitorPanel(QWidget):
             if remote.get('status_error'):
                 note += " · scheduler status unavailable"
         self.status_note = note
-        self.sidebar.update_run(run)
         self.live_changed()
 
     # ── Live views ───────────────────────────────────────────────────────────
@@ -777,7 +624,8 @@ class MonitorPanel(QWidget):
     def live_changed(self):
         """New records (or another run selected): redraw the live views soon, once for many changes."""
         if self.isVisible() and not self._refresh_timer.isActive():
-            self._refresh_timer.start()
+            waited = (monotonic() - self._refreshed_at) * 1000
+            self._refresh_timer.start(int(max(0, LIVE_REFRESH_MS - waited)))
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -788,6 +636,9 @@ class MonitorPanel(QWidget):
     def hideEvent(self, event):
         self._clock.stop()
         self._refresh_timer.stop()
+        self.charts_view.release()
+        if self.sweep_view is not None:
+            self.sweep_view.set_lives({})
         super().hideEvent(event)
 
     def closeEvent(self, event):
@@ -806,331 +657,136 @@ class MonitorPanel(QWidget):
         return bool(run) and not run.get("simulated") and run.get("status") in LIVE_STATUSES
 
     def refresh_live(self):
-        """Draw the status strip and the open live view for the selected run."""
+        """Work out what to show from the newest data, and draw it."""
         if self._closed:
             return
+        self._refreshed_at = monotonic()
         run = self._current_run()
-        if not run:
-            self._history_key = None
-            self._history = ([], {})
-            self._display_lives = {}
-            self._deferred_sweep_view = False
-            self._refresh_run_selectors()
-            self.run_title.setText("No live training")
-            self._overview_inputs = ({}, {}, False)
-            self.method_legend.set_runs(None, {}, live_legend_labels)
-            self.method_legend.hide()
-            for level in ("method", "trial", "seed"):
-                self._set_title_level(level)
-            self.problem_bar.hide()
-            self.focused_agent = self.pipeline_strip.focused = None
-            self.pipeline_strip.segments = []
-            self._show_status("", {}, None, False)
-            self.charts_view.show_lives({})
-            self.visuals_view.show_lives({})
-            self.system_view.show_lives({})
-            self.diagnostics_section.hide()
-            self.system_section.hide()
+        studies, lives, pending = self.host.monitored(run)
+        if run is None:
             self._tuning_monitors.close()
-            self.tuning_notice.clear()
-            self.tuning_notice.hide()
-            self._log_run_id = None
-            if self.yaml_overlay.isVisible():
-                self._refresh_run_yaml({})
-            return
-        from src.app.pipeline.tuning_monitor import study_summaries
-        from src.app.workspace import WorkspacePaths
-        jobs = getattr(self.host, "jobs", None)
-        paths = getattr(self.host, 'workspace_paths', None)
-        if not isinstance(paths, WorkspacePaths):
-            workspace = getattr(jobs, 'project_root', None)
-            paths = WorkspacePaths(workspace) if workspace is not None else WorkspacePaths.for_process()
-        project_root = paths.root
-        lookup = getattr(jobs, "job", None)
-        source = getattr(jobs, "_sweep_summaries", None)
-        active_job = lookup((run.get("backend") or {}).get("job_id")) if callable(lookup) else None
-        history = getattr(getattr(self.host, "backend", None), "monitor_history", None)
-        if callable(history):
-            if (run.get("status") not in (*LIVE_STATUSES, "queued") or run.get("remote")):
-                active_job = None
-            studies, disk_lives = self._request_history(history, run, active_job)
-            followed = self.host.live_for_run(run, load=False) if not run.get("remote") else {}
-            lives = followed if active_job is not None else (followed or disk_lives)
+            self._refresh_run_selectors()
+            self.view, reason = MonitorView(), ""
         else:
-            studies = (source(active_job) if active_job is not None and callable(source) else
-                       study_summaries(project_root, run, paths=paths))
-            lives = self.host.live_for_run(run, load=True)
-        from .tuning import monitoring_config
-        folder = getattr(self.host, 'run_folder', None)
-        config = monitoring_config(run, lives, folder(run) if callable(folder) else None)
+            studies, reason = self._supported_studies(run, studies, lives)
+            if run.get("simulated"):
+                lives = self._demo_lives(run)
+            self.view = monitor_view(self.focus, run["id"], studies, lives, pending=pending)
+        # The user's pick is kept until its run ends or it does: only then does the default replace it.
+        self.focus = self.view.focus
+        self._draw(run, reason)
+
+    def _supported_studies(self, run, studies, lives):
+        """(the studies whose tuner has a dashboard, why others do not)."""
         from src.app.pipeline.exceptions import ConfigurationError
+        from src.app.workspace import WorkspacePaths
+        from .tuning import monitoring_config
+
+        paths = getattr(self.host, "workspace_paths", None) or WorkspacePaths.for_process()
+        config = monitoring_config(run, lives, self.host.run_folder(run))
         try:
-            studies, reason = self._tuning_monitors.reconcile(paths, config, studies)
+            return self._tuning_monitors.reconcile(paths, config, studies)
         except (ValueError, ConfigurationError) as exc:
             self._tuning_monitors.close()
-            studies, reason = [], str(exc)
-        self.tuning_notice.setText(reason)
-        self.tuning_notice.setVisible(bool(reason))
-        studies = [(method, study) for method, study in studies
-                   if study.get("stop_reason", "running") == "running"]
-        dashboard_studies = studies
-        view = self.views.currentWidget()
-        if run.get("simulated"):
-            from ..live_run import LiveRun
-            demo = LiveRun()
-            demo.rows = [{("eval/reward" if k == "reward" else "eval/reward_std" if k == "reward_std" else k): v
-                          for k, v in point.items() if v is not None} for point in run.get("metrics", [])]
-            lives = {format_run_path(run_display_name(run)): demo}
-        live = self._run_is_live(run)
-        trial_states = {
-            f"{method} · {study['study']} · trial {trial['id']}": trial.get("state")
-            for method, study in studies for trial in study.get("trials", [])
-        }
-        lives = {name: item for name, item in lives.items()
-                 if (item.start or item.rows) and not item.is_finished()
-                 and trial_states.get(parent_trial_label(name), "running") == "running"}
-        self._display_lives = lives
-        lives_by_trial = {}
-        for name in lives:
-            lives_by_trial.setdefault(parent_trial_label(name), []).append(name)
-        # A tuner may call a sampled, resource-waiting trial "running".
-        # Only a worker start or its actual telemetry admits it to this monitor.
-        studies = [(method, {**study, "trials": [
-            trial for trial in study.get("trials", [])
-            if trial.get("state") == "running" and (
-                trial.get("execution_started")
-                or f"{method} · {study['study']} · trial {trial['id']}" in lives_by_trial)]})
-            for method, study in studies]
-        studies = [(method, study) for method, study in studies if study["trials"]]
-        if self._deferred_sweep_view:
-            if self._focus_run_id != run["id"]:
-                self._deferred_sweep_view = False
-            elif self.sweep_view is not None:
-                self._deferred_sweep_view = False
-                blocked = self.views.blockSignals(True)
-                self.show_view("Sweep", refresh=False)
-                self.views.blockSignals(blocked)
-                view = self.sweep_view
-        if view is self.sweep_view:
-            active_keys = {(method, study['study']) for method, study in studies}
-            dashboard_studies = [(method, study) for method, study in dashboard_studies
-                                 if (method, study['study']) in active_keys]
-            self.sweep_view.set_studies(dashboard_studies)
-            if self._focused_sweep:
-                for index, (method, study) in enumerate(dashboard_studies):
-                    if f"{method}:{study['study']}" == self._focused_sweep:
-                        self.sweep_view.selector.setCurrentIndex(index)
-                        break
-            self.sweep_view.set_lives(lives)
-        if self.focused_agent and (run["id"] != self._focus_run_id or
-                                   self.focused_agent not in lives and not self._history_pending):
-            self.focused_agent = self.pipeline_strip.focused = None
-        self._show_status(run.get("status", ""), lives, None, live and not run.get("remote"))
-        methods = list(lives)
-        if not self.focused_agent:
-            self.focused_agent = methods[0] if methods else None
-            self._focus_run_id = run["id"]
-        if self.yaml_overlay.isVisible():
-            self._refresh_run_yaml(lives)
-        menu = self.method_button.menu()
-        trial_menu = self.trial_button.menu()
-        sweep_methods = {}
-        for method, study in studies:
-            sweep_methods.setdefault(method, []).append(study)
-        trial_methods = {
-            f"{method} · {study['study']} · trial {trial['id']}": method
-            for method, study in studies for trial in study.get("trials", [])
-        }
-        def method_for(source):
-            parent = source.split(" · seed ", 1)[0]
-            return trial_methods.get(parent, parent)
+            return [], str(exc)
 
-        method_sources = {}
-        for source in methods:
-            method_sources.setdefault(method_for(source), []).append(source)
-        focused = self.focused_agent or ""
-        selected_method = method_for(focused)
-        selected_study = None
-        if self._focused_sweep and view is self.sweep_view:
-            for method, study in studies:
-                if f"{method}:{study['study']}" == self._focused_sweep:
-                    selected_method, selected_study = method, study
-                    break
-        method_names = list(dict.fromkeys([*method_sources, *sweep_methods]))
-        if selected_method not in method_names:
-            selected_method = method_names[0] if method_names else ""
-        method_entries = []
-        for name in method_names:
-            if name in sweep_methods:
-                study = sweep_methods[name][0]
-                method_entries.append((name, name == selected_method, f"{name}:{study['study']}", True))
-            else:
-                sources = method_sources[name]
-                source = focused if focused in sources else sources[0]
-                method_entries.append((name, name == selected_method, source, False))
-        self._update_selection_menu(menu, method_entries)
-        method_studies = sweep_methods.get(selected_method, [])
-        trial_entries = []
-        focused_trial = parent_trial_label(focused)
-        trial_label = "Sweep"
-        seed_sources = method_sources.get(selected_method, []) if not method_studies else []
-        for study in method_studies:
-            key = f"{selected_method}:{study['study']}"
-            sweep_label = "Sweep" if len(method_studies) == 1 else f"Sweep · {study['study']}"
-            trial_entries.append((sweep_label, study is selected_study, key, True))
-            if study is selected_study:
-                trial_label = sweep_label
-            for trial in study.get("trials", []):
-                name = f"{selected_method} · {study['study']} · trial {trial['id']}"
-                if not live or trial.get("state") != "running":
-                    continue
-                sources = [source for source in lives_by_trial.get(name, ()) if not lives[source].finish]
-                if not sources:
-                    continue
-                label = f"Trial {trial['id']}"
-                if len(method_studies) > 1:
-                    label += f" · {study['study']}"
-                selected_trial = name == focused_trial and selected_study is None
-                trial_entries.append((label, selected_trial, focused if selected_trial else sources[0], False))
-                if selected_trial:
-                    trial_label = label
-                    seed_sources = sources
-        seed_entries = []
-        seed_label = ""
-        for source in seed_sources:
-            _, _, seed = source.partition(" · seed ")
-            if seed:
-                label = f"Seed {seed}"
-                seed_entries.append((label, source == focused, source, False))
-                if source == focused:
-                    seed_label = label
-        self._update_selection_menu(trial_menu, trial_entries)
-        self._update_selection_menu(self.seed_button.menu(), seed_entries)
-        self._set_title_level("method", selected_method.rsplit("/", 1)[-1])
-        self._set_title_level("trial", trial_label if method_studies else "")
-        self._set_title_level("seed", seed_label)
-        shown = self.shown_lives(lives)
-        colors = {name: PALETTE[i % len(PALETTE)] for i, name in enumerate(methods)}
-        self._overview_inputs = (shown, colors, live)
-        self.method_legend.set_runs(run["id"], {name: color for name, color in colors.items() if name in shown},
+    def _demo_lives(self, run):
+        """The simulated run's points as the run they would have been, had it trained."""
+        shown, live = self._demo
+        points = run["metrics"]
+        if shown is None or shown[0] != run["id"] or shown[1] > len(points):
+            shown, live = (run["id"], 0), LiveRun()
+        live.add([{"type": "metrics", "step": point["step"],
+                   "data": {METRIC_COLUMNS.get(key, key) if key.startswith("reward") else key: value
+                            for key, value in point.items() if key != "step"}} for point in points[shown[1]:]])
+        self._demo = (run["id"], len(points)), live
+        return {format_run_path(run_display_name(run)): live}
+
+    def _draw(self, run, tuning_reason=""):
+        """Put `self.view` on screen."""
+        view = self.view
+        live = self._run_is_live(run)
+        self._show_status((run or {}).get("status", ""), view.lives, None, live and not run.get("remote"))
+        self.tuning_notice.setText(tuning_reason)
+        self.tuning_notice.setVisible(bool(tuning_reason))
+        for level, text, choices in (("method", view.method, view.methods), ("trial", view.trial, view.trials),
+                                     ("seed", view.seed, view.seeds)):
+            self._update_selection_menu(getattr(self, f"{level}_button").menu(), choices)
+            self._set_title_level(level, text)
+        self._draw_problem(latest_problem(view.lives), self.status_note if run is not None else None)
+        if self.yaml_overlay.isVisible():
+            self._refresh_run_yaml()
+        self.method_legend.set_runs(run["id"] if run is not None else None,
+                                    {name: color for name, color in view.colors.items() if name in view.shown},
                                     live_legend_labels)
-        self.method_legend.setVisible(bool(shown) and view is self.overview_page)
-        self.pipeline_strip.segments = pipeline_segments(list((run.get("backend") or {}).get("agents") or []), lives)
-        # The bottom bar: the newest warning or error (with the log), else what the run is waiting for.
-        problem = latest_problem(lives)
+        dashboard = view.dashboard is not None and self.sweep_view is not None
+        self.method_legend.setVisible(bool(view.shown) and not dashboard)
+        self.views.setCurrentWidget(self.sweep_view if dashboard else self.overview_page)
+        if dashboard:
+            self.sweep_view.set_studies(view.studies)
+            self.sweep_view.select_study(view.dashboard)
+            self.sweep_view.set_lives(view.lives)
+            self.charts_view.release()
+        else:
+            if self.sweep_view is not None:
+                self.sweep_view.set_lives({})
+            self._draw_curves()
+
+    def _draw_curves(self):
+        """The shown processes, less those switched off in the legend."""
+        view = self.view
+        shown = {name: each for name, each in view.shown.items() if self.method_legend.includes(name)}
+        self.charts_view.show_lives(shown, view.colors, self._run_is_live(self._current_run()), comparing=False)
+        self.visuals_view.show_lives(shown)
+        self.diagnostics_section.setVisible(bool(self.visuals_view.references))
+        self.system_view.show_lives(shown, view.colors)
+        self.system_section.setVisible(any(each.system for each in shown.values()))
+
+    def _draw_problem(self, problem, note):
+        """The bottom bar: the newest warning or error (with the log), else what the run is waiting for."""
         if problem is not None:
             agent, event = problem
             mark = "✖" if event.get("level") == "error" else "⚠"
             self.problem_text.setText(f"{mark}  {agent}: {event.get('message', '')}")
-        elif self.status_note:
-            self.problem_text.setText(f"●  {self.status_note}")
+        elif note:
+            self.problem_text.setText(f"●  {note}")
         self.open_log.setVisible(problem is not None)
-        self.problem_bar.setVisible(problem is not None or bool(self.status_note))
-        if view is self.overview_page:
-            self._draw_overview()
+        self.problem_bar.setVisible(problem is not None or bool(note))
 
-    def _draw_overview(self):
-        lives, colors, live = self._overview_inputs
-        shown = {name: each for name, each in lives.items() if self.method_legend.includes(name)}
-        self.charts_view.show_lives(shown, colors, live, comparing=False)
-        self.visuals_view.show_lives(shown)
-        self.diagnostics_section.setVisible(bool(self.visuals_view.references))
-        self.system_view.show_lives(shown, colors)
-        self.system_section.setVisible(any(each.system for each in shown.values()))
+    # ── Selection ────────────────────────────────────────────────────────────
 
-    def shown_lives(self, lives):
-        """The shown run's agents, with the focused one drawn last.
-
-        Runs ticked in the runs list are not drawn here: they are compared in the Plots tab.
-        """
-        if self.focused_agent and " · trial " in self.focused_agent:
-            return {self.focused_agent: lives[self.focused_agent]} if self.focused_agent in lives else {}
-        return {name: lives[name] for name in lives if name != self.focused_agent} | (
-            {self.focused_agent: lives[self.focused_agent]} if self.focused_agent in lives else {})
-
-    def _update_selection_menu(self, menu, entries):
-        if menu.isVisible() or entries == getattr(menu, "_monitor_entries", None):
+    def _update_selection_menu(self, menu, choices):
+        if menu.isVisible() or choices == getattr(menu, "_monitor_choices", None):
             return
         menu.clear()
-        menu._monitor_entries = entries
-        for title, selected, key, sweep in entries:
-            action = menu.addAction(str(title))
+        menu._monitor_choices = choices
+        for choice in choices:
+            action = menu.addAction(choice.text)
             action.setCheckable(True)
-            action.setChecked(selected)
-            select = self.focus_sweep if sweep else self._open_sweep_trial
-            action.triggered.connect(lambda checked=False, select=select, key=key: select(key))
+            action.setChecked(choice.selected)
+            action.triggered.connect(lambda checked=False, focus=choice.focus: self._pick(focus))
+
+    def _pick(self, focus: Focus):
+        self.focus = focus
+        self.refresh_live()
 
     def focus_agent(self, agent: str):
-        """Draw the selected method over its siblings."""
-        self.focused_agent = agent or None
-        self._focused_sweep = None
-        self._deferred_sweep_view = False
-        self._focus_run_id = (self._current_run() or {}).get("id")
-        self.refresh_live()
+        """Draw this process (a method, trial or seed) over its siblings; "" for the first."""
+        lives = self.view.lives
+        if agent and agent not in lives:  # a trial named without the seed that runs it
+            agent = next((name for name in lives if parent_trial_label(name) == agent), agent)
+        self._pick(Focus((self._current_run() or {}).get("id"), agent or None))
 
     def focus_sweep(self, key: str):
-        """Open the dashboard for the selected sweep job."""
-        self._focused_sweep = key
-        self._focus_run_id = (self._current_run() or {}).get("id")
-        if self.show_view("Sweep") is False:
-            self._deferred_sweep_view = self._history_pending
-            if not self._deferred_sweep_view:
-                self._focused_sweep = None
-            return
-        self.refresh_live()
+        """Open the dashboard of this tuning study."""
+        self._pick(Focus((self._current_run() or {}).get("id"), self.focus.source, key))
 
-    def _open_sweep_trial(self, name):
-        lives = self._display_lives
-        if name not in lives:
-            name = next((source for source in lives if parent_trial_label(source) == name), name)
-        self.focus_agent(name)
-        self.show_view("Overview")
+    # ── The status row's clock ───────────────────────────────────────────────
 
     def _tick_status(self):
         if self.isVisible():
             self.status_strip.show_run(*self._status_inputs)
-            self._discover_live_sources()
 
     def _show_status(self, *inputs):
         self._status_inputs = inputs
         self.status_strip.show_run(*inputs)
-
-    def _discover_live_sources(self):
-        # External jobs and study transitions can change without a desktop telemetry signal.
-        from time import monotonic
-        now = monotonic()
-        if now >= self._next_discovery:
-            self._next_discovery = now + 5
-            if self._current_run() is not None:
-                self.live_changed()
-
-    def _request_history(self, load, run, job):
-        from copy import deepcopy
-        from time import monotonic
-
-        backend = run.get("backend") or {}
-        remote = run.get("remote") or {}
-        key = (run.get("id"), run.get("status"), backend.get("group"), backend.get("experiment_id"),
-               remote.get("last_sync"), job.get("job_id") if job is not None else None)
-        if key != self._history_key:
-            self._history_key = key
-            self._history = ([], {})
-            self._history_due = 0
-        if self._history_pending or monotonic() < self._history_due or run.get("simulated"):
-            return self._history
-        self._history_pending = True
-        self._history_due = monotonic() + 5
-
-        def received(data, error):
-            self._history_pending = False
-            if self._closed:
-                return
-            if self._history_key != key:
-                self.live_changed()
-            elif data is not None and self._history != data:
-                self._history = data
-                self.live_changed()
-
-        snapshot = deepcopy({"backend": backend, "remote": remote})
-        load(self.host.jobs.logs_dir, snapshot, None if job is None else dict(job), received)
-        return self._history

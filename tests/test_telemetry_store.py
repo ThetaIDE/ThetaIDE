@@ -1,0 +1,100 @@
+"""The desktop's telemetry store and the reader's process, together."""
+import json
+import os
+import signal
+import time
+
+import pytest
+
+pytest.importorskip("PyQt6")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PyQt6.QtWidgets import QApplication
+
+from frontend.telemetry_reader import Source
+from frontend.telemetry_store import TelemetryStore
+from src.app.workspace import WorkspacePaths
+
+app = QApplication.instance() or QApplication([])
+
+
+def metric(step, value):
+    return json.dumps({"type": "metrics", "step": step, "data": {"loss": value}}) + "\n"
+
+
+def wait_for(condition):
+    deadline = time.monotonic() + 60  # it starts a process, on a machine that may be busy
+    while not condition() and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(.01)
+    assert condition()
+
+
+@pytest.fixture
+def stream(tmp_path):
+    folder = tmp_path / "a" / "version_0"
+    folder.mkdir(parents=True)
+    path = folder / "events.jsonl"
+    path.write_text(metric(0, 1))
+    return path
+
+
+@pytest.fixture
+def store():
+    store = TelemetryStore(WorkspacePaths.for_process())
+    yield store
+    store.shutdown()
+
+
+def test_no_process_is_started_until_there_is_something_to_read(store):
+    store.monitored(None)
+    for _ in range(5):
+        app.processEvents()
+    assert store._process is None
+
+
+def test_views_get_what_is_written_and_a_killed_reader_starts_again(store, stream, tmp_path):
+    changed, reasons = [], []
+    store.changed.connect(changed.append)
+    store.failed.connect(reasons.append)
+    store.follow("job", {"a": Source(str(tmp_path / "a"))})
+    run = store.runs("job")["a"]
+    assert changed == ["job"] and not run.has_data
+    run.show("a view", {("loss", "step")})
+    wait_for(lambda: run.points("loss") == [(0, 1)])
+    with stream.open("a") as output:
+        output.write(metric(1, 2))
+    wait_for(lambda: run.points("loss") == [(0, 1), (1, 2)])
+
+    os.kill(store._process.processId(), signal.SIGKILL)
+    wait_for(lambda: reasons)
+    assert run.points("loss") == [(0, 1), (1, 2)]  # what was known stays on screen meanwhile
+    with stream.open("a") as output:
+        output.write(metric(2, 3))
+    wait_for(lambda: run.points("loss") == [(0, 1), (1, 2), (2, 3)])
+    assert store.runs("job")["a"] is run  # the views keep the run they hold
+
+    run.show("a view", ())
+    store._tell()
+    assert run.points("loss") is None  # a curve nobody shows is not kept
+
+
+def test_a_reader_that_keeps_failing_is_restarted_ever_later(store, monkeypatch):
+    from frontend import telemetry_store
+
+    waits = []
+    monkeypatch.setattr(telemetry_store.QTimer, "singleShot", lambda wait, call: waits.append(wait))
+
+    class Ended:
+        readAllStandardError = staticmethod(lambda: b"why")
+        deleteLater = staticmethod(lambda: None)
+
+    def fail(after=0.0):
+        store._process = process = Ended()
+        store._started_at = time.monotonic() - after
+        store._ended(process)
+
+    for _ in range(5):
+        fail()
+    assert waits == [500, 2000, 10000, 60000, 60000]
+    fail(after=telemetry_store.STEADY_SECONDS + 1)
+    assert waits[-1] == 500

@@ -1,22 +1,15 @@
 """Tests for charting runs that are not reinforcement learning.
 
-The Monitor keyed every point on `transitions`, the count of environment steps.
-A supervised or unsupervised run has no environment, so it logs none, and all of
-its rows were discarded: 61 rows of a real breast-cancer run became 0 points and
-both charts showed "Launch training to see live metrics".
-
-The column is now chosen once per run rather than per row, which is the whole
-subtlety. Lightning writes an epoch-level duplicate of each row *without*
-transitions, and those have to stay out of RL charts; a row-by-row fallback
-would admit them and double every RL curve.
+Every curve of a run is placed along one axis. A run that steps an environment logs `transitions`, and its
+curves are placed by them; a supervised or unsupervised run logs none, and is placed by `step`. The axis is
+chosen once per run, not per row: Lightning writes an epoch-level duplicate of each row *without* transitions,
+which would otherwise double every RL curve.
 """
 
 from __future__ import annotations
 
-import pytest
-
-from frontend.model import COUNTER_COLUMNS, metric_points, position_column
-from frontend.monitor import run_setup_label
+from frontend.monitor.panel import run_setup_label
+from monitor_host import logged
 
 # An RL run: evaluation rows, training rows, and Lightning's epoch duplicate.
 RL_ROWS = [
@@ -34,93 +27,30 @@ SUPERVISED_ROWS = [
 ]
 
 
-# ---------------------------------------------------------------------------
-# Choosing the column
-# ---------------------------------------------------------------------------
+def test_an_rl_run_is_placed_by_transitions_without_lightnings_duplicate():
+    run = logged(*RL_ROWS)
+    assert run.has_transitions
+    assert run.points("eval/reward", "transitions") == [(0, 20.0)]
+    assert run.points("losses/total_loss", "transitions") == [(512, 1.5)]
+    assert run.progress() == 600
 
 
-def test_an_rl_run_is_keyed_on_transitions():
-    assert position_column(RL_ROWS) == "transitions"
+def test_a_supervised_run_is_placed_by_step():
+    run = logged(*SUPERVISED_ROWS)
+    assert not run.has_transitions
+    assert run.points("train/loss") == [(12, 0.60), (24, 0.31), (36, 0.12)]
+    assert run.points("val/loss") == [(12, 0.47), (24, 0.22), (36, 0.07)]
+    assert run.progress() == 36
 
 
-def test_a_supervised_run_falls_back_to_step():
-    assert position_column(SUPERVISED_ROWS) == "step"
-
-
-def test_epoch_is_used_when_there_is_nothing_else():
-    assert position_column([{"epoch": 0.0, "val/loss": 0.5}]) == "epoch"
-
-
-def test_transitions_wins_even_when_other_counters_are_present():
-    """RL rows carry step and epoch too; preferring them would change the x-axis."""
-    assert position_column([{"transitions": 100.0, "step": 1.0, "epoch": 0.0}]) == "transitions"
-
-
-def test_the_preference_order_is_the_declared_one():
-    assert COUNTER_COLUMNS == ("transitions", "step", "epoch")
-
-
-def test_rows_with_no_counter_at_all_yield_nothing():
-    assert position_column([{"val/loss": 0.5}]) is None
-    assert metric_points([{"val/loss": 0.5}]) == []
-
-
-# ---------------------------------------------------------------------------
-# RL is untouched
-# ---------------------------------------------------------------------------
-
-
-def test_lightnings_duplicate_row_is_still_dropped():
-    """The reason the choice is per run. A row-by-row fallback would keep this
-    row via its `step`, double-counting every evaluation point."""
-    points = metric_points(RL_ROWS)
-    assert len(points) == 3
-    assert [p["step"] for p in points] == [0, 512, 600]
-
-
-def test_rl_points_keep_their_short_metric_keys():
-    evaluation, training, _timing = metric_points(RL_ROWS)
-    assert (evaluation["reward"], evaluation["reward_std"]) == (20.0, 8.5)
-    assert (training["loss"], training["entropy"]) == (1.5, 0.69)
-
-
-# ---------------------------------------------------------------------------
-# Non-RL runs now chart
-# ---------------------------------------------------------------------------
-
-
-def test_every_supervised_row_becomes_a_point():
-    assert len(metric_points(SUPERVISED_ROWS)) == len(SUPERVISED_ROWS)
-
-
-def test_the_losses_are_carried_through_for_charting():
-    points = metric_points(SUPERVISED_ROWS)
-    assert [p["train/loss"] for p in points] == [0.60, 0.31, 0.12]
-    assert [p["val/loss"] for p in points] == [0.47, 0.22, 0.07]
-
-
-def test_points_are_placed_at_the_fallback_counter():
-    assert [p["step"] for p in metric_points(SUPERVISED_ROWS)] == [12, 24, 36]
-
-
-def test_the_counter_columns_are_not_offered_as_metrics():
+def test_the_counters_are_not_offered_as_metrics():
     """epoch and step place a point; charting them against themselves is noise."""
-    point = metric_points(SUPERVISED_ROWS)[0]
-    assert "epoch" not in point
-    assert set(COUNTER_COLUMNS) - {"step"} <= set(COUNTER_COLUMNS) - set(point)
+    assert list(logged(*SUPERVISED_ROWS).metrics) == ["train/loss", "val/loss"]
+    assert list(logged({"transitions": 100.0, "step": 1.0, "epoch": 0.0}).metrics) == []
 
 
-def test_an_unsupervised_run_charts_its_reconstruction_loss():
-    rows = [
-        {"epoch": 0.0, "step": 10.0, "train/recon_loss": 1.04, "val/recon_loss": 0.91},
-        {"epoch": 1.0, "step": 20.0, "train/recon_loss": 0.30, "val/recon_loss": 0.28},
-    ]
-    points = metric_points(rows)
-    assert [p["val/recon_loss"] for p in points] == [0.91, 0.28]
-
-
-def test_an_offline_run_is_placed_by_training_updates(monkeypatch):
-    """Its `transitions` is the dataset size, constant while a learner trains, so it cannot place points."""
+def test_only_paradigms_trained_on_a_fixed_dataset_are_placed_by_updates(monkeypatch):
+    """Their `transitions` is the dataset size, constant while a learner trains, so it cannot place points."""
     from types import SimpleNamespace
 
     import frontend.config_panel.catalogs as catalogs
@@ -131,9 +61,6 @@ def test_an_offline_run_is_placed_by_training_updates(monkeypatch):
     monkeypatch.setattr(catalogs, "config_tree", lambda: SimpleNamespace(paradigms=paradigms))
     assert reads_static_dataset("offline_rl") and not reads_static_dataset("online_rl")
     assert not reads_static_dataset(None)
-    rows = [{"step": 1000.0 * i, "transitions": 5000.0, "train/critic_loss": 1.0 / i} for i in range(1, 4)]
-    assert [p["step"] for p in metric_points(rows, by_updates=True)] == [1000, 2000, 3000]
-    assert [p["step"] for p in metric_points(rows)] == [5000, 5000, 5000]
 
 
 def _run(simulated=False, env="breast_cancer", agents=("clf",)):
@@ -217,78 +144,6 @@ def test_the_paradigm_is_not_written_into_the_config():
     assert out.seed == Config().seed, "a missing fact must not overwrite a real value"
 
 
-# ---------------------------------------------------------------------------
-# The step budget belongs to paradigms that step an environment
-# ---------------------------------------------------------------------------
-
-
-def test_rl_runs_are_measured_in_environment_steps():
-    from frontend.monitor import measures_environment_steps
-
-    for paradigm in ("online_rl", "offline_rl"):
-        assert measures_environment_steps({"paradigm": paradigm}) is True
-
-
-def test_agentless_paradigms_are_not():
-    """They train by epochs, so a 10,000-step budget is a number they never reach."""
-    from frontend.monitor import measures_environment_steps
-
-    for paradigm in ("supervised", "unsupervised"):
-        assert measures_environment_steps({"paradigm": paradigm}) is False
-
-
-def test_a_run_without_a_recorded_paradigm_keeps_the_old_behaviour():
-    """Records written before the paradigm was stored, and runs found on disk."""
-    from frontend.monitor import measures_environment_steps
-
-    assert measures_environment_steps({}) is True
-    assert measures_environment_steps({"paradigm": "not_a_paradigm"}) is True
-
-
-# ---------------------------------------------------------------------------
-# The headline card follows the metric the run is judged by
-# ---------------------------------------------------------------------------
-
-
-def _headline(env):
-    from frontend.monitor import headline_metric
-
-    return headline_metric({}, {"env": env})
-
-
-def test_rl_environments_keep_episode_reward():
-    for env in ("cartpole", "seaquest"):
-        key, info = _headline(env)
-        assert (key, info.label) == ("reward", "Episode reward")
-
-
-def test_offline_environments_headline_validation_loss():
-    """breast_cancer and mimic declare monitor_metric: val/loss, which is already
-    the number build_trainer selects best_model.ckpt on."""
-    from frontend.config_panel.catalogs import config_tree
-    tree = config_tree()
-    for env in ("breast_cancer", "mimic"):
-        if not tree or env not in tree.environments:
-            pytest.skip(f"{env} environment uninstalled")
-        key, info = _headline(env)
-        assert (key, info.label) == ("val/loss", "Validation loss")
-
-
-def test_the_declared_metric_is_mapped_to_its_run_record_key():
-    """Environments declare the metrics.csv column; the points carry eval/reward
-    under the short key `reward`, so the two have to be matched up."""
-    from frontend.model import METRIC_COLUMNS
-
-    assert METRIC_COLUMNS["reward"] == "eval/reward"
-    assert _headline("cartpole")[0] == "reward"
-
-
-def test_an_unknown_environment_falls_back_to_reward():
-    """A run whose environment is gone looks exactly as it did before."""
-    for env in ("not_an_environment", None, ""):
-        assert _headline(env)[0] == "reward"
-
-
 def test_every_environment_declares_what_it_is_judged_by():
     """The fallback should stay a safety net, not the usual path."""
     from frontend.config_model import ConfigTree
@@ -300,21 +155,3 @@ def test_every_environment_declares_what_it_is_judged_by():
         if "/" not in name and not env.raw.get("monitor_metric")
     ]
     assert not undeclared, f"environments with no monitor_metric: {sorted(undeclared)}"
-
-
-def test_the_headline_value_comes_from_the_run():
-    from frontend.model import latest, metric_points
-    from frontend.monitor import headline_metric
-    from frontend.config_panel.catalogs import config_tree
-
-    tree = config_tree()
-    if not tree or "breast_cancer" not in tree.environments:
-        pytest.skip("breast_cancer environment uninstalled")
-
-    run = {"metrics": metric_points([
-        {"epoch": 0.0, "step": 13.0, "train/loss": 0.55, "val/loss": 0.41},
-        {"epoch": 1.0, "step": 26.0, "train/loss": 0.04, "val/loss": 0.07},
-    ])}
-    key, info = headline_metric(run, {"env": "breast_cancer"})
-    assert latest(run, key) == 0.07, "the card must not show train/loss"
-    assert format(latest(run, key), info.fmt) == "0.0700"

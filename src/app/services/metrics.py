@@ -66,6 +66,19 @@ def _read_batch(stream, max_records=None, max_bytes=None):
             return b"".join(lines), stream.tell() < os.fstat(stream.fileno()).st_size
 
 
+def _continues(stream, offset: int, last: bytes) -> bool:
+    """Whether the file still holds what was read last, just before `offset`.
+
+    A synced or rewritten file can be longer than the one it replaces, so its size alone does not say
+    whether reading on from `offset` continues the same history.
+    """
+    stream.seek(offset - len(last))
+    return stream.read(len(last)) == last
+
+
+CHECKED_BYTES = 256  # of what was read last, compared before reading on
+
+
 class MetricsTail:
     """Reads only the rows appended to one metrics CSV since the previous read.
 
@@ -85,6 +98,7 @@ class MetricsTail:
         self.path = Path(path)
         self.offset = 0
         self.header: list[str] = []
+        self.last = b""  # the end of what was read so far
         self.pending = False
 
     def read(self, *, max_records=None, max_bytes=None) -> tuple[list[dict[str, float]], bool]:
@@ -96,7 +110,7 @@ class MetricsTail:
             return [], False
         reset = False
         if size < self.offset:
-            self.offset, self.header, reset = 0, [], True
+            self.offset, self.header, self.last, reset = 0, [], b"", True
         try:
             with open(self.path, "rb") as f:
                 header_line = f.readline().decode("utf-8", errors="replace")
@@ -107,9 +121,11 @@ class MetricsTail:
                     # A rewrite. Only a reset if we had already read a different header:
                     # the first read of a file is not one.
                     reset = reset or bool(self.header)
-                    self.header, self.offset = header, f.tell()
+                    self.header, self.offset, self.last = header, f.tell(), b""
                 elif not self.offset:
                     self.offset = f.tell()
+                elif not _continues(f, self.offset, self.last):
+                    self.offset, self.last, reset = len(header_line.encode("utf-8")), b"", True
                 f.seek(self.offset)
                 raw, self.pending = _read_batch(f, max_records, max_bytes)
         except OSError:
@@ -119,6 +135,7 @@ class MetricsTail:
             return [], reset
         complete = raw[: last_newline + 1]
         self.offset += len(complete)
+        self.last = complete[-CHECKED_BYTES:]
         rows = []
         for line in complete.decode("utf-8", errors="replace").splitlines():
             if not line.strip():
@@ -133,13 +150,15 @@ class MetricsTail:
 class StreamTail:
     """Reads only the records appended to one events.jsonl since the previous read.
 
-    The file is only ever appended to; if it shrinks anyway (deleted and started again) the tail starts
-    over and reports `reset`. A last line without its newline is still being written and waits.
+    The file is only ever appended to; if it is replaced anyway (deleted and started again, or synced from
+    another run) the tail starts over and reports `reset`. A last line without its newline is still being
+    written and waits.
     """
 
     def __init__(self, path: Path):
         self.path = Path(path)
         self.offset = 0
+        self.last = b""  # the end of what was read so far
         self.pending = False
 
     def read(self, *, max_records=None, max_bytes=None) -> tuple[list[dict], bool]:
@@ -155,6 +174,8 @@ class StreamTail:
             self.offset = 0
         try:
             with open(self.path, "rb") as f:
+                if not reset and not _continues(f, self.offset, self.last):
+                    self.offset, reset = 0, True
                 f.seek(self.offset)
                 raw, self.pending = _read_batch(f, max_records, max_bytes)
         except OSError:
@@ -163,6 +184,7 @@ class StreamTail:
         if last_newline == -1:
             return [], reset
         self.offset += last_newline + 1
+        self.last = raw[: last_newline + 1][-CHECKED_BYTES:]
         lines = raw[: last_newline + 1].decode("utf-8", errors="replace").splitlines()
         return [rec for line in lines if (rec := decode(line)) is not None], reset
 

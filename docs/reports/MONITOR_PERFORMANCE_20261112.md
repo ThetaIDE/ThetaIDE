@@ -1,5 +1,8 @@
 # Monitor responsiveness investigation — 2026-11-12
 
+> Superseded: telemetry is now read in a process of its own, and the code measured here is gone. See
+> [How the desktop reads a run](../reference/MONITOR_CONTRACT.md#how-the-desktop-reads-a-run).
+
 The monitor performs substantial telemetry and chart preparation on the Qt UI
 thread. Repeated work grows with accumulated history, so a long run can make
 ordinary updates stall the whole app. This pass fixes incremental stream reads,

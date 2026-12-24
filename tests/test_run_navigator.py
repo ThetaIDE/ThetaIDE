@@ -15,7 +15,7 @@ QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
 app = QApplication.instance() or QApplication(sys.argv[:1])
 
 from frontend.app import Window
-from frontend.model import Config, new_run, sample
+from frontend.model import Config, new_run
 
 
 class TestRunNavigator(unittest.TestCase):
@@ -35,25 +35,6 @@ class TestRunNavigator(unittest.TestCase):
     def tearDown(self):
         self.window.close()
         self.temp_dir.cleanup()
-
-    def test_the_runs_list_lists_every_run_and_clicking_one_plots_it(self):
-        """The runs list plots runs; the monitor keeps showing the most recent one."""
-        sidebar = self.window.monitor.sidebar
-        self.assertGreaterEqual(len(sidebar.items), 1)
-        self.assertEqual(set(sidebar.items), {run["id"] for run in self.window.runs})
-        self.assertIs(self.window.selected, self.window.latest_run())
-        shown = self.window.selected
-        extra = new_run(Config(name="extra_run", seed=99))
-        self.window.runs.append(extra)
-        self.window.refresh_runs()
-        item = sidebar.items[extra["id"]]
-        sidebar.tree.itemPressed.emit(item, 0)
-        sidebar.tree.itemClicked.emit(item, 0)
-        self.assertEqual(sidebar.compared, [extra["id"]])
-        self.assertIs(self.window.selected, shown)
-        sidebar.tree.itemPressed.emit(item, 0)  # a second click unticks it
-        sidebar.tree.itemClicked.emit(item, 0)
-        self.assertEqual(sidebar.compared, [])
 
     def test_the_run_title_says_where_the_run_is_stored(self):
         """Hovering the run's name tells where its records are kept."""

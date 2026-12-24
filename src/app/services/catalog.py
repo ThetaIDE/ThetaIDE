@@ -253,7 +253,7 @@ def _read_agent_summary(agent_dir: Path, runtime_file: Path | None, metrics_file
         try:
             with open(metrics_file, encoding="utf-8") as f:
                 for row in csv.DictReader(f):
-                    # Only rows with a step count, as the GUI's charts (metric_points) use: Lightning also
+                    # Only rows with a step count, as the monitor's curves use: Lightning also
                     # repeats each evaluation in an epoch row without one.
                     transitions = _float(row.get("transitions"))
                     if transitions is None:
@@ -793,7 +793,6 @@ def _run_dirs(group: str, experiment_id: str, *, workspace=None) -> dict[str, Pa
     base = results_dir(workspace=workspace)
     dirs = {root: base / root / group / experiment_id for root in result_roots(workspace=workspace)}
     return {root: path for root, path in dirs.items() if path.is_dir()}
-
 
 
 def _mutable_run_dirs(group: str, experiment_id: str, *, workspace=None) -> dict[str, Path]:
