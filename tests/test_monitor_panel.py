@@ -763,6 +763,7 @@ def test_all_runs_lists_every_active_run_and_a_click_goes_back_to_one():
     panel.runs_button.click()
     assert panel.views.currentWidget() is panel.runs_overview and panel.run_title.text() == "All runs"
     assert panel.yaml_button.isHidden() and panel.method_title.isHidden()
+    assert all(field.isHidden() for field in panel.status_strip.fields.values())
     rows = panel.runs_overview
     assert [rows.topLevelItem(i).text(0) for i in range(rows.topLevelItemCount())] == ["g / one", "g / two"]
     rows.itemClicked.emit(rows.topLevelItem(1), 0)

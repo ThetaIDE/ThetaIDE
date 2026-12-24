@@ -817,7 +817,7 @@ class MonitorPanel(QWidget):
         everything = self.runs_button.isChecked()
         live = self._run_is_live(run)
         if everything:
-            self._show_status("", {}, None, False)
+            self._show_status("", {}, None, True)  # each row has its own; as for a run that trains, nothing here
         else:
             self._show_status((run or {}).get("status", ""), view.lives, None, live and not run.get("remote"))
         self.yaml_button.setVisible(not everything)

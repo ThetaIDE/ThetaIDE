@@ -136,7 +136,7 @@ class RunsOverview(QTreeWidget):
         header = self.header()
         header.setStretchLastSection(True)
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        for column, width in enumerate((330, 110, 210, 170, 100, 170)):
+        for column, width in enumerate((250, 100, 190, 160, 95, 150)):
             header.resizeSection(column, width)
         self._rows: dict[str, QTreeWidgetItem] = {}
         self.itemClicked.connect(self._open)
