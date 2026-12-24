@@ -148,7 +148,8 @@ ARTICLES: List[DocArticle] = [
         title="Installing & Launching",
         category="Getting Started",
         summary="Set up the project environment, then start Theta-IDE on macOS, Linux, or Windows.",
-        keywords=["install", "setup", "launch", "start", "run", "venv", "pipeline", "windows", "powershell", "gui"],
+        keywords=["install", "setup", "launch", "start", "run", "venv", "pipeline", "windows", "powershell", "gui",
+                  "tui", "theta-tui", "daemon", "terminal"],
         html_content=rf"""
 <h2>Installing & Launching</h2>
 <p>Use the <a href="first_experiment">first experiment guide</a> to open a workspace and run the example. See the <a href="{INSTALL_GUIDE_URL}">installation guide</a> for platform setup and optional dependencies.</p>
@@ -165,6 +166,9 @@ ARTICLES: List[DocArticle] = [
   <tr><td><code>--data-dir &lt;path&gt;</code></td><td><code>.thetaide/runs/</code></td><td>Where run records and the job database are stored.</td></tr>
   <tr><td><code>--install-desktop-entry</code></td><td></td><td><b>Linux only:</b> add Theta-IDE to the application menu, then exit.</td></tr>
 </table>
+
+<h3>Using Theta from a Terminal</h3>
+<p><code>theta-tui</code> is a dashboard for runs, live metrics, configs and agents' tool calls that needs no window, for example over SSH. Install its extra with <code>pip install -e ".[tui]"</code> and the <b>Theta MCP Server</b> plugin from the <a href="ide://component_hub">Component Hub</a>, then run <code>theta-tui</code> in a workspace. If no ThetaIDE is serving that workspace, press <code>d</code> to start the daemon (ThetaIDE without its window) or <code>w</code> to start the window. Press <code>?</code> for the keys on each tab, and stop the daemon with <code>theta-tui stop</code>.</p>
 
 <h3>Reloading While Developing</h3>
 <p>Press <code>Ctrl+R</code> in the terminal that launched the app to restart it with your latest code.</p>
