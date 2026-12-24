@@ -328,6 +328,7 @@ ARTICLES: List[DocArticle] = [
 <h3>9. Discussion (<code>discussion</code>)</h3>
 <p>Use the light bulb icon to open Discussion, where you can collect figures and notes about your experiments. Use the filter icon above the file tree to sort items or show and hide LaTeX documents and figures. A check mark next to a file type means it is shown.</p>
 <p>When a LaTeX document is open, use the layout button in the Preview toolbar to switch between side-by-side panes for writing and a full-width PDF above the source for reading. Use <b>Show build diagnostics</b> in the same toolbar to see errors, warnings and the raw log.</p>
+<p>The <b>Reference</b> box above a figure's parameters lists the papers behind it, with authors, venue, year, DOI and abstract. Several papers fold to their titles: click a title's arrow to show its fields. Its buttons open the PDF or the paper's page and copy BibTeX. A component tied to a paper shows the same box at the top of its page in <b>Components</b>, where you can edit the papers of your own components, and its Hub card has a <b>Reference</b> button.</p>
 
 <h3>Plugin Tabs</h3>
 <p>Plugins add their own tabs: <b>Documentation</b> (this tab) ships with the IDE; Hub packages such as <b>arXiv Papers</b> (see <a href="arxiv_papers">arXiv Papers</a>), <b>TensorBoard</b> (above) and <b>Zotero</b> add theirs once installed. Switch any of them on or off in <i>Settings &rarr; Plugins</i>. A plugin for reading and reference can also list its tab as a space in the <b>Knowledge Base</b>.</p>

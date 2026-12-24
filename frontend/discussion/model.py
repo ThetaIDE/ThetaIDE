@@ -381,9 +381,8 @@ def create_figure(paths, experiment_rel: str, capability: str) -> Path:
     return doc.path
 
 
-def figure_candidates(paths, experiment_rel: str) -> list:
-    """Candidates against the current recipe or the selected run's saved configuration."""
-    from src.app.core.plotting.figures import compatible_figure_plotters
+def target_config(paths, experiment_rel: str):
+    """The current recipe, composed, or the selected run's saved configuration."""
     from src.app.pipeline.compose import compose_experiment
     target = _check_rel(experiment_rel)
     if is_saved_run(paths, target):
@@ -391,10 +390,20 @@ def figure_candidates(paths, experiment_rel: str) -> list:
         config = paths.results / "logs" / target / "config.yaml"
         if not config.is_file():
             raise FigureError(f"Saved run {target} has no config.yaml; sync its results first.")
-        cfg = OmegaConf.load(config)
-    else:
-        cfg = compose_experiment(target, workspace=paths).cfg
-    return compatible_figure_plotters(cfg, paths=paths)
+        return OmegaConf.load(config)
+    return compose_experiment(target, workspace=paths).cfg
+
+
+def figure_candidates(paths, experiment_rel: str) -> list:
+    """Every figure plot component with its findings against the target's configuration."""
+    from src.app.core.plotting.figures import compatible_figure_plotters
+    return compatible_figure_plotters(target_config(paths, experiment_rel), paths=paths)
+
+
+def figure_references(paths, experiment_rel: str, plotter: str) -> list[dict]:
+    """The papers behind a figure: those of its target's components and of its plot component."""
+    from src.app.core.references import experiment_references
+    return experiment_references(target_config(paths, experiment_rel), paths=paths, plotter=plotter)
 
 
 def is_saved_run(paths, target: str) -> bool:
