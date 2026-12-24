@@ -345,15 +345,15 @@ def test_live_run_derives_speed_eta_new_bests_and_stalls():
     assert [e["data"]["value"] for e in events] == [12.0, 20.0]  # the first value and a dip are not news
     assert all(e["source"] == "derived" for e in events)
     assert live.progress() == 3000 and live.rate() == pytest.approx(100.0)
-    assert live.eta_seconds() == pytest.approx(70.0)
+    assert live.fraction() == pytest.approx(0.3) and live.elapsed(now=start + 30) == 20  # since its first event
     assert live.latest("eval/reward") == 20.0
     assert not live.stalled(now=start + 50) and live.stalled(now=start + 61)
     live.add([record("system", data={"cpu_percent": 90.0})], now=start + 62)
-    assert live.latest_system() == {"cpu_percent": 90.0}
+    assert live.system[-1][1] == {"cpu_percent": 90.0}
     live.add([record("finish", status="completed", summary={})], now=start + 63)
     assert live.is_finished() and not live.stalled(now=start + 1000)
     live.add([], reset=True)
-    assert live.rows == [] and live.progress() is None and not live.is_finished()
+    assert not live.metrics and live.progress() is None and not live.is_finished()
 
 
 def test_live_run_reads_csv_records_without_timestamps():
@@ -361,59 +361,22 @@ def test_live_run_reads_csv_records_without_timestamps():
 
     live = LiveRun()
     live.add([{"type": "metrics", "step": 1.0, "data": {"eval/reward": 3.0}, "source": "csv"}], now=50.0)
-    assert live.rows == [{"eval/reward": 3.0, "step": 1.0}] and live.last_update == 50.0
+    assert live.points("eval/reward") == [(1.0, 3.0)] and live.last_update == 50.0
     assert math.isclose(live.latest("eval/reward"), 3.0)
 
 
 # ── The app's handlers ───────────────────────────────────────────────────────
 
 
-def _window_stub(run, active=True):
-    pytest.importorskip("PyQt6")
-    logged, saved = [], []
-    stub = types.SimpleNamespace(
-        live_runs={},
-        _persisted_at={},
-        jobs=types.SimpleNamespace(job=lambda job_id: {"effective_timesteps": 3000}),
-        run_for_job=lambda job_id: run,
-        active_runs=[run] if active else [],  # the runs training now
-        selected=None,
-        log=logged.append,
-        persist=lambda r: saved.append(len(r["metrics"])) or True,
-        render_run=lambda: None,
-    )
-    return stub, logged, saved
-
-
-def test_the_app_keeps_a_live_run_per_agent_and_echoes_the_active_runs_events():
+def test_the_app_echoes_what_active_runs_report():
     from frontend.app import Window
 
-    run = {"status": "running", "metrics": []}
-    stub, logged, _ = _window_stub(run)
-    records = [
-        record("metrics", step=1, data={"eval/reward": 5.0}),
-        record("metrics", step=2, data={"eval/reward": 9.0}),
-        record("event", kind="non_finite", level="warning", message="losses/x is nan at step 2"),
-    ]
-    Window.on_job_records(stub, "job1", "ppo", records, False)
-    live = Window.live_runs_for_job(stub, "job1")["ppo"]
-    assert live.budget == 3000 and live.latest("eval/reward") == 9.0
+    run, logged = {"status": "running"}, []
+    stub = types.SimpleNamespace(run_for_job=lambda job_id: run, active_runs=[run], log=logged.append)
+    events = [{"t": 101.0, "level": "info", "message": "New best eval/reward 9 (was 5)"},
+              {"t": 102.0, "level": "warning", "message": "losses/x is nan at step 2"}]
+    Window.on_run_events(stub, "job1", "ppo", events)
     assert logged == ["◆ ppo: New best eval/reward 9 (was 5)", "⚠ ppo: losses/x is nan at step 2"]
-    stub.active_runs = []  # a run that is not training keeps its LiveRun but stays out of the console
-    Window.on_job_records(stub, "job1", "ppo", [record("event", kind="stage", message="x")], False)
-    assert len(logged) == 2 and len(live.events) == 3
-
-
-def test_a_training_run_is_saved_every_few_seconds_not_on_every_row(monkeypatch):
-    from frontend import app as app_module
-
-    run = {"status": "running", "metrics": []}
-    stub, _, saved = _window_stub(run)
-    clock = [100.0]
-    monkeypatch.setattr(app_module.time, "monotonic", lambda: clock[0])
-    row = {"eval/reward": 1.0, "transitions": 512.0}
-    for _ in range(3):
-        app_module.Window.on_job_metrics(stub, "job1", "ppo", [row], False)
-    clock[0] += app_module.PERSIST_SECONDS
-    app_module.Window.on_job_metrics(stub, "job1", "ppo", [row], False)
-    assert saved == [1, 4]  # the first rows, then all four once the interval passed
+    stub.active_runs = []  # a run that is not training stays out of the console
+    Window.on_run_events(stub, "job1", "ppo", events)
+    assert len(logged) == 2

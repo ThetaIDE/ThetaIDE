@@ -16,9 +16,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 def manager_for(root, job):
     from frontend.runner_manager import JobManager
     manager = SimpleNamespace(project_root=root, results_root=root / workspace_layout("results"), logs_dir=root / workspace_layout("results", "logs"), jobs={job["job_id"]: job},
-                              _feeds={}, _streamed_hardware=set(), job_records=Mock(), job_metrics=Mock(),
-                              job_hardware=Mock(), queue_changed=Mock(), job=lambda _: job)
-    for name in ("_execution_manifests", "_replicate_state", "_run_sources", "_run_dir", "_sweep_summaries", "_execution_queue_items", "_scan_metrics"):
+                              queue_changed=Mock(), job=lambda _: job)
+    for name in ("_execution_manifests", "_replicate_state", "_run_sources", "_run_dir", "_sweep_summaries", "_execution_queue_items"):
         setattr(manager, name, getattr(JobManager, name).__get__(manager))
     return manager
 
@@ -59,5 +58,3 @@ def test_stopped_trial_closes_only_its_unfinished_runs(tmp_path, monkeypatch):
     statuses = lambda trial: [r["status"] for r in json.loads((tmp_path / workspace_layout("results", "executions/g/e") / trial / "manifest.json").read_text())["runs"]]
     assert statuses("one") == ["completed", "cancelled", "cancelled"]
     assert statuses("two") == ["completed", "running", "pending"]
-
-

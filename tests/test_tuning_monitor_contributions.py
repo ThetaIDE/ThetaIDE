@@ -3,14 +3,14 @@ import json
 from pathlib import Path
 import shutil
 from types import SimpleNamespace
-from unittest.mock import Mock
 
 import pytest
 from PyQt6.QtWidgets import QApplication
 
 from frontend.monitor.panel import MonitorPanel
-from src.app.workspace import WorkspacePaths
-from src.app.workspace import workspace_layout
+from monitor_host import monitor_host
+from src.app.pipeline.tuning_monitor import study_summaries
+from src.app.workspace import WorkspacePaths, workspace_layout
 
 
 @pytest.fixture
@@ -31,19 +31,19 @@ def fixture(tmp_path):
     summary.parent.mkdir(parents=True)
     summary.write_text(json.dumps({'schema_version': 1, 'component': 'lattice', 'study': 'search', 'stop_reason': 'running',
         'trials': [{'id': 0, 'state': 'running', 'execution_started': 1}]}))
-    host = SimpleNamespace(workspace_paths=paths, selected=run, runs=[run],
-        jobs=SimpleNamespace(project_root=tmp_path, queue_changed=Mock()), live_for_run=lambda *a, **k: {})
+    host = monitor_host(run, workspace_paths=paths)
+    host.monitored = lambda run: (study_summaries(host.workspace_paths.root, run, paths=host.workspace_paths),
+                                  host.lives, False)
     return host, root, summary
 
 
 def test_monitor_has_no_unconditional_tuning_widget(application, tmp_path):
     paths = WorkspacePaths(tmp_path, application=tmp_path / 'empty-app')
-    host = SimpleNamespace(workspace_paths=paths, selected={'id': 'run', 'status': 'running'},
-                           live_for_run=lambda *a, **k: {})
+    host = monitor_host({'id': 'run', 'status': 'running'}, workspace_paths=paths)
     panel = MonitorPanel(host)
     panel.refresh_live()
-    assert panel.sweep_view is None and 'Sweep' not in panel._views
-    assert panel.show_view('Sweep') is False
+    assert panel.sweep_view is None
+    assert [panel.views.widget(i) for i in range(panel.views.count())] == [panel.overview_page, panel.runs_overview]
     assert panel.tuning_notice.isHidden()
     panel.close()
 
@@ -73,7 +73,7 @@ def test_workspace_switch_releases_same_provider_mount(application, tmp_path):
     previous = panel.sweep_view
     other, _, _ = fixture(tmp_path / 'two')
     host.workspace_paths = other.workspace_paths
-    host.selected, host.runs, host.jobs = other.selected, other.runs, other.jobs
+    host.selected, host.runs = other.selected, other.runs
     panel.refresh_live()
     assert panel.sweep_view is not None and panel.sweep_view is not previous
     assert previous.parent() is None and previous.studies == []
@@ -149,9 +149,8 @@ def test_readiness_uses_monitored_launch_instead_of_flat_desktop_config(applicat
     host.composed_config = {'tuning': {'component': 'unrelated-editor-provider'}}
     if source == 'telemetry':
         live = LiveRun()
-        live.config = config
-        live.start = {'type': 'start'}
-        host.live_for_run = lambda *a, **k: {'m · search · trial 0': live}
+        live.add([{'type': 'start', 'config': config}])
+        host.lives = {'m · search · trial 0': live}
     else:
         folder = tmp_path / workspace_layout('results', 'logs/g/e')
         folder.mkdir(parents=True)

@@ -24,7 +24,7 @@ def manager(tmp_path, monkeypatch):
     started = []
     monkeypatch.setattr(manager, "_start", lambda job: (job.update(status="running", started=time.time()),
                                                       started.append(job["job_id"])))
-    monkeypatch.setattr(manager, "_scan_metrics", lambda job_id: None)
+    monkeypatch.setattr(manager, "_observe_sources", lambda job_id: None)
     monkeypatch.setattr(manager, "_unwatch", lambda job: None)
     manager.started = started
     return manager
@@ -101,5 +101,3 @@ def test_the_window_follows_several_active_runs_and_finishes_each_alone(window):
     assert window.active is first  # Stop acts on the run you are looking at
     window.finish("completed", run=first)
     assert window.active_runs == [second] and first["status"] == "completed" and second["status"] == "running"
-
-

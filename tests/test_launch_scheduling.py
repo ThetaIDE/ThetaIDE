@@ -149,7 +149,7 @@ def test_testing_and_diagnostics_preserve_progress_and_clear_stale_training_spee
     assert live.rate() == 300
     for stage in ['testing', 'diagnostics']:
         live.add([timed('event', 12, kind='stage', data={'stage': stage})])
-        assert live.progress() == 400 and live.rate() is None and live.eta_seconds() is None
+        assert live.progress() == 400 and live.rate() is None
         live.add([timed('event', 50, kind='stage', data={'stage': 'training'})])
         assert live.progress() == 400 and live.rate() is None
     live.add([timed('metrics', 51, step=450, data={'transitions': 450}),

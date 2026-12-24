@@ -1,4 +1,4 @@
-"""Training monitor live views: status strip, every chart, system use, logs, feed and files."""
+"""Training monitor live views: status strip, every chart and system use, alone and in the window."""
 
 import os
 import sys
@@ -19,17 +19,9 @@ QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
 app = QApplication.instance() or QApplication(sys.argv[:1])
 
 from frontend.app import Window  # noqa: E402
-from frontend.live_run import LiveRun, LiveRunCache, format_duration  # noqa: E402
+from frontend.live_run import LiveRun, format_duration  # noqa: E402
 from frontend.model import disk_run  # noqa: E402
-from frontend.monitor.live_view import (  # noqa: E402
-    ChartsView,
-    FeedView,
-    FilesView,
-    LogView,
-    StatusStrip,
-    SystemView,
-)
-from src.app import telemetry  # noqa: E402
+from frontend.monitor.live_view import ChartsView, StatusStrip, SystemView  # noqa: E402
 from src.app.telemetry.records import record  # noqa: E402
 
 T0 = 1_760_000_000.0
@@ -125,43 +117,16 @@ def test_system_view_plots_samples_over_time_without_hide_buttons():
     assert view.grid.cards == {} and "No resource samples" in view.grid.empty.text()
 
 
-def test_feed_lists_events_newest_first_with_start_and_finish():
-    live = sample_live()
-    live.add([timed(record("finish", status="failed", summary={}), T0 + 60)], now=T0 + 60)
-    entries = FeedView.entries({"ppo": live})
-    assert entries[0][2:] == ("error", "Run finished: failed")
-    assert entries[-1][3] == "Run started (version_0, pid 42)"
-    assert [e[3] for e in entries if e[2] == "warning"] == ["losses/x is nan"]
-    assert any(e[3].startswith("New best eval/reward 60") for e in entries)
-    view = FeedView()
-    view.show_lives({"ppo": live})
-    assert view.tree.topLevelItemCount() == len(entries)
-
-
-def test_files_view_lists_each_file_once():
-    view = FilesView()
-    view.show_lives({"ppo": sample_live()}, None)
-    assert view.tree.topLevelItemCount() == 1
-    item = view.tree.topLevelItem(0)
-    assert (item.text(0), item.text(1)) == ("ckpt/best_model.ckpt", "checkpoint  (best)")
-    assert not view.open_folder.isEnabled()
-
-
-def test_log_view_filters_problems_and_keeps_new_lines():
-    view = LogView()
-    view.set_lines(["start", "WARNING: slow", "Traceback (most recent call last):", "done"])
-    assert view.text.toPlainText().splitlines()[0] == "start"
-    view.problems_only.setChecked(True)
-    assert view.text.toPlainText().splitlines() == ["WARNING: slow", "Traceback (most recent call last):"]
-    view.append(["fine", "RuntimeError: boom"])
-    assert view.text.toPlainText().splitlines()[-1] == "RuntimeError: boom"
-    view.problems_only.setChecked(False)
-    assert view.text.toPlainText().splitlines()[-2:] == ["fine", "RuntimeError: boom"]
-    view.set_lines([], "nothing captured")
-    assert view.empty.text() == "nothing captured"
-
-
 # ── In the window ────────────────────────────────────────────────────────────
+
+
+def make_run(name, status, rewards=(), job_id=None):
+    run = disk_run({"group": "g", "experiment_id": name, "agents": [{"name": "ppo"}], "config": {}, "metadata": {}})
+    run["status"] = status
+    run["metrics"] = [{"step": i, "reward": r} for i, r in enumerate(rewards)]
+    if job_id:
+        run["backend"]["job_id"] = job_id
+    return run
 
 
 @pytest.fixture
@@ -175,147 +140,61 @@ def window():
             win.close()
 
 
-def open_view(window, title):
-    window.monitor.show_view(title)
+def show(window, run, **lives):
+    """Select `run` in the window, with these processes training (its telemetry reader has nothing to read)."""
+    window.monitored = lambda run: ([], lives, False)
+    window.runs.insert(0, run)
+    window.refresh_runs()
+    window.select_run(run)
     window.monitor.refresh_live()
 
 
 def test_a_followed_job_fills_the_live_views_as_records_arrive(window):
-    run = disk_run({"group": "g", "experiment_id": "e", "agents": [{"name": "ppo"}], "config": {}, "metadata": {}})
-    run["status"] = "running"
-    run["backend"]["job_id"] = "job1"
-    window.runs.insert(0, run)
-    window.select_run(run)
     live = sample_live()
-    window.live_runs[("job1", "ppo")] = live
-    open_view(window, "Overview")
-    charts = window.monitor.charts_view
-    assert set(charts.points["ppo"]) == {"eval/reward", "losses/total_loss"}
+    show(window, make_run("e", "running", job_id="job1"), ppo=live)
+    monitor = window.monitor
+    charts = monitor.charts_view
     assert charts.grid.lead is None
     assert set(charts.grid.cards) == {"eval/reward", "losses/total_loss"}
-    window.on_job_records("job1", "ppo", [record("metrics", step=9, data={"val/f1": 0.5})], False)
-    window.monitor.refresh_live()
+    live.add([record("metrics", step=9, data={"val/f1": 0.5})])
+    monitor.refresh_live()
     assert set(charts.grid.cards) == {"eval/reward", "losses/total_loss", "val/f1"}
-    assert [(s.agent, s.state) for s in window.monitor.pipeline_strip.segments] == [("ppo", "running")]
-    assert not window.monitor.problem_bar.isHidden()
-    assert "losses/x is nan" in window.monitor.problem_text.text()
-    assert window.monitor.system_section.isVisibleTo(window.monitor.overview_page.widget())
-    assert not window.monitor.view_buttons
+    assert not monitor.problem_bar.isHidden()
+    assert "losses/x is nan" in monitor.problem_text.text()
+    assert monitor.system_section.isVisibleTo(monitor.overview_page.widget())
 
 
-def test_external_monitor_history_arrives_from_the_background_worker(window):
+def test_a_run_started_elsewhere_is_found_and_read_by_the_telemetry_reader(window):
+    """End to end: files on disk, the reader's process, the store, the panel."""
     from src.app.telemetry.records import encode
 
-    run = disk_run({"group": "g", "experiment_id": "external", "agents": [{"name": "ppo"}],
-                    "config": {}, "metadata": {}})
-    run["status"] = "running"
-    run["transient"] = False  # The startup catalog scans a different results root in this fixture.
+    run = make_run("external", "running")
     version = window.jobs.logs_dir / "g" / "external" / "ppo" / "version_0"
     version.mkdir(parents=True)
-    (version / "events.jsonl").write_text(encode(record("metrics", step=1, data={"eval/reward": 42})) + "\n")
+    stream = version / "events.jsonl"
+    stream.write_text(encode(record("metrics", step=1, data={"eval/reward": 42})) + "\n")
     window.runs.insert(0, run)
     window.select_run(run)
-    monitor = window.monitor
-    monitor.refresh_live()
-    assert monitor._history_pending
-    assert not monitor.charts_view.points
-    deadline = time.monotonic() + 3
-    while monitor._history_pending and time.monotonic() < deadline:
-        app.processEvents()
-        time.sleep(.01)
-    assert "ppo" in monitor._history[1]
-    monitor.refresh_live()
-    assert monitor.charts_view.points["ppo"]["eval/reward"] == [(1, 42)]
+    window.tabs.setCurrentWidget(window.monitor_panel)
+    window.show()
+    window.monitor.refresh_live()
+    assert not window.monitor.view.lives  # nothing is read on this thread
 
+    def drawn():
+        card = window.monitor.charts_view.grid.cards.get("eval/reward")
+        return [(p["step"], p["eval/reward"]) for p in card.chart.series[0][1]] if card and card.chart.series else []
 
-def test_the_disk_cache_rereads_only_changed_runs(tmp_path):
-    version_dir = tmp_path / "g" / "e" / "ppo" / "version_0"
-    run_log = telemetry.Run(version_dir, ["stream"], system_interval=0)
-    run_log.log({"eval/reward": 1.0}, step=1)
-    cache = LiveRunCache()
-    first = cache.load(tmp_path, "g", "e", ["ppo"])["ppo"]
-    assert cache.load(tmp_path, "g", "e", ["ppo"])["ppo"] is first
-    run_log.log({"eval/reward": 2.0}, step=2)
-    run_log.finish()
-    again = cache.load(tmp_path, "g", "e", ["ppo"])["ppo"]
-    assert again is first and again.latest("eval/reward") == 2.0 and again.is_finished()
-    assert cache.cached(tmp_path, "g", "e", ["ppo", "missing"]) == {"ppo": again}
+    def wait_for(points):
+        deadline = time.monotonic() + 60  # a new process, on a machine that may be busy
+        while drawn() != points and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(.01)
+        assert drawn() == points
 
-
-# ── Runs sidebar ─────────────────────────────────────────────────────────────
-
-
-def make_run(name, status, rewards=(), job_id=None):
-    run = disk_run({"group": "g", "experiment_id": name, "agents": [{"name": "ppo"}], "config": {}, "metadata": {}})
-    run["status"] = status
-    run["metrics"] = [{"step": i, "reward": r} for i, r in enumerate(rewards)]
-    if job_id:
-        run["backend"]["job_id"] = job_id
-    return run
-
-
-def sidebar_rows(sidebar):
-    tree = sidebar.tree
-    return [tree.topLevelItem(i).text(0) for i in range(tree.topLevelItemCount())]
-
-
-def test_sidebar_lists_live_runs_first_with_reward_trends():
-    from frontend.monitor.runs_sidebar import TREND, RunsSidebar
-
-    sidebar = RunsSidebar()
-    done = make_run("done", "completed", [1.0, 5.0, 9.0])
-    live = make_run("live", "running", [2.0])
-    queued = make_run("waiting", "queued")
-    sidebar.set_runs([done, live, queued])
-    rows = sidebar_rows(sidebar)
-    assert rows[0] == "LIVE AND QUEUED" and rows[3] == "RECENT"
-    assert [r.split("  ")[1] for r in rows[1:3]] == ["live", "waiting"]
-    assert rows[4].startswith("✓  done")
-    assert sidebar.items[done["id"]].data(1, TREND) == [1.0, 5.0, 9.0]
-    done["metrics"].append({"step": 3, "reward": 12.0})
-    sidebar.update_run(done)
-    assert sidebar.items[done["id"]].data(1, TREND)[-1] == 12.0
-    sidebar.filter.setText("wait")
-    assert [run_id for run_id, item in sidebar.items.items() if not item.isHidden()] == [queued["id"]]
-
-
-def test_ticking_runs_compares_them_and_survives_a_refresh():
-    from frontend.monitor.runs_sidebar import PALETTE, RunsSidebar
-
-    sidebar = RunsSidebar()
-    a, b, c = (make_run(n, "completed") for n in "abc")
-    sidebar.set_runs([a, b, c])
-    signals = []
-    sidebar.compare_changed.connect(signals.append)
-    sidebar.items[c["id"]].setCheckState(0, Qt.CheckState.Checked)
-    sidebar.items[b["id"]].setCheckState(0, Qt.CheckState.Checked)
-    assert signals == [[c["id"]], [c["id"], b["id"]]]  # recoloring rows did not signal again
-    assert sidebar.colors() == {c["id"]: PALETTE[0], b["id"]: PALETTE[1]}  # in tick order: their plot colors
-    sidebar.set_runs([a, c])  # b is gone; c stays ticked
-    assert sidebar.compared == [c["id"]]
-    assert sidebar.items[c["id"]].checkState(0) == Qt.CheckState.Checked
-    sidebar.clear_comparison()
-    assert sidebar.compared == [] and signals[-1] == []
-
-
-# ── Point inspector ──────────────────────────────────────────────────────────
-
-
-def test_nearest_picks_the_closest_logged_step():
-    from frontend.monitor.live_view import nearest
-
-    points = [(1000.0, 1.0), (2000.0, 2.0), (4000.0, 4.0)]
-    assert nearest(points, 2000.0) == (2000.0, 2.0)
-    assert nearest(points, 2900.0) == (2000.0, 2.0)
-    assert nearest(points, 3100.0) == (4000.0, 4.0)
-    assert nearest(points, -5.0) == (1000.0, 1.0) and nearest(points, 9e9) == (4000.0, 4.0)
-    assert nearest([], 1.0) is None
-
-
-def test_chart_view_has_no_point_inspector_table():
-    view = ChartsView()
-    assert not hasattr(view, "inspector")
-    assert view.layout().indexOf(view.grid) >= 0
+    wait_for([(1, 42)])
+    with stream.open("a") as output:
+        output.write(encode(record("metrics", step=2, data={"eval/reward": 43})) + "\n")
+    wait_for([(1, 42), (2, 43)])
 
 
 def test_the_overview_scrolls_rather_than_squashing_its_charts(window):
@@ -323,13 +202,9 @@ def test_the_overview_scrolls_rather_than_squashing_its_charts(window):
     assert monitor.views.widget(0) is monitor.overview_page
     assert monitor.overview_scroll is monitor.overview_page  # metrics, diagnostics and system charts scroll together
     assert monitor.overview_scroll.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
-    run = make_run("busy", "running", [1.0], job_id="job_b")
-    window.runs.insert(0, run)
-    window.refresh_runs()
-    window.select_run(run)
     live = sample_live()
     live.add([record("metrics", step=5, data={f"losses/l{i}": 1.0 for i in range(8)} | {"transitions": 5000.0})])
-    window.live_runs[("job_b", "ppo")] = live
+    show(window, make_run("busy", "running", [1.0], job_id="job_b"), ppo=live)
     window.resize(1200, 500)  # too short for the cards, the headline chart and two rows of losses
     window.tabs.setCurrentWidget(window.monitor_panel)
     window.show()
@@ -341,41 +216,7 @@ def test_the_overview_scrolls_rather_than_squashing_its_charts(window):
     assert monitor.overview_scroll.verticalScrollBar().maximum() > 0
 
 
-# ── Workspace: pipeline strip, live charts, steadier numbers ─────────────────
-
-
-def test_the_pipeline_strip_shows_each_method_in_order_with_its_marks():
-    from frontend.monitor.pipeline_strip import pipeline_segments
-
-    done = LiveRun()
-    done.add(
-        [
-            timed(record("start", run={"started": T0}, config={}), T0),
-            timed(record("metrics", step=1, data={"eval/reward": 1.0, "transitions": 100.0}), T0 + 10),
-            timed(record("artifact", path="a.ckpt", kind="checkpoint"), T0 + 30),
-            timed(record("artifact", path="a.ckpt", kind="checkpoint"), T0 + 45),  # saved again: one mark
-            timed(record("event", kind="new_best", level="info", message="best"), T0 + 20),
-            timed(record("event", kind="new_best", level="info", message="best"), T0 + 40),  # only the latest
-            timed(record("finish", status="completed"), T0 + 60),
-        ],
-        now=T0 + 60,
-    )
-    running = LiveRun(budget=10000)
-    running.add(
-        [
-            timed(record("start", run={"started": T0 + 60}, config={}), T0 + 60),
-            timed(record("event", kind="non_finite", level="warning", message="nan"), T0 + 70),
-            timed(record("metrics", step=1, data={"eval/reward": 2.0, "transitions": 2500.0}), T0 + 80),
-        ],
-        now=T0 + 80,
-    )
-    segments = pipeline_segments(["a", "b", "c"], {"a": done, "b": running}, now=T0 + 100)
-    assert [(s.agent, s.state) for s in segments] == [("a", "done"), ("b", "running"), ("c", "pending")]
-    a, b, c = segments
-    assert a.duration == 60 and a.marks == [(0.5, "checkpoint"), (40 / 60, "best")]
-    assert b.fraction == 0.25 and b.weight == 160  # 40 s for a quarter of the budget
-    assert b.marks == [(10 / 160, "warning")]
-    assert c.weight == (60 + 160) / 2  # nothing known yet: as long as the others on average
+# ── Live charts, steadier numbers ────────────────────────────────────────────
 
 
 def test_a_live_run_is_charted_across_its_whole_budget():
@@ -406,7 +247,7 @@ def test_a_live_charts_y_axis_grows_with_headroom_but_never_shrinks():
 
     def extent(values, name="a"):
         chart.set_series([(name, [{"step": i, "v": v} for i, v in enumerate(values)], "#ffffff")])
-        return chart._y_extent([m for _, metrics, _ in chart.series for m in metrics])
+        return chart._y_extent()
 
     first = extent([1.0, 2.0])
     assert extent([1.4, 1.6]) == first  # a narrower spread keeps the axis
@@ -446,14 +287,8 @@ def test_the_speed_is_eased_between_readings():
 
 
 def test_monitor_groups_each_metric_once_and_folds_sections(window):
-    shown = make_run("shown", "running", [1.0], job_id="job_s")
-    window.runs.insert(0, shown)
-    window.refresh_runs()
-    window.select_run(shown)
-    window.live_runs[("job_s", "ppo")] = sample_live()
-    monitor = window.monitor
-    open_view(window, "Overview")
-    grid = monitor.charts_view.grid
+    show(window, make_run("shown", "running", [1.0], job_id="job_s"), ppo=sample_live())
+    grid = window.monitor.charts_view.grid
     assert grid.lead is None
     reward = grid.cards["eval/reward"]
     assert grid.grid.indexOf(reward) != -1
@@ -468,14 +303,13 @@ def test_simulated_run_has_grouped_metrics(window):
     window.runs.insert(0, run)
     window.refresh_runs()
     window.select_run(run)
-    open_view(window, "Overview")
+    window.monitor.refresh_live()
     assert "eval/reward" in window.monitor.charts_view.grid.cards
 
 
 def test_monitor_overview_contains_system_and_diagnostics_without_extra_views(window):
     monitor = window.monitor
     assert monitor.views.currentWidget() is monitor.overview_page
-    assert not monitor.view_buttons
     assert monitor.overview_page.isAncestorOf(monitor.system_view)
     assert monitor.overview_page.isAncestorOf(monitor.visuals_view)
     assert not hasattr(monitor, "log_view")
@@ -485,33 +319,15 @@ def test_monitor_overview_contains_system_and_diagnostics_without_extra_views(wi
 
 def test_the_bottom_bar_says_what_a_run_waits_for_and_then_shows_warnings(window):
     run = make_run("waiting", "queued", job_id="job_q")
-    window.runs.insert(0, run)
-    window.refresh_runs()
-    window.select_run(run)
+    show(window, run)
     monitor = window.monitor
-    monitor.refresh_live()
     assert not monitor.problem_bar.isHidden() and "job queue" in monitor.problem_text.text()
     assert monitor.open_log.isHidden()
     run["status"] = "running"
-    run["metrics"] = [{"step": 1, "reward": 1.0}]
-    window.live_runs[("job_q", "ppo")] = sample_live()  # it has warned
+    window.monitored = lambda run: ([], {"ppo": sample_live()}, False)  # it has warned
     window.render_run()
     monitor.refresh_live()
     assert "losses/x is nan" in monitor.problem_text.text() and not monitor.open_log.isHidden()
-
-
-def test_sidebar_rows_say_how_far_along_each_run_is():
-    from frontend.monitor.runs_sidebar import DETAIL, RunsSidebar, run_detail
-
-    live = make_run("live", "running", [1.0, 2.0])
-    live["metrics"][-1]["step"] = 6200
-    live["backend"]["effective_timesteps"] = 10000
-    assert run_detail(live) == "training · 62%"
-    assert run_detail(make_run("done", "completed")) == "done"
-    assert run_detail(make_run("q", "queued")) == "queued"
-    sidebar = RunsSidebar()
-    sidebar.set_runs([live])
-    assert sidebar.items[live["id"]].data(0, DETAIL) == "training · 62%"
 
 
 def test_the_status_row_shows_speed_while_training_and_the_last_write_after():

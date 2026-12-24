@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -20,13 +21,17 @@ QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
 app = QApplication.instance() or QApplication(sys.argv[:1])
 
 from frontend.app import Window  # noqa: E402
-from frontend.model import disk_run, metric_points  # noqa: E402
-from frontend.monitor import MonitorPanel, second_metric_choices, second_metric_text  # noqa: E402
+from frontend.model import disk_run  # noqa: E402
+from frontend.monitor import MonitorPanel  # noqa: E402
+from monitor_host import charted, logged, monitor_host  # noqa: E402
 
-# What the SB3 runner logs through ContractLogger: SB3's loss names, prefixed with losses/.
-SB3_ROWS = [{"step": float(i), "transitions": float(i * 1000), "eval/reward": 10.0 + 18 * i,
-             "losses/train/value_loss": 40.0 / i, "losses/train/policy_gradient_loss": -0.01 * i}
-            for i in range(1, 5)]
+
+def settle(monitor):
+    """Let the charts in view be found and redrawn, one at a time."""
+    for _ in range(3):
+        app.processEvents()
+    while monitor.charts_view._viewport_timer.isActive() or monitor.charts_view._redrawing.isActive():
+        app.processEvents()
 
 
 def sb3_run():
@@ -37,30 +42,13 @@ def sb3_run():
                     "training_time_seconds": 120.0, "timesteps": 4000, "best_reward": 80.0, "latest_reward": 80.0}],
         "finished": True,
     })
-    run["metrics"] = metric_points(SB3_ROWS)
     return run
-
-
-def test_second_metric_choices_offer_every_logged_metric():
-    run = {"metrics": metric_points(SB3_ROWS)}
-    # Reward has its own chart; every other metric is offered, not only the PPO ones.
-    assert second_metric_choices(run) == ["losses/train/policy_gradient_loss", "losses/train/value_loss"]
-    ppo = {"metrics": [{"step": 1, "reward": 1.0, "loss": 0.5, "entropy": 0.6, "time/train": 2.0}]}
-    assert second_metric_choices(ppo) == ["loss", "entropy", "time/train"]  # hand-described first
-    assert second_metric_choices({"metrics": [{"step": 1, "reward": 1.0}]}) == ["loss"]  # fallback
 
 
 def test_monitor_breadcrumb_does_not_repeat_the_group_in_stamped_names():
     from frontend.monitor.panel import run_display_name
     assert run_display_name({"backend": {"group": "cartpole", "experiment_id": "cartpole/cartpole_stamp"}}) == "stamp"
     assert run_display_name({"backend": {"group": "g", "experiment_id": "experiment/20261115-120000"}}) == "experiment/20261115-120000"
-
-
-def test_second_metric_text_uses_the_catalog_for_unknown_keys():
-    assert second_metric_text("loss")[1] == "Total loss"
-    card, chart, _, fmt = second_metric_text("losses/train/value_loss")
-    assert (card, chart, fmt) == ("VALUE LOSS", "Value loss", ".4g")
-    assert second_metric_text("custom/success_rate")[1] == "Success rate"
 
 
 def test_config_preview_is_nonmodal_and_follows_selected_run(tmp_path):
@@ -70,7 +58,7 @@ def test_config_preview_is_nonmodal_and_follows_selected_run(tmp_path):
     second.mkdir()
     (first / "config.yaml").write_text("method: ppo\n")
     (second / "config.yaml").write_text("method: dqn\n")
-    host = SimpleNamespace(selected={"id": "first", "status": "running"}, run_folder=lambda run: tmp_path / run["id"])
+    host = monitor_host({"id": "first", "status": "running"}, run_folder=lambda run: tmp_path / run["id"])
     monitor = MonitorPanel(host)
     monitor.resize(900, 700)
     monitor.show()
@@ -81,7 +69,9 @@ def test_config_preview_is_nonmodal_and_follows_selected_run(tmp_path):
     assert monitor.yaml_viewer.toPlainText().endswith("method: ppo\n")
     assert "Saved experiment configuration" in monitor.yaml_viewer.toPlainText()
     host.selected = {"id": "second", "status": "running"}
-    monitor.show_selected(host.selected)
+    host.runs = [host.selected]
+    monitor.runs_changed()
+    monitor.refresh_live()
     assert monitor.yaml_viewer.toPlainText().endswith("method: dqn\n")
     QTest.mouseClick(monitor, Qt.MouseButton.LeftButton)
     assert not monitor.yaml_overlay.isVisible()
@@ -103,9 +93,7 @@ def test_config_preview_follows_streaming_run_trial_and_seed(tmp_path):
     first_name = "BlendRL · study · trial 20 · seed 0"
     second_name = "BlendRL · study · trial 20 · seed 1"
     lives = {first_name: first, second_name: second}
-    host = SimpleNamespace(selected={"id": "old", "status": "completed"}, runs=[active],
-                           run_folder=lambda run: tmp_path,
-                           live_for_run=lambda run, load=True: lives if run is active else {})
+    host = monitor_host({"id": "old", "status": "completed"}, lives, runs=[active], run_folder=lambda run: tmp_path)
     monitor = MonitorPanel(host)
     monitor.show()
     monitor.show_run_yaml()
@@ -128,13 +116,9 @@ def test_config_preview_follows_streaming_run_trial_and_seed(tmp_path):
 
 
 def test_config_preview_does_not_replace_missing_process_config_with_experiment(tmp_path):
-    from frontend.live_run import LiveRun
-
     (tmp_path / "config.yaml").write_text("model: misleading-parent-config\n")
-    live = LiveRun()
-    live.add([{"type": "metrics", "step": 1, "data": {"loss": 1}}])
-    host = SimpleNamespace(selected={"id": "active", "status": "running"},
-                           run_folder=lambda run: tmp_path, live_for_run=lambda run, load=True: {"worker": live})
+    host = monitor_host({"id": "active", "status": "running"}, {"worker": logged({"step": 1, "loss": 1})},
+                        run_folder=lambda run: tmp_path)
     monitor = MonitorPanel(host)
     monitor.show_run_yaml()
     text = monitor.yaml_viewer.toPlainText()
@@ -152,20 +136,22 @@ def test_config_preview_uses_process_from_focused_sweep(tuner_monitor_workspace)
     second.add([{"type": "start", "config": {"model": "second"}}])
     lives = {"A · study-a · trial 1": first, "B · study-b · trial 2": second}
     paths, config = tuner_monitor_workspace
-    host = SimpleNamespace(workspace_paths=paths, selected={"id": "active", "status": "running", "config": config},
-                           live_for_run=lambda run, load=True: lives)
+    studies = [("A", {"study": "study-a", "trials": [{"id": 1, "state": "running"}]}),
+               ("B", {"study": "study-b", "trials": [{"id": 2, "state": "running"}]})]
+    host = monitor_host({"id": "active", "status": "running", "config": config}, lives, studies, workspace_paths=paths)
     monitor = MonitorPanel(host)
     monitor.refresh_live()
-    monitor.focused_agent = next(iter(lives))
-    monitor._focus_run_id = "active"
-    monitor._focused_sweep = "B:study-b"
-    monitor.views.setCurrentWidget(monitor.sweep_view)
+    assert monitor.focus.source == "A · study-a · trial 1"
+    monitor.focus_sweep("B:study-b")
+    assert monitor.views.currentWidget() is monitor.sweep_view
     monitor.show_run_yaml()
     assert yaml.safe_load(monitor.yaml_viewer.toPlainText()) == second.config
     monitor.close()
 
 
 def test_queue_preview_uses_process_cards_for_each_method():
+    from frontend.live_run import LiveRun
+
     class Jobs(QObject):
         queue_changed = pyqtSignal(dict)
 
@@ -176,11 +162,16 @@ def test_queue_preview_uses_process_cards_for_each_method():
 
     opened = []
     jobs = Jobs()
-    live = SimpleNamespace(start=None, events=[], rows=[{}], finish=None, budget=100,
-                           progress=lambda: 40, rate=lambda: 2, artifacts=[])
-    host = SimpleNamespace(jobs=jobs, selected=None, run_for_job=lambda job_id: {"description": "My run"},
-                           live_for_run=lambda run, load=False: {"ppo": live},
-                           open_job=lambda job_id, method: opened.append((job_id, method)))
+    live = LiveRun(budget=100)
+
+    def reach(step, t):
+        live.add([{"type": "metrics", "t": t, "step": step, "data": {}}, {"type": "metrics", "t": t, "step": step,
+                                                                         "data": {"loss": 1.0}}])
+
+    reach(0, 100.0)
+    reach(40, 120.0)
+    host = monitor_host(None, {"ppo": live}, jobs=jobs, run_for_job=lambda job_id: {"description": "My run"},
+                        open_job=lambda job_id, method: opened.append((job_id, method)))
     monitor = MonitorPanel(host)
     monitor.resize(1000, 700)
     monitor.show()
@@ -195,7 +186,7 @@ def test_queue_preview_uses_process_cards_for_each_method():
     assert monitor.queue_overlay.width() == monitor.content.width() * 2 // 3
     assert monitor.queue_preview.cards["one:dqn"].progress_fraction is None
     assert monitor.queue_overlay.height() < monitor.content.height()
-    live.progress = lambda: 75
+    reach(75, 137.5)
     monitor.queue_preview._update_times()
     assert monitor.queue_preview.cards["one:ppo"].progress_fraction == 0.75
     jobs.queue_changed.emit({})
@@ -216,7 +207,7 @@ def test_queue_and_config_buttons_dismiss_open_menu_without_reopening():
         def queue_state(self):
             return {"active": [], "queued": []}
 
-    host = SimpleNamespace(jobs=Jobs(), selected=None, run_for_job=lambda _: None)
+    host = monitor_host(None, jobs=Jobs(), run_for_job=lambda _: None)
     monitor = MonitorPanel(host)
     monitor.resize(1000, 700)
     monitor.show()
@@ -242,8 +233,7 @@ def test_queue_card_receives_click_dispatched_through_window():
             return {"active": [{"job_id": "job", "status": "running", "agents": ["ppo"]}]}
 
     opened = []
-    host = SimpleNamespace(jobs=Jobs(), selected=None, run_for_job=lambda _: None,
-                           open_job=lambda *args: opened.append(args))
+    host = monitor_host(None, jobs=Jobs(), run_for_job=lambda _: None, open_job=lambda *args: opened.append(args))
     monitor = MonitorPanel(host)
     monitor.resize(1000, 700)
     monitor.show()
@@ -292,25 +282,21 @@ class TestMonitorPanel(unittest.TestCase):
 
 
 def test_monitor_header_and_legend_follow_run_and_method_colors(monkeypatch):
-    from frontend.live_run import LiveRun
-    from frontend.monitor.live_view import PALETTE
+    from frontend.monitor.selection import PALETTE
     from frontend.theme import BUILTINS, theme_color
 
     monkeypatch.setattr(app, "theta_theme", BUILTINS["Nord"], raising=False)
     run = sb3_run()
     run["status"] = "running"
     run["backend"]["agents"] = ["ppo", "dqn"]
-    dqn = LiveRun()
-    dqn.rows = [{"step": 1, "eval/reward": 42.0}]
-    lives = {"dqn": dqn}
-    host = SimpleNamespace(selected=run, queue_running=False, jobs=SimpleNamespace(store_path="jobs.db", queue_changed=__import__("unittest.mock").mock.Mock()),
-                           live_for_run=lambda run, load=True: lives)
+    dqn = logged({"step": 1, "eval/reward": 42.0})
+    host = monitor_host(run, {"dqn": dqn}, queue_running=False, jobs=Mock(store_path="jobs.db"))
     monitor = MonitorPanel(host)
     monitor.resize(960, 700)
     monitor.show()
     monitor.render()
     monitor.refresh_live()
-    app.processEvents()
+    settle(monitor)
     assert monitor.run_title.text() == "sb3 / cartpole_sb3_ppo"
     legend = monitor.method_legend
     assert legend.topLevelItemCount() == 1
@@ -322,45 +308,37 @@ def test_monitor_header_and_legend_follow_run_and_method_colors(monkeypatch):
     assert reward.series[0][0] == "dqn"
     assert theme_color(reward.series[0][2]) == theme_color(PALETTE[0])
     assert not monitor.charts_view.grid.lead_hidden
-    other = LiveRun()
-    other.rows = [{"step": 1, "eval/reward": 10.0}]
-    lives["ppo · study · trial 1"] = dqn
-    lives["ppo · study · trial 2"] = other
+    host.lives["ppo · study · trial 1"] = dqn
+    host.lives["ppo · study · trial 2"] = logged({"step": 1, "eval/reward": 10.0})
     monitor.focus_agent("ppo · study · trial 2")
     assert legend.topLevelItemCount() == 1
     assert legend.topLevelItem(0).text(0) == "Trial 2"
-    assert list(monitor.shown_lives(lives)) == ["ppo · study · trial 2"]
+    assert list(monitor.view.shown) == ["ppo · study · trial 2"]
     monitor.focus_agent("dqn")
     assert monitor.charts_view._series_colors["dqn"] == PALETTE[0]
     monitor.close()
 
 
-def test_seed_legend_groups_and_filters_overview_without_reloading(monkeypatch):
-    from unittest.mock import Mock
-    from frontend.live_run import LiveRun
-    from src.app.pipeline import tuning_monitor
-
-    monkeypatch.setattr(tuning_monitor, "study_summaries", lambda *a, **kw: [])
+def test_seed_legend_groups_and_filters_overview_without_reloading():
     run = sb3_run()
     run["status"] = "running"
     ppo = [f"group/experiment/ppo · seed {i}" for i in range(20)]
     dqn = "group/experiment/dqn · seed 0"
-    lives = {name: LiveRun() for name in [ppo[0], *ppo[10:], *ppo[1:10], dqn]}
+    lives = {name: logged({"step": 1, "eval/reward": 42.0}) for name in [ppo[0], *ppo[10:], *ppo[1:10], dqn]}
     for live in lives.values():
-        live.rows = [{"step": 1, "eval/reward": 42.0}]
-        live.system = [(10, {"cpu_percent": 20})]
-    load = Mock(side_effect=lambda *a, **kw: lives)
-    host = SimpleNamespace(selected=run, live_for_run=load)
+        live.add([{"type": "system", "t": 10, "data": {"cpu_percent": 20}}])
+    host = monitor_host(run)
+    host.monitored = load = Mock(side_effect=lambda run: ([], dict(lives), False))
     monitor = MonitorPanel(host)
     monitor.resize(960, 700)
     monitor.show()
-    monitor.refresh_live()
+    monitor.average_button.click()  # every run by itself
     app.processEvents()
     assert monitor.method_button.text() == "ppo"
     assert monitor.seed_button.text() == "Seed 0"
     seed_action = next(action for action in monitor.seed_button.menu().actions() if action.text() == "Seed 1")
     seed_action.trigger()
-    assert monitor.focused_agent == ppo[1]
+    assert monitor.focus.source == ppo[1]
     assert monitor.seed_button.text() == "Seed 1"
     monitor.focus_agent(ppo[0])
     legend = monitor.method_legend
@@ -374,15 +352,15 @@ def test_seed_legend_groups_and_filters_overview_without_reloading(monkeypatch):
     seed = method.child(0)
     assert seed.text(0) == "Seed 0"
     assert seed.toolTip(0) == ppo[0]
-    assert set(monitor.charts_view.points) == set(ppo[:5]) | {dqn}
+    assert charted(monitor) == set(ppo[:5]) | {dqn}
     higher_seed = next(method.child(i) for i in range(method.childCount()) if method.child(i).text(0) == "Seed 10")
     assert not legend.itemWidget(higher_seed, 1).isChecked()
 
     load.reset_mock()
     QTest.mouseClick(legend.itemWidget(seed, 1), Qt.MouseButton.LeftButton)
     app.processEvents()
-    assert ppo[0] not in monitor.charts_view.points
-    assert set(monitor.charts_view.points) == set(ppo[1:5]) | {dqn}
+    assert ppo[0] not in charted(monitor)
+    assert charted(monitor) == set(ppo[1:5]) | {dqn}
     system = monitor.system_view.grid.cards["system/cpu_percent"].chart
     assert {name for name, _, _ in system.series} == set(ppo[1:5]) | {dqn}
     legend.itemWidget(higher_seed, 1).click()
@@ -390,51 +368,46 @@ def test_seed_legend_groups_and_filters_overview_without_reloading(monkeypatch):
     late = "group/experiment/ppo · seed 21"
     lives[late] = lives[ppo[0]]
     monitor.refresh_live()
-    assert set(monitor.charts_view.points) == set(ppo[1:5]) | {ppo[10], dqn}
+    assert charted(monitor) == set(ppo[1:5]) | {ppo[10], dqn}
     method = legend.topLevelItem(0)
     seed = method.child(0)
     load.reset_mock()
     legend.itemWidget(method, 1).click()
-    assert list(monitor.charts_view.points) == [dqn]
+    assert charted(monitor) == {dqn}
     load.assert_not_called()
     monitor.refresh_live()
     assert legend.topLevelItem(0) is method and method.isExpanded()
     assert not legend.itemWidget(seed, 1).isChecked()
     legend.itemWidget(method, 1).click()
-    assert set(monitor.charts_view.points) == set(lives)
+    assert charted(monitor) == set(lives)
 
     lives.pop(dqn)
     monitor.refresh_live()
     assert legend.topLevelItemCount() == len(ppo) + 1
     assert legend.topLevelItem(0).text(0) == "Seed 0"
     legend.itemWidget(legend.topLevelItem(0), 1).click()
-    assert ppo[0] not in monitor.charts_view.points
+    assert ppo[0] not in charted(monitor)
     host.selected = dict(run, id="different-experiment")
     monitor.refresh_live()
-    assert set(monitor.charts_view.points) == set(ppo[:5])
+    assert charted(monitor) == set(ppo[:5])
     monitor.close()
 
 
-def test_method_and_trial_dropdowns_route_multiple_sweeps(tmp_path, monkeypatch, tuner_monitor_workspace):
-    from unittest.mock import Mock
+def test_method_and_trial_dropdowns_route_multiple_sweeps(tuner_monitor_workspace):
     from frontend.live_run import LiveRun
-    from src.app.pipeline import tuning_monitor as sweep_view
 
     study = {"study": "search", "trials": [{"id": 1, "state": "running"},
                                              {"id": 2, "state": "complete"}]}
     other = {"study": "other", "trials": [{"id": 0, "state": "running", "execution_started": 1}]}
-    monkeypatch.setattr(sweep_view, "study_summaries", lambda *_, **kw: [("ppo", study), ("dqn", other)])
     active = "ppo · search · trial 1"
     completed = "ppo · search · trial 2"
     lives = {name: LiveRun() for name in (active, completed)}
-    lives[active].start = {"type": "start"}
-    host = SimpleNamespace(selected=sb3_run(), live_for_run=lambda *a, **kw: lives,
-                           jobs=SimpleNamespace(project_root=tmp_path, queue_changed=Mock()))
+    lives[active].add([{"type": "start"}])
+    host = monitor_host(sb3_run(), lives, [("ppo", study), ("dqn", other)])
     host.selected["status"] = "running"
     host.workspace_paths, host.selected['config'] = tuner_monitor_workspace
     monitor = MonitorPanel(host)
     monitor.refresh_live()
-    assert "Sweep" not in monitor.view_buttons
     method_menu = monitor.method_button.menu()
     method_menu.popup(monitor.mapToGlobal(monitor.rect().center()))
     app.processEvents()
@@ -461,7 +434,7 @@ def test_method_and_trial_dropdowns_route_multiple_sweeps(tmp_path, monkeypatch,
     assert "Trial 2" not in trials
     trials["Trial 1"].trigger()
     assert monitor.views.currentWidget() is monitor.overview_page
-    assert monitor.focused_agent == active
+    assert monitor.focus.source == active
     study["trials"][0]["state"] = "pruned"
     monitor.refresh_live()
     assert "Trial 1" not in [action.text() for action in monitor.trial_button.menu().actions()]
@@ -483,6 +456,25 @@ def test_method_and_trial_dropdowns_route_multiple_sweeps(tmp_path, monkeypatch,
     monitor.close()
 
 
+def test_a_study_picked_in_the_dashboard_stays_picked(tuner_monitor_workspace):
+    """The dashboard's own picker is one more way to change the monitor's one selection."""
+    def study(name, trials=1):
+        return {"study": name, "trials": [{"id": i, "state": "running", "execution_started": 1} for i in range(trials)]}
+
+    host = monitor_host(sb3_run() | {"status": "running"}, studies=[("ppo", study("one")), ("dqn", study("two"))])
+    host.workspace_paths, host.selected["config"] = tuner_monitor_workspace
+    monitor = MonitorPanel(host)
+    monitor.focus_sweep("ppo:one")
+    picker = monitor.sweep_view.selector
+    picker.setCurrentIndex(1)
+    picker.activated.emit(1)  # what Qt sends when the user picks
+    host.studies[1] = ("dqn", study("two", trials=2))  # its trials moved on
+    monitor.refresh_live()
+    assert picker.currentText() == "dqn · two" and monitor.method_button.text() == "dqn"
+    assert monitor.sweep_view.table.rowCount() == 2
+    monitor.close()
+
+
 def test_sweep_queue_cards_keep_their_study_identity():
     from frontend.queue_panel import QueuePanel
 
@@ -499,10 +491,8 @@ def test_sweep_queue_cards_keep_their_study_identity():
                                                ("ppo · search · trial 1", "Overview"),
                                                ("sweep:ppo:search", "Sweep"), ("", "Overview")])
 def test_open_queue_job_switches_to_its_live_monitor(method, expected):
-    from unittest.mock import Mock
-
     run = {"id": "run"}
-    monitor = SimpleNamespace(focus_agent=Mock(), focus_sweep=Mock(), show_view=Mock())
+    monitor = SimpleNamespace(focus_agent=Mock(), focus_sweep=Mock())
     host = SimpleNamespace(run_for_job=lambda _: run, select_run=Mock(), monitor=monitor,
                            _set_monitor_active=Mock(), tabs=SimpleNamespace(setCurrentWidget=Mock()),
                            monitor_panel=object())
@@ -512,17 +502,14 @@ def test_open_queue_job_switches_to_its_live_monitor(method, expected):
         monitor.focus_sweep.assert_called_once_with("ppo:search")
     else:
         monitor.focus_agent.assert_called_once_with(method)
-        monitor.show_view.assert_called_once_with("Overview")
     host.tabs.setCurrentWidget.assert_called_once_with(host.monitor_panel)
 
 
 def test_terminal_job_gets_a_run_record_the_monitor_opens():
-    from unittest.mock import Mock
-
     job = {"job_id": "terminal-1", "status": "running", "started": 1700000000.0,
            "request": {"source": "terminal"}, "experiment": "BlendRL/MountainCar/sweep",
            "group": "BlendRL", "experiment_id": "MountainCar/sweep", "agents": ["DNN"], "total_timesteps": 300000}
-    monitor = SimpleNamespace(focus_agent=Mock(), focus_sweep=Mock(), show_view=Mock())
+    monitor = SimpleNamespace(focus_agent=Mock(), focus_sweep=Mock())
     host = SimpleNamespace(runs=[], active_runs=[], persist=Mock(return_value=True), log=Mock(),
                            refresh_runs=Mock(), update_launch_state=Mock(), select_run=Mock(), monitor=monitor,
                            jobs=SimpleNamespace(job=lambda job_id: job if job_id == "terminal-1" else None),
@@ -553,15 +540,15 @@ def test_monitor_title_selects_groups_and_running_or_queued_experiments():
     second["backend"]["experiment_id"] = "second"
     third["id"] = "third"
     third["backend"].update(group="other", experiment_id="third")
-    host = SimpleNamespace(selected=first, runs=[first, second, third], live_for_run=lambda *a, **kw: {})
+    host = monitor_host(first, runs=[first, second, third])
     monitor = MonitorPanel(host)
 
     def select(run):
         host.selected = run
-        monitor.show_selected(run)
+        monitor.runs_changed()
 
     host.select_run = select
-    monitor.show_selected(first)
+    monitor.runs_changed()
     def open_menu(button):
         menu = button.menu()
         menu.popup(monitor.mapToGlobal(monitor.rect().center()))
@@ -572,7 +559,7 @@ def test_monitor_title_selects_groups_and_running_or_queued_experiments():
     menu = open_menu(monitor.run_title.buttons[-1])
     actions = menu.actions()
     assert len(actions) == 2
-    monitor.set_runs(host.runs)
+    monitor.runs_changed()
     assert menu.isVisible()
     assert menu.actions() == actions
     menu.hide()
@@ -588,7 +575,7 @@ def test_monitor_title_selects_groups_and_running_or_queued_experiments():
     assert host.selected is third
     assert monitor.run_title.buttons[0].text() == "other"
     second["status"] = "completed"
-    monitor.set_runs(host.runs)
+    monitor.runs_changed()
     menu = open_menu(monitor.run_title.buttons[0])
     sb3_group = menu.actions()[0].menu()
     sb3_group.aboutToShow.emit()
@@ -600,19 +587,13 @@ def test_monitor_title_selects_groups_and_running_or_queued_experiments():
 
 
 def test_a_split_launch_is_one_title_with_a_short_stamp_and_its_methods_to_pick():
-    from frontend.live_run import LiveRun
-
     stamp = "415f3895" * 4
     run = sb3_run()
     run.update(id="launch", status="running")
     run["backend"].update(group="BlendRL", experiment_id=f"LunarLander/Demo Sweep/{stamp}",
                           agents=["Defer", "GateLR"])
-    lives = {}
-    for name in ("Defer", "GateLR"):
-        lives[name] = LiveRun()
-        lives[name].rows = [{"step": 1, "eval/reward": 1.0}]
-    host = SimpleNamespace(selected=run, runs=[run], queue_running=False, live_for_run=lambda run, load=True: lives,
-                           jobs=SimpleNamespace(store_path="jobs.db", queue_changed=__import__("unittest.mock").mock.Mock()))
+    lives = {name: logged({"step": 1, "eval/reward": 1.0}) for name in ("Defer", "GateLR")}
+    host = monitor_host(run, lives, queue_running=False, jobs=Mock(store_path="jobs.db"))
     monitor = MonitorPanel(host)
     monitor.render()
     monitor.refresh_live()
@@ -622,14 +603,12 @@ def test_a_split_launch_is_one_title_with_a_short_stamp_and_its_methods_to_pick(
     assert stamp in monitor.run_title.buttons[-1].toolTip()
     assert [action.text() for action in monitor.method_button.menu().actions()] == ["Defer", "GateLR"]
     monitor.method_button.menu().actions()[1].trigger()
-    assert monitor.focused_agent == "GateLR"
+    assert monitor.focus.source == "GateLR"
     assert monitor.method_button.text() == "GateLR"
     monitor.close()
 
 
 def test_play_queues_before_starting_and_opens_the_queued_monitor():
-    from unittest.mock import Mock
-
     calls = []
     job = {"job_id": "new"}
     plan = {"group": "g", "experiment_id": "new"}
@@ -660,8 +639,6 @@ def test_play_queues_before_starting_and_opens_the_queued_monitor():
 
 
 def test_a_refused_launch_check_is_reported_and_nothing_is_queued():
-    from unittest.mock import Mock
-
     reported, outcomes = [], []
     launch = Mock()
     host = SimpleNamespace(
@@ -680,8 +657,6 @@ def test_a_refused_launch_check_is_reported_and_nothing_is_queued():
 
 def test_agents_queue_labelled_variants_with_extra_overrides(monkeypatch):
     """A variant gets its own results folder and records its overrides; a refusal is raised when strict."""
-    from unittest.mock import Mock
-
     from src.app.services.config_service import LaunchError
 
     launches, persisted, outcomes = [], [], []
@@ -714,7 +689,6 @@ def test_agents_queue_labelled_variants_with_extra_overrides(monkeypatch):
 
 
 def test_play_stays_enabled_when_training_capacity_is_full():
-    from unittest.mock import Mock
     from PyQt6.QtWidgets import QPushButton
 
     run = {"status": "running", "backend": {"experiment_id": "first"}}
@@ -731,7 +705,6 @@ def test_play_stays_enabled_when_training_capacity_is_full():
 
 @pytest.mark.parametrize("job_bucket", ["active", "queued"])
 def test_queue_updates_restore_hidden_monitor_even_when_job_state_is_unchanged(job_bucket):
-    from unittest.mock import Mock
     from PyQt6.QtWidgets import QCheckBox, QWidget
     from frontend.sidetabs import SideTabs
 
@@ -759,7 +732,6 @@ def test_queue_updates_restore_hidden_monitor_even_when_job_state_is_unchanged(j
 
 
 def test_loading_saved_layout_keeps_monitor_visible_during_active_work():
-    from unittest.mock import Mock
     from PyQt6.QtWidgets import QCheckBox, QWidget
     from frontend.sidetabs import SideTabs
 
@@ -775,3 +747,30 @@ def test_loading_saved_layout_keeps_monitor_visible_during_active_work():
     assert tabs.is_tab_visible("monitor") and slider.isChecked()
     host.log.assert_not_called()
     tabs.close()
+
+
+def test_all_runs_lists_every_active_run_and_a_click_goes_back_to_one():
+    runs = [{"id": name, "status": "running", "backend": {"group": "g", "experiment_id": name, "agents": ["a"]}}
+            for name in ("one", "two")]
+    host = monitor_host(runs[0], {"a": logged({"step": 1, "loss": 1})}, runs=runs[:1])
+    host.select_run = lambda run: setattr(host, "selected", run)
+    panel = MonitorPanel(host)
+    panel.refresh_live()
+    assert panel.runs_button.isHidden()  # one run needs no list
+    host.runs = runs
+    panel.refresh_live()
+    assert not panel.runs_button.isHidden() and panel.runs_button.text() == "All runs (2)"
+    panel.runs_button.click()
+    assert panel.views.currentWidget() is panel.runs_overview and panel.run_title.text() == "All runs"
+    assert panel.yaml_button.isHidden() and panel.method_title.isHidden()
+    assert all(field.isHidden() for field in panel.status_strip.fields.values())
+    rows = panel.runs_overview
+    assert [rows.topLevelItem(i).text(0) for i in range(rows.topLevelItemCount())] == ["g / one", "g / two"]
+    rows.itemClicked.emit(rows.topLevelItem(1), 0)
+    assert host.selected is runs[1] and panel.views.currentWidget() is panel.overview_page
+    assert not panel.yaml_button.isHidden() and panel.run_title.text() != "All runs"
+    panel.runs_button.click()
+    host.runs = [runs[1]]  # the other one ended
+    panel.refresh_live()
+    assert not panel.runs_button.isChecked() and panel.views.currentWidget() is panel.overview_page
+    panel.close()

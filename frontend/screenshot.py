@@ -39,6 +39,8 @@ def settle(widget, quiet=0.6, timeout=20.0) -> bool:
     Returns False if that never happened.
     """
     from PyQt6.QtCore import QEventLoop, QThreadPool
+
+    from .telemetry_store import TelemetryStore
     app = _application()
     started = changed = time.monotonic()
     last = None
@@ -47,6 +49,7 @@ def settle(widget, quiet=0.6, timeout=20.0) -> bool:
         time.sleep(0.05)
         image = widget.grab().toImage()
         loading = any(pool.activeThreadCount() for pool in (QThreadPool.globalInstance(), *widget.findChildren(QThreadPool)))
+        loading = loading or any(store.loading for store in widget.findChildren(TelemetryStore))
         if image != last or loading:
             last, changed = image, time.monotonic()
         elif time.monotonic() - changed >= quiet:

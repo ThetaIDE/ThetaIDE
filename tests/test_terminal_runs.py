@@ -117,16 +117,15 @@ def settle(manager, predicate, timeout=10.0):
     raise AssertionError("condition not met")
 
 
-def test_runner_adopts_a_terminal_run_streams_its_metrics_and_settles_its_exit(tmp_path):
+def test_runner_adopts_a_terminal_run_notes_its_processes_and_settles_its_exit(tmp_path):
     terminal = Terminal(tmp_path)
     manager = runner(tmp_path)
-    rows = []
-    manager.job_metrics.connect(lambda job_id, agent, new, reset: rows.extend(new))
     try:
-        settle(manager, lambda: rows)
+        settle(manager, lambda: manager._observed_sources.get("terminal-a"))
         job = manager.job("terminal-a")
         assert job["status"] == "running" and job["request"]["source"] == "terminal"
-        assert rows == [{"eval/reward": 10.0, "transitions": 512.0}]
+        [(label, folder, agent, _version, status)] = manager._observed_sources["terminal-a"]
+        assert (label, folder / agent, status) == ("ppo", tmp_path / "logs/Group/exp/ppo", "running")
         assert manager.running_count() == 1
         terminal.exit(returncode=0, finished=time.time())
         settle(manager, lambda: manager.job("terminal-a")["status"] == "completed")

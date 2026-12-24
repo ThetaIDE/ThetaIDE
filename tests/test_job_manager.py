@@ -19,13 +19,13 @@ pytest.importorskip("PyQt6")
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from frontend.job_manager import JobManager  # noqa: E402
-from frontend.model import Config, metric_points  # noqa: E402
+from frontend.model import Config  # noqa: E402
+from frontend.telemetry_reader import Follower  # noqa: E402
 
 BASE_EXPERIMENT = "thetaide/cartpole_ppo_reference"
 from src.app.workspace import WorkspacePaths  # noqa: E402
 from src.app.services.config_service import LaunchError  # noqa: E402
 from src.app.services.job_store import JobStore  # noqa: E402
-from src.app.workspace import workspace_layout
 
 app = QApplication.instance() or QApplication(sys.argv[:1])
 
@@ -105,15 +105,25 @@ class Harness:
                                   logs_dir=self.logs, settings_path=settings)
         pump(lambda: self.manager.ready or self.manager.readiness_error != "Connecting to training runner…", 30)
         assert self.manager.ready, self.manager.readiness_error
-        self.started, self.output, self.metrics, self.statuses = [], {}, {}, {}
+        self.started, self.output, self.followed, self.statuses = [], {}, {}, {}
         self.manager.job_changed.connect(self._changed)
         self.manager.job_output.connect(lambda job_id, lines: self.output.setdefault(job_id, []).extend(lines))
-        self.manager.job_metrics.connect(lambda job_id, agent, rows, reset: self.metrics.setdefault(job_id, []).extend(rows))
+        self.manager.sources_changed.connect(self._sources_changed)
 
     def _changed(self, job):
         if job["status"] == "running" and job["experiment_id"] not in self.started:
             self.started.append(job["experiment_id"])
         self.statuses[job["job_id"]] = job["status"]
+
+    def _sources_changed(self, job_id, sources):
+        for label, source in sources.items():
+            self.followed.setdefault(job_id, {}).setdefault(label, Follower(source))
+
+    def read(self, job):
+        """What the only process of `job` has reported so far, once it has reported anything."""
+        for follower in self.followed.get(job["job_id"], {}).values():
+            follower.read()
+            return follower.run if follower.run.has_data else None
 
     def launch(self, name, queue=False):
         # The workspace fixture supplies these profiles; the test no longer
@@ -266,8 +276,8 @@ def test_launch_streams_output_and_metrics_then_completes(jobs):
     job = jobs.launch(f"stream_{tag()}")
     assert (job["group"], job["agents"]) == ("thetaide", ["ppo"])
     pump(lambda: any("Evaluation at" in line for line in jobs.output.get(job["job_id"], [])))
-    pump(lambda: jobs.metrics.get(job["job_id"]))
-    assert jobs.metrics[job["job_id"]][0] == {"eval/reward": 10.0, "transitions": 512.0}
+    pump(lambda: jobs.read(job))
+    assert jobs.read(job).points("eval/reward", "transitions") == [(512, 10.0)]
     assert jobs.status(job) == "running"
     jobs.release(job)
     pump(lambda: jobs.status(job) == "completed")
@@ -306,20 +316,20 @@ sys.exit(0)
 '''
 
 
-def test_runs_with_a_telemetry_stream_report_every_record_and_their_own_resource_use(jobs):
+def test_a_running_process_can_be_followed_until_the_job_ends(jobs):
     (jobs.root / "run_pipeline.py").write_text(STREAM_PIPELINE, encoding="utf-8")
-    records, hardware = [], []
-    jobs.manager.job_records.connect(lambda job_id, agent, new, reset: records.extend(new))
-    jobs.manager.job_hardware.connect(lambda job_id, sample: hardware.append(sample))
+    changes = []
+    jobs.manager.sources_changed.connect(lambda job_id, sources: changes.append((job_id, list(sources))))
     job = jobs.launch(f"streamed_{tag()}")
-    pump(lambda: len(records) >= 4)
-    assert [r["type"] for r in records] == ["start", "metrics", "system", "event"]
-    assert jobs.metrics[job["job_id"]] == [{"eval/reward": 10.0, "transitions": 512.0, "step": 1.0}]
-    # The training process measured itself (with its children): no outside sampling replaces it.
-    assert hardware and hardware[-1]["cpu_percent"] == 150.0 and hardware[-1]["memory_mb"] == 300.0
+    pump(lambda: jobs.read(job) and jobs.read(job).events)
+    run = jobs.read(job)
+    assert run.points("eval/reward", "transitions") == [(512, 10.0)] and run.start
+    assert run.budget == job["effective_timesteps"]
+    assert run.system[-1][1] == {"cpu_percent": 150.0, "rss_mb": 300.0, "children": 2}
+    assert [event["message"] for event in run.events] == ["saved"]
     jobs.release(job)
     pump(lambda: jobs.status(job) == "completed")
-    assert all(sample.get("children") == 2 for sample in hardware)
+    pump(lambda: changes[-1] == (job["job_id"], []))
 
 
 def test_nonzero_exit_marks_the_job_failed(jobs):
@@ -499,10 +509,9 @@ def test_real_training_streams_logs_and_metrics_until_completed(tmp_path, experi
     if not _has_real_training_plugins():
         pytest.skip("Real training tests require cartpole and ppo component plugins installed")
     manager = JobManager(store_path=tmp_path / "jobs.db")
-    output, rows, records = [], [], []
+    output, followers = [], []
     manager.job_output.connect(lambda job_id, lines: output.extend(lines))
-    manager.job_metrics.connect(lambda job_id, agent, new, reset: rows.extend(new))
-    manager.job_records.connect(lambda job_id, agent, new, reset: records.extend(new))
+    manager.sources_changed.connect(lambda job_id, sources: followers.extend(map(Follower, sources.values())))
     experiment_id = experiment_ids()
     job = manager.launch(BASE_EXPERIMENT, real_overrides(experiment_id, 3000))
     assert (job["group"], job["experiment_id"], job["agents"]) == ("thetaide", experiment_id, ["ppo"])
@@ -513,14 +522,16 @@ def test_real_training_streams_logs_and_metrics_until_completed(tmp_path, experi
     assert final["status"] == "completed", "\n".join(output[-40:])
     assert any("Evaluation at" in line for line in output)
 
-    points = metric_points(rows)
-    assert [p["step"] for p in points if p["reward"] is not None][-1] >= 3000
-    assert any(p["loss"] is not None for p in points)
-    assert max(p["step"] for p in points) >= job["effective_timesteps"]
+    follower = followers[0]
+    follower.read()
+    while follower.behind:
+        follower.read()
+    run = follower.run
+    assert run.points("eval/reward", "transitions")[-1][0] >= 3000
+    assert run.points("losses/total_loss", "transitions")
+    assert run.progress() >= job["effective_timesteps"]
     # The live stream: started, sampled its own resource use, and finished with the run.
-    kinds = [r["type"] for r in records]
-    assert kinds[0] == "start" and "system" in kinds and records[-1]["type"] == "finish"
-    assert records[-1]["status"] == "completed"
+    assert run.start and run.system and run.finish["status"] == "completed"
 
 
 @pytest.mark.slow
@@ -532,13 +543,18 @@ def test_real_cancel_stops_pipeline_and_training_subprocesses(tmp_path, experime
     if not _has_real_training_plugins():
         pytest.skip("Real training tests require cartpole and ppo component plugins installed")
     manager = JobManager(store_path=tmp_path / "jobs.db")
-    output, rows = [], []
+    output, followers = [], []
     manager.job_output.connect(lambda job_id, lines: output.extend(lines))
-    manager.job_metrics.connect(lambda job_id, agent, new, reset: rows.extend(new))
+    manager.sources_changed.connect(lambda job_id, sources: followers.extend(map(Follower, sources.values())))
     experiment_id = experiment_ids()
     job = manager.launch(BASE_EXPERIMENT, real_overrides(experiment_id, 2000000))
     # Wait for the first metrics (from the live stream, which can arrive before Lightning flushes metrics.csv)
-    pump(lambda: rows, timeout=240)
+    def reported():
+        for follower in followers:
+            follower.read()
+        return any(follower.run.metrics for follower in followers)
+
+    pump(reported, timeout=240)
 
     assert manager.cancel(job["job_id"])["status"] == "cancelled"
     pump(lambda: manager.job(job["job_id"]).get("finished"), timeout=30)
@@ -572,7 +588,7 @@ def test_failed_run_saves_separate_logs_in_results(jobs, monkeypatch):
     pump(lambda: {"output text", "error text"} <= set(jobs.output.get(job["job_id"], [])))
 
 
-def test_detached_runner_continues_queue_and_replays_metrics_after_reconnect(jobs):
+def test_detached_runner_continues_queue_and_is_followed_again_after_reconnect(jobs):
     first = jobs.launch(f'detached_a_{tag()}', queue=True)
     second = jobs.launch(f'detached_b_{tag()}', queue=True)
     jobs.manager.start_queue()
@@ -591,11 +607,11 @@ def test_detached_runner_continues_queue_and_replays_metrics_after_reconnect(job
         pytest.fail('The detached queue did not start its next job')
     manager = JobManager(store_path=old.jobs_dir / 'jobs.db', project_root=jobs.root, logs_dir=jobs.logs)
     jobs.manager = manager
-    rows = []
-    manager.job_metrics.connect(lambda job_id, agent, new, reset: rows.extend(new) if job_id == second['job_id'] else None)
-    pump(lambda: rows)
+    jobs.followed.clear()
+    manager.sources_changed.connect(jobs._sources_changed)
+    pump(lambda: jobs.read(second))
     assert manager.job(first['job_id'])['status'] == 'completed'
-    assert rows == [{'eval/reward': 10.0, 'transitions': 512.0}]
+    assert jobs.read(second).points('eval/reward', 'transitions') == [(512, 10.0)]
     jobs.release(second)
     pump(lambda: manager.job(second['job_id'])['status'] == 'completed')
 

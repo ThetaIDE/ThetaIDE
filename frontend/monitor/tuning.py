@@ -59,14 +59,10 @@ class TuningMonitorSlot:
         if panel.sweep_view is None:
             from .sweep_view import SweepView
             view = SweepView()
-            view.trial_selected.connect(panel._open_sweep_trial)
+            view.trial_selected.connect(panel.focus_agent)
+            view.study_picked.connect(panel.focus_sweep)
             panel.sweep_view = view
-            panel._views['Sweep'] = view
-            blocked = panel.views.blockSignals(True)
-            try:
-                panel.views.addWidget(view)
-            finally:
-                panel.views.blockSignals(blocked)
+            panel.views.addWidget(view)
         self.mounted.add(contribution.key)
 
         def cleanup():
@@ -74,7 +70,7 @@ class TuningMonitorSlot:
             for button in (panel.method_button, panel.trial_button):
                 button.menu().close()
                 button.menu().clear()
-                button.menu()._monitor_entries = None
+                button.menu()._monitor_choices = None
             panel.trial_button.hide()
             if self.mounted:
                 return
@@ -82,18 +78,10 @@ class TuningMonitorSlot:
             if view is None:
                 return
             panel.sweep_view = None
-            panel._views.pop('Sweep', None)
-            panel._focused_sweep = None
-            blocked = panel.views.blockSignals(True)
-            try:
-                if panel.views.currentWidget() is view:
-                    panel.views.setCurrentWidget(panel.charts_view)
-                    for button in panel.view_buttons.values():
-                        button.setChecked(False)
-                panel.views.removeWidget(view)
-            finally:
-                panel.views.blockSignals(blocked)
-            view.trial_selected.disconnect(panel._open_sweep_trial)
+            panel.views.setCurrentWidget(panel.overview_page)
+            panel.views.removeWidget(view)
+            view.trial_selected.disconnect(panel.focus_agent)
+            view.study_picked.disconnect(panel.focus_sweep)
             view.set_studies([])
             view.set_lives({})
             view.close()

@@ -1,47 +1,27 @@
-"""The Training monitor's live views: status strip, every chart, system use, logs, event feed and files.
+"""The Training monitor's live views: status strip, every chart, and system use.
 
-Each view is given LiveRuns (frontend/live_run.py), one per agent of the selected run, and draws them;
+Each view is given runs (RunState, frontend/live_run.py), one per agent of the selected one, and draws them;
 none of them reads files or knows where the records came from.
 """
 
 from __future__ import annotations
 
-import bisect
-from copy import deepcopy
-import logging
 import re
 import time
 from datetime import datetime
-from pathlib import Path
 
-from PyQt6.QtCore import QEvent, QPoint, QRect, Qt, QTimer, QUrl
-from PyQt6.QtGui import QColor, QDesktopServices, QSyntaxHighlighter, QTextCharFormat
-from PyQt6.QtWidgets import (
-    QAbstractItemView,
-    QCheckBox,
-    QHBoxLayout,
-    QHeaderView,
-    QLineEdit,
-    QPlainTextEdit,
-    QPushButton,
-    QTableWidgetItem,
-    QTreeWidget,
-    QTreeWidgetItem,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt6.QtCore import QEvent, QPoint, QRect, QTimer
+from PyQt6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
-from ..live_run import LiveRun, format_duration
+from ..charts.chart import SEEDS, SPREAD
+from ..live_run import RunState, format_duration
 from ..model import reads_static_dataset
-from ..results.data import IncrementalXYThinner, chart_points, group_metrics, thin
-from ..results.inspector import format_value
-from ..results.metrics_catalog import describe
+from ..results.data import chart_points, thin
 from ..results.plot_grid import PlotGrid, chart_title
 from ..theme import theme_color
-from ..widgets import MetricComparisonTable, label
+from ..widgets import label
+from .selection import PALETTE
 
-PALETTE = ("#b8bb26", "#83a598", "#fabd2f", "#d3869b", "#8ec07c", "#fe8019")
-COUNTERS = ("transitions", "step", "epoch")  # positions of a row, never charted as metrics
 SYSTEM_LABELS = {
     "cpu_percent": "CPU  ·  % of one core, training process and its children",
     "rss_mb": "Memory  ·  MB, training process and its children",
@@ -51,24 +31,18 @@ SYSTEM_LABELS = {
     "threads": "Threads",
     "children": "Child processes",
 }
-LEVEL_MARKS = {"error": "✖", "warning": "⚠", "info": "●"}
-MAX_LOG_LINES = 20000
+HOVERED_TOGETHER = 12  # hovering averages lists each one's value up to this many, and beyond it only the nearest
 SPEED_EASING = 0.7  # share of the previous speed kept at each reading: the status strip's speed is eased
 
 
-def latest_problem(lives: dict[str, LiveRun]) -> tuple[str, dict] | None:
+def latest_problem(lives: dict[str, RunState]) -> tuple[str, dict] | None:
     """(agent, event) of the newest warning or error any agent reported, or None."""
-    newest = None
-    newest_time = float("-inf")
-    for agent, live in lives.items():
-        for event in live.events:
-            if event.get("level") not in ("warning", "error"):
-                continue
-            when = event.get("t") or 0
-            # Match the last entry of a stable time sort, including tied timestamps.
-            if when >= newest_time:
-                newest, newest_time = (agent, event), when
-    return newest
+    problems = [(agent, live.problem) for agent, live in lives.items() if live.problem is not None]
+    if not problems:  # nothing was reported: what their curves say
+        return next(((agent, {"level": "warning", "message": live.warning})
+                     for agent, live in lives.items() if live.warning), None)
+    # The last of several at the same time, as a stable sort would leave it.
+    return max(reversed(problems), key=lambda pair: pair[1].get("t") or 0, default=None)
 
 
 def _system_title(key: str) -> str:
@@ -81,13 +55,7 @@ def _system_title(key: str) -> str:
     return SYSTEM_LABELS.get(key, key)
 
 
-def merged(lives: dict[str, LiveRun], attribute: str) -> list[tuple[str, dict]]:
-    """(agent, item) for every item of `attribute` (events, artifacts) across agents, oldest first."""
-    items = [(agent, item) for agent, live in lives.items() for item in getattr(live, attribute)]
-    return sorted(items, key=lambda pair: pair[1].get("t") or 0)
-
-
-def busiest(lives: dict[str, LiveRun]) -> LiveRun | None:
+def busiest(lives: dict[str, RunState]) -> RunState | None:
     """The agent that reported most recently: pipelines train their agents one after another."""
     reporting = [live for live in lives.values() if live.last_update is not None]
     return max(reporting, key=lambda live: live.last_update) if reporting else None
@@ -119,9 +87,9 @@ class StatusStrip(QWidget):
             self.fields[key] = label("—")
             row.addWidget(self.fields[key])
         self._speed: float | None = None  # smoothed speed of the run in `_speed_of`
-        self._speed_of: LiveRun | None = None
+        self._speed_of: RunState | None = None
 
-    def _smoothed_rate(self, latest: LiveRun | None, live: bool) -> float | None:
+    def _smoothed_rate(self, latest: RunState | None, live: bool) -> float | None:
         """The run's speed, eased toward each new reading so the number does not jitter every second."""
         rate = latest.rate() if latest is not None and live else None
         if rate and self._speed and latest is self._speed_of:
@@ -143,7 +111,7 @@ class StatusStrip(QWidget):
             self.captions[key].setVisible(key in keys)
             self.fields[key].setVisible(key in keys)
 
-    def show_run(self, status: str, lives: dict[str, LiveRun], started: float | None, live: bool, now=None):
+    def show_run(self, status: str, lives: dict[str, RunState], started: float | None, live: bool, now=None):
         now = time.time() if now is None else now
         latest = busiest(lives)
         stalled = live and latest is not None and latest.stalled(now)
@@ -180,96 +148,7 @@ class StatusStrip(QWidget):
 # ── Charts: every metric each agent logged ───────────────────────────────────
 
 
-Points = dict[str, dict[str, list[tuple[float, float]]]]  # series label -> metric -> [(x, value)], by x
-
-
-def nearest(points: list[tuple[float, float]], x: float) -> tuple[float, float] | None:
-    """The (x, value) in `points` (sorted by x) closest to `x`; the earlier one on a tie."""
-    if not points:
-        return None
-    i = bisect.bisect_left(points, (x, float("-inf")))
-    candidates = points[max(0, i - 1) : i + 1]
-    return min(candidates, key=lambda p: abs(p[0] - x))
-
-
-class PointInspector(QWidget):
-    """Every metric of every series at the hovered step: one row per metric, one column per series.
-
-    Runs log metrics on different rows (evaluations, losses, timings), so each cell is the series' value
-    of that metric nearest the hovered step; one taken from another step is marked ≈ and says which.
-    """
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 4, 0, 0)
-        layout.setSpacing(4)
-        self.caption = label("Hover over any chart to see every metric of every series at that step.", "muted")
-        self.caption.setWordWrap(True)
-        layout.addWidget(self.caption)
-        self.table = MetricComparisonTable()
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        self.table.setAlternatingRowColors(True)
-        layout.addWidget(self.table, 1)
-        self.x: float | None = None
-        self._fold()  # until a point is hovered: an empty table would only take the charts' room
-
-    def _fold(self):
-        self.table.hide()
-        self.setMaximumHeight(self.caption.sizeHint().height() + 12)
-
-    def _unfold(self):
-        self.setMaximumHeight(16777215)  # QWIDGETSIZE_MAX
-        self.table.show()
-
-    def show_point(self, x: float, points: Points, colors: dict[str, str], axis_name: str):
-        """Fill the table for step `x` from each series' points."""
-        self.x = x
-        if self.table.isHidden():
-            self._unfold()
-        labels = list(points)
-        metrics = [
-            m
-            for names in group_metrics(sorted({m for series in points.values() for m in series})).values()
-            for m in names
-        ]
-        self.table.clear()
-        self.table.setRowCount(len(metrics))
-        self.table.setColumnCount(len(labels))
-        for col, name in enumerate(labels):
-            header = QTableWidgetItem(name)
-            if colors.get(name):
-                header.setForeground(QColor(colors[name]))
-            self.table.setHorizontalHeaderItem(col, header)
-        self.table.setVerticalHeaderLabels(metrics)
-        approximate = 0
-        for row, metric in enumerate(metrics):
-            self.table.verticalHeaderItem(row).setToolTip(describe(metric).label)
-            for col, name in enumerate(labels):
-                found = nearest(points[name].get(metric, []), x)
-                if found is None:
-                    item = QTableWidgetItem("—")
-                else:
-                    at, value = found
-                    exact = at == x
-                    approximate += not exact
-                    item = QTableWidgetItem(("" if exact else "≈ ") + format_value(metric, value))
-                    item.setToolTip(f"{metric} = {value!r} at {axis_name} {at:,.0f}")
-                    if not exact:
-                        item.setForeground(QColor(theme_color("muted")))
-                self.table.setItem(row, col, item)
-        note = (
-            f"  ·  ≈ marks {approximate} value(s) from the nearest other step (hover a cell for which)"
-            if approximate
-            else ""
-        )
-        self.caption.setText(f"{axis_name} = {x:,.0f}  ·  {len(metrics)} metrics across {len(labels)} series{note}")
-
-
-def budget_extent(lives: dict[str, LiveRun], axis: str) -> float | None:
+def budget_extent(lives: dict[str, RunState], axis: str) -> float | None:
     """The x-extent to fix the charts to: the largest training budget, while every run is within it.
 
     Fixing it keeps a live curve from being squeezed sideways each time it grows. Runs read from disk
@@ -282,6 +161,13 @@ def budget_extent(lives: dict[str, LiveRun], axis: str) -> float | None:
         return None
     reached = max((live.progress() or 0.0 for live in lives.values()), default=0.0)
     return float(max(budgets)) if reached <= max(budgets) else None
+
+
+def curve_points(points, metric) -> list[dict]:
+    """A run's (x, y) points, or an average's (x, mean, spread, seeds), as the chart draws them."""
+    if points and len(points[0]) == 4:
+        return [{"step": x, metric: mean, SPREAD: spread, SEEDS: seeds} for x, mean, spread, seeds in points]
+    return chart_points(points, metric)
 
 
 class ChartsView(QWidget):
@@ -314,18 +200,27 @@ class ChartsView(QWidget):
         layout.addWidget(self.grid, 1)
         self.hidden: set[str] = set()
         self.exclude: set[str] = set()
-        self.points: Points = {}
         self.axis_name = "step"
-        self._lives: dict[str, LiveRun] = {}
+        self._lives: dict[str, RunState] = {}  # everything the legend lists
+        self._hidden_lives: frozenset[str] = frozenset()  # those switched off in it
+        self._on_top: str | None = None
+        self._behind: dict[str, tuple[RunState, str]] = {}  # name -> (finished run, color), drawn dashed
         self._colors: dict[str, str] | None = None
         self._live = False
         self._comparing = False
+        self._axis = "step"
         self._series_colors: dict[str, str] = {}
+        self._drawn: dict[tuple[str, str], tuple[list, list]] = {}  # (series, metric) -> (points, as drawn)
         self._scroll_viewport = None
+        self._near: dict = {}  # the charts in view when they were last drawn
         self._chart_state = None
         self._viewport_timer = QTimer(self)
         self._viewport_timer.setSingleShot(True)
         self._viewport_timer.timeout.connect(self._update_charts)
+        self._redrawing = QTimer(self)  # one chart at a time, so that input is handled in between
+        self._redrawing.setInterval(0)
+        self._redrawing.timeout.connect(self._redraw_next)
+        self._to_redraw: list = []
         self.grid.show_metrics([], "Metrics appear here as the run logs them.")  # the header, before any data
 
     def use_scroll_viewport(self, scroll):
@@ -346,88 +241,40 @@ class ChartsView(QWidget):
 
     def _hide(self, metric):
         self.hidden.add(metric)
-        self.show_lives(self._lives, self._colors, self._live, comparing=self._comparing)
+        self._show_again()
 
     def _show_all(self):
         self.hidden.clear()
-        self.show_lives(self._lives, self._colors, self._live, comparing=self._comparing)
+        self._show_again()
 
-    def show_lives(self, lives: dict[str, LiveRun], colors: dict[str, str] | None = None, live: bool = False,
-                   *, comparing: bool | None = None):
-        """One series per entry of `lives` (label -> LiveRun), in `colors[label]` when given.
+    def _show_again(self):
+        self.show_lives(self._lives, self._colors, self._live, comparing=self._comparing,
+                        hidden=self._hidden_lives, on_top=self._on_top)
+
+    def show_lives(self, lives: dict[str, RunState], colors: dict[str, str] | None = None, live: bool = False,
+                   *, comparing: bool | None = None, hidden=frozenset(), on_top: str | None = None):
+        """One series per entry of `lives` (label -> run), in `colors[label]` when given.
 
         `colors` is given when several runs are compared; `live` draws for a run still training: the
-        x-axis fixed to its budget, a y-axis that only grows, and each curve's newest point marked.
+        x-axis fixed to its budget, a y-axis that only grows, and each curve's newest point marked. Entries
+        named in `hidden` are switched off; `on_top` is drawn over the others.
         """
+        for name, before in self._lives.items():
+            if lives.get(name) is not before:
+                before.show(self, ())
         self._lives, self._colors, self._live = lives, colors, live
-        configs = [each.config for each in lives.values()]
-        if configs != getattr(self, "_description_configs", None):
-            from src.app.telemetry.monitors import available_monitors
-
-            self._description_configs = deepcopy(configs)
-            self._description_specs = []
-            for config in configs:
-                if not config:
-                    continue
-                try:
-                    self._description_specs.extend(available_monitors(config, errors=[]))
-                except (ValueError, KeyError, OSError) as exc:
-                    logging.getLogger(__name__).warning("Cannot load metric descriptions: %s", exc)
+        self._hidden_lives, self._on_top = frozenset(hidden), on_top
+        everything, lives = lives, self._visible()
         self._comparing = colors is not None if comparing is None else comparing
-        rows = {name: live.rows for name, live in lives.items()}
-        # Retain each source list: ordinary appends inspect only the new rows.
-        sources = [(name, getattr(lives[name], "_rows_identity", rs), len(rs)) for name, rs in rows.items()]
-        previous = {name: (source, size) for name, source, size in getattr(self, "_point_sources", [])}
-        rebuild = not hasattr(self, "_point_axis") or any(
-            name not in previous or rs is not previous[name][0] or size < previous[name][1]
-            for name, rs, size in sources
-        )
-        additions = {name: values[0 if rebuild else previous[name][1]:] for name, values in rows.items()}
-        axis = getattr(self, "_point_axis", "step")
         by_updates = any(reads_static_dataset(each.config.get("paradigm")) for each in lives.values())
-        if by_updates:
-            rebuild = rebuild or axis != "step"
-        elif axis != "transitions" and any("transitions" in r for rs in additions.values() for r in rs):
-            rebuild = True
-        # Removing a source can also change the common x-axis.
-        if set(previous) - set(rows):
-            rebuild = True
-        if rebuild:
-            axis = "step" if by_updates else (
-                "transitions" if any("transitions" in r for rs in rows.values() for r in rs) else "step")
-            additions = rows
-            self.points = {name: {} for name in rows}
-            self._point_metrics = {}
-            self._drawn_points = {}
-            self._point_thinners = {}
-        metrics = self._point_metrics
-        for name, new_rows in additions.items():
-            per_metric = self.points[name]
-            changed_metrics = set()
-            unordered = set()
-            for r in new_rows:
-                for key, value in r.items():
-                    if key not in COUNTERS:
-                        metrics.setdefault(key)
-                        if axis in r:
-                            points = per_metric.setdefault(key, [])
-                            if points and r[axis] < points[-1][0]:
-                                unordered.add(key)
-                            points.append((r[axis], value))
-                            changed_metrics.add(key)
-            for metric in changed_metrics:
-                if metric in unordered:
-                    # Stable sorting preserves duplicate-step order, including late reports.
-                    per_metric[metric].sort(key=lambda p: p[0])
-                    self._point_thinners.pop((name, metric), None)
-                self._drawn_points.pop((name, metric), None)
-        self._point_sources = sources
-        self._point_axis = axis
-        axis, metrics = self._point_axis, self._point_metrics
-        self.axis_name = ("environment steps" if axis == "transitions"
+        # One axis for every curve, so that they line up. A row without it is left out: Lightning repeats
+        # each row without its transitions.
+        self._axis = "transitions" if not by_updates and any(each.has_transitions for each in lives.values()) else "step"
+        metrics = list(dict.fromkeys(metric for each in lives.values() for metric in each.metrics))
+        self.axis_name = ("environment steps" if self._axis == "transitions"
                           else "training updates" if by_updates else "logged step")
         self._series_colors = {
-            name: (colors or {}).get(name) or PALETTE[i % len(PALETTE)] for i, name in enumerate(rows)
+            name: (colors or {}).get(name) or PALETTE[i % len(PALETTE)] for i, name in enumerate(everything)
         }
         shown = [m for m in metrics if m not in self.hidden]
         hidden = len(metrics) - len(shown)
@@ -443,63 +290,125 @@ class ChartsView(QWidget):
             empty = "Every plot is hidden."
         else:
             empty = ""  # the rest are drawn by the lead chart
-        descriptions = {}
-        for metric in visible:
-            matches = [spec for spec in self._description_specs if spec.description and
-                       (spec.name == metric or (spec.name.endswith("/") and metric.startswith(spec.name)))]
-            if matches:
-                descriptions[metric] = max(matches, key=lambda spec: len(spec.name)).description
-        self.grid.descriptions = descriptions
+        described = [entry for each in lives.values() for entry in each.descriptions]
+        self.grid.descriptions = {
+            metric: max(matches, key=lambda entry: len(entry[0]))[1] for metric in visible
+            if (matches := [(name, text) for name, text in described
+                            if name == metric or name.endswith("/") and metric.startswith(name)])}
         self.grid.show_metrics(visible, empty)
         for metric in visible:
             self.grid.card(metric)  # refresh help even when only the run configuration changed
         names = ", ".join(lives) or "no agents yet"
         self.caption.setText(f"{len(metrics)} metrics  ·  x-axis: {self.axis_name}  ·  {names}")
-        self._chart_state = (budget_extent(lives, axis), live,
+        self._chart_state = (budget_extent(lives, self._axis), live,
                              frozenset(name for name, each in lives.items() if live and not each.is_finished()))
         if self._scroll_viewport is None:
             self._update_charts()
         else:
             self._schedule_viewport()  # Qt may still be assigning geometry to new cards.
 
+    def compare_with(self, runs: dict[str, tuple[RunState, str]]):
+        """Draw the curves of these finished runs, name -> (run, color), dashed behind the others."""
+        for name, (before, _) in self._behind.items():
+            if runs.get(name, (None,))[0] is not before:
+                before.show(self, ())
+        self._behind = runs
+
+    def _visible(self) -> dict[str, RunState]:
+        return {name: each for name, each in self._lives.items() if name not in self._hidden_lives}
+
+    def show_waiting(self, text: str):
+        """Nothing is known of the run to show yet: empty charts, laid out as they are."""
+        self.release()
+        self._lives, self._drawn, self._chart_state = {}, {}, None
+        self._redrawing.stop()
+        for chart in self.grid.charts().values():
+            chart.empty_text = text
+            chart._monitor_state = None, ()
+            chart.set_baseline_series([])
+            chart.set_series([])
+
+    def release(self):
+        """The view went out of sight: no curve needs to be sent to it until it is shown again."""
+        for each in (*self._lives.values(), *(run for run, _ in self._behind.values())):
+            each.show(self, ())
+
     def _update_charts(self):
         if self._chart_state is None:
             return
-        xmax, live, training = self._chart_state
-        viewport = self._scroll_viewport
-        if viewport is not None and not viewport.isVisible():
-            return
-        for metric, chart in self.grid.charts().items():
-            if viewport is not None:
-                if not chart.isVisible():
-                    continue
-                # A small margin lets the next row be ready as it scrolls into view.
-                near = viewport.rect().adjusted(0, -100, 0, 100)
-                origin = viewport.mapFromGlobal(chart.mapToGlobal(QPoint()))
-                if not near.intersects(QRect(origin, chart.size())):
-                    continue
-            series = []
-            for name in self.points:
-                points = self.points[name].get(metric)
-                if points:
-                    key = (name, metric)
-                    if key not in self._drawn_points:
-                        thinner = self._point_thinners.setdefault(key, IncrementalXYThinner())
-                        self._drawn_points[key] = chart_points(thinner.sample(points), metric)
-                    series.append((name, self._drawn_points[key], self._series_colors[name]))
+        charts = self._charts_in_view()
+        for chart in self._near.values():
+            if chart not in charts.values():
+                chart.forget_pictures()
+        self._near = charts
+        wanted = {(metric, self._axis) for metric in charts}
+        lives = self._visible()
+        for name, each in self._lives.items():
+            each.show(self, {curve for curve in wanted if curve[0] in each.metrics} if name in lives else ())
+        for each, _ in self._behind.values():
+            each.show(self, {curve for curve in wanted if curve[0] in each.metrics})
+        drawn, self._drawn = self._drawn, {}
+        self._to_redraw = []
+        for metric, chart in charts.items():
+            curves = {name: each.points(metric, self._axis) for name, each in lives.items()
+                      if metric in each.metrics}
+            if None in curves.values():
+                continue  # on its way: the chart keeps what it shows until then
+            series = [(name, self._chart_points(drawn, name, metric, points), self._series_colors[name])
+                      for name, points in curves.items() if points]
+            behind = [(name, self._chart_points(drawn, ("behind", name), metric, points), color)
+                      for name, (each, color) in self._behind.items()
+                      if metric in each.metrics and (points := each.points(metric, self._axis))]
             title = chart_title(metric)
-            previous_state, previous_series = getattr(chart, "_monitor_series", (None, ()))
-            state = (self._chart_state, title)
-            if (state == previous_state and len(previous_series) == len(series) and all(
-                    name == old_name and points is old_points and color == old_color
-                    for (name, points, color), (old_name, old_points, old_color) in zip(series, previous_series))):
+            state = (self._chart_state, title, self._on_top,
+                     *([(name, color) for name, _, color in each] for each in (series, behind)))
+            points = [points for _, points, _ in (*series, *behind)]
+            before = getattr(chart, "_monitor_state", (None, ()))
+            if state == before[0] and all(new is old for new, old in zip(points, before[1])):
                 continue
-            chart._monitor_series = (state, series)
-            chart.set_metric(metric, title)
-            chart.hold_y = live
-            chart.live_series = training
-            chart.show_future = live and xmax is not None  # a stopped run will not reach the rest
-            chart.set_series(series, xmax)
+            self._to_redraw.append((metric, chart, title, series, behind, (state, points)))
+        if self._scroll_viewport is None:
+            while self._to_redraw:
+                self._redraw_next()
+        else:
+            self._redrawing.start()
+
+    def _redraw_next(self):
+        if not self._to_redraw:
+            self._redrawing.stop()
+            return
+        metric, chart, title, series, behind, chart._monitor_state = self._to_redraw.pop(0)
+        xmax, live, training = self._chart_state
+        chart.set_metric(metric, title)
+        chart.hold_y = live
+        chart.live_series = training
+        chart.show_future = live and xmax is not None  # a stopped run will not reach the rest
+        chart.roster, chart.on_top = tuple(self._lives), self._on_top
+        chart.patient = self._scroll_viewport is not None
+        chart.band = SPREAD if any(points and SPREAD in points[0] for _, points, _ in series) else None
+        chart.hover_all = chart.band is not None and 1 < len(series) <= HOVERED_TOGETHER
+        chart.empty_text = "No data for the runs shown"
+        chart.set_baseline_series(behind)
+        chart.set_series(series, xmax)
+
+    def _chart_points(self, drawn, name, metric, points):
+        """`points` as the chart draws them: the same list as last time if they are the same."""
+        before = drawn.get((name, metric))
+        if before is None or before[0] is not points:
+            before = points, curve_points(points, metric)
+        self._drawn[name, metric] = before
+        return before[1]
+
+    def _charts_in_view(self):
+        """The charts on screen, and those a little beyond it, ready to scroll in."""
+        viewport = self._scroll_viewport
+        if viewport is None:
+            return self.grid.charts()
+        if not viewport.isVisible():
+            return {}
+        near = viewport.rect().adjusted(0, -100, 0, 100)
+        return {metric: chart for metric, chart in self.grid.charts().items() if chart.isVisible()
+                and near.intersects(QRect(viewport.mapFromGlobal(chart.mapToGlobal(QPoint())), chart.size()))}
 
 
 # ── System: resource use over time ───────────────────────────────────────────
@@ -518,9 +427,15 @@ class SystemView(QWidget):
         self.grid = PlotGrid()
         self.grid.configure(compact_hide=True)
         layout.addWidget(self.grid, 1)
+        self._stamp = None  # what the charts were last drawn from
 
-    def show_lives(self, lives: dict[str, LiveRun], colors: dict[str, str] | None = None):
+    def show_lives(self, lives: dict[str, RunState], colors: dict[str, str] | None = None):
         """Resource use per entry of `lives`, each against seconds since its own first sample."""
+        stamp = [(agent, live, len(live.system), live.system[-1][0] if live.system else None,
+                  (colors or {}).get(agent)) for agent, live in lives.items()]
+        if stamp == self._stamp:
+            return
+        self._stamp = stamp
         samples = [(agent, t, data) for agent, live in lives.items() for t, data in live.system]
         keys: dict[str, None] = {}
         for _, _, data in samples:
@@ -551,202 +466,3 @@ class SystemView(QWidget):
                     series.append((agent, thin(chart_points(points, name), name), color))
             chart.set_metric(name, _system_title(key))
             chart.set_series(series)
-
-
-# ── Logs ─────────────────────────────────────────────────────────────────────
-
-
-class _LogHighlighter(QSyntaxHighlighter):
-    ERROR = re.compile(r"Traceback|Error|Exception|FAILED|✖", re.IGNORECASE)
-    WARNING = re.compile(r"\bWARN(ING)?\b|⚠", re.IGNORECASE)
-
-    def highlightBlock(self, text):
-        color = None
-        if self.ERROR.search(text):
-            color = "#fb4934"
-        elif self.WARNING.search(text):
-            color = theme_color("accent")
-        if color:
-            fmt = QTextCharFormat()
-            fmt.setForeground(QColor(color))
-            self.setFormat(0, len(text), fmt)
-
-
-class LogView(QWidget):
-    """The pipeline's output: search, errors-and-warnings only, and follow the end as lines arrive."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 6, 0, 0)
-        bar = QHBoxLayout()
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("Find in log (Enter: next match)")
-        self.search.returnPressed.connect(self.find_next)
-        bar.addWidget(self.search, 1)
-        self.problems_only = QCheckBox("Errors and warnings only")
-        self.problems_only.toggled.connect(lambda _: self._redraw())
-        bar.addWidget(self.problems_only)
-        self.follow = QCheckBox("Follow")
-        self.follow.setChecked(True)
-        self.follow.setToolTip("Keep the newest output in view")
-        bar.addWidget(self.follow)
-        layout.addLayout(bar)
-        self.text = QPlainTextEdit()
-        self.text.setReadOnly(True)
-        self.text.setMaximumBlockCount(MAX_LOG_LINES)
-        self.text.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        self._highlighter = _LogHighlighter(self.text.document())
-        layout.addWidget(self.text, 1)
-        self.empty = label("", "muted")
-        layout.addWidget(self.empty)
-        self.lines: list[str] = []
-
-    @staticmethod
-    def _is_problem(line: str) -> bool:
-        return bool(_LogHighlighter.ERROR.search(line) or _LogHighlighter.WARNING.search(line))
-
-    def set_lines(self, lines: list[str] | None, empty_text: str = ""):
-        self.lines = list(lines or [])[-MAX_LOG_LINES:]
-        self.empty.setText("" if self.lines else empty_text)
-        self._redraw()
-
-    def append(self, lines: list[str]):
-        self.lines.extend(lines)
-        if len(self.lines) > MAX_LOG_LINES:
-            del self.lines[: len(self.lines) - MAX_LOG_LINES]
-        self.empty.setText("")
-        shown = [line for line in lines if self._is_problem(line)] if self.problems_only.isChecked() else lines
-        if shown:
-            self._write(shown)
-
-    def _redraw(self):
-        self.text.clear()
-        lines = (
-            [line for line in self.lines if self._is_problem(line)] if self.problems_only.isChecked() else self.lines
-        )
-        if lines:
-            self._write(lines)
-
-    def _write(self, lines):
-        bar = self.text.verticalScrollBar()
-        at_end = bar.value() >= bar.maximum() - 2
-        self.text.appendPlainText("\n".join(lines))
-        if self.follow.isChecked() or at_end:
-            bar.setValue(bar.maximum())
-
-    def find_next(self):
-        needle = self.search.text()
-        if needle and not self.text.find(needle):
-            self.text.moveCursor(self.text.textCursor().MoveOperation.Start)  # wrap around
-            self.text.find(needle)
-
-
-# ── Feed: what happened, newest first ────────────────────────────────────────
-
-
-def _clock(t) -> str:
-    return datetime.fromtimestamp(t).strftime("%H:%M:%S") if t else ""
-
-
-class FeedView(QWidget):
-    """Every event of the run, newest first: starts, checkpoints, new bests, warnings, errors, the finish."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 6, 0, 0)
-        self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["Time", "Agent", "Event"])
-        self.tree.setRootIsDecorated(False)
-        self.tree.setColumnWidth(0, 90)
-        self.tree.setColumnWidth(1, 140)
-        layout.addWidget(self.tree, 1)
-        self.empty = label("", "muted")
-        layout.addWidget(self.empty)
-
-    @staticmethod
-    def entries(lives: dict[str, LiveRun]) -> list[tuple[float, str, str, str]]:
-        """(time, agent, level, text), newest first."""
-        found = []
-        for agent, live in lives.items():
-            if live.start:
-                info = live.start.get("run") or {}
-                where = f" ({info['version']}, pid {info.get('pid')})" if info.get("version") else ""
-                found.append((live.start.get("t") or 0, agent, "info", f"Run started{where}"))
-            if live.finish:
-                status = live.finish.get("status", "")
-                level = "error" if status == "failed" else "info"
-                found.append((live.finish.get("t") or 0, agent, level, f"Run finished: {status}"))
-        for agent, event in merged(lives, "events"):
-            found.append((event.get("t") or 0, agent, event.get("level") or "info", event.get("message") or ""))
-        return sorted(found, key=lambda entry: entry[0], reverse=True)
-
-    def show_lives(self, lives: dict[str, LiveRun]):
-        entries = self.entries(lives)
-        self.tree.clear()
-        colors = {"error": "#fb4934", "warning": theme_color("accent")}
-        for t, agent, level, text in entries:
-            item = QTreeWidgetItem([_clock(t), agent, f"{LEVEL_MARKS.get(level, '●')}  {text}"])
-            if level in colors:
-                item.setForeground(2, QColor(colors[level]))
-            self.tree.addTopLevelItem(item)
-        self.empty.setText(
-            ""
-            if entries
-            else "Events appear here as the run reports them: checkpoints, new bests, warnings and errors."
-        )
-
-
-# ── Files: what the run wrote ────────────────────────────────────────────────
-
-
-class FilesView(QWidget):
-    """Checkpoints and other files the run reported, openable; and its results folder."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 6, 0, 0)
-        bar = QHBoxLayout()
-        self.caption = label("", "muted")
-        bar.addWidget(self.caption, 1)
-        self.open_folder = QPushButton("Open run folder")
-        self.open_folder.clicked.connect(self._open_folder)
-        bar.addWidget(self.open_folder)
-        layout.addLayout(bar)
-        self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["File", "Kind", "Agent", "Written"])
-        self.tree.setRootIsDecorated(False)
-        self.tree.setColumnWidth(0, 420)
-        self.tree.itemDoubleClicked.connect(self._open_item)
-        layout.addWidget(self.tree, 1)
-        self.folder: Path | None = None
-
-    def show_lives(self, lives: dict[str, LiveRun], folder: Path | None):
-        self.folder = folder
-        self.open_folder.setEnabled(bool(folder and folder.exists()))
-        latest: dict[str, tuple[str, dict]] = {}  # a checkpoint saved again replaces its earlier entry
-        for agent, artifact in merged(lives, "artifacts"):
-            latest[artifact.get("path", "")] = (agent, artifact)
-        self.tree.clear()
-        for path, (agent, artifact) in sorted(latest.items(), key=lambda kv: -(kv[1][1].get("t") or 0)):
-            best = "  (best)" if (artifact.get("data") or {}).get("best") else ""
-            item = QTreeWidgetItem([path, (artifact.get("kind") or "file") + best, agent, _clock(artifact.get("t"))])
-            item.setData(0, Qt.ItemDataRole.UserRole, path)
-            self.tree.addTopLevelItem(item)
-        self.caption.setText(
-            f"{len(latest)} file(s) reported  ·  double-click to open"
-            if latest
-            else "Files the run reports (checkpoints, figures) appear here."
-        )
-
-    def _open_item(self, item, _column):
-        path = Path(item.data(0, Qt.ItemDataRole.UserRole) or "")
-        target = path if path.exists() else path.parent
-        if target.exists():
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target.resolve())))
-
-    def _open_folder(self):
-        if self.folder and self.folder.exists():
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.folder.resolve())))

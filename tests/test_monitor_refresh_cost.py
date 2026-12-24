@@ -13,6 +13,21 @@ app = QApplication.instance() or QApplication([])
 
 from frontend.live_run import LiveRun
 from frontend.monitor.live_view import ChartsView, SystemView
+from monitor_host import log, logged, monitor_host
+
+
+def settle(view):
+    """Let the charts in view be found and redrawn, one at a time."""
+    for _ in range(3):
+        app.processEvents()
+    while view._viewport_timer.isActive() or view._redrawing.isActive():
+        app.processEvents()
+
+
+def drawn(view, metric):
+    """[(series, [(step, value), …]), …] as the chart of `metric` draws them."""
+    return [(name, [(point["step"], point[metric]) for point in points])
+            for name, points, _ in view.grid.cards[metric].chart.series]
 
 
 def test_offscreen_charts_catch_up_when_scrolled_into_view():
@@ -24,39 +39,19 @@ def test_offscreen_charts_catch_up_when_scrolled_into_view():
     view.use_scroll_viewport(scroll)
     scroll.resize(640, 380)
     scroll.show()
-    live = LiveRun()
-    live.rows = [{"step": 1, **{f"custom/{i:02d}": i for i in range(24)}}]
+    live = logged({"step": 1, **{f"custom/{i:02d}": i for i in range(24)}})
     view.show_lives({"agent": live})
-    app.processEvents()
-    app.processEvents()
+    settle(view)
     chart = view.grid.charts()["custom/23"]
     assert not chart.series
     scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
-    app.processEvents()
+    settle(view)
     assert chart.series[0][1][-1]["custom/23"] == 23
     series = chart.series
     view.show_lives({"agent": live})
-    app.processEvents()
+    settle(view)
     assert chart.series is series
     scroll.close()
-
-
-def test_history_worker_snapshots_keep_prior_rows_stable(tmp_path):
-    import json
-    from frontend.live_run import LiveRunCache
-
-    directory = tmp_path / "version_0"
-    directory.mkdir()
-    stream = directory / "events.jsonl"
-    cache = LiveRunCache(snapshots=True)
-    with stream.open("w") as output:
-        output.write(json.dumps({"type": "metrics", "step": 1, "data": {"eval/reward": 2}}) + "\n")
-    first = cache.load_version(tmp_path, "version_0")
-    with stream.open("a") as output:
-        output.write(json.dumps({"type": "metrics", "step": 2, "data": {"eval/reward": 3}}) + "\n")
-    second = cache.load_version(tmp_path, "version_0")
-    assert len(first.rows) == 1 and len(second.rows) == 2
-    assert first._rows_identity is second._rows_identity
 
 
 def test_nested_monitor_groups_preserve_independent_collapse_states():
@@ -84,68 +79,53 @@ def test_nested_monitor_groups_preserve_independent_collapse_states():
     grid.close()
 
 
-def test_monitor_descriptions_follow_config_without_repeated_discovery(monkeypatch):
-    from src.app.telemetry import monitors
-
-    calls = []
-    def discover(config, **kwargs):
-        calls.append(config.copy())
-        return [monitors.MonitorSpec("custom/", "Custom", "Model", "Namespace help"),
-                monitors.MonitorSpec("custom/value", "Value", "Model", config["help"])]
-
-    monkeypatch.setattr(monitors, "available_monitors", discover)
-    run = LiveRun()
-    run.config = {"help": "Original meaning"}
-    run.rows = [{"step": 1, "custom/value": 2, "custom/other": 3, "unknown/value": 4,
-                 "eval/reward": 5}]
+def test_charts_explain_metrics_in_the_words_of_the_components_that_log_them():
+    run = logged({"step": 1, "custom/value": 2, "custom/other": 3, "unknown/value": 4, "eval/reward": 5})
+    run.descriptions = [("custom/", "Namespace help"), ("custom/value", "Original meaning"),
+                        ("eval/reward", "Mean episode reward")]
     view = ChartsView()
     view.show_lives({"a": run})
-    assert "Original meaning" in view.grid.cards["custom/value"].chart.toolTip()
+    assert "Original meaning" in view.grid.cards["custom/value"].chart.toolTip()  # the exact name wins
     assert "Namespace help" in view.grid.cards["custom/other"].chart.toolTip()
     assert "not provided" in view.grid.cards["unknown/value"].chart.toolTip()
     assert "Mean episode reward" in view.grid.cards["eval/reward"].chart.toolTip()
-    view.show_lives({"a": run})
-    assert len(calls) == 1
-    run.config["help"] = "Updated meaning"
+    run.descriptions = [("custom/value", "Updated meaning")]
     view.show_lives({"a": run})
     assert "Updated meaning" in view.grid.cards["custom/value"].chart.toolTip()
-    assert len(calls) == 2
     view.close()
 
 
-def test_chart_history_reused_until_append_or_reset():
-    run = LiveRun()
-    run.rows = [{"step": 2, "loss": 3}, {"step": 1, "loss": 4}]
+def test_a_chart_is_redrawn_only_when_its_curve_or_its_look_changes(monkeypatch):
+    run = logged({"step": 2, "loss": 3}, {"step": 1, "loss": 4})
     view = ChartsView()
     view.show_lives({"a": run}, {"a": "#ffffff"}, True)
-    points = view.points
-    drawn = view._drawn_points[("a", "loss")]
-    # A resource-only refresh must not rebuild metric history; colors still update.
+    chart = view.grid.cards["loss"].chart
+    assert drawn(view, "loss") == [("a", [(1, 4), (2, 3)])]
+    redrawn = []
+    original = chart.set_series
+    monkeypatch.setattr(chart, "set_series", lambda *args: (redrawn.append(args), original(*args)))
     run.add([{"type": "system", "data": {"cpu_percent": 50}}])
+    view.show_lives({"a": run}, {"a": "#ffffff"}, True)
+    assert not redrawn  # a resource sample changes no curve
     view.show_lives({"a": run}, {"a": "#000000"}, False)
-    assert view.points is points
-    assert view._drawn_points[("a", "loss")] is drawn
-    assert view.grid.cards["loss"].chart.series[0][2] == "#000000"
-    assert not view.grid.cards["loss"].chart.hold_y
+    assert len(redrawn) == 1 and chart.series[0][2] == "#000000" and not chart.hold_y
     view._hide("loss")
     assert "loss" not in view.grid.charts()
     view._show_all()
     assert "loss" in view.grid.charts()
-    run.rows.append({"step": 3, "loss": 2, "new_metric": 1})
+    log(run, {"step": 3, "loss": 2, "new_metric": 1})
     view.show_lives({"a": run})
-    assert view.points["a"]["loss"] == [(1, 4), (2, 3), (3, 2)]
+    assert drawn(view, "loss") == [("a", [(1, 4), (2, 3), (3, 2)])]
     assert "new_metric" in view.grid.charts()
     run.clear()
-    run.rows = [{"transitions": 10, "loss": 9}]
+    log(run, {"transitions": 10, "loss": 9})
     view.show_lives({"a": run})
     assert view.axis_name == "environment steps"
-    assert view.points["a"]["loss"] == [(10, 9)]
-    # Replacement with the same number of rows also invalidates the cache.
-    run.rows = [{"step": 4, "loss": 8}]
-    view.show_lives({"a": run})
-    assert view.points["a"]["loss"] == [(4, 8)]
+    assert drawn(view, "loss") == [("a", [(10, 9)])]
+    view.show_lives({"a": logged({"step": 4, "loss": 8})})  # another run under the same name, as long
+    assert drawn(view, "loss") == [("a", [(4, 8)])]
     view.show_lives({})
-    assert view.points == {}
+    assert not view.grid.charts()
     view.close()
 
 
@@ -169,37 +149,51 @@ def test_system_refresh_does_not_relayout_unchanged_metrics(monkeypatch):
 
 def test_latest_problem_preserves_timestamp_and_tie_order():
     from frontend.monitor.live_view import latest_problem
-    first, second = LiveRun(), LiveRun()
-    first.events = [{"level": "error", "t": 20}, {"level": "warning", "t": 1}]
-    second.events = [{"level": "info", "t": 30}, {"level": "warning", "t": 20}]
+
+    def reported(*events):
+        live = LiveRun()
+        live.add([{"type": "event", "level": level, "t": t} for level, t in events])
+        return live
+
+    first, second = reported(("error", 20), ("warning", 1)), reported(("info", 30), ("warning", 20))
+    assert first.problem["t"] == 20  # an older warning that arrives later does not replace it
     assert latest_problem({"a": first, "b": second}) == ("b", second.events[-1])
-    second.events.pop()
-    assert latest_problem({"a": first, "b": second}) == ("a", first.events[0])
+    assert latest_problem({"a": first, "b": reported(("info", 30))}) == ("a", first.events[0])
     assert latest_problem({}) is None
 
 
 def test_sparse_append_reuses_other_metric_and_handles_axis_changes():
-    run = LiveRun()
-    run.rows = [{'step': 2, 'loss': 3, 'accuracy': .5}]
+    run = logged({'step': 2, 'loss': 3, 'accuracy': .5})
     view = ChartsView()
     view.show_lives({'a': run})
-    unchanged = view._drawn_points[('a', 'accuracy')]
-    run.rows.append({'step': 1, 'loss': 4})
-    run.rows.append({'step': 2, 'loss': 2})
+    unchanged = view.grid.cards['accuracy'].chart.series
+    log(run, {'step': 1, 'loss': 4}, {'step': 2, 'loss': 2})
     view.show_lives({'a': run})
-    assert view._drawn_points[('a', 'accuracy')] is unchanged
-    assert view.points['a']['loss'] == [(1, 4), (2, 3), (2, 2)]
-    run.rows.append({'transitions': 10, 'loss': 1})
+    assert view.grid.cards['accuracy'].chart.series is unchanged
+    assert drawn(view, 'loss') == [('a', [(1, 4), (2, 3), (2, 2)])]
+    log(run, {'transitions': 10, 'loss': 1})
     view.show_lives({'a': run})
     assert view.axis_name == 'environment steps'
-    assert view.points['a']['loss'] == [(10, 1)]
-    other = LiveRun()
-    other.rows = [{'step': 1, 'accuracy': .8}]
+    assert drawn(view, 'loss') == [('a', [(10, 1)])]
+    other = logged({'step': 1, 'accuracy': .8})
     view.show_lives({'a': run, 'b': other})
     view.show_lives({'b': other})
     assert view.axis_name == 'logged step'
-    assert set(view.points) == {'b'}
     assert set(view.grid.charts()) == {'accuracy'}
+    assert drawn(view, 'accuracy') == [('b', [(1, .8)])]
+    view.close()
+
+
+def test_transitions_logged_late_do_not_mix_two_axes_in_one_curve():
+    """The rows before the first `transitions` were placed by step, beside later ones placed by transitions."""
+    run = logged({'step': 10, 'transitions': 4000, 'loss': 1}, {'step': 10, 'accuracy': .5},
+                 {'step': 20, 'transitions': 8000, 'loss': 2})
+    view = ChartsView()
+    view.show_lives({'a': run})
+    assert drawn(view, 'loss') == [('a', [(4000, 1), (8000, 2)])]
+    log(run, {'step': 10, 'loss': 7})  # Lightning's repeat of a row, without its transitions
+    view.show_lives({'a': run})
+    assert drawn(view, 'loss') == [('a', [(4000, 1), (8000, 2)])]
     view.close()
 
 
@@ -211,9 +205,8 @@ def test_thinning_before_conversion_preserves_extrema_and_latest():
 
 
 def test_hidden_monitor_defers_scheduled_updates(monkeypatch):
-    from types import SimpleNamespace
     from frontend.monitor.panel import MonitorPanel
-    panel = MonitorPanel(SimpleNamespace(selected=None, runs=[]))
+    panel = MonitorPanel(monitor_host(None))
     calls = []
     monkeypatch.setattr(panel, 'refresh_live', lambda: calls.append(True))
     panel.live_changed()
@@ -229,26 +222,24 @@ def test_hidden_monitor_defers_scheduled_updates(monkeypatch):
     panel.close()
 
 
-def test_incremental_thinning_matches_full_rebuild_at_bucket_boundaries():
-    from frontend.results.data import IncrementalXYThinner, thin_xy
-    thinner = IncrementalXYThinner(limit=8)
-    points = []
-    for i in range(130):
-        points.append((i, float((i * 13) % 37)))
-        assert thinner.sample(points) == thin_xy(points, limit=8)
-    del points[20:]
-    assert thinner.sample(points) == thin_xy(points, limit=8)
-    replacement = [(i, 2.) for i in range(100)]
-    assert thinner.sample(replacement) == thin_xy(replacement, limit=8)
+def test_a_late_value_is_placed_where_it_belongs_in_a_thinned_curve():
+    from frontend.live_run import CURVE_POINTS
 
-
-def test_late_metric_invalidates_incremental_thinning():
-    from frontend.results.data import chart_points, thin_xy
-    run = LiveRun()
-    run.rows = [{'step': i, 'loss': float(i % 17)} for i in range(2200)]
+    run = logged(*({'step': i, 'loss': float(i % 17)} for i in range(2200)))
+    assert len(run.points('loss')) <= CURVE_POINTS + 3
+    log(run, {'step': 3, 'loss': -100.})
     view = ChartsView()
     view.show_lives({'a': run})
-    run.rows.append({'step': 3, 'loss': -100.})
-    view.show_lives({'a': run})
-    assert view._drawn_points[('a', 'loss')] == chart_points(thin_xy(view.points['a']['loss']), 'loss')
+    [(_, points)] = drawn(view, 'loss')
+    assert (3, -100.) in points and points == sorted(points, key=lambda point: point[0])
     view.close()
+
+
+def test_a_run_is_thinned_as_saved_results_are():
+    from frontend.live_run import CURVE_POINTS
+    from frontend.results.data import thin_xy
+
+    for count in (1200, 1201, 5000, 10001):
+        points = [(float(i), float((i * 13) % 37)) for i in range(count)]
+        run = logged(*({'step': x, 'loss': y} for x, y in points))
+        assert run.points('loss') == thin_xy(points, CURVE_POINTS)

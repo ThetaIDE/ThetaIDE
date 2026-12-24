@@ -11,10 +11,12 @@ from PyQt6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QLineEdit, QTableWi
 from ..plots import PlotCanvas
 from .importance_view import ImportanceView
 from .parallel_coordinates import ParallelCoordinates
+from .selection import study_key
 
 
 class SweepView(QWidget):
     trial_selected = pyqtSignal(str)
+    study_picked = pyqtSignal(str)  # study_key() of the study the user chose here
 
     def __init__(self):
         super().__init__()
@@ -31,6 +33,7 @@ class SweepView(QWidget):
         bar.addWidget(QLabel("Study"))
         self.selector = QComboBox()
         self.selector.currentIndexChanged.connect(self._show_study)
+        self.selector.activated.connect(self._pick_study)
         bar.addWidget(self.selector, 1)
         self.chart_type = QComboBox()
         self.chart_type.currentIndexChanged.connect(self._draw_plot)
@@ -121,16 +124,27 @@ class SweepView(QWidget):
     def set_studies(self, studies):
         if studies == self.studies:
             return
-        current = self.selector.currentData()
+        index = self.selector.currentIndex()
+        current = study_key(*self.studies[index]) if 0 <= index < len(self.studies) else None
         self.studies = studies
         self.selector.blockSignals(True)
         self.selector.clear()
         for method, study in studies:
             self.selector.addItem(f"{method} · {study['study']}", (method, study['study']))
-        index = self.selector.findData(current)
-        self.selector.setCurrentIndex(index if index >= 0 else 0)
+        self.selector.setCurrentIndex(0)
+        self.select_study(current)
         self.selector.blockSignals(False)
         self._show_study()
+
+    def select_study(self, key):
+        """Show the study with this study_key()."""
+        # Not findData: Qt matches Python tuples by identity.
+        index = next((i for i, (method, study) in enumerate(self.studies) if study_key(method, study) == key), None)
+        if index is not None:
+            self.selector.setCurrentIndex(index)
+
+    def _pick_study(self, index):
+        self.study_picked.emit(study_key(*self.studies[index]))
 
     def _show_study(self, *_):
         index = self.selector.currentIndex()
@@ -148,12 +162,12 @@ class SweepView(QWidget):
             self._clear_trial_filters()
             return
         method, study = self.studies[index]
-        study_key = (method, study["study"])
-        if study_key != self.parallel_plot.study_key:
+        shown = (method, study["study"])
+        if shown != self.parallel_plot.study_key:
             self.filter.blockSignals(True)
             self.filter.clear()
             self.filter.blockSignals(False)
-        self.parallel_plot.set_study(study, study_key)
+        self.parallel_plot.set_study(study, shown)
         self.importance_view.set_study(study)
         trials = sorted(study.get("trials", []), key=lambda t: t.get("id", 0))
         selected_chart = self.chart_type.currentText()
@@ -256,6 +270,9 @@ class SweepView(QWidget):
         trials = sorted((trial for trial in study.get("trials", []) if trial["id"] in self._filtered_trial_ids),
                         key=lambda trial: trial.get("id", 0))
         chart = self.chart_type.currentText()
+        metric = study.get("objective_metric")
+        for live in self.lives.values():
+            live.show(self, {(metric, "step")} if metric and chart == "Intermediate values" else ())
         series = []
         xlabel = "Trial"
         if chart == "Intermediate values":
@@ -265,9 +282,7 @@ class SweepView(QWidget):
                 points = []
                 label = f"{method} · {study['study']} · trial {trial['id']}"
                 live = self.lives.get(label)
-                metric = study.get("objective_metric")
-                live_points = [(row.get("step"), row.get(metric)) for row in live.rows] if live and metric else []
-                source = live_points if live_points else trial.get("intermediate_values", {}).items()
+                source = (live.points(metric) if live and metric else None) or trial.get("intermediate_values", {}).items()
                 for step, value in source:
                     try:
                         x, y = float(step), float(value)
@@ -298,6 +313,9 @@ class SweepView(QWidget):
         self.plot.set_data(series, xlabel, study.get("objective_metric") or "Objective")
 
     def set_lives(self, lives):
+        for label, live in self.lives.items():
+            if lives.get(label) is not live:
+                live.show(self, ())
         self.lives = lives
         if self.chart_type.currentText() == "Intermediate values":
             self._draw_plot()
