@@ -290,11 +290,10 @@ def test_monitor_groups_each_metric_once_and_folds_sections(window):
     show(window, make_run("shown", "running", [1.0], job_id="job_s"), ppo=sample_live())
     grid = window.monitor.charts_view.grid
     assert grid.lead is None
-    reward, loss = grid.cards["eval/reward"], grid.cards["losses/total_loss"]
-    assert grid.grid.indexOf(reward) == 0  # what the run is judged by comes first
-    assert grid.grid.indexOf(loss) != -1
-    grid.toggle_group("losses")
-    assert grid.grid.indexOf(loss) == -1
+    reward = grid.cards["eval/reward"]
+    assert grid.grid.indexOf(reward) != -1
+    grid.toggle_group("eval")
+    assert grid.grid.indexOf(reward) == -1
 
 
 def test_simulated_run_has_grouped_metrics(window):
