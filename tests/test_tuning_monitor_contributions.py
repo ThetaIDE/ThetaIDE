@@ -42,7 +42,8 @@ def test_monitor_has_no_unconditional_tuning_widget(application, tmp_path):
     host = monitor_host({'id': 'run', 'status': 'running'}, workspace_paths=paths)
     panel = MonitorPanel(host)
     panel.refresh_live()
-    assert panel.sweep_view is None and panel.views.count() == 1
+    assert panel.sweep_view is None
+    assert [panel.views.widget(i) for i in range(panel.views.count())] == [panel.overview_page, panel.runs_overview]
     assert panel.tuning_notice.isHidden()
     panel.close()
 
