@@ -62,9 +62,8 @@ Run `theta --help` for the available commands and `theta docs path` for the inst
        model: <model-profile>
    ```
 
-3. Run `theta validate demo/quick`. The verifier reports configuration problems and the paths that need attention.
-4. Run `theta launch demo/quick experiment_id=quick-check` or launch from the desktop queue. Wait for training to finish before changing its source configuration or component files. A distinct `experiment_id` keeps a separate set of results.
-5. Run `theta runs list` and combine the run's `group` and `experiment_id` into `GROUP/RUN`. Include any stamped subfolder in the ID. Use `theta runs show GROUP/RUN` to find artifacts and method names. `theta runs metrics GROUP/RUN METHOD` reports the metrics file and its rows. Pass its source path to `theta link plot PATH --label "Evaluation metrics"` to create a link that opens a chart in Theta. You can also link a generated image with the same command.
+3. Run `theta launch demo/quick experiment_id=quick-check` or launch from the desktop queue. A launch validates the recipe first and stops with the problems it finds, so don't validate separately before launching. `theta validate demo/quick` runs that check alone, for a recipe you are not about to launch. Wait for training to finish before changing its source configuration or component files. A distinct `experiment_id` keeps a separate set of results.
+4. Run `theta runs scores demo` for each method's last and best `eval/reward`, averaged over its seeds, in every run under that folder. Add `--metric COLUMN` for another metric. `theta runs list demo` prints each run's `GROUP/RUN`, status and methods. Name the narrowest folder you need, and use these commands instead of searching the results folder, which can hold hundreds of thousands of files. `theta runs show GROUP/RUN` lists a run's artifacts, and `theta runs metrics GROUP/RUN METHOD` reports the metrics file and its rows. Pass its source path to `theta link plot PATH --label "Evaluation metrics"` to create a link that opens a chart in Theta. You can also link a generated image with the same command.
 
 Use `theta python`, `theta test`, and `theta pip` whenever you need the app's Python environment. Keep research scripts in the workspace's `{workspace_layout('scripts')}/` folder and run experiments through `theta launch` or the desktop queue.
 """

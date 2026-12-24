@@ -11,8 +11,10 @@ import csv
 import fnmatch
 import io
 import json
+import math
 import os
 import shutil
+import statistics
 import tempfile
 import threading
 import zipfile
@@ -639,6 +641,71 @@ def run_metrics(
         "versions": versions,
         "source": str(metrics_file),
     }
+
+
+def _metric_summary(path: Path, metrics) -> tuple[dict[str, dict], list[str]]:
+    """The last and highest value of each of ``metrics`` in one metrics.csv, with the steps it covers, and its columns."""
+    with open(path, encoding="utf-8", newline="") as stream:
+        rows = csv.reader(stream)
+        header = next(rows, [])
+        columns = {name: index for index, name in enumerate(header)}
+        position = columns.get("transitions", columns.get("step"))
+        wanted = [(metric, columns[metric]) for metric in metrics if metric in columns]
+        found: dict[str, dict] = {}
+        for row in rows:
+            for metric, index in wanted:
+                value = _float(row[index]) if index < len(row) else None
+                if value is None:
+                    continue
+                entry = found.setdefault(metric, {"last": value, "best": value, "step": None})
+                entry["last"], entry["best"] = value, max(entry["best"], value)
+                if position is not None and (step := _float(row[position])) is not None:
+                    entry["step"] = round(step)
+    return found, header
+
+
+def method_scores(folder: str, metrics=("eval/reward",), *, workspace=None) -> list[dict[str, Any]]:
+    """Each method's scores averaged over its seeds, for every run at or below ``folder`` (a group, a folder or a run).
+
+    An entry covers one metric of one method, and each trial of a tuned method has its own. `last` and `best` average
+    each seed's final and highest value, with the standard deviation over seeds beside them; `step` is the earliest
+    final step among the seeds, so a seed that is behind shows. A metric that no seed logged has no `seeds` and lists
+    the `columns` that exist. Only metrics below ``folder`` are read.
+    """
+    check_result_path(folder)
+    logs_dir = _logs_dir(workspace)
+    start = logs_dir / folder
+    if not start.is_dir() or not start.resolve().is_relative_to(logs_dir.resolve()):
+        raise FileNotFoundError(f"No results under {folder!r}")
+    scores = []
+    for run_dir in iter_run_dirs(logs_dir, start):
+        saved = nested_run_names(run_dir)
+        for method in sorted(p for p in run_dir.iterdir() if p.is_dir() and not p.is_symlink() and p.name not in saved):
+            replicates: dict[str | None, list[Path]] = {}
+            for version in sorted(iter_result_versions(method),
+                                  key=lambda p: result_version_order(p.relative_to(method).as_posix())):
+                trial = version.relative_to(method).parts[0]
+                if (version / "metrics.csv").is_file():
+                    replicates.setdefault(trial if TRIAL_NAME.fullmatch(trial) else None, []).append(version)
+            for trial, versions in replicates.items():
+                # A trial's own metrics.csv aggregates its seeds; count the seeds when it has them.
+                versions = [v for v in versions if is_seed_version(v.relative_to(method).as_posix())] or versions[-1:]
+                read = [_metric_summary(version / "metrics.csv", metrics) for version in versions]
+                for metric in metrics:
+                    values = [found[metric] for found, _ in read if metric in found]
+                    entry = {"run": run_dir.relative_to(logs_dir).as_posix(), "method": method.name,
+                             **({"trial": trial} if trial else {}), "metric": metric, "seeds": len(values)}
+                    if values:
+                        for key in ("last", "best"):
+                            numbers = [value[key] for value in values]
+                            entry[key] = statistics.fmean(numbers)
+                            finite = all(map(math.isfinite, numbers))  # stdev() rejects a diverged seed's nan
+                            entry[f"{key}_sd"] = statistics.stdev(numbers) if finite and len(numbers) > 1 else None
+                        entry["step"] = min((v["step"] for v in values if v["step"] is not None), default=None)
+                    else:
+                        entry["columns"] = sorted({name for _, header in read for name in header})
+                    scores.append(entry)
+    return scores
 
 
 class _MetricsTail:

@@ -30,10 +30,14 @@ any intervening subfolders. The [first experiment guide](FIRST_EXPERIMENT.md) sh
 how to install the packages for this example.
 
 ```bash
-theta validate theta_validation/success/online_smoke
 theta launch theta_validation/success/online_smoke total_timesteps=2000 seed=1
 theta runs list
+theta runs scores theta_validation/success
 ```
+
+A launch validates the recipe first and stops with any problems it finds. Use `theta validate` to check a recipe
+without launching it. `theta runs scores` shows each method's last and best `eval/reward`, averaged over its seeds,
+for every run in a folder. Add `--metric COLUMN` for another column of `metrics.csv`.
 
 Command-line runs with the same result ID replace that run's artifacts. Pass
 `experiment_id=<new name>` to keep a separate result. Repeated-seed runs get their

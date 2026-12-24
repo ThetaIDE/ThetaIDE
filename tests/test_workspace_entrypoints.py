@@ -132,7 +132,7 @@ def test_agent_commands_read_workspace_results_and_use_the_same_python(tmp_path)
         assert process.returncode == 0, process.stderr
         return process.stdout
 
-    assert [(row['group'], row['experiment_id']) for row in json.loads(command('runs', 'list'))] == [('group', 'demo')]
+    assert [(row['group'], row['experiment_id']) for row in json.loads(command('runs', 'list', '--json'))] == [('group', 'demo')]
     assert json.loads(command('runs', 'show', 'group/demo'))['agents'] == {'method': ['seed_42']}
     report = json.loads(command('runs', 'metrics', 'group/demo', 'method', '--since', '1'))
     assert report['metrics'] == [{'step': '2', 'reward': '3.0'}]
