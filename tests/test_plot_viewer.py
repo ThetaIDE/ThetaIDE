@@ -1,4 +1,4 @@
-"""Plot viewer: it draws exactly the runs ticked in the runs list, or a file opened from disk."""
+"""Plot viewer: it draws the metrics CSV or image opened from disk."""
 
 import os
 import sys
@@ -9,70 +9,57 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 QtWidgets = pytest.importorskip("PyQt6.QtWidgets")
 app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv[:1])
 
+from PyQt6.QtGui import QPixmap  # noqa: E402
+
 from frontend.plots import PlotViewer  # noqa: E402
-
-
-def run(run_id, reward, extra=None):
-    return {"id": run_id, "simulated": True, "config": {"name": run_id},
-            "metrics": [{"step": s, "reward": reward + s, **(extra or {})} for s in (1, 2, 3)]}
 
 
 @pytest.fixture
 def viewer():
     viewer = PlotViewer()
-    viewer.update_runs([run("a", 0), run("b", 10), run("c", 20, {"loss": 0.5})])
     yield viewer
     viewer.deleteLater()
 
 
 def drawn(viewer):
-    return [(name.split(" [")[0], color) for name, _, color in viewer.canvas.series]
+    return {name: points for name, points, _ in viewer.canvas.series}
 
 
-def test_there_is_no_source_picker_and_nothing_is_drawn_until_runs_are_ticked(viewer):
-    assert not hasattr(viewer, "source") and not hasattr(viewer, "compare")
-    assert drawn(viewer) == []
-    assert "Tick runs" in viewer.canvas.empty_text
+def items(box):
+    return [box.itemText(i) for i in range(box.count())]
 
 
-def test_ticked_runs_are_drawn_in_tick_order_and_row_colors(viewer):
-    viewer.set_compared(["c", "a"], {"c": "#b8bb26", "a": "#83a598"})
-    assert drawn(viewer) == [("c", "#b8bb26"), ("a", "#83a598")]
-    assert viewer.caption.text().startswith("2 runs")
-    viewer.set_compared([], {})
-    assert drawn(viewer) == []
+def test_nothing_is_drawn_before_a_file_is_opened(viewer):
+    assert drawn(viewer) == {}
+    assert "Open a metrics CSV" in viewer.canvas.empty_text
 
 
-def test_the_axes_offer_every_column_of_the_ticked_runs(viewer):
-    viewer.set_compared(["a"], {"a": "#b8bb26"})
-    assert [viewer.yaxis.itemText(i) for i in range(viewer.yaxis.count())] == ["step", "reward"]
-    viewer.set_compared(["a", "c"], {"a": "#b8bb26", "c": "#83a598"})
-    assert "loss" in [viewer.yaxis.itemText(i) for i in range(viewer.yaxis.count())]
-    viewer.yaxis.setCurrentText("loss")  # only c logs it: a is listed as unavailable
-    assert drawn(viewer) == [("c", "#83a598")] and "chosen axes unavailable" in viewer.caption.text()
-
-
-def test_runs_that_are_gone_are_skipped(viewer):
-    viewer.set_compared(["gone", "b"], {"gone": "#d3869b", "b": "#fabd2f"})
-    assert drawn(viewer) == [("b", "#fabd2f")]
-
-
-def test_an_opened_csv_is_shown_until_the_ticks_change(viewer, tmp_path):
-    viewer.set_compared(["a"], {"a": "#b8bb26"})
+def test_an_opened_csv_is_drawn_and_offers_its_columns_as_axes(viewer, tmp_path):
     path = tmp_path / "metrics.csv"
-    path.write_text("step,reward\n1,5\n2,6\n", encoding="utf-8")
+    path.write_text("step,reward,loss\n1,5,0.5\n2,6,0.25\n", encoding="utf-8")
     viewer.open_path(path)
-    assert drawn(viewer) == [("metrics.csv", "#b8bb26")]
-    viewer.update_runs(viewer.runs)  # new metrics arriving do not take the file away
-    assert drawn(viewer) == [("metrics.csv", "#b8bb26")]
-    viewer.set_compared(["a", "b"], {"a": "#b8bb26", "b": "#83a598"})
-    assert drawn(viewer) == [("a", "#b8bb26"), ("b", "#83a598")]
+    assert set(items(viewer.xaxis)) == set(items(viewer.yaxis)) == {"step", "reward", "loss"}
+    viewer.xaxis.setCurrentText("step")
+    viewer.yaxis.setCurrentText("loss")
+    assert drawn(viewer) == {"metrics.csv": [(1.0, 0.5), (2.0, 0.25)]}
+    assert "2 points" in viewer.caption.text()
+
+
+def test_an_image_replaces_the_curves_until_a_csv_is_opened(viewer, tmp_path):
+    image, table = tmp_path / "figure.png", tmp_path / "metrics.csv"
+    pixmap = QPixmap(40, 30)
+    pixmap.fill()
+    assert pixmap.save(str(image))
+    table.write_text("step,reward\n1,5\n2,6\n", encoding="utf-8")
+    viewer.open_path(image)
+    assert viewer.current_canvas() is viewer.image and "40 × 30" in viewer.caption.text()
+    viewer.open_path(table)
+    assert viewer.current_canvas() is viewer.canvas and list(drawn(viewer)) == ["metrics.csv"]
 
 
 def test_a_long_legend_still_paints(viewer):
-    many = [run(f"run_with_a_long_name_{i}", i) for i in range(12)]
-    viewer.update_runs(many)
-    viewer.set_compared([r["id"] for r in many], {r["id"]: "#83a598" for r in many})
+    series = [(f"run_with_a_long_name_{i}", [(1, i), (2, i + 1)], "#83a598") for i in range(12)]
+    viewer.canvas.set_data(series, "step", "reward")
     viewer.resize(700, 500)
     assert len(viewer.canvas.series) == 12
     assert not viewer.canvas.grab().isNull()
