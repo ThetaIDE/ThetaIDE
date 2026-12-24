@@ -40,7 +40,7 @@ mypy src/app/pipeline/ src/app/core/agent_registry.py src/app/core/provider_cata
   src/app/core/provider_loader.py --ignore-missing-imports --follow-imports=silent
 
 # Tests for what you changed
-QT_QPA_PLATFORM=offscreen pytest tests/test_launcher.py
+python scripts/run_tests.py
 ```
 
 The pre-commit hooks run ruff (with `--fix`) and mypy on the files in each commit. The code keeps its compact
@@ -55,11 +55,22 @@ pytest tests/test_launcher.py -m "not slow"    # skip tests that train for real
 ```
 
 Run one file per pytest process. GUI tests share Qt and registry state within a process, so a run over many files can
-fail where each file passes alone. To cover several, loop over them:
+fail where each file passes alone. `scripts/run_tests.py` does this for you, several files at a time:
 
 ```bash
-for f in tests/test_launcher.py tests/test_plugin_system.py; do pytest -q "$f"; done
+python scripts/run_tests.py                          # tests for the files changed since the last commit
+python scripts/run_tests.py --since main             # ... since your branch left main
+python scripts/run_tests.py src/app/workspace.py     # tests that import this module
+python scripts/run_tests.py tests/test_launcher.py tests/test_plugin_system.py
+python scripts/run_tests.py --failed                 # files that failed the last time they ran
+python scripts/run_tests.py --all                    # the whole suite
 ```
+
+It starts with the files that failed last time, then the slowest, and prints only failures, with the path of each
+file's full log. It picks tests by the modules they import, so a change that reaches a test only through other
+modules needs `--all`. Runs from every checkout share one limit on how many files run at once, which
+follows the machine's cores and available memory; `THETA_TEST_JOBS=N` overrides it. `--root PATH` tests another
+checkout. Arguments after `--` go to pytest, for example `-- -m "not slow"`.
 
 Tests must be hermetic: read only `tests/fixtures` and temporary folders, never your workspace, installed components or
 sibling checkouts. When a change alters a convention, update the fixture with it.
@@ -83,7 +94,7 @@ src/app/                 # Framework
   services/              # Run catalog, metrics and job store used by the IDE
   data/                  # Offline replay data modules
 src/plugins/             # Bundled and managed research providers and app plugins
-scripts/                 # Tools for maintaining Theta: packaging checks and benchmarks
+scripts/                 # Tools for maintaining Theta: the test runner, packaging checks and benchmarks
 tests/                   # pytest suite
 ```
 
