@@ -287,6 +287,7 @@ def test_command_r_still_restarts_from_the_terminal(window, terminal):
         app.processEvents()
         assert fired == [True]
         assert window.tabs.currentWidget() is window.terminal_panel
+    QTest.qWait(200)  # the page hands back keys it did not use, which would disarm the action key
 
     press(window, Qt.Key.Key_B, TERMINAL_KEY)
     press(window, Qt.Key.Key_R)
