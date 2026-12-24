@@ -59,7 +59,6 @@ Documentation is organized by purpose and shared by human contributors and codin
 Proposals, intended behavior and remaining work, by kind. Consult the current guides, reference and implementation status above for supported behavior. Move a plan to [`archive/plans/`](#archived-plans) once it is done.
 
 - [Workflows plan](plans/development/WORKFLOWS_PLAN.md) — in progress: experiments as nodes, component-agnostic connections with derived ports, run selection and middleware, a local engine, and the online → offline comparison as the first target (group `Workflows Dev`).
-- [Launch collisions](plans/development/LAUNCH_COLLISIONS_PLAN.md) — implemented, except the check on a real cluster: a push's run command submits that push, and a launch refuses to submit once the active bundle has changed.
 - [Discussion figures enhancement plan](plans/development/DISCUSSION_FIGURES_ENHANCEMENT_PLAN.md) — Phases 1–4 implemented (pickers, figure management, grouped parameters, eight figure types, interaction). Reports are now LaTeX documents (see the [Discussion guide](guides/DISCUSSION.md#reports-and-presentations)), and figures export as vector PDF for them; standalone SVG/PNG/CSV export and cross-target figures remain.
 - [Mechanistic monitoring roadmap](plans/development/MECHANISTIC_MONITORS_ROADMAP.md) — remaining work after the initial foundation.
 - [Workspaces and a downloadable app](plans/development/WORKSPACES_AND_DISTRIBUTION_PLAN.md) — proposed: workspaces as folders picked in Finder, the app as a read-only wrapper, agents working in the workspace through the `theta` CLI and generated guidance, and the path to a signed macOS app.
@@ -109,6 +108,7 @@ Historical context for earlier ThetaIDE work; commands and paths in these docume
 
 Completed development plans, kept for their decisions and reasoning. Each starts with a note linking to the current behavior.
 
+- [Launch collisions plan](archive/plans/LAUNCH_COLLISIONS_PLAN.md) — a push's run command submits that push, and a launch submits every job from the bundle it started with.
 - [IDE, plugin, and user layer implementation plan](archive/plans/LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md) — confirmed decisions (no legacy support, generic rejection, results in `src/usr/results`), phases 0–7. [Phase 4: retire `in/`](archive/plans/LAYER_BOUNDARY_PHASE4_PLAN.md); [phase 5: results in `src/usr/results` and explicit bundles](archive/plans/LAYER_BOUNDARY_PHASE5_PLAN.md).
 - [Compatibility requirements plan](archive/plans/COMPATIBILITY_REQUIREMENTS_PLAN.md) — components declare compatibility (`requires` at `block` or `warn` level, `provides`, `preflight`); paradigms describe only themselves.
 - [Config panel refactor plan](archive/plans/CONFIG_PANEL_REFACTOR_PLAN.md) — shared parameter rows, explicit layout regions, typed document edits, and staged section migration.

@@ -1,6 +1,8 @@
 # Launch collisions plan
 
-Status: implemented (2026-12-23), except the check on a real cluster. Current behavior: [bundle uploads](../../reference/CLUSTER_STORAGE.md#bundle-uploads).
+> Completed and archived 2026-12-23. Current behavior: [bundle uploads](../../reference/CLUSTER_STORAGE.md#bundle-uploads).
+
+Status: done 2026-12-23. On a real Slurm cluster, a recipe was pushed twice with different settings; the first push's command submitted the first version, and the job completed and synced.
 
 Two pushes to the same cluster must never change what either one submits. Before this plan they could, sometimes without an error. It makes two changes, both in the core:
 
