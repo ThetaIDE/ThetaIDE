@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from importlib.util import find_spec
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -25,11 +24,8 @@ INSTALL_GUIDE_URL = GUIDES_URL + "INSTALL.md"
 
 
 def _guides_folder() -> Path:
-    """The installed ``docs/guides`` folder. An editable install also lists its import hook on the
-    package path, which ``importlib.resources.files`` rejects on Python 3.11, so take the real folder."""
-    spec = find_spec("docs.guides")
-    locations = spec.submodule_search_locations if spec else None
-    return next(Path(location) for location in locations or () if Path(location).is_dir())
+    """Theta's own ``docs/guides``. Finding it by import could return the current folder's ``docs`` instead."""
+    return Path(__file__).resolve().parents[5] / "docs" / "guides"
 
 
 def _guide_article(filename, article_id, category, summary, keywords, links) -> DocArticle:

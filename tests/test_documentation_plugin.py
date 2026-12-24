@@ -1,11 +1,13 @@
 """Unit and integration tests for the Documentation Core Plugin."""
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
 from workspace_helpers import workspace
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -294,8 +296,8 @@ class TestDocumentationPlugin(unittest.TestCase):
         self.assertFalse(image.isNull())
 
     def test_diagrams_render_in_the_current_theme(self):
-        from src.plugins.app.bundled.documentation.panel import DIAGRAM_DIR, diagram_svg, render_diagram
         from frontend.theme import BUILTINS
+        from src.plugins.app.bundled.documentation.panel import DIAGRAM_DIR, diagram_svg, render_diagram
 
         names = sorted(p.stem for p in DIAGRAM_DIR.glob("*.svg"))
         self.assertEqual(names, ["architecture_overview", "launch_sequence"])
@@ -596,3 +598,12 @@ class TestDocumentationPlugin(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_guides_are_thetas_own_when_the_workspace_has_a_docs_folder(tmp_path):
+    (tmp_path / "docs" / "guides").mkdir(parents=True)
+    root = Path(__file__).resolve().parents[1]
+    code = "from src.plugins.app.bundled.documentation.content import ARTICLES; print(len(ARTICLES))"
+    result = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True,
+                            env={**os.environ, "PYTHONPATH": str(root)})
+    assert int(result.stdout) > 0, result.stderr
