@@ -29,10 +29,12 @@ from src.app.services.metrics import AgentFeed
 
 from .averages import average
 from .live_run import EVENTS_KEPT, LiveRun
+from .run_health import judged_metric, share_done, warning
 
 POLL_SECONDS = 0.4  # how often followed files are checked for more
 DISCOVER_SECONDS = 5.0  # how often the run on screen is searched for new trials and seeds
 DISCOVER_OTHERS_SECONDS = 30.0  # and the other active runs
+JUDGE_SECONDS = 20.0  # how often a run that logs more is checked for signs of trouble
 TURN_SECONDS = 0.15  # read this long before sending what is new and listening again
 READ_BYTES = 2 * 1024 * 1024  # read from one run before the others get their turn
 LENGTH = struct.Struct("<Q")
@@ -152,6 +154,8 @@ class Follower:
         self._metrics = self._system = self._artifacts = 0
         self._curves: dict[Curve, int] = {}
         self._events: list[dict] = []
+        self._judged = 0  # how many values it had logged when its health was last judged
+        self._judge_at = 0.0
 
     @property
     def behind(self) -> bool:
@@ -176,6 +180,17 @@ class Follower:
         self.run.descriptions = metric_descriptions(self.run.config)
         return True
 
+    def judge(self):
+        """Look for signs that the run is going wrong, now and then."""
+        run, now = self.run, time.monotonic()
+        if run.is_finished():
+            run.warning = None
+        elif not self.behind and now >= self._judge_at:
+            logged = sum(len(history.values) for history in run.metrics.values())
+            if logged != self._judged:
+                self._judged, self._judge_at = logged, now + JUDGE_SECONDS
+                run.warning = warning(run.metrics, judged_metric({"": run}), share_done(run))
+
     def keep_curves(self, wanted: frozenset[Curve]):
         """The desktop drops curves it stops showing: they have to be sent again if it shows them again."""
         self._curves = {curve: size for curve, size in self._curves.items() if curve in wanted}
@@ -185,8 +200,9 @@ class Follower:
         run = self.run
         state = {name: getattr(run, name) for name in (
             "budget", "has_transitions", "problem", "runtime", "start", "finish", "ended", "config", "descriptions",
-            "last_update", "stage", "reached")}
+            "warning", "last_update", "stage", "reached")}
         state["rate"] = run.rate()
+        state["latest"] = {metric: history.values[-1] for metric, history in run.metrics.items()}
         curves = {}
         for metric, axis in wanted:
             history = run.metrics.get(metric)
@@ -211,36 +227,36 @@ class Follower:
         return update
 
 
-def discover(paths, monitored: Monitored) -> tuple[list, dict[str, Source]]:
-    """The monitored run's tuning studies, and its processes when no job runner here owns it."""
+def discover(paths, monitored: Monitored) -> tuple[list, dict[str, Source], int]:
+    """The monitored run's tuning studies, and when no job runner here owns it, its processes and how many wait."""
     from src.app.pipeline.execution_data import study_execution_states, synced_execution_sources
     from src.app.pipeline.tuning_monitor import local_study_summaries, study_summaries
 
     backend, logs_dir = monitored.backend, Path(monitored.logs_dir)
     group, experiment = backend.get("group"), backend.get("experiment_id")
     if not group or not experiment:
-        return [], {}
+        return [], {}, 0
     folder = logs_dir / group / experiment
     if monitored.finished:
-        _, sources = synced_execution_sources(paths.root, group, experiment)
+        _, sources, _ = synced_execution_sources(paths.root, group, experiment)
         found = {label: Source(str(directory), version, ended=True) for label, directory, version, _ in sources}
-        return [], found or {agent: Source(str(folder / agent), ended=True) for agent in backend.get("agents") or []}
+        return [], found or {agent: Source(str(folder / agent), ended=True) for agent in backend.get("agents") or []}, 0
     if monitored.owned:
         found = local_study_summaries(paths.root, group, experiment, started=monitored.started)
         return [(method, study_execution_states(summary, folder, summary.get("log_method") or method))
-                for method, summary in found], {}
+                for method, summary in found], {}, 0
     studies = study_summaries(paths.root, {"backend": backend, "remote": monitored.remote}, paths=paths)
     if monitored.remote:
-        found, sources = synced_execution_sources(paths.root, group, experiment)
+        found, sources, waiting = synced_execution_sources(paths.root, group, experiment)
         if found:
             return studies, {label: Source(str(directory), version, ended=ended)
-                             for label, directory, version, ended in sources}
+                             for label, directory, version, ended in sources}, waiting
     trials = {
         f"{method} · {study['study']} · trial {trial['id']}":
             Source(str(folder / (study.get("log_method") or method)), trial["log_version"])
         for method, study in studies for trial in study.get("trials", [])
         if trial.get("state") == "running" and trial.get("log_version")}
-    return studies, trials or {agent: Source(str(folder / agent)) for agent in backend.get("agents") or []}
+    return studies, trials or {agent: Source(str(folder / agent)) for agent in backend.get("agents") or []}, 0
 
 
 class Reader:
@@ -316,20 +332,20 @@ class Reader:
             return
         owner = monitored.owner
         try:
-            studies, sources = discover(self.paths, monitored)
+            studies, sources, waiting = discover(self.paths, monitored)
         except Exception:  # a study file being written, or damaged: keep what is known and look again
             traceback.print_exc()
-            studies, sources = self._studies.get(owner, ([], []))[0], None
+            (studies, _, waiting), sources = self._studies.get(owner, ([], [], 0)), None
         self._discover_at[owner] = time.monotonic() + (
             DISCOVER_SECONDS if owner == self.wanted.shown else DISCOVER_OTHERS_SECONDS)
         if sources is not None and sources != self._discovered.get(owner):
             self._discovered[owner] = sources
             self._follow()
             self._round.clear()
-        found = studies, list(self._discovered.get(owner, {}))
+        found = studies, list(self._discovered.get(owner, {})), waiting
         if found != self._studies.get(owner):
             self._studies[owner] = found
-            self.send({"owner": owner, "studies": studies, "labels": found[1]})
+            self.send({"owner": owner, "studies": studies, "labels": found[1], "waiting": waiting})
 
     def _average(self):
         """Send the averages on screen whose seeds logged more since, a few at a time."""
@@ -359,6 +375,7 @@ class Reader:
             return []
         try:
             follower.read()
+            follower.judge()
             update = follower.update(self.wanted.curves.get(key, frozenset()))
         except Exception:  # one unreadable run must not stop the others
             traceback.print_exc()

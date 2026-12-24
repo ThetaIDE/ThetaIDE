@@ -34,6 +34,7 @@ def monitor_host(selected, lives=None, studies=(), pending=False, **more):
     host = SimpleNamespace(selected=selected, runs=[selected] if selected else [], lives=lives or {},
                            studies=list(studies), pending=pending, finished={}, run_folder=lambda run: None)
     host.monitored = lambda run: (list(host.studies), dict(host.lives), host.pending)
+    host.run_processes = lambda run: (list(host.studies), dict(host.lives), 0)
     host.averages = lambda run, groups: {name: Averaged(seeds) for name, seeds in groups.items()}
     host.finished_processes = lambda run: host.finished
     host.job_lives = lambda job_id: host.lives

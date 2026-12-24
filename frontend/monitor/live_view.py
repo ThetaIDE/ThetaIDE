@@ -38,6 +38,9 @@ SPEED_EASING = 0.7  # share of the previous speed kept at each reading: the stat
 def latest_problem(lives: dict[str, RunState]) -> tuple[str, dict] | None:
     """(agent, event) of the newest warning or error any agent reported, or None."""
     problems = [(agent, live.problem) for agent, live in lives.items() if live.problem is not None]
+    if not problems:  # nothing was reported: what their curves say
+        return next(((agent, {"level": "warning", "message": live.warning})
+                     for agent, live in lives.items() if live.warning), None)
     # The last of several at the same time, as a stable sort would leave it.
     return max(reversed(problems), key=lambda pair: pair[1].get("t") or 0, default=None)
 

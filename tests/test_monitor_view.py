@@ -2,7 +2,8 @@
 from types import SimpleNamespace
 
 from frontend.live_run import LiveRun
-from frontend.monitor.selection import PALETTE, Focus, judged_metric, monitor_view
+from frontend.monitor.selection import PALETTE, Focus, monitor_view
+from frontend.run_health import judged_metric
 from monitor_host import logged
 
 

@@ -34,8 +34,10 @@ from ..model import LIVE_STATUSES, METRIC_COLUMNS, remote_run_is_active
 from ..queue_panel import QueuePanel
 from ..run_legend import RunLegend
 from ..widgets import ElidedLabel, label
+from .overview import RunsOverview, summarize
 from .live_view import ChartsView, StatusStrip, SystemView, latest_problem
-from .selection import Focus, MonitorView, by_method, judged_metric, monitor_view
+from ..run_health import judged_metric
+from .selection import Focus, MonitorView, by_method, monitor_view
 
 if TYPE_CHECKING:
     from ..app import Window
@@ -158,6 +160,13 @@ class MonitorPanel(QWidget):
         self.yaml_button.setToolTip("Show the monitored process's resolved configuration and runtime policy")
         self.yaml_button.clicked.connect(self.show_run_yaml)
         view_row.addWidget(self.yaml_button)
+        self.runs_button = QPushButton("All runs")
+        self.runs_button.setObjectName("monitorViewButton")
+        self.runs_button.setProperty("steady", True)
+        self.runs_button.setCheckable(True)
+        self.runs_button.setToolTip("Show everything running, one row for each run. Click a row to open it.")
+        self.runs_button.toggled.connect(self._show_everything)
+        self.runs_button.hide()
         self.average_button = QPushButton("Average seeds")
         self.average_button.setObjectName("monitorViewButton")
         self.average_button.setProperty("steady", True)  # as wide on as off
@@ -175,6 +184,7 @@ class MonitorPanel(QWidget):
         self.pin_button.menu().aboutToShow.connect(
             lambda: populate_choice_menu(self.pin_button.menu(), self._pin_choices))
         view_row.insertWidget(1, self.pin_button)
+        view_row.insertWidget(0, self.runs_button)
         self._seen_site_tickets = set()
         self.queue_button = QPushButton("Queue")
         self.queue_button.setObjectName("monitorViewButton")
@@ -226,6 +236,9 @@ class MonitorPanel(QWidget):
         self.sweep_view = None
         self.views = QStackedWidget()
         self.views.addWidget(self.overview_page)
+        self.runs_overview = RunsOverview()
+        self.runs_overview.opened.connect(self._open_from_overview)
+        self.views.addWidget(self.runs_overview)
         self.method_legend = RunLegend()
         self.method_legend.visibility_changed.connect(self._draw_curves)
         self.method_legend.hide()
@@ -550,6 +563,9 @@ class MonitorPanel(QWidget):
         if not selected:
             self.run_title.setText("No live training")
             return
+        if self.runs_button.isChecked():
+            self.run_title.setText("All runs")
+            return
         path = self._run_path(selected)
         self.run_title.set_path(self._run_path_labels(path), lambda depth: self._run_choices(path[:depth], selected["id"]))
 
@@ -612,7 +628,9 @@ class MonitorPanel(QWidget):
     def telemetry_changed(self, owner):
         """New telemetry of `owner`, a job or a run: redraw soon if it is on screen."""
         run = self._current_run()
-        if run is not None and owner in (run["id"], (run.get("backend") or {}).get("job_id"),
+        if self.runs_button.isChecked():
+            self.live_changed()
+        elif run is not None and owner in (run["id"], (run.get("backend") or {}).get("job_id"),
                                          (self.pinned_run(run) or {}).get("id")):
             self.live_changed()
 
@@ -766,30 +784,72 @@ class MonitorPanel(QWidget):
         self._demo = (run["id"], len(points)), live
         return {format_run_path(run_display_name(run)): live}
 
+    def _show_everything(self, shown):
+        if shown and self.yaml_button.isChecked():
+            self.yaml_button.click()  # it is about one run
+        self._refresh_run_selectors()
+        self.refresh_live()
+
+    def _draw_overview(self):
+        """Put every run on screen, one row each."""
+        self.runs_overview.show_runs([
+            (run["id"], " / ".join(self._run_path_labels(self._run_path(run))),
+             (run.get("remote") or {}).get("site") or "This computer", summarize(*self._processes(run), run["status"], bool(run.get("remote"))))
+            for run in self.active_runs()])
+
+    def _processes(self, run):
+        studies, processes, waiting = self.host.run_processes(run)
+        return processes, waiting, studies
+
+    def _open_from_overview(self, run_id):
+        self.runs_button.setChecked(False)
+        self._select_monitor_id(run_id)
+
     def _draw(self, run, tuning_reason=""):
-        """Put `self.view` on screen."""
+        """Put `self.view` on screen, or every run while "All runs" is on."""
         view = self.view
+        count = len(self.active_runs())
+        if count < 2 and self.runs_button.isChecked():
+            self.runs_button.setChecked(False)  # draws again
+            return
+        self.runs_button.setText(f"All runs ({count})")
+        self.runs_button.setVisible(count > 1)
+        everything = self.runs_button.isChecked()
         live = self._run_is_live(run)
-        self._show_status((run or {}).get("status", ""), view.lives, None, live and not run.get("remote"))
+        if everything:
+            self._show_status("", {}, None, False)
+        else:
+            self._show_status((run or {}).get("status", ""), view.lives, None, live and not run.get("remote"))
+        self.yaml_button.setVisible(not everything)
         self.tuning_notice.setText(tuning_reason)
         self.tuning_notice.setVisible(bool(tuning_reason))
         for level, text, choices in (("method", view.method, view.methods), ("trial", view.trial, view.trials),
                                      ("seed", view.seed, view.seeds)):
             self._update_selection_menu(getattr(self, f"{level}_button").menu(), choices)
-            self._set_title_level(level, text)
-        self._draw_problem(latest_problem(view.lives), self.status_note if run is not None else None)
+            self._set_title_level(level, "" if everything else text)
+        if everything:
+            self._draw_problem(None, None)
+        else:
+            self._draw_problem(latest_problem(view.lives), self.status_note if run is not None else None)
         if self.yaml_overlay.isVisible():
             self._refresh_run_yaml()
         averages = self.host.averages(run, view.averages) if view.averages else {}
         listed = {**averages, **view.shown}
         self._listed = {name: listed[name] for name in view.colors if name in listed}
-        self.average_button.setVisible(any(name.count(" · seed ") for name in view.shown) and view.trial == "")
+        self.pin_button.setVisible(not everything)
+        self.average_button.setVisible(not everything and any(name.count(" · seed ") for name in view.shown) and view.trial == "")
         self.method_legend.set_runs((run["id"], bool(averages)) if run is not None else None,
                                     {name: view.colors[name] for name in self._listed}, live_legend_labels)
         dashboard = view.dashboard is not None and self.sweep_view is not None
-        self.method_legend.setVisible(bool(view.shown) and not dashboard)
-        self.views.setCurrentWidget(self.sweep_view if dashboard else self.overview_page)
-        if dashboard:
+        self.method_legend.setVisible(bool(view.shown) and not dashboard and not everything)
+        self.views.setCurrentWidget(self.runs_overview if everything else
+                                    self.sweep_view if dashboard else self.overview_page)
+        if everything:
+            self._draw_overview()
+            self.charts_view.release()
+            if self.sweep_view is not None:
+                self.sweep_view.set_lives({})
+        elif dashboard:
             self.sweep_view.set_studies(view.studies)
             self.sweep_view.select_study(view.dashboard)
             self.sweep_view.set_lives(view.lives)

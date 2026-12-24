@@ -487,6 +487,10 @@ class JobManager(RunnerManager):
             if not sources:
                 self._live_sources.pop(job_id, None)
 
+    def waiting_processes(self, job_id) -> int:
+        """How many processes of a job have not started."""
+        return sum(status in ("queued", "pending") for *_, status in self._runner_sources.get(job_id, ()))
+
     def start_following(self):
         self._following_enabled = True
 

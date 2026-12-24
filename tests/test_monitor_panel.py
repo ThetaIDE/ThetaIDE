@@ -747,3 +747,29 @@ def test_loading_saved_layout_keeps_monitor_visible_during_active_work():
     assert tabs.is_tab_visible("monitor") and slider.isChecked()
     host.log.assert_not_called()
     tabs.close()
+
+
+def test_all_runs_lists_every_active_run_and_a_click_goes_back_to_one():
+    runs = [{"id": name, "status": "running", "backend": {"group": "g", "experiment_id": name, "agents": ["a"]}}
+            for name in ("one", "two")]
+    host = monitor_host(runs[0], {"a": logged({"step": 1, "loss": 1})}, runs=runs[:1])
+    host.select_run = lambda run: setattr(host, "selected", run)
+    panel = MonitorPanel(host)
+    panel.refresh_live()
+    assert panel.runs_button.isHidden()  # one run needs no list
+    host.runs = runs
+    panel.refresh_live()
+    assert not panel.runs_button.isHidden() and panel.runs_button.text() == "All runs (2)"
+    panel.runs_button.click()
+    assert panel.views.currentWidget() is panel.runs_overview and panel.run_title.text() == "All runs"
+    assert panel.yaml_button.isHidden() and panel.method_title.isHidden()
+    rows = panel.runs_overview
+    assert [rows.topLevelItem(i).text(0) for i in range(rows.topLevelItemCount())] == ["g / one", "g / two"]
+    rows.itemClicked.emit(rows.topLevelItem(1), 0)
+    assert host.selected is runs[1] and panel.views.currentWidget() is panel.overview_page
+    assert not panel.yaml_button.isHidden() and panel.run_title.text() != "All runs"
+    panel.runs_button.click()
+    host.runs = [runs[1]]  # the other one ended
+    panel.refresh_live()
+    assert not panel.runs_button.isChecked() and panel.views.currentWidget() is panel.overview_page
+    panel.close()

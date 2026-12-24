@@ -33,6 +33,7 @@ class TelemetryStore(QObject):
         self._watched: dict[str, Monitored] = {}  # owner -> every active run
         self._shown: str | None = None  # the owner on screen
         self._averages: dict[str, dict[str, AverageRun]] = {}  # owner -> name -> the seeds of a method as one
+        self._waiting: dict[str, int] = {}  # owner -> how many of its processes have not started
         self._studies: dict[str, list] = {}  # owner -> its tuning studies, once the reader has looked
         self._process: QProcess | None = None
         self._frames = Frames()
@@ -86,6 +87,10 @@ class TelemetryStore(QObject):
         found = self.runs(run.backend.get("job_id")) if run.owned else self._found.get(owner, {})
         return self._studies.get(owner, []), found, owner not in self._studies
 
+    def waiting(self, owner: str) -> int:
+        """How many processes of an active run, not owned by this desktop's job runner, have not started."""
+        return self._waiting.get(owner, 0)
+
     def averages(self, owner: str, groups: dict[str, dict[str, RunState]]) -> dict[str, AverageRun]:
         """name -> one run standing for these seeds of an active run (label -> run, by name)."""
         run = self._watched[owner]
@@ -119,7 +124,7 @@ class TelemetryStore(QObject):
         if self._closed:
             return
         # Forgotten only here, as the reader is told: both sides then know the same about every run.
-        for known in (self._found, self._studies):
+        for known in (self._found, self._studies, self._waiting):
             for owner in known.keys() - self._watched.keys():
                 del known[owner]
         for owner in self._averages.keys() - self._watched.keys() - self._followed.keys():
@@ -184,7 +189,7 @@ class TelemetryStore(QObject):
                         each.apply(curves)
                         changed[owner] = None
             elif (owner := message["owner"]) in self._watched:
-                self._studies[owner] = message["studies"]
+                self._studies[owner], self._waiting[owner] = message["studies"], message["waiting"]
                 known = self._found.get(owner, {})
                 self._found[owner] = {label: known.get(label) or self._new_run() for label in message["labels"]}
                 changed[owner] = None

@@ -109,6 +109,13 @@ happens, so the desktop does not do it. Data flows one way:
    (`frontend/monitor/selection.py`) is a plain function from that and the newest
    data to everything on screen, and the panel draws its result.
 
+The reader also checks each training run for signs of trouble
+(`frontend/run_health.py`), at most every 20 seconds, and sends what it finds as
+the run's `warning`. A warning or error the run reported itself comes first.
+
+"All runs" (`frontend/monitor/overview.py`) lists every active run from the same
+mirrors. It reads only what is on this machine and never contacts a cluster.
+
 So a view must not read files, decode records or keep its own copy of the
 selection. Every curve of a run uses one axis: `transitions` once the run has
 logged any, and otherwise `step`; rows without it are left out of the curve.

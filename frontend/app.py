@@ -2448,6 +2448,15 @@ class Window(QMainWindow):
                              + ([replace(self._watched(pinned), owned=False, finished=True)] if pinned else []), shown)
         return self.telemetry.monitored(shown) if shown else ([], {}, False)
 
+    def run_processes(self, run):
+        """(tuning studies, label -> process, how many have not started) of any active run `monitored` asked for."""
+        if run["simulated"]:
+            return [], {}, 0
+        studies, processes, _ = self.telemetry.monitored(run["id"])
+        job_id = run["backend"].get("job_id")
+        owned = not run.get("remote") and self.jobs.job(job_id) is not None
+        return studies, processes, self.jobs.waiting_processes(job_id) if owned else self.telemetry.waiting(run["id"])
+
     def finished_processes(self, run):
         """label -> process of a finished run that `monitored` has asked for."""
         return self.telemetry.monitored(run["id"])[1]

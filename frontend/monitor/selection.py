@@ -12,7 +12,6 @@ from dataclasses import dataclass, field
 from .. import averages
 from ..live_run import RunState
 from ..method_labels import parent_trial_label
-from ..results.metrics_catalog import describe
 
 PALETTE = ("#b8bb26", "#83a598", "#fabd2f", "#d3869b", "#8ec07c", "#fe8019")
 
@@ -168,18 +167,3 @@ def by_method(runs: Mapping[str, RunState]) -> dict[str, dict[str, RunState]]:
     for name, run in runs.items():
         groups.setdefault(averages.method_of(name), {})[name] = run
     return groups
-
-
-def judged_metric(runs: Mapping[str, RunState]) -> str | None:
-    """The metric these runs are judged by: the one their configuration names, or their evaluation score."""
-    logged = dict.fromkeys(metric for run in runs.values() for metric in run.metrics)
-    for run in runs.values():
-        for named in (run.config.get("monitor_metric"), (run.config.get("tuning") or {}).get("metric")):
-            if named in logged:
-                return named
-    scores = [metric for metric in logged if describe(metric).higher_is_better]
-    for group in ("eval/", "val/", "train/"):
-        found = [metric for metric in scores if metric.startswith(group)]
-        if found:
-            return next((metric for metric in found if metric == f"{group}reward"), found[0])
-    return None

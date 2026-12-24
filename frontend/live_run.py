@@ -107,6 +107,7 @@ class RunState:
         self.system: deque[tuple[float, dict[str, float]]] = deque(maxlen=SYSTEM_SAMPLES_KEPT)
         self.events: deque[dict[str, Any]] = deque(maxlen=EVENTS_KEPT)  # reported, and derived here
         self.problem: dict[str, Any] | None = None  # the newest warning or error
+        self.warning: str | None = None  # what looks wrong in what it logged, while it trains
         self.runtime: dict[str, Any] = {}  # the policy and model the process built, once it says
         self.artifacts: list[dict[str, Any]] = []
         self.start: dict[str, Any] | None = None
@@ -131,6 +132,10 @@ class RunState:
 
     def show(self, view, curves: Iterable[tuple[str, str]]):
         """`view` draws these (metric, axis) curves from now on, and no others."""
+
+    def latest(self, metric: str) -> float | None:
+        """The value of `metric` logged last."""
+        raise NotImplementedError
 
     def rate(self) -> float | None:
         """Transitions (or steps) per second over the last minute, once there are two points to compare."""
@@ -298,6 +303,7 @@ class MirroredRun(RunState):
         super().clear()
         self._curves: dict[tuple[str, str], Points] = {}
         self._rate: float | None = None
+        self._latest: dict[str, float] = {}
 
     def apply(self, update: dict[str, Any]):
         """Take in one update from the reader (telemetry_reader.Follower.update)."""
@@ -305,7 +311,7 @@ class MirroredRun(RunState):
         if update["reset"]:
             self.clear()
         for name, value in update["state"].items():
-            setattr(self, "_rate" if name == "rate" else name, value)
+            setattr(self, f"_{name}" if name in ("rate", "latest") else name, value)
         self.metrics.update(dict.fromkeys(update["metrics"]))
         self.system.extend(update["system"])
         self.artifacts.extend(update["artifacts"])
@@ -334,6 +340,9 @@ class MirroredRun(RunState):
 
     def rate(self):
         return self._rate
+
+    def latest(self, metric):
+        return self._latest.get(metric)
 
 
 class AverageRun(RunState):

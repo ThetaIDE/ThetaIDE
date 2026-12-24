@@ -24,12 +24,12 @@ def follows(label, status):
 def synced_execution_sources(project_root, group, experiment):
     """Rebase cluster seed feeds onto the exact downloaded execution directory.
 
-    (whether any was found, [(label, folder, version, whether it ended)])"""
+    (whether any was found, [(label, folder, version, whether it ended)], how many have not started)"""
     from src.app.sites.storage import results_relative, safe_path
     relative = str(group) + '/' + str(experiment)
     manifests = safe_path(project_root, results_relative(project_root, 'executions/' + relative))
     logs = safe_path(project_root, results_relative(project_root, 'logs/' + relative))
-    found, sources = False, []
+    found, sources, waiting = False, [], 0
     for path in sorted(manifests.glob('*/manifest.json')):
         try:
             manifest = json.loads(path.read_text())
@@ -38,12 +38,13 @@ def synced_execution_sources(project_root, group, experiment):
         found = True
         for run in manifest.get('runs', []):
             label = replicate_label(manifest, run)
+            waiting += run.get('status') in ('queued', 'pending')
             if not run.get('version') or not follows(label, run.get('status')):
                 continue
             agent = str(run.get('agent') or run.get('method', 'run'))
             directory = safe_path(logs, agent)
             sources.append((label, directory, run['version'], run['status'] != 'running'))
-    return found, sources
+    return found, sources, waiting
 
 
 def trial_execution(logs_root, method, trial):

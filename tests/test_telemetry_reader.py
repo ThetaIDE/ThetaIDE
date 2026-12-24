@@ -189,7 +189,7 @@ def test_a_run_from_elsewhere_is_found_and_a_newer_sync_keeps_what_was_read(tmp_
                                            {"last_sync": sync}, False),), shown=owner)
 
     monkeypatch.setattr("src.app.pipeline.tuning_monitor.study_summaries", lambda *args, **kwargs: [])
-    monkeypatch.setattr("src.app.pipeline.execution_data.synced_execution_sources", lambda *args: (False, []))
+    monkeypatch.setattr("src.app.pipeline.execution_data.synced_execution_sources", lambda *args: (False, [], 0))
     desktop = Desktop(tmp_path)
     desktop.reader.want(monitored("first"))
     desktop.reader.step()
@@ -290,7 +290,7 @@ def test_a_finished_run_is_read_without_looking_for_its_studies(tmp_path, monkey
     folder.mkdir(parents=True)
     (folder / "events.jsonl").write_text(metric(0, 1))
     monkeypatch.setattr("src.app.pipeline.tuning_monitor.study_summaries", None)
-    monkeypatch.setattr("src.app.pipeline.execution_data.synced_execution_sources", lambda *args: (False, []))
+    monkeypatch.setattr("src.app.pipeline.execution_data.synced_execution_sources", lambda *args: (False, [], 0))
     desktop = Desktop(tmp_path)
     desktop.reader.want(Wanted(monitored=(Monitored("run", str(logs), {
         "group": "g", "experiment_id": "e", "agents": ["a"]}, {}, False, finished=True),)))

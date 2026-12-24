@@ -67,5 +67,5 @@ def test_monitor_sources_cover_every_job_of_a_launch(tmp_path):
         (executions / f'e{index}').mkdir(parents=True)
         (executions / f'e{index}/manifest.json').write_text(json.dumps({'runs': [
             {'method': method, 'agent': method, 'status': 'running', 'training_seed': index, 'version': 'version_0'}]}))
-    found, sources = synced_execution_sources(tmp_path, 'group', 'exp/' + STAMP)
+    found, sources, _ = synced_execution_sources(tmp_path, 'group', 'exp/' + STAMP)
     assert found and [label for label, *_ in sources] == ['first · seed 0', 'second · seed 1']
