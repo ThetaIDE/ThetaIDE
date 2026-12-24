@@ -62,6 +62,19 @@ The [component development guide](COMPONENT_DEVELOPMENT.md) walks through an edi
 workspace copy. Use the [cluster jobs guide](CLUSTER_JOBS.md) to configure a site,
 submit a job, and sync its results.
 
+## Screenshots
+
+`theta screenshot PANEL -o FILE.png` saves a picture of a panel, showing the current workspace, without opening the
+app. Your settings, session and jobs are left alone.
+
+```bash
+theta screenshot config --open <group>/<experiment>
+theta screenshot results --open <group>/<run> --tab Files --theme "Theta Light"
+```
+
+For a state the options cannot reach, such as an open dialog, use `preview()` and `settle()` from
+`frontend.screenshot` in a script run with `theta python`.
+
 ## Settings presets
 
 `theta preset export PATH --name NAME` writes your settings as a preset file that anyone can apply from

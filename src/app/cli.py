@@ -35,6 +35,7 @@ Workspace selection: THETA_WORKSPACE, or the nearest workspace above the current
   preset                       Export your settings as a preset, or check a preset file
   workflow GROUP/NAME          Run a saved workflow
   link KIND PATH               Create a link for a Theta viewer
+  screenshot PANEL             Save a picture of a panel without opening the app
   docs path                    Print the directory containing the guides and reference
   python, test, pip            Run Python, pytest or pip in Theta's environment
 

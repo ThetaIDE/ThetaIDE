@@ -25,6 +25,7 @@ from PyQt6.QtWidgets import (
     QDockWidget,
     QGridLayout,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QMainWindow,
     QMessageBox,
@@ -33,7 +34,6 @@ from PyQt6.QtWidgets import (
     QSplitter,
     QStyle,
     QToolButton,
-    QLabel,
     QVBoxLayout,
     QWidget,
 )
@@ -69,11 +69,11 @@ from .model import (
     Config,
     Store,
     disk_run,
-    remote_run_is_active,
     metric_points,
     metric_points_from_api,
-    reads_static_dataset,
     new_run,
+    reads_static_dataset,
+    remote_run_is_active,
     sample,
 )
 from .monitor import MonitorPanel
@@ -241,6 +241,8 @@ class Window(QMainWindow):
     workspace_requested = pyqtSignal(object)
     closed_without_workspace = pyqtSignal()
 
+    job_manager_class = JobManager
+
     def __init__(self, data_dir, progress=None, workspace=None):
         """`progress(message, fraction)` reports startup steps (the splash screen shows them)."""
         def step(message, fraction):
@@ -317,7 +319,7 @@ class Window(QMainWindow):
         self.timer.timeout.connect(self.tick)
         # Configs compose in-process and training runs as a QProcess: no server to start.
         self.backend = LocalBackend(self, isolate_validation=True, workspace=paths)
-        self.jobs = JobManager(
+        self.jobs = self.job_manager_class(
             project_root=workspace_dir,
             logs_dir=paths.results / "logs",
             store_path=paths.jobs / "jobs.db",
@@ -1631,8 +1633,9 @@ class Window(QMainWindow):
             self.menu_actions[aid] = action
 
     def install_theta_command(self):
-        from src.app.cli import install_command
         import shutil
+
+        from src.app.cli import install_command
 
         try:
             path = install_command(Path.home() / ".local" / "bin")

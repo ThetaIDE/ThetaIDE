@@ -41,6 +41,10 @@ def cli():
     try:
         if command in ("python", "test", "pip"):
             return commands.python_tool(command, args)
+        if command == "screenshot":
+            commands.select_workspace()
+            from frontend.screenshot import main as screenshot_main
+            return screenshot_main(args)
         if command in ("validate", "runs", "docs"):
             return getattr(commands, command)(args)
         if command == "workflow" and args in (["--help"], ["-h"]):
