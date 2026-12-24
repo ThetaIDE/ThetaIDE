@@ -424,7 +424,7 @@ def test_history_merge_preserves_new_runs_and_replaces_only_duplicate_transients
                  'backend': {'group': 'g', 'experiment_id': 'e'}}
     fresh = {'id': 'fresh', 'created': '2026', 'simulated': True, 'notes': 'keep these edits'}
     host = SimpleNamespace(_shutting_down=False, runs=[fresh, transient], selected=transient,
-        jobs=SimpleNamespace(replay_output=Mock()), _mark_services_ready=Mock(),
+        jobs=SimpleNamespace(replay_output=Mock()), telemetry=SimpleNamespace(report_again=Mock()), _mark_services_ready=Mock(),
         log=Mock(), refresh_runs=Mock(), reconnect_live_run=Mock(),
         monitor=SimpleNamespace(isVisible=lambda: False), plot_viewer=SimpleNamespace(isVisible=lambda: False))
     Window._history_loaded(host, [persisted, dict(fresh, notes='old notes')], [])

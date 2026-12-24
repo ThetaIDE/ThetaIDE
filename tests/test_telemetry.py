@@ -368,13 +368,12 @@ def test_live_run_reads_csv_records_without_timestamps():
 # ── The app's handlers ───────────────────────────────────────────────────────
 
 
-def test_the_app_echoes_what_active_runs_report_after_it_opened():
+def test_the_app_echoes_what_active_runs_report():
     from frontend.app import Window
 
     run, logged = {"status": "running"}, []
-    stub = types.SimpleNamespace(run_for_job=lambda job_id: run, active_runs=[run], log=logged.append, _opened_at=100.0)
-    events = [{"t": 99.0, "message": "said before the window opened"},
-              {"t": 101.0, "level": "info", "message": "New best eval/reward 9 (was 5)"},
+    stub = types.SimpleNamespace(run_for_job=lambda job_id: run, active_runs=[run], log=logged.append)
+    events = [{"t": 101.0, "level": "info", "message": "New best eval/reward 9 (was 5)"},
               {"t": 102.0, "level": "warning", "message": "losses/x is nan at step 2"}]
     Window.on_run_events(stub, "job1", "ppo", events)
     assert logged == ["◆ ppo: New best eval/reward 9 (was 5)", "⚠ ppo: losses/x is nan at step 2"]

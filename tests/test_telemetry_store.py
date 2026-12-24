@@ -122,3 +122,24 @@ def test_the_seeds_of_a_method_are_averaged_from_what_they_logged(store, tmp_pat
     with open(folder / "events.jsonl", "a") as stream:
         stream.write(metric(2, 7))
     wait_for(lambda: len(average.points("loss", "step")) == 3)
+
+
+def test_events_are_heard_once_though_the_reader_starts_over_and_again_on_request(store, stream, tmp_path):
+    def event(message, when):
+        return json.dumps({"type": "event", "t": when, "kind": "note", "level": "info", "message": message}) + "\n"
+
+    heard = []
+    store.reported.connect(lambda owner, label, events: heard.extend(each["message"] for each in events))
+    with open(stream, "a") as file:
+        file.write(event("before this window opened", 1.0))
+    store.follow("job", {"a": Source(str(tmp_path / "a"))})
+    wait_for(lambda: heard)
+    first = store._process
+    os.kill(first.processId(), signal.SIGKILL)
+    wait_for(lambda: store._process not in (None, first))
+    with open(stream, "a") as file:
+        file.write(event("new", time.time() + 60))
+    wait_for(lambda: len(heard) > 1)
+    assert heard == ["before this window opened", "new"]
+    store.report_again(["job", "unknown"])
+    assert heard[2:] == heard[:2]

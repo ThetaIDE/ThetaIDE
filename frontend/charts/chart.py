@@ -18,7 +18,6 @@ from .strokes import fill_under, stroke
 
 SPREAD, SEEDS = "spread", "seeds"  # of a point that is an average: the deviation, and of how many it is
 GROUP = 6  # curves to a picture: fewer means less to draw again, more means fewer pictures to keep
-SHADED = 12  # with more curves than this, the shading under each would only muddy the others
 MOST_GROUPS = 8  # pictures a chart keeps, however many curves it has
 REFIT_BELOW = 0.6  # a held y-axis is fitted again once the curves left on it need less than this much of it
 
@@ -386,10 +385,6 @@ class Chart(QWidget):
         picture.fill(background)
         return picture
 
-    @property
-    def _shaded(self):
-        return len(self.series) <= SHADED
-
     def _reading(self, point):
         """A point's value as the hover card writes it: an average with its deviation and how many seeds it is of."""
         text = f"{point[self.metric]:.4g}"
@@ -418,7 +413,7 @@ class Chart(QWidget):
         groups = self._curve_groups()
         # What a group's picture depends on besides its curves.
         look = (self.size(), self.devicePixelRatioF(), self.font(), tuple(current_theme()["colors"].values()), axes,
-                self.metric, self.band, self.smoothing, self.primary, self._shaded)
+                self.metric, self.band, self.smoothing, self.primary)
         finished = True
         kept = {}
         for group, curves in groups.items():
@@ -583,7 +578,7 @@ class Chart(QWidget):
         else:
             line = axes.line_of(metrics, self.metric)
             # Subtle gradient fill underneath the curve (WandB / modern telemetry look)
-            if not banded and self._shaded:
+            if not banded:
                 grad = QLinearGradient(0, area.top(), 0, area.bottom())
                 top_c = QColor(theme_color(color))
                 top_c.setAlpha(20 if self.smoothing > 0 else 28)

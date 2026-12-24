@@ -160,6 +160,7 @@ class MonitorPanel(QWidget):
         view_row.addWidget(self.yaml_button)
         self.average_button = QPushButton("Average seeds")
         self.average_button.setObjectName("monitorViewButton")
+        self.average_button.setProperty("steady", True)  # as wide on as off
         self.average_button.setCheckable(True)
         self.average_button.setChecked(True)
         self.average_button.setToolTip("One curve for each method: the mean of its seeds, with a band of ±1 standard "

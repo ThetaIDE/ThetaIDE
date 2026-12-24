@@ -31,7 +31,7 @@ SYSTEM_LABELS = {
     "threads": "Threads",
     "children": "Child processes",
 }
-HOVERED_TOGETHER = 12  # hovering lists every curve's value up to this many, and beyond it only the nearest
+HOVERED_TOGETHER = 12  # hovering averages lists each one's value up to this many, and beyond it only the nearest
 SPEED_EASING = 0.7  # share of the previous speed kept at each reading: the status strip's speed is eased
 
 
@@ -386,7 +386,7 @@ class ChartsView(QWidget):
         chart.roster, chart.on_top = tuple(self._lives), self._on_top
         chart.patient = self._scroll_viewport is not None
         chart.band = SPREAD if any(points and SPREAD in points[0] for _, points, _ in series) else None
-        chart.hover_all = 1 < len(series) <= HOVERED_TOGETHER
+        chart.hover_all = chart.band is not None and 1 < len(series) <= HOVERED_TOGETHER
         chart.empty_text = "No data for the runs shown"
         chart.set_baseline_series(behind)
         chart.set_series(series, xmax)

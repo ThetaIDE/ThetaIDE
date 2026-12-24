@@ -321,7 +321,6 @@ class Window(QMainWindow):
         self.jobs.job_output.connect(self.on_job_output)
         # What every training process has reported, read by a process of its own.
         self.telemetry = TelemetryStore(paths, self)
-        self._opened_at = time.time()
         self.jobs.sources_changed.connect(self.telemetry.follow)
         self.telemetry.reported.connect(self.on_run_events)
         self.telemetry.failed.connect(lambda reason: self.log(f"Telemetry reader stopped; restarting it. {reason}"))
@@ -1904,11 +1903,13 @@ class Window(QMainWindow):
             self.selected = None
         self.runs.extend(restored)
         self.runs.sort(key=lambda run: run.get("created", ""), reverse=True)
-        self.jobs.replay_output(job_id for run in restored if (job_id := (run.get("backend") or {}).get("job_id")))
+        jobs = [job_id for run in restored if (job_id := (run.get("backend") or {}).get("job_id"))]
+        self.jobs.replay_output(jobs)
         for error in errors:
             self.log(error)
         self.refresh_runs()
         self.reconnect_live_run()
+        self.telemetry.report_again(jobs)  # their events are heard now that the runs are known
         if self.selected is None and self.runs:
             self.selected = self.runs[0]
             if self.monitor.isVisible():
@@ -2424,14 +2425,13 @@ class Window(QMainWindow):
             run["phase"] = "plotting"
 
     def on_run_events(self, job_id, agent, events):
-        """Echo what the active runs report to the console. Not what they reported before this window opened."""
+        """Echo what the active runs report to the console."""
         run = self.run_for_job(job_id)
         if run is None or not any(r is run for r in self.active_runs):
             return
         marks = {"warning": "⚠", "error": "✖"}
         for event in events:
-            if (event.get("t") or 0) >= self._opened_at:
-                self.log(f"{marks.get(event.get('level'), '◆')} {agent}: {event.get('message', '')}")
+            self.log(f"{marks.get(event.get('level'), '◆')} {agent}: {event.get('message', '')}")
 
     def job_lives(self, job_id):
         """label -> run, for each process of a job that is training and has reported something."""

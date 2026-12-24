@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import sys
-from time import monotonic
+from time import monotonic, time
 
 from PyQt6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, pyqtSignal
 
@@ -38,6 +38,7 @@ class TelemetryStore(QObject):
         self._frames = Frames()
         self._failures = 0
         self._started_at = 0.0
+        self._reported_until = 0.0  # events up to then were reported before the reader started over
         self._closed = False
         self._telling = QTimer(self)  # many changes in one go are told once
         self._telling.setSingleShot(True)
@@ -64,6 +65,13 @@ class TelemetryStore(QObject):
     def runs(self, owner: str | None) -> dict[str, MirroredRun]:
         """label -> run, for every followed process of a job."""
         return self._runs.get(owner, {})
+
+    def report_again(self, owners):
+        """Repeat the events of these jobs: what they reported before their records were loaded went unheard."""
+        for owner in owners:
+            for label, run in self.runs(owner).items():
+                if run.events:
+                    self.reported.emit(owner, label, list(run.events))
 
     def watch(self, runs: list[Monitored], shown: str | None):
         """Look these active runs up and follow them, so that any can be shown at once; `shown` is on screen."""
@@ -150,6 +158,7 @@ class TelemetryStore(QObject):
             return
         detail = bytes(process.readAllStandardError()).decode("utf-8", errors="replace").strip()
         self._process = None
+        self._reported_until = time()
         process.deleteLater()
         if monotonic() - self._started_at > STEADY_SECONDS:
             self._failures = 0
@@ -167,8 +176,8 @@ class TelemetryStore(QObject):
                     if (run := self._find(owner, label)) is not None:
                         run.apply(update)
                         changed[owner] = None
-                    if update["events"]:
-                        self.reported.emit(owner, label, update["events"])
+                    if events := [event for event in update["events"] if (event.get("t") or 0) >= self._reported_until]:
+                        self.reported.emit(owner, label, events)
             elif "averages" in message:
                 for (owner, name), curves in message["averages"]:
                     if (each := self._averages.get(owner, {}).get(name)) is not None:
