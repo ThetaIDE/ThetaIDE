@@ -500,6 +500,11 @@ class MonitorPanel(QWidget):
             runs.append(selected)
         return runs
 
+    def runs_on_screen_first(self):
+        """Every run, beginning with the one the monitor shows."""
+        current = self._current_run()
+        return sorted(self.host.runs, key=lambda run: run is not current)
+
     @staticmethod
     def _group(run):
         return ((run or {}).get("backend") or {}).get("group")

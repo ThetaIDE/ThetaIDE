@@ -148,7 +148,7 @@ def _drain(root, own_id, *, cancel_event=None, progress=None):
             result = transfer.sync(root, request['site'], request['mode'], diagnostics=request['diagnostics'],
                                    **{key: value for key, value in request['scope'].items() if value},
                                    cancel_event=cancel_event if mine else None, progress=progress if mine else None,
-                                   waiting=lambda: transfer_output.emit('Waiting for a launch upload to finish…'))
+                                   waiting=lambda: transfer_output.emit('Waiting for another transfer to finish…'))
         except Exception as exc:
             with _queue(root) as state:
                 _find(state, request['id']).update(state='failed', error=str(exc) or type(exc).__name__,

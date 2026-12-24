@@ -1,6 +1,8 @@
 """Pull-only site controls, with network work on a dedicated background worker."""
 from __future__ import annotations
 
+from datetime import datetime
+
 from PyQt6.QtCore import QFileSystemWatcher, QObject, Qt, pyqtSignal
 from PyQt6.QtWidgets import QApplication, QHBoxLayout, QMenu, QMessageBox, QPushButton, QWidget
 
@@ -27,11 +29,22 @@ class SiteSyncRecords(QObject):
         super().__init__(parent)
         self.path = paths.root / '.thetaide' / 'site_sync.json'
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._seen = self._stamp()
+        self._seen = self.stamp()
+        self._held = False
         self._watcher = QFileSystemWatcher([str(self.path.parent)], self)
         self._watcher.directoryChanged.connect(lambda _path: self.check())
 
-    def _stamp(self):
+    def hold(self):
+        """A pull of this window's own is under way: what it records is not announced."""
+        self._held = True
+
+    def release(self, stamp):
+        """That pull is over, and `stamp` is what it left behind."""
+        self._held, self._seen = False, stamp
+        self.check()
+
+    def stamp(self):
+        """Tells one recorded sync from the next."""
         try:
             stat = self.path.stat()
         except FileNotFoundError:
@@ -40,12 +53,17 @@ class SiteSyncRecords(QObject):
 
     def check(self):
         """Emit ``recorded`` if a sync was recorded since the last check; return whether one was."""
-        stamp = self._stamp()
-        if stamp is None or stamp == self._seen:
+        stamp = self.stamp()
+        if self._held or stamp is None or stamp == self._seen:
             return False
         self._seen = stamp
         self.recorded.emit()
         return True
+
+
+def clock(last_sync):
+    """The local time of day of a recorded sync."""
+    return datetime.fromisoformat(last_sync).astimezone().strftime('%H:%M:%S')
 
 
 class SiteSyncControl(QWidget):
@@ -82,7 +100,7 @@ class SiteSyncControl(QWidget):
         previous = read_json(self.paths.root / '.thetaide/site_sync.json')
         latest = max((value.get('last_sync', '') for value in previous.values()), default='')
         if latest:
-            self.status.setText('Last synced ' + latest[11:19])
+            self.status.setText('Last synced ' + clock(latest))
             self.status.setToolTip(latest)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -275,7 +293,7 @@ class SiteSyncControl(QWidget):
                 self._finish_terminal(False)
                 QMessageBox.warning(self, 'Site Transfer', error)
                 return
-            self.status.setText(f'{site}: synced {result["last_sync"][11:19]}')
+            self.status.setText(f'{site}: synced {clock(result["last_sync"])}')
             self.status.setToolTip(str(result.get('last_sync') or result))
             self._report(site, action, result)
             self._finish_terminal(True)
@@ -316,6 +334,12 @@ class MonitorSiteSyncControl(SiteSyncControl):
     def __init__(self, parent=None, *, runs_provider, run_provider):
         self.runs_provider = runs_provider
         super().__init__('results', parent, run_provider=run_provider)
+
+    def show_update(self, text, detail):
+        """What the automatic updates did last, unless a sync is saying something."""
+        if not getattr(self, '_transferring', False):
+            self.status.setText(text)
+            self.status.setToolTip(detail)
 
     def sites(self):
         from .model import remote_run_is_active
@@ -372,7 +396,7 @@ class MonitorSiteSyncControl(SiteSyncControl):
             self._transferring = False
             self.cancel_button.hide()
             self.refresh_target()
-            failures = [(site, error)] if error else []
+            failures = [(', '.join(sites), error)] if error else []
             latest = ''
             for site, result, failure in outcomes or []:
                 if failure:
@@ -386,7 +410,7 @@ class MonitorSiteSyncControl(SiteSyncControl):
                 self.status.setToolTip('\n'.join(f'{site}: {text}' for site, text in failures))
                 QMessageBox.warning(self, 'Site Transfer', '\n\n'.join(f'{site}: {text}' for site, text in failures))
             elif latest:
-                self.status.setText(f'Synced {latest[11:19]}')
+                self.status.setText(f'Synced {clock(latest)}')
                 self.status.setToolTip(latest)
         self.backend._submit(pull_all, callback=done)
 

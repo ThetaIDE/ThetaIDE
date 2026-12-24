@@ -508,10 +508,15 @@ class Window(QMainWindow):
         self.config_tree.file_open_requested.connect(self.on_config_file_open_requested)
         self.config_tree.file_deleted.connect(self.on_config_file_deleted)
         self.config_tree.dir_deleted.connect(self.on_config_dir_deleted)
+        from .cluster_updates import ClusterUpdates
         from .site_sync import ExperimentSiteSyncControl, SiteSyncRecords
         # Syncs from any Sync control or a terminal `site sync` reload the runs once each.
         self.site_sync_records = SiteSyncRecords(self.workspace_paths, self)
         self.site_sync_records.recorded.connect(self.request_disk_runs)
+        self.cluster_updates = ClusterUpdates(
+            self.workspace_paths, lambda: self.monitor.runs_on_screen_first(), self.site_sync_records,
+            lambda: self.settings_manager.monitor_updates_cluster_runs, self)
+        self.cluster_updates.updated.connect(self.cluster_runs_updated)
         self.experiment_site_sync = ExperimentSiteSyncControl(self.config_tree, button=self.config_tree.btn_sync)
         self.experiment_site_sync.synced.connect(self.site_synced)
 
@@ -610,6 +615,7 @@ class Window(QMainWindow):
             setattr(self, name, getattr(self.monitor, name))
         self.monitor_panel = self.monitor
         self.telemetry.changed.connect(self.monitor.telemetry_changed)
+        self.cluster_updates.status_changed.connect(self.monitor.site_sync.show_update)
         self._add_panel("monitor", self.monitor_panel)
 
         # 4. Results Browser Panel: every metric of the ticked runs
@@ -2873,6 +2879,14 @@ class Window(QMainWindow):
         if hasattr(self, "results_view"):
             self.results_view.loader.list_runs()
 
+    def cluster_runs_updated(self, runs):
+        """These (group, experiment) were pulled from their cluster: list them again, and only them."""
+        def received(data, error):
+            self.disk_runs_received(data, error)
+            self.results_view.receive_run_listing(data, error)
+
+        self.backend.refresh_run_listing(runs, received)
+
     def _results_files_changed(self, data, error):
         if error or "updated_runs" not in data or data.get("removed_runs") or any(
             self.disk_entries.get((entry["group"], entry["experiment_id"])) != entry
@@ -3155,6 +3169,7 @@ class Window(QMainWindow):
                 self.persist(run)
         self.jobs.shutdown()
         self.telemetry.shutdown()
+        self.cluster_updates.shutdown()
         if hasattr(self, "plugin_manager") and self.plugin_manager is not None:
             self.plugin_manager.shutdown(check=False)
         if hasattr(self, "reloader") and self.reloader is not None:
@@ -3326,6 +3341,7 @@ def main():
     app.aboutToQuit.connect(lambda: error_log.set_reporter(None))
     window.setWindowIcon(window_icon())
     window.show()
+    window.cluster_updates.start()
     if empty is not None:
         empty.close()
     if args.startup_diagnostics:

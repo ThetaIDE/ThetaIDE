@@ -1744,6 +1744,14 @@ class SettingsView(QWidget):
         layout.addWidget(environment)
         layout.addWidget(self._build_resource_budget_card())
         layout.addWidget(self._build_run_notifications_card())
+        clusters = SettingsSection("Cluster runs")
+        self.cluster_updates_toggle = ToggleSlider(checked=self.window.settings_manager.monitor_updates_cluster_runs)
+        self.cluster_updates_toggle.setToolTip("Download the metrics and state of the cluster runs that are still "
+                                               "going, about once a minute for the one the monitor shows.")
+        self.cluster_updates_toggle.toggled.connect(
+            lambda checked: self.window.settings_manager.set("monitor", "update_cluster_runs", checked))
+        clusters.add_setting("Update them automatically", self.cluster_updates_toggle, compact=True)
+        layout.addWidget(clusters)
         return page
 
     def _build_resource_budget_card(self):

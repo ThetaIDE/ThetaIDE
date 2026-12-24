@@ -5,7 +5,7 @@ from types import SimpleNamespace
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PyQt6.QtWidgets import QApplication
 
-from frontend.site_sync import SiteSyncControl
+from frontend.site_sync import SiteSyncControl, clock
 from src.app.sites import transfer
 from src.app.workspace import WorkspacePaths
 
@@ -28,7 +28,7 @@ def test_sync_is_explicit_and_reports_completion(tmp_path, monkeypatch):
     app.processEvents()
     assert calls == [('cluster', 'metrics')]
     assert completed == ['cluster']
-    assert '12:00:00' in widget.status.text()
+    assert clock('2026-11-09T12:00:00Z') in widget.status.text()  # the time here
     assert widget.button.isEnabled()
 
 

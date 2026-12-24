@@ -25,7 +25,7 @@ def closing_window():
         findChildren=Mock(return_value=[]),
         active_runs=[],
         jobs=SimpleNamespace(shutdown=Mock()),
-        telemetry=SimpleNamespace(shutdown=Mock()),
+        telemetry=SimpleNamespace(shutdown=Mock()), cluster_updates=SimpleNamespace(shutdown=Mock()),
         tray=SimpleNamespace(remove=Mock()),
     )
 
@@ -107,6 +107,7 @@ window.save_session = Mock()
 window.active_runs = []
 window.jobs = SimpleNamespace(shutdown=Mock())
 window.telemetry = SimpleNamespace(shutdown=Mock())
+window.cluster_updates = SimpleNamespace(shutdown=Mock())
 window.tray = SimpleNamespace(remove=Mock())
 panel = QWidget(window)
 stack = QStackedWidget(panel)
