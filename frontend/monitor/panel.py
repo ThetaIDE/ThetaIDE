@@ -36,7 +36,6 @@ from ..run_legend import RunLegend
 from ..widgets import ElidedLabel, label
 from .overview import RunsOverview, summarize
 from .live_view import ChartsView, StatusStrip, SystemView, latest_problem
-from ..run_health import judged_metric
 from .selection import Focus, MonitorView, by_method, monitor_view
 
 if TYPE_CHECKING:
@@ -881,7 +880,7 @@ class MonitorPanel(QWidget):
         off = {method_of(name) for name in hidden} - {method_of(name) for name in listed.keys() - hidden}
         self.charts_view.compare_with({name: each for name, each in self._behind(view).items() if name not in off})
         self.charts_view.show_lives(listed, view.colors, self._run_is_live(self._current_run()), comparing=False,
-                                    hidden=hidden, on_top=view.on_top, first=judged_metric(view.shown))
+                                    hidden=hidden, on_top=view.on_top)
         # What a process measures of itself has no average: a seed that still trains stands in for its method.
         chosen = [next((seed for seed in view.averages[name] if seed in view.lives), None) if name in view.averages
                   else name for name in listed if name not in hidden]

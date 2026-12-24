@@ -204,7 +204,6 @@ class ChartsView(QWidget):
         self._lives: dict[str, RunState] = {}  # everything the legend lists
         self._hidden_lives: frozenset[str] = frozenset()  # those switched off in it
         self._on_top: str | None = None
-        self._first: str | None = None
         self._behind: dict[str, tuple[RunState, str]] = {}  # name -> (finished run, color), drawn dashed
         self._colors: dict[str, str] | None = None
         self._live = False
@@ -250,23 +249,21 @@ class ChartsView(QWidget):
 
     def _show_again(self):
         self.show_lives(self._lives, self._colors, self._live, comparing=self._comparing,
-                        hidden=self._hidden_lives, on_top=self._on_top, first=self._first)
+                        hidden=self._hidden_lives, on_top=self._on_top)
 
     def show_lives(self, lives: dict[str, RunState], colors: dict[str, str] | None = None, live: bool = False,
-                   *, comparing: bool | None = None, hidden=frozenset(), on_top: str | None = None,
-                   first: str | None = None):
+                   *, comparing: bool | None = None, hidden=frozenset(), on_top: str | None = None):
         """One series per entry of `lives` (label -> run), in `colors[label]` when given.
 
         `colors` is given when several runs are compared; `live` draws for a run still training: the
         x-axis fixed to its budget, a y-axis that only grows, and each curve's newest point marked. Entries
-        named in `hidden` are switched off; `on_top` is drawn over the others. The metric `first` is charted
-        full width above the rest.
+        named in `hidden` are switched off; `on_top` is drawn over the others.
         """
         for name, before in self._lives.items():
             if lives.get(name) is not before:
                 before.show(self, ())
         self._lives, self._colors, self._live = lives, colors, live
-        self._hidden_lives, self._on_top, self._first = frozenset(hidden), on_top, first
+        self._hidden_lives, self._on_top = frozenset(hidden), on_top
         everything, lives = lives, self._visible()
         self._comparing = colors is not None if comparing is None else comparing
         by_updates = any(reads_static_dataset(each.config.get("paradigm")) for each in lives.values())
@@ -298,7 +295,7 @@ class ChartsView(QWidget):
             metric: max(matches, key=lambda entry: len(entry[0]))[1] for metric in visible
             if (matches := [(name, text) for name, text in described
                             if name == metric or name.endswith("/") and metric.startswith(name)])}
-        self.grid.show_metrics(visible, empty, hero=first)
+        self.grid.show_metrics(visible, empty)
         for metric in visible:
             self.grid.card(metric)  # refresh help even when only the run configuration changed
         names = ", ".join(lives) or "no agents yet"
