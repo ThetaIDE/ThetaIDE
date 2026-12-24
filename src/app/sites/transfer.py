@@ -361,8 +361,8 @@ REMOTE_LOCK_SECONDS = 300
 def index(root, mode, execution_id=None, diagnostics=False, *, experiment=None, launch=None, known=()):
     from .maintenance import collect
     with transfer_lock(root, timeout=REMOTE_LOCK_SECONDS):
-        # Expired leases of syncs that never released them, and staging left by failed uploads.
-        collect(root, apply=True, temporary_only=True, locked=True)
+        # Expired leases and uploads, and the bundle archives of jobs that have ended.
+        collect(root, apply=True, locked=True)
         return _index(root, mode, execution_id, diagnostics, experiment=experiment, launch=launch, known=known)
 
 
@@ -498,8 +498,9 @@ def _index(root, mode, execution_id=None, diagnostics=False, *, experiment=None,
                 files.append({'path': relative, 'source': source, 'size': info.st_size,
                               'sha256': expected, 'execution_id': record['execution_id'],
                               'finalized': bool(finalized and relative in known_files)})
-        from .maintenance import LEASE_SECONDS, collect_terminated
+        from .maintenance import LEASE_SECONDS, collect_inputs, collect_terminated
         collect_terminated(root, records)
+        collect_inputs(root)
         # The lease pins only the publications this listing offers, and in them only the objects
         # it offers, so a running publisher keeps collecting its stale objects during a transfer.
         # The project lock covers the listing itself, so cleanup cannot run before the lease exists.

@@ -191,6 +191,8 @@ Restore verifies chunks and database integrity on compute, preserves completed/p
 
 After each successful full sync, Theta removes from the cluster every ended run whose results are completely downloaded and verified on this machine. The cluster rechecks before deleting; a run it refuses stays there, and the console says why. These runs are never removed automatically: a failed tuning run, because a continuation may need it; anything you synced only with `--mode metrics`; and runs on a site without an execution policy. A cleaned run can no longer be the parent of a cluster study continuation, so continue from its downloaded export instead.
 
+Every sync also frees the staged inputs and code archives that only ended jobs used, including jobs cancelled before they started.
+
 All executions publish into one work root, so they share its quota. Two execution policy limits keep it in bounds. `max_published_bytes` caps one execution's published objects (the job stops publishing when it is reached), and `max_work_bytes` (default 10 GB) refuses to stage a new execution while the work root holds more, measured at most once a minute. When a launch is refused, sync results so the cluster removes finished runs, then launch again.
 
 Clean one execution explicitly:

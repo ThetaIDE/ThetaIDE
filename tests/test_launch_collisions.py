@@ -75,6 +75,9 @@ def test_each_pushs_command_submits_that_push(cluster):
     first, second = push(root, 111), push(root, 999)
     assert first['bundle_sha256'] != second['bundle_sha256']
     assert bundle.current(remote)['bundle_sha256'] == second['bundle_sha256']
+    # A sync may drop the replaced push's archive; its command builds the archive again from the upload.
+    collect(remote, apply=True)
+    assert not (remote / transfer.ARCHIVES / (first['bundle_sha256'] + '.zip')).exists()
     for uploaded in (first, second):
         result = on_cluster(remote, 'bash', '-c', uploaded['command'])
         assert result.returncode == 0, result.stderr
@@ -95,10 +98,13 @@ def test_a_push_waits_for_a_launch_and_its_upload_outlives_activation(cluster, m
     assert bundle.current(remote)['bundle_sha256'] == second['bundle_sha256']
 
     # A sync's cleanup keeps the uploads while their leases last, and the command explains a missing one.
-    assert collect(remote, apply=True, temporary_only=True)['candidates'] == []
+    uploads = lambda: list((remote / transfer.UPLOADS).iterdir())
+    collect(remote, apply=True)
+    assert len(uploads()) == 3
     for lease in (remote / transfer.UPLOADS).glob('*/.theta-managed.json'):
         write_json(lease, {**read_json(lease), 'expires_at': 0})
-    assert len(collect(remote, apply=True, temporary_only=True)['candidates']) == 3
+    collect(remote, apply=True)
+    assert uploads() == []
     result = on_cluster(remote, 'bash', '-c', second['command'])
     assert result.returncode == 1 and result.stderr.strip() == 'This upload has expired. Push again.'
     assert submitted(remote) == []
