@@ -74,10 +74,6 @@ def safe_path(root, relative):
     return path
 
 
-class TransferBusy(RuntimeError):
-    """Another process holds the project's transfer lock."""
-
-
 @contextmanager
 def transfer_lock(root, *, waiting=None, timeout=None):
     """An OS lock releases automatically after a crash; the file is intentionally retained.
@@ -101,7 +97,7 @@ def transfer_lock(root, *, waiting=None, timeout=None):
                     fcntl.flock(stream, fcntl.LOCK_EX)
                     break
                 if deadline is None or time.monotonic() >= deadline:
-                    raise TransferBusy('Another project transfer is in progress') from exc
+                    raise RuntimeError('Another project transfer is in progress') from exc
                 time.sleep(0.5)
         try:
             yield

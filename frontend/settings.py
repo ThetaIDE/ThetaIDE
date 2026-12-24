@@ -169,10 +169,6 @@ memory_percent = 75
 max_parallel = 0
 threads_per_job = 2
 
-[monitor]
-# Download the metrics and state of the cluster runs that are still going, about once a minute.
-update_cluster_runs = true
-
 [shortcuts]
 # Application-wide keyboard shortcuts (customizable in Settings -> Hotkeys).
 zoom_in = "Ctrl++"
@@ -535,10 +531,6 @@ class SettingsManager(QObject):
     @default_text_editor.setter
     def default_text_editor(self, value: str) -> None:
         self.set("editor", "default_text_editor", value)
-
-    @property
-    def monitor_updates_cluster_runs(self) -> bool:
-        return bool(self.get("monitor", "update_cluster_runs", default=True))
 
     @property
     def confirm_delete_component(self) -> bool:

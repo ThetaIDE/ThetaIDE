@@ -198,7 +198,7 @@ def test_sync_of_a_split_launch_pulls_every_job(monkeypatch, tmp_path):
                       'members': [{'execution_id': 'first-job'}, {'execution_id': 'second-job'}]}}
     calls = []
     monkeypatch.setattr(transfer, 'sync', lambda root, site, mode, **kwargs: calls.append(
-        (site, mode, kwargs.get('launch'), kwargs.get('execution_id'))) or {'last_sync': '2026-11-22T12:00:00Z'})
+        (site, mode, kwargs.get('launch'), kwargs.get('execution_id'))) or {'last_sync': 'now'})
     control = SiteSyncControl('metrics', run_provider=lambda: run)
     control.backend._submit = lambda fn, *, callback: callback(fn(), None)
     control.refresh_target()

@@ -517,8 +517,8 @@ def _index(root, mode, execution_id=None, diagnostics=False, *, experiment=None,
         raise
 
 
-def sync(root, site, mode='metrics', *, execution_id=None, experiment=None, launch=None, diagnostics=False, cancel_event=None, progress=None, waiting=None, cleanup=True):
-    """Pull from a site, then (with `cleanup`) free its copy of every terminated execution now held here in full.
+def sync(root, site, mode='metrics', *, execution_id=None, experiment=None, launch=None, diagnostics=False, cancel_event=None, progress=None, waiting=None):
+    """Pull from a site, then free the site's copy of every terminated execution now held here in full.
 
     A busy project lock raises, unless `waiting` is given (see transfer_lock).
     `execution_id`, `experiment` or `launch` (a launch id: every job of one launch) scope the pull;
@@ -532,7 +532,7 @@ def sync(root, site, mode='metrics', *, execution_id=None, experiment=None, laun
         from .detached import reconcile
         reconcile(root, site)
         return _sync(root, site, config, mode, execution_id=execution_id, experiment=experiment, launch=launch,
-                     diagnostics=diagnostics, cancel_event=cancel_event, progress=progress, waiting=waiting, cleanup=cleanup)
+                     diagnostics=diagnostics, cancel_event=cancel_event, progress=progress, waiting=waiting)
 
 
 def known_executions(root):
@@ -597,7 +597,7 @@ def _remote_index(root, site, options, known):
         raise
 
 
-def _sync(root, site, config, mode, *, execution_id=None, experiment=None, launch=None, diagnostics=False, cancel_event=None, progress=None, waiting=None, cleanup=True):
+def _sync(root, site, config, mode, *, execution_id=None, experiment=None, launch=None, diagnostics=False, cancel_event=None, progress=None, waiting=None):
     state_path = root / '.thetaide/site_sync.json'
     scope = {'execution_id': execution_id, 'experiment': experiment, 'launch': launch}
     with transfer_lock(root, waiting=waiting):
@@ -651,7 +651,7 @@ def _sync(root, site, config, mode, *, execution_id=None, experiment=None, launc
                 try: remote(root, site, '_release', listing['generation'])
                 except Exception: pass  # Remote scratch snapshots can be released on the next visit.
         # After the release: the site refuses cleanup while a transfer lease is active.
-        cleanup = _auto_clean(root, site, config, pulled if cleanup else [])
+        cleanup = _auto_clean(root, site, config, pulled)
         prune_ledger(root)
         if cleanup['cleaned']:
             stamps = {item['execution_id']: item['remote_cleaned_at'] for item in cleanup['cleaned']}
