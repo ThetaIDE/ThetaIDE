@@ -32,6 +32,10 @@ The metric picker offers metrics logged by any of the selected sources. For each
 
 Live parameters (titles, labels, axis ranges, line width and opacity) update the chart immediately. Other parameters rebuild it in the background after a short pause. Reopening an unchanged figure draws at once from memory; new or changed runs are picked up automatically.
 
+## Reference
+
+Above the parameters, the **Reference** box lists the papers behind the figure: those of the target's algorithms, models, environments, data modules and tuner, and of the plot component itself. Each paper shows its title, authors, venue, year, DOI, links and abstract, and the components it covers. Several papers fold to their titles: click a title's arrow to show its fields. Its buttons open the PDF, open the paper's page and copy BibTeX. The button beside the box title copies the BibTeX of every paper. The box is absent when no component declares a paper. Components declare them in their manifest; see [References](../reference/REFERENCES.md).
+
 ## The figure
 
 Hover a line or point for its values. Drag to pan and scroll to zoom. Click a legend entry to highlight that method; shift-click adds more. Double-click the chart to reset zooming and highlighting. The Figure card's header has three tools:

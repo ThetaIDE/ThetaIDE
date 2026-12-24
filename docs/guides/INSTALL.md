@@ -1,7 +1,7 @@
 # Installing ThetaIDE
 
 This guide sets up the training pipeline and the desktop IDE in one virtual environment, then checks that
-both work. For a tour of the IDE once it is running, press **F1** inside it.
+both work. For a tour of the IDE once it is running, open **Help → Documentation**.
 
 ## Quick start
 
@@ -21,7 +21,8 @@ You need **Python 3.11–3.13** and **Git**.
    research; Theta turns it into a workspace for your experiments, results and notes.
 3. **Add components.** Click the globe in the sidebar to open the **Component Hub** and install
    **ThetaIDE Basics**: Stable-Baselines3, d3rlpy, Gymnasium environments and standard networks.
-4. **Run your first experiment.** Press **F1** and follow *Run your first experiment*.
+4. **Run your first experiment.** Open **Help → Documentation** and follow
+   *Run your first experiment*.
 
 The sections below cover each step in detail, other platforms, CPU-only PyTorch and troubleshooting.
 
@@ -268,8 +269,8 @@ environment with Python 3.11–3.13.
 **A run fails because an agent, model or environment is missing.** Install it from the Hub (step 4). The
 experiment's recipe names what it needs under `methods:`.
 
-**F1 does not open the documentation.** Your desktop or window manager has claimed F1 (tiling window managers
-and some laptops' media keys do). Rebind it in **Settings → Hotkeys**, or use **Help → Documentation**.
+**A shortcut does nothing.** Your desktop or window manager may have claimed it (tiling window managers and some
+laptops' media keys do). Rebind it in **Settings → Hotkeys**, or use the menu.
 
 **`pip` warns that gymnasium has no extra `accept-rom-license`.** This is harmless: Gymnasium 1.x ships the
 Atari ROMs without it.

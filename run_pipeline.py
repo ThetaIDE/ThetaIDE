@@ -32,6 +32,9 @@ def cli():
     if command == "link":
         from src.app.artifact_links import main as link_main
         return link_main(sys.argv[2:])
+    if command == "preset":
+        from src.app.settings_presets import main as preset_main
+        return preset_main(sys.argv[2:])
     if command == "workspace":
         from src.app.workspace_setup import main as workspace_main
         return workspace_main(sys.argv[2:])

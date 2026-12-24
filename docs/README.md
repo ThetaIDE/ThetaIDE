@@ -1,13 +1,13 @@
 # Documentation
 
-Start with [installation](guides/INSTALL.md), [component development](guides/COMPONENT_DEVELOPMENT.md), or the [contributor guide](../CONTRIBUTING.md). The IDE also has built-in help under **F1 → Documentation**.
+Start with [installation](guides/INSTALL.md), [component development](guides/COMPONENT_DEVELOPMENT.md), or the [contributor guide](../CONTRIBUTING.md). The IDE also has built-in help under **Help → Documentation**.
 
 Documentation is organized by purpose and shared by human contributors and coding agents. Current guidance lives in `guides/`, `reference/`, and `development/`; proposals and historical notes are kept separately.
 
 ## Guides
 
 - [Install and launch ThetaIDE](guides/INSTALL.md) — setup, local state, and the developer reload button.
-- [Run your first experiment](guides/FIRST_EXPERIMENT.md) — the CartPole walkthrough shown in F1.
+- [Run your first experiment](guides/FIRST_EXPERIMENT.md) — the CartPole walkthrough, also in the built-in help.
 - [Command-line workflows](guides/COMMAND_LINE.md) — workspaces, validation, launches, plotting, and sweeps.
 - [Develop components from the GUI or terminal](guides/COMPONENT_DEVELOPMENT.md)
 - [Create editable objectives](guides/CUSTOM_OBJECTIVES.md)
@@ -20,10 +20,12 @@ Documentation is organized by purpose and shared by human contributors and codin
 - [Use the built-in text editor](guides/TEXT_EDITOR.md)
 - [Ask the AI Assistant about runs](guides/AI_ASSISTANT.md)
 - [Watch runs and agents from the ThetaIDE TUI](guides/THETA_TUI.md) — `theta-tui`, the terminal dashboard in `frontend/tui/`.
+- [Share and apply settings presets](guides/SETTINGS_PRESETS.md) — your setup as one text file: export it, apply one from a file or Theta Hub, undo it, and publish yours.
 
 ## Reference
 
-- [Theta SDK](reference/SDK.md) — SDK 3.8: the supported `src.app.api` import surface for components and app plugins, the `PluginContext` host facade, SDK version checks and boundary enforcement.
+- [Theta SDK](reference/SDK.md) — SDK 3.12: the supported `src.app.api` import surface for components and app plugins, the `PluginContext` host facade, SDK version checks and boundary enforcement.
+- [References](reference/REFERENCES.md) — the papers a component is tied to: the manifest field, where Theta shows them, and reading them from a plugin.
 - [Discussion figure contract](reference/FIGURE_CONTRACT.md) — Vega-Lite plot components, live parameters, regeneration and storage.
 - [Layer ownership and configuration provenance](reference/LAYER_BOUNDARIES.md) — active architecture contract, source-aware resolution, the exception register and inventory command.
 - [Method execution contract v1](reference/EXECUTION_CONTRACT.md) — provider features, experience datasets (`save_dataset`), environment evaluation for offline learners, resource hints and tuner objective/pruning compatibility.

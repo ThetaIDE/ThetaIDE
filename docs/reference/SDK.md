@@ -1,4 +1,4 @@
-# Theta SDK (version 3.11)
+# Theta SDK (version 3.12)
 
 Packages import host functionality only from `src.app.api`. That covers components, app plugins and authored user packages. Everything else under `src.app` or `frontend` is private host implementation and may change without notice. The SDK became the supported surface in phase 3 of the [layer boundary plan](../archive/plans/LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md).
 
@@ -21,7 +21,7 @@ Every export is the canonical host object, so identity checks and pickles behave
 | `src.app.api.data` | Data module providers and transition datasets | `BaseDataModule`, `register_datamodule`, `DatasetReader`, `TransitionReader`, `TransitionWriter`, `dataset_dir`, `read_manifest`, `TRANSITIONS_CONTRACT`, `loader_selection`, `resolve_dataset_for_method` |
 | `src.app.api.evaluation` | Evaluator providers and environment evaluation | `register_evaluator`, `EnvironmentEvaluator` |
 | `src.app.api.plotting` | Plotter capabilities, shared figure styling and [Discussion figures](FIGURE_CONTRACT.md) | `BasePlotter`, `PanelSpec`, `QUALITATIVE_PALETTE`, `clean_label`, `get_style`, `get_style_info`, `get_method_aliases`, `get_canonical_method_name`, `moving_average`, `deep_update`, `FIGURE_CONTRACT`, `thin_xy`; figure data: `load_selected_metrics`, `metric_runs`, `Run`, `by_method`, `smooth`, `aggregate`, `final_scores`, `iqm`, `STATISTICS`, `bootstrap_interval`, `performance_profile`, `study_summaries`, `X_QUANTITIES`, `X_LABELS`, `SMOOTHING`, `BANDS`; figure specs: `vega_lite_figure`, `live_params`, `auto_text`, `zoom_param`, `legend_param`, `legend_opacity`, `hover_param`, `hover_opacity`, `color_encoding`, `VEGA_LITE_SCHEMA`, `LEGEND_POSITIONS`, `NUMBER_FORMAT` |
-| `src.app.api.packages` | [Declared cross-package exports](PLUGIN_STORAGE.md#cross-package-exports), exports a configuration names (`export://<package>/<name>`), environment resources, selected capabilities, [component references and workspace resources](COMPATIBILITY_REQUIREMENTS.md) | `provider_export`, `configured_export`, `environment_resource`, `selected_capability`, `load_selected`, `resource_entries`, `resource_entry` |
+| `src.app.api.packages` | [Declared cross-package exports](PLUGIN_STORAGE.md#cross-package-exports), exports a configuration names (`export://<package>/<name>`), environment resources, selected capabilities, [component references and workspace resources](COMPATIBILITY_REQUIREMENTS.md) | `provider_export`, `configured_export`, `environment_resource`, `selected_capability`, `load_selected`, `resource_entries`, `resource_entry`; [papers](REFERENCES.md): `component_references`, `experiment_references`, `bibtex` |
 | `src.app.api.desktop` | App plugins and contributed Qt widgets (loads Qt) | `Plugin`, `PluginManifest`, `PluginContext`, `label`, `ComboBox`, `SpinBox`, `DoubleSpinBox`, `svg_icon`, `theme_color`, `current_theme`, `typography_style`, `style_tool_button`, `refresh_tool_icons`, `FileTreeWidget`, `TreeHeaderWidget`, `DraggableToolButton`, `TreeToolbarPersistence`, `BreadcrumbTitle`, `BreadcrumbChoice`, `DocumentTabs`, `DocumentTree`, `Toast` |
 
 Scheduler components own submission, polling and cancellation. The host keeps transport, snapshots, receipts, publication and the user's resource and site policy. Start host processes with the command helpers (`provider_worker_command`, `task_worker_command`, `site_cli_command`) rather than writing host module paths. Use the `run_pipeline.py site ssh SITE` command for interactive login shortcuts.
@@ -60,7 +60,7 @@ handler. A conflicting declaration is reported. **Help → Documentation** uses
 
 ## Versioning and compatibility checks
 
-`src.app.api.SDK_VERSION` is `3.11`. Minor versions only add exports or context services; a major version may remove them.
+`src.app.api.SDK_VERSION` is `3.12`. Minor versions only add exports or context services; a major version may remove them.
 
 Every app plugin declares the range it was written for, such as `"sdk": ">=3.0,<4"`, in `plugin.json` or in its capability metadata. Before importing any plugin code, the host checks the range and refuses activation with a logged reason when it is missing, malformed or unsatisfied. All four bundled plugins declare `>=3.0,<4`.
 
@@ -83,7 +83,8 @@ Backend-specific glue, such as the SB3 post-update monitor hook, belongs to the 
 | 3.8 | Added `Sink` and `SinkContext` to `src.app.api.telemetry` for the capability kind `telemetry_sink`, the one way a package sends a run's records somewhere (see [telemetry sinks](MONITOR_CONTRACT.md#telemetry-sinks)). Added `visible` to `PluginContext.add_sidebar_tab`. It replaced the capability kind `run_logger`, the `thetaide.run_loggers` entry-point group and the experiment key `logging.backends`, which reached only Lightning runs. A package that declares a `telemetry_sink` needs `"sdk": ">=3.8,<4"`. |
 | 3.9 | A scheduler capability's `experiment_settings` apply to every experiment that runs on a site naming that scheduler (`site.scheduler`). The core config is Theta's own: a workspace's `config/config.yaml` stops composition, and workspace-wide defaults go in `config/experiment/_base.yaml`. The core no longer defines `resources`, `partition` or `consolidate`: a scheduler that reads an experiment's allocation declares it. A scheduler that declares `experiment_settings` needs `"sdk": ">=3.9,<4"`, because earlier hosts check its settings only against the core's. |
 | 3.10 | Added `knowledge` to `PluginContext.add_sidebar_tab`: a one-line description that lists the panel in the Knowledge Base, which no longer names any plugin. A plugin that passes it needs `"sdk": ">=3.10,<4"`. The arXiv Papers, TensorBoard and Zotero packages left the application for the Hub. |
-| 3.11 | Added `LaunchError` to `src.app.api.errors`, `Toast` to `src.app.api.desktop` and `PluginContext.ide_session()` for plugins that drive the IDE, such as the AI assistant and the Theta MCP Server (see [headless plugins](HEADLESS_PLUGINS.md)). A plugin that uses them needs `"sdk": ">=3.11,<4"`. |
+| 3.11 | Added the manifest field `references`, the [papers a component is tied to](REFERENCES.md), and `component_references`, `experiment_references` and `bibtex` in `src.app.api.packages`. Earlier hosts reject a manifest that declares `references`. |
+| 3.12 | Added `LaunchError` to `src.app.api.errors`, `Toast` to `src.app.api.desktop` and `PluginContext.ide_session()` for plugins that drive the IDE, such as the AI assistant and the Theta MCP Server (see [headless plugins](HEADLESS_PLUGINS.md)). A plugin that uses them needs `"sdk": ">=3.12,<4"`. |
 
 ## Enforcement
 

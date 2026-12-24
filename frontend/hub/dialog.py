@@ -72,6 +72,9 @@ SORTS = (("default", "Registry order"), ("name_asc", "Name (A–Z)"),
          ("installed_first", "Installed first"), ("uninstalled_first", "Not installed first"))
 
 
+REFERENCE_WIDTH = 560
+
+
 def _display_kind(component: HubComponent) -> str:
     kind = component.kind.lower()
     if kind == "package":
@@ -180,6 +183,7 @@ class HubComponentCard(QFrame):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._styled_for = None  # the theme the colors below were last set for
         self.child_rows = {}
+        self.references = None
         self._bulk_queue = []
         self._bulk_current = None
         self._bulk_install = False
@@ -255,6 +259,7 @@ class HubComponentCard(QFrame):
         self.act_uninstall = self._add_action(actions, "Uninstall…", "trash", lambda: self._prompt_and_uninstall())
         self.act_edit = self._add_action(actions, "Edit", "pencil", self._edit_component)
         self.act_copy = self._add_action(actions, "Create editable copy", "copy", self._deep_copy_component)
+        self.act_reference = self._add_action(actions, "Reference", "documentation", self._show_references)
         self.act_repo = self._add_action(actions, "Open repository", "open_external", self._open_repository)
         self.btn_members = None
         if self.has_members:
@@ -304,6 +309,19 @@ class HubComponentCard(QFrame):
 
     def _open_repository(self):
         QDesktopServices.openUrl(QUrl(self.component.repository))
+
+    def _show_references(self):
+        """The package's papers in a popup under the card's text."""
+        from ..reference_box import ReferenceBox
+        if self.references is not None:
+            self.references.deleteLater()
+        self.references = ReferenceBox(self.component.references, self)
+        self.references.setWindowFlags(Qt.WindowType.Popup)
+        width = max(self.width(), REFERENCE_WIDTH)
+        QWidget.layout(self.references).setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)  # grows as papers unfold
+        self.references.resize(width, 0)
+        self.references.move(self.desc_label.mapToGlobal(QPoint(0, 0)))
+        self.references.show()
 
     def _sync_members(self):
         """The packages a suite or experiment includes, each installable on its own."""
@@ -431,7 +449,7 @@ class HubComponentCard(QFrame):
         self.operation_error.setStyleSheet(f"color: {DANGER};")
         icon_colors = {(QIcon.Mode.Normal, QIcon.State.Off): "text",
                        (QIcon.Mode.Disabled, QIcon.State.Off): "disabled"}
-        for action in (self.act_uninstall, self.act_edit, self.act_copy, self.act_repo):
+        for action in (self.act_uninstall, self.act_edit, self.act_copy, self.act_reference, self.act_repo):
             action.setIcon(svg_icon(action.data(), icon_colors, size=15))
         if self.btn_members is not None:
             self.btn_members.setIcon(svg_icon("kind_package", icon_colors, size=15))
@@ -519,6 +537,7 @@ class HubComponentCard(QFrame):
         self.act_edit.setEnabled(comp.is_installed)
         self.act_copy.setVisible(self._develops and comp.kind != "experiment")
         self.act_copy.setEnabled(comp.is_installed)
+        self.act_reference.setVisible(bool(comp.references))
         self.act_repo.setVisible(bool(comp.repository))
 
         busy = self._bulk_current is not None

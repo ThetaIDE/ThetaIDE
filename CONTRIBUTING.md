@@ -117,7 +117,7 @@ Plotters are declared as capabilities in native package manifests. Bundled examp
 
 The IDE lives in `frontend/`. Self-contained features (a new sidebar tab, for example) work best as plugins:
 see `src/plugins/app/bundled/` for working examples, and the **Authoring Guide: All Component & Plugin Types**
-article in the built-in documentation (press **F1**).
+article in the built-in documentation (**Help → Documentation**).
 
 If your change affects what users see or do, update the built-in documentation in
 `src/plugins/app/bundled/documentation/content.py` in the same pull request.

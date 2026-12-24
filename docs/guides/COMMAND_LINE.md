@@ -52,3 +52,10 @@ Use `theta component --help` for inspection, configuration, export, and installa
 The [component development guide](COMPONENT_DEVELOPMENT.md) walks through an editable
 workspace copy. Use the [cluster jobs guide](CLUSTER_JOBS.md) to configure a site,
 submit a job, and sync its results.
+
+## Settings presets
+
+`theta preset export PATH --name NAME` writes your settings as a preset file that anyone can apply from
+**Settings → Workspaces**. Repeat `--group` to choose what it carries; the default leaves out the training resources,
+which suit one machine. `theta preset check FILE` reports, as JSON, whether a file is a preset Theta can apply and
+what it carries. See [settings presets](SETTINGS_PRESETS.md).

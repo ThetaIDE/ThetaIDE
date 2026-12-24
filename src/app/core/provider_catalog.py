@@ -257,7 +257,9 @@ def provider_hash(package):
         if isinstance(value,dict): return {k:stable(v) for k,v in value.items() if k not in volatile}
         if isinstance(value,list): return [stable(v) for v in value]
         return value
-    digest=hashlib.sha256(json.dumps(stable(package.manifest),sort_keys=True).encode())
+    # The papers a manifest cites change nothing a run executes.
+    manifest={k:v for k,v in package.manifest.items() if k!='references'}
+    digest=hashlib.sha256(json.dumps(stable(manifest),sort_keys=True).encode())
     for file in sorted(package.root.rglob('*')):
         if not file.is_file() or file.name=='.theta_component.json' or any(p in ('__pycache__','.git','node_modules') for p in file.parts):continue
         digest.update(file.relative_to(package.root).as_posix().encode()+b'\0'+file.read_bytes()+b'\0')

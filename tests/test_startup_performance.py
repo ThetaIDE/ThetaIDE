@@ -329,7 +329,7 @@ if saved_session:
     assert not window.start_button.isEnabled()
     assert window.compose_error == 'provider dependency unavailable'
 # Lazily built settings remain usable in any navigation order.
-for category in ('hotkeys', 'appearance', 'terminal', 'storage', 'backend', 'plugins', 'editor'):
+for category in ('hotkeys', 'appearance', 'terminal', 'workspaces', 'backend', 'plugins', 'editor'):
     window.settings_view.show_tab(category)
     assert category in window.settings_view.page_widgets
 window.close()

@@ -65,7 +65,7 @@ class TestSettingsViewStructureAndNavigation(unittest.TestCase):
         self.assertIs(self.window.settings_panel, self.settings)
 
         # Tab buttons exist in sidebar
-        expected_tabs = ["appearance", "plugins", "hotkeys", "backend", "storage"]
+        expected_tabs = ["appearance", "plugins", "hotkeys", "backend", "workspaces"]
         for tid in expected_tabs:
             self.assertIn(tid, self.settings.tab_buttons)
             self.assertIn(tid, self.settings.page_widgets)

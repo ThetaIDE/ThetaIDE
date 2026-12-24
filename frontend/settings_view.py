@@ -120,9 +120,9 @@ TAB_SPECS = [
         "icon": "editor",
     },
     {
-        "id": "storage",
-        "title": "Workspace & Storage",
-        "subtitle": "Workspace data and the settings file",
+        "id": "workspaces",
+        "title": "Workspaces",
+        "subtitle": "Workspace data, the settings file, and settings presets",
         "icon": "storage",
     },
 ]
@@ -211,7 +211,7 @@ class SettingsSideTabButton(QToolButton):
         self.setCheckable(True)
         self.setAutoRaise(True)
         self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.setText(title.replace("&", "&&"))  # a lone & is a mnemonic marker: "Workspace _Storage"
+        self.setText(title.replace("&", "&&"))  # a lone & would mark a mnemonic
         self.setToolTip(f"Configure {title}")
         self.setIconSize(QSize(SIDE_TAB_ICON + SIDE_TAB_ICON_GAP, SIDE_TAB_ICON))
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -707,7 +707,7 @@ class SettingsView(QWidget):
             "backend": self._build_backend_page,
             "terminal": self._build_terminal_page,
             "editor": self._build_editor_page,
-            "storage": self._build_storage_page,
+            "workspaces": self._build_workspaces_page,
         }
         if not lazy:
             self.build_pages()
@@ -1850,7 +1850,7 @@ class SettingsView(QWidget):
         if value:
             self.window.settings_manager.default_text_editor = value
 
-    def _build_storage_page(self) -> QWidget:
+    def _build_workspaces_page(self) -> QWidget:
         page = settings_page()
         data = SettingsSection("Workspace data")
         path = QLineEdit(str(getattr(self.window.store, "root", "Unknown")))
@@ -1864,6 +1864,10 @@ class SettingsView(QWidget):
         settings_file.add_action("Open settings.toml", self.window.open_settings_file,
                                  str(self.window.settings_manager.settings_path))
         page.layout().addWidget(settings_file)
+
+        from .presets_view import PresetBox
+        self.presets = PresetBox(self.window)
+        page.layout().addWidget(self.presets)
         return page
 
     def showEvent(self, event):
