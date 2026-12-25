@@ -101,6 +101,7 @@ class ProviderCatalog:
         self.extra_app_roots = tuple(Path(p) for p in app_roots)
         self.packages: list[Package] = []
         self.diagnostics: list[str] = []
+        self.unreadable: dict[Path, str] = {}  # package folders that cannot be used, and why
         overrides = self.paths.data_dir / "provider_overrides.json"
         inputs = self.paths.launch_inputs_snapshot()
         self.overrides = inputs["overrides"] if inputs is not None else json.loads(overrides.read_text()) if overrides.is_file() else {}
@@ -140,8 +141,10 @@ class ProviderCatalog:
                 package = Package(meta["id"], root, self._origin(root, meta), meta["version"], meta)
                 self._capabilities(package)
                 self.packages.append(package)
-            except (OSError, ValueError, TypeError, SyntaxError) as exc:
-                self.diagnostics.append(f"{path}: {exc}")
+            except Exception as exc:  # one broken package must not hide the others
+                reason = f"{path.name} is not valid JSON ({exc})" if isinstance(exc, json.JSONDecodeError) else str(exc)
+                self.unreadable[root] = reason
+                self.diagnostics.append(f"{path}: {reason}")
         for kind, group in GROUPS.items():
             for ep in _entrypoint_metadata().select(group=group):
                 dist = getattr(ep, "dist", None)

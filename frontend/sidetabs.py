@@ -512,6 +512,8 @@ class SideTabs(QWidget):
         """
         if tab_id is None:
             tab_id = icon or (short or text).lower().replace(" ", "_")
+        if tab_id in self.tabs:
+            raise ValueError(f"A panel with the ID {tab_id!r} is already in the sidebar")
         index = self.stack.addWidget(widget)
         button = DraggableTabButton(tab_id, self)
         button.setObjectName("sideTab")

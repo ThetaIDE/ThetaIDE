@@ -83,6 +83,7 @@ class HubComponent:
     # Local installation state (populated by installer)
     is_installed: bool = False
     installed_version: str | None = None
+    installed_problem: str | None = None  # why an installed package cannot be used
     installed_origin: str | None = None  # owning package's origin: hub, local_archive, bundled or user
 
     @property

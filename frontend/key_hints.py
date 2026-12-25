@@ -20,7 +20,7 @@ from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTim
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QKeySequence, QPainter, QPainterPath, QPen, QShortcut
 from PyQt6.QtWidgets import QWidget
 
-from .hotkeys import action_key_sequence
+from .hotkeys import COMMAND_BINDING, action_key_sequence
 from .settings import ACTION_BINDINGS, KEY_HINTS_BINDING
 from .theme import theme_color
 
@@ -69,6 +69,11 @@ def _pane_hints(window) -> list[KeyHint]:
             if not button.isVisible() and entry["visible"] and (bin_id := tabs.bin_of(pane_id)):
                 button = tabs.bins[bin_id]["header"]  # inside a collapsed group
             hints.append(KeyHint(keys, entry["text"], button if button.isVisible() else None, sidebar=True))
+    for context in window.plugin_manager.contexts.values():
+        for key, command_id in context.action_key_commands().items():
+            command = window.command_registry.get_command(command_id)
+            if command is not None and manager._bound_pane(key) == COMMAND_BINDING + command_id:
+                hints.append(KeyHint((action, action if key == "ACTION" else key), command.title))
     return hints
 
 

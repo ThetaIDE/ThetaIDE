@@ -163,7 +163,9 @@ implementation; it does not register a second convergence/loss/report provider.
 Workspace locks, transaction journals and implementation leases protect active
 jobs, loaded app plugins and package/config updates. Failure recovery restores
 source, modes and ownership records. A managed package with local edits is copied
-to `retained_packages` in the state directory before an update replaces it.
+to `retained_packages` in the state directory before an update replaces it, and
+so is one whose `.theta_component.json` cannot be read. The Hub stops a running
+app plugin while its package, or one it depends on, changes and then starts it again.
 Python dependency installation uses the existing workflow, outside filesystem
 rollback. No dependency solver or per-plugin environments are introduced.
 

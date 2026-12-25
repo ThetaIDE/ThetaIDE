@@ -258,6 +258,9 @@ class ExportPresetDialog(QDialog):
     def build(self) -> SettingsPreset:
         settings = self.window.settings_manager
         current = {section: settings.section(section) for group in PRESET_GROUPS for section in group.sections}
+        # Saved choices include plugins that only another workspace has.
+        current["plugins"] = {**current["plugins"], "enabled": [
+            pid for pid in settings.plugins_enabled if pid in self.window.plugin_manager.manifests]}
         return export_preset(current, name=self.name.text() or "", description=self.description.text(),
                              author=self.author.text(), groups=self.groups(),
                              custom_themes=dict(getattr(self.window.theme_manager, "custom", {})))

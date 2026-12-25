@@ -74,7 +74,7 @@ from .model import (
     sample,
 )
 from .monitor import MonitorPanel
-from .plugins import CommandRegistry, ExtensionSlotRegistry, PluginManager
+from .plugins import CommandRegistry, ExtensionSlotRegistry, Plugin, PluginManager
 from .results.panel import ResultsPanel
 from .run_notifier import RunNotifier
 from .settings import SettingsManager
@@ -237,6 +237,8 @@ class Window(QMainWindow):
     closed_without_workspace = pyqtSignal()
 
     job_manager_class = JobManager
+    _layout_held = False  # True while plugins are off only for their package to change
+    _paused_panel = None  # the panel that was open when that began, if it left
 
     def __init__(self, data_dir, progress=None, workspace=None):
         """`progress(message, fraction)` reports startup steps (the splash screen shows them)."""
@@ -277,6 +279,7 @@ class Window(QMainWindow):
         )
         self.pane_sliders = {}
         self.plugin_sliders = {}
+        self.plugin_warnings = {}
         self.workspace_paths = paths
         self._opened_at = time.time()
         workspace_dir = paths.root
@@ -299,6 +302,9 @@ class Window(QMainWindow):
             on_change_callback=self._on_hub_component_changed,
             settings_manager=self.settings_manager,
         )
+        self.hub_client.before_change = self._pause_plugins_of
+        self.hub_client.installFinished.connect(self._resume_plugins_of)
+        self.hub_client.uninstallFinished.connect(self._resume_plugins_of)
         step("Loading run history…", 0.06)
         from .run_history import RunHistoryLoader
         self.history_loader = RunHistoryLoader(self.store, self)
@@ -1048,7 +1054,10 @@ class Window(QMainWindow):
                     slider.blockSignals(True)
                     slider.setChecked(False)
                     slider.blockSignals(False)
-                self.statusBar().showMessage(f"Failed to activate plugin: {plugin_id}", 4000)
+                manifest = self.plugin_manager.manifests.get(plugin_id)
+                reason = self.plugin_manager.errors.get(plugin_id, "it is not installed")
+                self.statusBar().showMessage(f"Couldn't turn on {manifest.name if manifest else plugin_id}: {reason}", 10000)
+            self._show_plugin_error(plugin_id)
         else:
             if not self.plugin_manager.disable_plugin(plugin_id):
                 slider = self.plugin_sliders.get(plugin_id)
@@ -1060,6 +1069,7 @@ class Window(QMainWindow):
             manifest = self.plugin_manager.manifests.get(plugin_id)
             name = manifest.name if manifest else plugin_id
             self.statusBar().showMessage(f"Deactivated plugin: {name}", 4000)
+            self._show_plugin_error(plugin_id)
 
         # Extension slots update live, but rebuild the open config editor too
         # so plugin contributions are immediately reflected in its method rows.
@@ -1067,6 +1077,38 @@ class Window(QMainWindow):
         if viewer is not None and hasattr(viewer, "_render_boxes"):
             viewer._render_boxes()
         self.save_layout()
+
+    def _show_plugin_error(self, plugin_id):
+        """Say on the plugin's Settings card why it last failed to start or stop, if it did."""
+        warning = self.plugin_warnings.get(plugin_id)
+        if warning is not None:
+            reason = self.plugin_manager.errors.get(plugin_id, "")
+            warning.setText(reason)
+            warning.setVisible(bool(reason))
+
+    def _uninstall_button(self, plugin_id, tooltip):
+        button = QToolButton()
+        # Themed like the settings button: loaded plainly, its currentColor strokes draw black on dark themes.
+        trash = svg_icon("trash", {(QIcon.Mode.Normal, QIcon.State.Off): "text"})
+        button.setIcon(trash if not trash.isNull() else self.style().standardIcon(QStyle.StandardPixmap.SP_TrashIcon))
+        button.setToolTip(tooltip)
+        button.setFixedSize(28, 28)
+        button.setIconSize(QSize(16, 16))
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setStyleSheet("QToolButton { padding: 0; }")
+        button.clicked.connect(lambda _, p=plugin_id: self.uninstall_plugin_from_settings(p))
+        return button
+
+    def _create_unreadable_plugin_card(self, pid: str, reason: str):
+        from .config_panel.controls import ConfigBox
+        from .settings_controls import settings_row
+        slider = ToggleSlider(checked=self.plugin_manager.is_plugin_enabled(pid))
+        slider.setEnabled(False)
+        actions = [self._uninstall_button(pid, f"Uninstall {pid}")] if self.plugin_manager.can_uninstall(pid) else []
+        card = ConfigBox(section=pid)
+        card.add_layout(settings_row(pid, slider, actions=actions))
+        card.add_widget(label(f"Theta can't load this plugin: {reason}", "configError", wrap=True))
+        return card
 
     def _create_plugin_card(self, pid: str, manifest):
         from .config_panel.controls import ConfigBox
@@ -1081,13 +1123,9 @@ class Window(QMainWindow):
         self.plugin_sliders[pid] = slider
 
         instance = self.plugin_manager.instances.get(pid)
-        has_settings = False
-        if instance and hasattr(instance, "get_settings_widget"):
-            has_settings = True
-        elif hasattr(manifest, "extra") and isinstance(manifest.extra, dict) and manifest.extra.get("has_settings", False):
-            has_settings = True
-
-        if has_settings:
+        # The base class answers for a plugin without settings, so only an override counts.
+        if (type(instance).get_settings_widget is not Plugin.get_settings_widget if instance
+                else manifest.extra.get("has_settings", False)):
             btn_settings = QToolButton()
             btn_settings.setIcon(svg_icon("settings", {(QIcon.Mode.Normal, QIcon.State.Off): "text"}))
             btn_settings.setToolTip(f"{manifest.name} Settings")
@@ -1099,27 +1137,23 @@ class Window(QMainWindow):
             btn_settings.clicked.connect(lambda _, p=pid: self.open_plugin_settings(p))
             actions.append(btn_settings)
 
-        if not manifest.is_core:
-            btn_trash = QToolButton()
-            # Themed like the settings button: loaded plainly, its currentColor strokes draw black on dark themes.
-            trash = svg_icon("trash", {(QIcon.Mode.Normal, QIcon.State.Off): "text"})
-            btn_trash.setIcon(trash if not trash.isNull() else self.style().standardIcon(QStyle.StandardPixmap.SP_TrashIcon))
-            btn_trash.setToolTip(f"Uninstall {manifest.name}")
-            btn_trash.setFixedSize(28, 28)
-            btn_trash.setIconSize(QSize(16, 16))
-            btn_trash.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_trash.setStyleSheet("QToolButton { padding: 0; }")
-            btn_trash.clicked.connect(lambda _, p=pid: self.uninstall_plugin_from_settings(p))
-            actions.append(btn_trash)
+        if self.plugin_manager.can_uninstall(pid):
+            actions.append(self._uninstall_button(
+                pid, f"Remove the link to {manifest.name}" if self.plugin_manager.is_linked(pid)
+                else f"Uninstall {manifest.name}"))
 
         card = ConfigBox(section=pid)
         card.add_layout(settings_row(manifest.name, slider, actions=actions,
                                      help_text=manifest.description or "",
                                      tooltip=f"{manifest.name} · v{manifest.version}"))
+        self.plugin_warnings[pid] = label("", "configError", wrap=True)
+        card.add_widget(self.plugin_warnings[pid])
+        self._show_plugin_error(pid)
         return card
 
     def refresh_plugins_ui(self):
         self.plugin_sliders = {}
+        self.plugin_warnings = {}
 
         cards = getattr(self, "plugin_cards", None)
         if cards is None:
@@ -1133,17 +1167,22 @@ class Window(QMainWindow):
         plugins = sorted(self.plugin_manager.manifests.values(), key=lambda manifest: not manifest.is_core)
         for manifest in plugins:
             cards.addWidget(self._create_plugin_card(manifest.id, manifest))
-        if not plugins:
+        for pid, problem in sorted(self.plugin_manager.unreadable.items()):
+            cards.addWidget(self._create_unreadable_plugin_card(pid, problem.reason))
+        if not cards.count():
             cards.addWidget(label("No plugins installed.", "muted"))
 
     def uninstall_plugin_from_settings(self, plugin_id: str):
         if not hasattr(self, "plugin_manager"):
             return
-        manifest = self.plugin_manager.manifests.get(plugin_id)
+        manager = self.plugin_manager
+        manifest = manager.manifests.get(plugin_id)
         name = manifest.name if manifest else plugin_id
+        linked = manifest is not None and manager.is_linked(plugin_id)
         reply = QMessageBox.question(
             self,
-            "Uninstall Plugin",
+            "Remove Plugin Link" if linked else "Uninstall Plugin",
+            f"Stop using '{name}' in this workspace?\nIts folder stays where it is: {manifest.plugin_dir}" if linked else
             f"Are you sure you want to uninstall '{name}'?\nThis will remove its files and disable the plugin.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
@@ -1151,7 +1190,19 @@ class Window(QMainWindow):
         if reply != QMessageBox.StandardButton.Yes:
             return
 
-        self.plugin_manager.uninstall_plugin(plugin_id)
+        self._layout_held = True
+        try:
+            removed = manager.uninstall_plugin(plugin_id)
+        except Exception as exc:
+            self.log(f"Could not uninstall plugin {plugin_id}: {exc}")
+            self._release_layout(restore=True)
+            self.refresh_plugins_ui()
+            QMessageBox.warning(self, "Uninstall Plugin", f"{name} is still installed: {exc}")
+            return
+        self._release_layout()
+        if not removed:
+            self.statusBar().showMessage(f"{name} is still installed: it has unsaved work.", 6000)
+            return
 
         # Let the Hub refresh its installed-status badge if it's open.
         if hasattr(self, "hub_client"):
@@ -1159,7 +1210,49 @@ class Window(QMainWindow):
 
         self.refresh_plugins_ui()
         self.save_layout()
-        self.statusBar().showMessage(f"Uninstalled plugin: {name}", 4000)
+        self.statusBar().showMessage(f"Removed the link to plugin: {name}" if linked else f"Uninstalled plugin: {name}", 4000)
+
+    def _release_layout(self, *, restore=False):
+        """Save the sidebar again; ``restore`` first puts back panels that left while it was held."""
+        if restore:
+            self.load_layout()
+        self._layout_held = self.plugin_manager.paused
+
+    def _pause_plugins_of(self, package_id):
+        """Stop the plugins that run a package the Hub is about to change; ``_resume_plugins_of`` starts them again.
+
+        Returns why the package must not change now, or None.
+        """
+        panel = next((tab_id for tab_id, entry in self.tabs.tabs.items()
+                      if entry["widget"] is self.tabs.currentWidget()), None)
+        held, self._layout_held = self._layout_held, True
+        try:
+            paused = self.plugin_manager.pause_package(package_id)
+        except Exception as exc:
+            paused, refusal = False, f"A plugin that uses it could not be stopped: {exc}"
+        else:
+            refusal = None if paused else "A plugin that uses it has unsaved work. Save or close it, then try again."
+        if not self.plugin_manager.paused:
+            self._layout_held = held
+        elif panel is not None and panel not in self.tabs.tabs:
+            self._paused_panel = panel
+        return refusal
+
+    def _resume_plugins_of(self, package_id, *_):
+        manager = self.plugin_manager
+        paused = manager.resume_package(package_id)
+        if not paused:
+            return
+        self.refresh_plugins_ui()
+        for pid in paused:
+            if pid in manager.manifests and pid in manager.errors:
+                self.statusBar().showMessage(f"{manager.manifests[pid].name} did not start again: {manager.errors[pid]}", 10000)
+        if self.plugin_manager.paused:
+            return  # another package is still changing
+        self._release_layout(restore=True)
+        panel, self._paused_panel = self._paused_panel, None
+        if panel in self.tabs.tabs:
+            self.tabs.setCurrentWidget(self.tabs.tabs[panel]["widget"])
 
     def open_plugin_settings(self, plugin_id: str):
         from PyQt6.QtWidgets import QDialogButtonBox, QMessageBox, QVBoxLayout
@@ -1254,13 +1347,7 @@ class Window(QMainWindow):
             return
 
         if action == "uninstall":
-            # Deactivate any running instance before discover() prunes its manifest.
-            for pid in panels:
-                if pid in manager.instances:
-                    manager.disable_plugin(pid)
-                manager.manifests.pop(pid, None)
-                manager.enabled_states.pop(pid, None)
-            manager.save_states()
+            manager.forget(*panels)
 
         # Sync manifests with the current filesystem state.
         manager.discover()
@@ -1268,7 +1355,8 @@ class Window(QMainWindow):
         if action == "install":
             # Auto-enable if the user had it enabled before (e.g. re-installing).
             for pid in panels:
-                if pid in manager.manifests and manager.is_plugin_enabled(pid) and pid not in manager.instances:
+                if (pid in manager.manifests and manager.is_plugin_enabled(pid) and pid not in manager.instances
+                        and not manager.is_paused(pid)):
                     manager.enable_plugin(pid)
 
         self.refresh_plugins_ui()
@@ -1332,9 +1420,10 @@ class Window(QMainWindow):
         self.statusBar().showMessage("Restored default sidebar panels and order.", 4000)
 
     def save_layout(self):
-        if not hasattr(self, "settings_manager") or self._shutting_down:
+        if not hasattr(self, "settings_manager") or self._shutting_down or self._layout_held:
             # Shutdown removes each plugin's tab. That isn't the user's layout, and each save
             # rebuilt the open experiment three times, flashing its boxes as windows.
+            # Nor is it the user's layout while a plugin is off for its package to change.
             return
         try:
             order = list(self.tabs.tab_order)
