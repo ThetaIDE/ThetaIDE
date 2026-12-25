@@ -90,6 +90,7 @@ uv pip install -e ".[dev,gui]"
 | `gui` | The desktop IDE: PyQt6, PyQt6-WebEngine, PyQt6-Pdf, psutil and pywinpty (Windows) |
 | `dev` | pytest (with coverage and timeouts), ruff, mypy, pre-commit, and the Optuna test dependencies |
 | `optuna` | Optuna hyperparameter tuning and the Hydra Optuna adapter |
+| `tui` | The [terminal dashboard](THETA_TUI.md), `theta-tui`: Textual and httpx |
 | `video` | pygame, vidmaker and OpenCV for rendering and recording |
 | `all` | All of the above |
 
@@ -129,9 +130,10 @@ Press **Action + ?** to point each shortcut at its button or panel on the curren
 In the Terminal, Action goes to the shell. Press **Command+Control+B** (**Meta+Ctrl+B** on Windows and Linux) instead to
 use the same shortcuts there, or choose another key under **Settings → Hotkeys → Terminal action key**.
 
-Installing the package also adds two commands: `theta-ide` opens the desktop, and `theta` is
-`run_pipeline.py` (experiments, `theta component …` and `theta site …`). Neither needs the repository as its
-working directory.
+Installing the package also adds three commands: `theta-ide` opens the desktop, `theta` is
+`run_pipeline.py` (experiments, `theta component …` and `theta site …`), and `theta-tui` opens the
+[terminal dashboard](THETA_TUI.md), which needs the `tui` extra and the **Theta MCP Server** plugin. None needs
+the repository as its working directory.
 
 On macOS and Linux, **Theta → Install 'theta' Command…** links the app's command into `~/.local/bin`. Add
 that folder to your shell's `PATH` if needed. The embedded terminal uses the app's virtual environment by

@@ -12,7 +12,7 @@ git clone https://github.com/<your-username>/Theta-IDE.git
 cd Theta-IDE
 python3.11 -m venv venv                   # CI uses Python 3.11
 source venv/bin/activate
-pip install -e ".[dev,gui]"
+pip install -e ".[dev,gui,tui]"
 pre-commit install
 ```
 

@@ -124,7 +124,7 @@ def validate_native_package(meta, source):
                 if not any(factory == root or factory.is_relative_to(root) for root in declared):
                     raise ValueError('Contribution factory is outside declared payload')
         from src.app.core.provider_catalog import kind_name
-        if kind_name(cap['kind']) not in {'scheduler','site','monitor','model','algorithm','env','datamodule','evaluator','plotter','tuner','objective','component','plugin','telemetry_sink'}:
+        if kind_name(cap['kind']) not in {'scheduler','site','monitor','model','algorithm','env','datamodule','evaluator','plotter','tuner','objective','component','plugin','telemetry_sink','headless'}:
             raise ValueError(f"Unknown capability kind: {cap['kind']}")
         if file.suffix == '.json' and cap['kind'] != 'objective':
             raise ValueError('Only objective capabilities use JSON entry points')

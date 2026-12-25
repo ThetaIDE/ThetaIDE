@@ -61,13 +61,19 @@ video = [
     "vidmaker",
     "opencv-python",
 ]
+# The terminal dashboard (theta-tui, or python -m frontend.tui)
+tui = [
+    "textual>=8.2,<9",
+    "httpx>=0.28,<1",
+]
 all = [
-    "theta-ide[dev,gui,video]",
+    "theta-ide[dev,gui,video,tui]",
 ]
 
 # ── Package discovery ────────────────────────────────────────
 [project.scripts]
 theta = "run_pipeline:cli"
+theta-tui = "frontend.tui.__main__:main"
 
 [project.gui-scripts]
 theta-ide = "frontend.__main__:launch"

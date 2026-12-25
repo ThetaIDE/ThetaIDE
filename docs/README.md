@@ -16,11 +16,13 @@ Start with [installation](guides/INSTALL.md), [component development](guides/COM
 - [Create figures and write discussions](guides/DISCUSSION.md) — figures, discussion text, and LaTeX reports and presentations with a live PDF preview and Discussion figures included by name.
 - [Open artifacts with Theta links](guides/THETA_LINKS.md) — link to plots, documents, and run artifacts from chat.
 - [Use the built-in text editor](guides/TEXT_EDITOR.md)
+- [Ask the AI Assistant about runs](guides/AI_ASSISTANT.md)
+- [Watch runs and agents from the ThetaIDE TUI](guides/THETA_TUI.md) — `theta-tui`, the terminal dashboard in `frontend/tui/`.
 - [Share and apply settings presets](guides/SETTINGS_PRESETS.md) — your setup as one text file: export it, apply one from a file or Theta Hub, undo it, and publish yours.
 
 ## Reference
 
-- [Theta SDK](reference/SDK.md) — SDK 3.11: the supported `src.app.api` import surface for components and app plugins, the `PluginContext` host facade, SDK version checks and boundary enforcement.
+- [Theta SDK](reference/SDK.md) — SDK 3.15: the supported `src.app.api` import surface for components and app plugins, the `PluginContext` host facade, SDK version checks and boundary enforcement.
 - [References](reference/REFERENCES.md) — the papers a component is tied to: the manifest field, where Theta shows them, and reading them from a plugin.
 - [Discussion figure contract](reference/FIGURE_CONTRACT.md) — Vega-Lite plot components, live parameters, regeneration and storage.
 - [Layer ownership and configuration provenance](reference/LAYER_BOUNDARIES.md) — active architecture contract, source-aware resolution, the exception register and inventory command.
@@ -36,6 +38,7 @@ Start with [installation](guides/INSTALL.md), [component development](guides/COM
 - [Pipeline and component service API](reference/API.md)
 - [Provider packages, storage, and ownership](reference/PLUGIN_STORAGE.md) — package format v3, profile resolution and declared cross-package exports.
 - [Data loader ownership and selection](reference/DATA_LOADER_CONTRACT.md) — including `theta.transitions/v1` transition datasets and their run-implied address.
+- [Headless plugins: the daemon host contract](reference/HEADLESS_PLUGINS.md) — how a plugin runs in `python -m frontend.daemon` without a window.
 - [Experiment monitor contract](reference/MONITOR_CONTRACT.md) — declarations, hover descriptions, nested chart sections, and stream selection.
 - [The config language and its verifier](reference/CONFIG_LANGUAGE.md) — every setting an experiment may use, where components declare theirs, and how problems are reported.
 - [Configuration parameter form conventions](reference/CONFIG_PARAMETER_FORMS.md)

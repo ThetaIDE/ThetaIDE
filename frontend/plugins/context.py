@@ -73,6 +73,17 @@ class PluginContext:
         """True when the user enabled the plugin now, False when restoring saved state."""
         return self._activated_explicitly
 
+    def ide_session(self) -> Any:
+        """The IDE session: the window-shaped surface of runs, the selected experiment and its validation,
+        launching (``queue_current``), the job runner and the Hub client.
+
+        It is the object the ThetaIDE daemon hands headless plugins as ``session`` (a ``HeadlessSession``), so a
+        plugin that drives the IDE uses one code path with or without a window. Its attributes are duck-typed
+        and versioned with the IDE, not the SDK: probe optional ones with ``getattr``. Prefer this context's own
+        services where one exists.
+        """
+        return self._window
+
     def parent_widget(self) -> Optional[QWidget]:
         """Host widget to parent dialogs and Qt objects to. Treat it as an opaque QWidget."""
         return self._window if isinstance(self._window, QWidget) else None
