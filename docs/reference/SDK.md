@@ -1,4 +1,4 @@
-# Theta SDK (version 3.9)
+# Theta SDK (version 3.15)
 
 Packages import host functionality only from `src.app.api`. That covers components, app plugins and authored user packages. Everything else under `src.app` or `frontend` is private host implementation and may change without notice.
 
@@ -7,7 +7,7 @@ Every export is the canonical host object, so identity checks and pickles behave
 | Module | Use | Exports |
 | --- | --- | --- |
 | `src.app.api.workspace` | Selected workspace; guarded edits | `WorkspacePaths`, `implementation_edit` |
-| `src.app.api.errors` | Actionable configuration errors (`ValueError`) | `ConfigurationError` |
+| `src.app.api.errors` | Actionable configuration errors (`ValueError`) and refused launches | `ConfigurationError`, `LaunchError` |
 | `src.app.api.config` | Recipes, editable profiles and [compatibility findings](COMPATIBILITY_REQUIREMENTS.md) | `compose_experiment`, `parse_methods_dict`, `ConfigurationFiles`, `compatibility` |
 | `src.app.api.execution` | Algorithm adapters ([execution contract](EXECUTION_CONTRACT.md)), engines, worker processes, interpreters, resource admission | `RunResult`, `TrainingCancelled`, `algorithm_selection`, `execute_backend`, `resolve_engine`, `provider_worker_command`, `PROVIDER_WORKER_MODULE`, `task_worker_main`, `task_worker_command`, `TASK_WORKER_MODULE`, `saved_run_id`, `get_python_executable`, `ProcessOutput`, `kill_process_tree`, `cancellation_requested`, `ResourcePool`, `host_capacity`, `workload_estimate`, `uses_accelerator` |
 | `src.app.api.tuning` | [Portable tuner execution](TUNER_EXECUTION_CONTRACT.md), objectives, trial artifacts | `ObjectiveResult`, `ObjectiveProgress`, `RunResult`, `TrialResults`, `TunerExecutionPlan`, `TunerArtifact`, `TunerLaunchBindings`, `prepare_plan`, `launch_bindings`, `apply_overrides`, `record_plan`, `record_config`, `record_overrides`, `sqlite_snapshot`, `check_artifact_admission`, `request_artifact_snapshot`, `commit_artifact`, `objective_metric`, `objective_value`, `trial_log_version`, `trial_checkpoint_dir`, `trial_checkpoint_dir_from_config`, `finish_trial_runs`, `trial_monitor`, `tuning_enabled` |
@@ -22,7 +22,7 @@ Every export is the canonical host object, so identity checks and pickles behave
 | `src.app.api.evaluation` | Evaluator providers and environment evaluation | `register_evaluator`, `EnvironmentEvaluator` |
 | `src.app.api.plotting` | Plotter capabilities, shared figure styling and [Discussion figures](FIGURE_CONTRACT.md) | `BasePlotter`, `PanelSpec`, `QUALITATIVE_PALETTE`, `clean_label`, `get_style`, `get_style_info`, `get_method_aliases`, `get_canonical_method_name`, `moving_average`, `deep_update`, `FIGURE_CONTRACT`, `thin_xy`; figure data: `load_selected_metrics`, `metric_runs`, `Run`, `by_method`, `smooth`, `aggregate`, `final_scores`, `iqm`, `STATISTICS`, `bootstrap_interval`, `performance_profile`, `study_summaries`, `X_QUANTITIES`, `X_LABELS`, `SMOOTHING`, `BANDS`; figure specs: `vega_lite_figure`, `live_params`, `auto_text`, `zoom_param`, `legend_param`, `legend_opacity`, `hover_param`, `hover_opacity`, `color_encoding`, `VEGA_LITE_SCHEMA`, `LEGEND_POSITIONS`, `NUMBER_FORMAT` |
 | `src.app.api.packages` | [Declared cross-package exports](PLUGIN_STORAGE.md#cross-package-exports), exports a configuration names (`export://<package>/<name>`), environment resources, selected capabilities, [component references and workspace resources](COMPATIBILITY_REQUIREMENTS.md) | `provider_export`, `configured_export`, `environment_resource`, `selected_capability`, `load_selected`, `resource_entries`, `resource_entry`; [papers](REFERENCES.md): `component_references`, `experiment_references`, `bibtex` |
-| `src.app.api.desktop` | App plugins and contributed Qt widgets (loads Qt) | `Plugin`, `PluginManifest`, `PluginContext`, `label`, `ComboBox`, `SpinBox`, `DoubleSpinBox`, `svg_icon`, `theme_color`, `current_theme`, `typography_style`, `style_tool_button`, `refresh_tool_icons`, `FileTreeWidget`, `TreeHeaderWidget`, `DraggableToolButton`, `TreeToolbarPersistence`, `BreadcrumbTitle`, `BreadcrumbChoice`, `DocumentTabs`, `DocumentTree` |
+| `src.app.api.desktop` | App plugins and contributed Qt widgets (loads Qt) | `Plugin`, `PluginManifest`, `PluginContext`, `label`, `ComboBox`, `SpinBox`, `DoubleSpinBox`, `svg_icon`, `theme_color`, `current_theme`, `typography_style`, `style_tool_button`, `refresh_tool_icons`, `FileTreeWidget`, `TreeHeaderWidget`, `DraggableToolButton`, `TreeToolbarPersistence`, `BreadcrumbTitle`, `BreadcrumbChoice`, `DocumentTabs`, `DocumentTree`, `Toast` |
 
 Scheduler components own submission, polling and cancellation. The host keeps transport, snapshots, receipts, publication and the user's resource and site policy. Start host processes with the command helpers (`provider_worker_command`, `task_worker_command`, `site_cli_command`) rather than writing host module paths. Use the `run_pipeline.py site ssh SITE` command for interactive login shortcuts.
 
@@ -32,7 +32,7 @@ Discussion passes the selected experiment or stamped run's full result identity 
 
 ## App plugin host facade
 
-`Plugin.activate(context)` receives a `PluginContext`. Use its services, never attributes of the host window. Everything registered through the context is withdrawn when the plugin is disabled, also when its `deactivate` raises. If `activate` raises, the same happens, `deactivate` is not called, and **Settings → Plugins** shows the message. The context does not expose the host window.
+`Plugin.activate(context)` receives a `PluginContext`. Use its services, never attributes of the host window. Everything registered through the context is withdrawn when the plugin is disabled, also when its `deactivate` raises. If `activate` raises, the same happens, `deactivate` is not called, and **Settings → Plugins** shows the message. The context does not expose the host window as such; `ide_session()` is the one window-shaped surface, for plugins that drive the IDE as a user would.
 
 | Services | Use |
 | --- | --- |
@@ -48,6 +48,7 @@ Discussion passes the selected experiment or stamped run's full result identity 
 | `hub_components`, `add_hub_index_listener`, `remove_hub_index_listener` | Read the Component Hub index (`id`, `name`, `kind`, `tags`, `description`) and follow updates |
 | `tree_toolbar_store` | Persistence for `TreeToolbarPersistence` widgets, limited to the shared tree-toolbar settings section |
 | `get_current_experiment`, `get_active_config_path`, `add_experiment_change_listener`, `open_settings`, `open_component_hub`, `log`, `show_status_message`, `mark_startup` | Follow the open experiment, open host pages and report to the user |
+| `ide_session` | The IDE session that runs, selects, validates and launches experiments (`queue_current`), and holds the job runner and Hub client. Its attributes are versioned with the IDE, not the SDK: probe optional ones with `getattr`, and prefer a context service where one exists |
 
 To make a command available before its plugin is active, declare its ID in the
 `commands` list in the app-plugin metadata. Register the same ID with
@@ -59,7 +60,7 @@ handler. A conflicting declaration is reported. **Help → Documentation** uses
 
 ## Versioning and compatibility checks
 
-`src.app.api.SDK_VERSION` is `3.14`. Minor versions only add exports or context services; a major version may remove them.
+`src.app.api.SDK_VERSION` is `3.15`. Minor versions only add exports or context services; a major version may remove them.
 
 Every app plugin declares the range it was written for, such as `"sdk": ">=3.0,<4"`, in `plugin.json` or in its capability metadata. Before importing any plugin code, the host checks the range and refuses activation with a logged reason when it is missing, malformed or unsatisfied. All four bundled plugins declare `>=3.0,<4`.
 
@@ -86,6 +87,7 @@ Backend-specific glue, such as the SB3 post-update monitor hook, belongs to the 
 | 3.12 | Added `files` to a `workspace_resources` declaration: the [files every entry must hold](COMPATIBILITY_REQUIREMENTS.md#workspace-resources). Earlier hosts reject a manifest that declares it. |
 | 3.13 | Added `icon_options` to `PluginContext.add_sidebar_tab`: icons the user can choose from for the panel. A plugin that passes it needs `"sdk": ">=3.13,<4"`. |
 | 3.14 | A site package ships a blank `_user.yaml` for [one person's settings](SCHEDULER_CONTRACT.md), and its `connection.ssh_config` may be a `package://` resource. A package that uses either needs `"sdk": ">=3.14,<4"`. |
+| 3.15 | Added `LaunchError` to `src.app.api.errors`, `Toast` to `src.app.api.desktop` and `PluginContext.ide_session()` for plugins that drive the IDE, such as the AI assistant and the Theta MCP Server. A plugin that uses them needs `"sdk": ">=3.15,<4"`. |
 
 ## Enforcement
 

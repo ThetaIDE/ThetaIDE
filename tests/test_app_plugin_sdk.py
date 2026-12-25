@@ -297,7 +297,34 @@ def test_dock_and_hotkey_services_follow_settings_and_cleanup(qapp, tmp_path):
 
 def test_sdk_3_requirements_are_satisfied():
     from src.app.api import SDK_VERSION, sdk_requirement_error
-    assert SDK_VERSION == "3.14"
+    assert SDK_VERSION == "3.15"
     assert sdk_requirement_error(">=3.0,<4") is None
     assert sdk_requirement_error(">=3.1,<4") is None
     assert "requires Theta SDK" in sdk_requirement_error(">=2.4,<3")  # 3.0 removed the source snapshot exports
+
+
+def test_sdk_3_15_exports_launch_errors_toasts_and_the_ide_session():
+    from src.app.api import desktop, errors
+    from src.app.services.config_service import LaunchError
+    from frontend.toast import Toast
+    from frontend.plugins.context import PluginContext
+    assert errors.LaunchError is LaunchError and desktop.Toast is Toast
+    assert issubclass(LaunchError, Exception) and LaunchError("taken", conflict=True).conflict
+    window = object()
+    context = PluginContext("orbit", window, Path("unused.json"))
+    assert context.ide_session() is window
+
+
+def test_the_window_says_where_a_runs_output_is_or_why_there_is_none(tmp_path):
+    """Plugins that drive the IDE read a run's output through the session."""
+    from types import SimpleNamespace
+    from frontend.app import Window
+    jobs = SimpleNamespace(jobs_dir=tmp_path, log_lines=lambda job_id: ["live"] if job_id == "j1" else [])
+    window = SimpleNamespace(jobs=jobs)
+    (tmp_path / "j2.log").write_text("epoch 1\nepoch 2\n", encoding="utf-8")
+    read = lambda run: Window.log_lines_for_run(window, run)  # noqa: E731
+    assert read({"backend": {"job_id": "j1"}}) == (["live"], "")
+    assert read({"backend": {"job_id": "j2"}}) == (["epoch 1", "epoch 2"], "")
+    assert read({"backend": {"job_id": "j3"}}) == ([], "No output was saved for this run (j3.log is missing).")
+    assert "outside ThetaIDE" in read({"backend": {}})[1]
+    assert "no pipeline output" in read({"simulated": True})[1]

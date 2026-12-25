@@ -15,6 +15,8 @@ Document navigation
 File trees and archives
     Activity timestamps and cache invalidation for workspace file trees, and
     ``copy_entry`` for staging a file or folder in the workspace archive.
+Notifications
+    ``Toast`` (an in-window notification card; add it to the host's toast stack)
 Shared tree toolbars (persist through ``PluginContext.tree_toolbar_store()``)
     ``FileTreeWidget``, ``FileTreeItem``, ``TreeHeaderWidget``, ``DraggableToolButton``, ``TreeToolbarPersistence``
 """
@@ -50,6 +52,7 @@ _EXPORTS = {
     "FileTreeWidget": "frontend.tree_tools:FileTreeWidget",
     "DraggableToolButton": "frontend.tree_tools:DraggableToolButton",
     "TreeToolbarPersistence": "frontend.tree_tools:TreeToolbarPersistence",
+    "Toast": "frontend.toast:Toast",
 }
 __all__ = sorted(_EXPORTS)
 __getattr__, __dir__ = lazy_exports(__name__, _EXPORTS)
