@@ -2,8 +2,6 @@
 
 Start with [installation](guides/INSTALL.md), [component development](guides/COMPONENT_DEVELOPMENT.md), or the [contributor guide](../CONTRIBUTING.md). The IDE also has built-in help under **Help → Documentation**.
 
-Documentation is organized by purpose and shared by human contributors and coding agents. Current guidance lives in `guides/`, `reference/`, and `development/`; proposals and historical notes are kept separately.
-
 ## Guides
 
 - [Install and launch ThetaIDE](guides/INSTALL.md) — setup, local state, and the developer reload button.
@@ -24,7 +22,7 @@ Documentation is organized by purpose and shared by human contributors and codin
 
 ## Reference
 
-- [Theta SDK](reference/SDK.md) — SDK 3.12: the supported `src.app.api` import surface for components and app plugins, the `PluginContext` host facade, SDK version checks and boundary enforcement.
+- [Theta SDK](reference/SDK.md) — SDK 3.15: the supported `src.app.api` import surface for components and app plugins, the `PluginContext` host facade, SDK version checks and boundary enforcement.
 - [References](reference/REFERENCES.md) — the papers a component is tied to: the manifest field, where Theta shows them, and reading them from a plugin.
 - [Discussion figure contract](reference/FIGURE_CONTRACT.md) — Vega-Lite plot components, live parameters, regeneration and storage.
 - [Layer ownership and configuration provenance](reference/LAYER_BOUNDARIES.md) — active architecture contract, source-aware resolution, the exception register and inventory command.
@@ -60,77 +58,17 @@ Documentation is organized by purpose and shared by human contributors and codin
 
 ## Plans
 
-Proposals, intended behavior and remaining work, by kind. Consult the current guides, reference and implementation status above for supported behavior. Move a plan to [`archive/plans/`](#archived-plans) once it is done.
+Proposals and remaining work. Delete a plan once it is done; Git keeps it.
 
-- [Workflows plan](plans/development/WORKFLOWS_PLAN.md) — in progress: experiments as nodes, component-agnostic connections with derived ports, run selection and middleware, a local engine, and the online → offline comparison as the first target (group `Workflows Dev`).
-- [Discussion figures enhancement plan](plans/development/DISCUSSION_FIGURES_ENHANCEMENT_PLAN.md) — Phases 1–4 implemented (pickers, figure management, grouped parameters, eight figure types, interaction). Reports are now LaTeX documents (see the [Discussion guide](guides/DISCUSSION.md#reports-and-presentations)), and figures export as vector PDF for them; standalone SVG/PNG/CSV export and cross-target figures remain.
-- [Mechanistic monitoring roadmap](plans/development/MECHANISTIC_MONITORS_ROADMAP.md) — remaining work after the initial foundation.
-- [Workspaces and a downloadable app](plans/development/WORKSPACES_AND_DISTRIBUTION_PLAN.md) — proposed: workspaces as folders picked in Finder, the app as a read-only wrapper, agents working in the workspace through the `theta` CLI and generated guidance, and the path to a signed macOS app.
-- [Workspace organization](plans/development/WORKSPACE_ORGANIZATION_PLAN.md) — proposed on-disk layout, file ownership, editor workflows, and rollout.
+- [Workflows plan](plans/development/WORKFLOWS_PLAN.md)
+- [Discussion figures enhancement plan](plans/development/DISCUSSION_FIGURES_ENHANCEMENT_PLAN.md)
+- [Mechanistic monitoring roadmap](plans/development/MECHANISTIC_MONITORS_ROADMAP.md)
+- [Workspaces and a downloadable app](plans/development/WORKSPACES_AND_DISTRIBUTION_PLAN.md)
+- [Workspace organization](plans/development/WORKSPACE_ORGANIZATION_PLAN.md)
+- [Sweep dashboard gaps against Optuna's](plans/development/OPTUNA_DASHBOARD_GAPS.md)
 
-## Reports
+## Adding documentation
 
-- [PPO tuning Hub release](reports/PPO_TUNING_HUB_RELEASE_20261130.md) — five production releases, live verification, and remaining release work.
+Everything in `docs/` ships publicly, describes Theta as it is now for any user, and uses neutral examples. Notes about your own research, data and clusters go in your workspace's `docs/`, or in the `docs/` folder of the component they describe.
 
-- [Discussion panel verification](reports/DISCUSSION_PANEL_VERIFICATION_20261117.md) — focused tests, stamped-run isolation and pending native visual acceptance.
-
-- [Package format v3 Hub release](reports/V3_HUB_RELEASE_20261116.md) — the published 34-package batch (SDK 3.1): commits, feeds, archive hashes, Pages deployment and what was verified before publishing.
-- [Optuna 1.1.1 Hub release](reports/OPTUNA_HUB_RELEASE_20261116.md) — production feeds, archive hash, successful deployment and real Hub-card installation verification.
-
-- [UI refinement verification](reports/UI_REFINEMENTS_VERIFICATION_20261115.json) — focused form, Monitor/Results, terminal/navigation and native BlendRL checks; visual review and known failures.
-
-- [Phase 5c verification evidence](reports/LAYER_BOUNDARY_PHASE5C_VERIFICATION_20261115.json) — full per-file comparison against 5b, sandbox reruns, counts and remaining failure IDs.
-
-- [Layer boundary implementation history](reports/LAYER_BOUNDARY_HISTORY_20261115.md) — dated evidence for phases 0–4 (2026-11-13 to 11-15): commits, test counts and reasoning; superseded where later decisions differ.
-- [Installed layer-boundary distribution evidence](reports/LAYER_BOUNDARY_DISTRIBUTION_20261113.json) — artifact hashes, bundled inventory, dependency versions, external-workspace/worker agreement and relocated checkpoint reload.
-- [Phase 6 installed distribution evidence](reports/LAYER_BOUNDARY_PHASE6_DISTRIBUTION_20261116.json) — installed `theta`/`theta-ide` entry points, SB3 installed and trained from an external workspace by the CLI and by the desktop's job manager.
-- [Compatibility requirements verification](reports/COMPATIBILITY_REQUIREMENTS_VERIFICATION_20261116.json) — full per-file run after the compatibility change (no new failure IDs), package integration and the installed-distribution probe against the release.
-- [Phase 7 verification](reports/LAYER_BOUNDARY_PHASE7_VERIFICATION_20261116.json) — full per-file run after phases 5d–7: totals, failure IDs, the eight UI-batch failures confirmed at `9a3870e`, and earlier IDs now passing.
-
-- [IDE, plugin, and user layer boundary audit](reports/LAYER_BOUNDARY_AUDIT_20261113.md) — ownership gaps in `in/`, execution, desktop extensions, package APIs, distribution, and remote snapshots.
-
-- [Configuration panel architecture audit](reports/CONFIG_PANEL_AUDIT_20261113.md) — shared-control adoption gaps, column/nesting fragility, correctness findings, and verification baseline.
-
-- [Desktop startup regression and post-launch crash](reports/STARTUP_REGRESSION_20261114.md) — site-sync polling and per-call config resolvers on the layer-boundary branch.
-- [Desktop startup investigation](reports/STARTUP_PERFORMANCE_20261112.md)
-- [Config panel verification, November 2026](reports/CONFIG_PANEL_VERIFICATION_20261113.md)
-- [Monitor responsiveness investigation](reports/MONITOR_PERFORMANCE_20261112.md)
-- [Frontend performance diagnosis](reports/FRONTEND_PERFORMANCE_DIAGNOSIS_20261111.md)
-- [Sweep dashboard comparison](reports/OPTUNA_DASHBOARD_GAPS.md)
-- [Results browser requirements report (PDF)](reports/results_browser_must_haves_report.pdf)
-
-## Archive
-
-Historical context for earlier ThetaIDE work; commands and paths in these documents may refer to former projects.
-
-- [Layer boundary implementation status](archive/LAYER_BOUNDARY_IMPLEMENTATION_STATUS.md) — November 2026 closeout, repository revisions and verification.
-- [Project organization and workspace separation proposal](archive/PROJECT_ORGANIZATION_PLAN.md) — superseded by the layer boundary plan.
-- [Local component development status](archive/LOCAL_COMPONENT_DEVELOPMENT_STATUS.md) — the pre-v3 checkout layout.
-- [Configuration integration and training monitor change log](archive/CHANGES_M0_config_integration.md)
-
-### Archived plans
-
-Completed development plans, kept for their decisions and reasoning. Each starts with a note linking to the current behavior.
-
-- [IDE, plugin, and user layer implementation plan](archive/plans/LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md) — confirmed decisions (no legacy support, generic rejection, results in `src/usr/results`), phases 0–7. [Phase 4: retire `in/`](archive/plans/LAYER_BOUNDARY_PHASE4_PLAN.md); [phase 5: results in `src/usr/results` and explicit bundles](archive/plans/LAYER_BOUNDARY_PHASE5_PLAN.md).
-- [Compatibility requirements plan](archive/plans/COMPATIBILITY_REQUIREMENTS_PLAN.md) — components declare compatibility (`requires` at `block` or `warn` level, `provides`, `preflight`); paradigms describe only themselves.
-- [Config panel refactor plan](archive/plans/CONFIG_PANEL_REFACTOR_PLAN.md) — shared parameter rows, explicit layout regions, typed document edits, and staged section migration.
-- [UI refinements during the layer refactor](archive/plans/UI_REFINEMENTS_20261115.md) — config forms, Monitor/Results consolidation, retired panels and terminal shell controls.
-- [Discussion panel plan](archive/plans/DISCUSSION_PANEL_PLAN.md) — per-experiment figures and discussion text. [Implementation prompt](archive/plans/DISCUSSION_PANEL_IMPLEMENTATION_PROMPT.md).
-- [Hyperparameter sweep design](archive/plans/HYPERPARAMETER_SWEEPS_DESIGN.md) — the sweep box, per-parameter opt-in and the tuning contract.
-- [RL tuner implementation plan](archive/plans/RL_TUNER_IMPLEMENTATION_PLAN.md) — DEHB, dynamic configuration infrastructure, and a PBT example.
-- [Training and evaluation variability design](archive/plans/TRAINING_EVALUATION_VARIABILITY_DESIGN.md) — training replicates and evaluation episodes.
-
-## What belongs here
-
-Everything in `docs/` ships publicly and describes Theta for any user, with neutral examples. Keep notes about your own research, data, accounts and clusters in your workspace: its `docs/` folder, or a `docs/` folder inside the component they describe.
-
-## Assets and placement
-
-Documentation media, including the README's [screenshots](assets/screenshots/), live in `assets/`. Reports and attachments live in `reports/`, keeping the top level of `docs/` limited to this index.
-
-Add documentation to the matching folder and link it from this index. Put design proposals and roadmaps in `plans/development/`, move completed plans to `archive/plans/`, and move obsolete guidance to `archive/`, each with a historical-context note. Write shared documentation once; keep agent-specific instructions in the repository's `AGENTS.md` entry point. The project root retains the README, contributor guide, code of conduct, license, citation, and required tool/configuration entry points.
-
-The native visual monitoring foundation (roadmap sections 1–3) is described in
-[Mechanistic monitoring](guides/MECHANISTIC_MONITORS.md#native-diagnostics-and-network-inspection)
-and the [rich output contract](reference/MONITOR_CONTRACT.md#rich-output-declarations-v1).
+Put a page in the matching folder and link it here. Extend an existing page before adding one, say each thing once, and leave out history, test counts and dated status: those belong in commit messages.

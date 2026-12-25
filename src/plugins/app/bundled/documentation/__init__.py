@@ -24,6 +24,11 @@ class DocumentationPlugin(Plugin):
             title="Documentation",
             icon_name="documentation",
             short_label="Docs",
+            icon_options={
+                "documentation": "Book with cover",
+                "documentation_lined": "Book with text",
+                "documentation_simple": "Simple book",
+            },
         )
         context.register_command(
             "help.documentation", "Open Documentation",

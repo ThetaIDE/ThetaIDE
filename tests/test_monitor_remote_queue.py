@@ -1,14 +1,13 @@
 """Synced allocations share Monitor's queue display, not local job ownership."""
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 from PyQt6.QtCore import QObject, pyqtSignal, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
-from frontend.live_run import LiveRun
 from frontend.monitor.panel import MonitorPanel
 from frontend.monitor.remote_queue import queue_id, queue_jobs
+from monitor_host import logged, monitor_host
 
 app = QApplication.instance() or QApplication([])
 
@@ -37,7 +36,7 @@ def test_remote_queue_groups_replicates_and_keeps_sites_distinct():
     assert jobs[0]['agents'] == ['ppo', 'dqn']
     assert jobs[0]['job_id'] != jobs[1]['job_id']
     assert 'scheduler job 123' in jobs[0]['description']
-    assert 'last synced 2026-11-10T12:00:00Z' in jobs[0]['description']
+    assert 'synced ' in jobs[0]['description'] and jobs[0]['description'].endswith(' ago')
 
 
 def test_remote_queue_uses_receipt_methods_before_any_logs_exist():
@@ -56,10 +55,9 @@ def test_overlay_shows_local_and_remote_jobs_refreshes_and_opens_remote_run():
     jobs = Jobs()
     running = remote_run(agents=['ppo'])
     queued = remote_run('pending', status='queued')
-    host = SimpleNamespace(jobs=jobs, runs=[running, queued], selected=running,
-                           run_for_job=lambda job_id: {'description': 'Local run'} if job_id == '123' else None,
-                           live_for_run=Mock(return_value={'ppo': LiveRun()}),
-                           open_job=Mock(), select_run=Mock())
+    host = monitor_host(running, {'ppo': logged({'step': 1, 'loss': 1})}, jobs=jobs, runs=[running, queued],
+                        run_for_job=lambda job_id: {'description': 'Local run'} if job_id == '123' else None,
+                        open_job=Mock(), select_run=Mock())
     monitor = MonitorPanel(host)
     monitor.focus_agent = Mock()
     monitor.resize(1000, 700)
@@ -88,7 +86,7 @@ def test_overlay_shows_local_and_remote_jobs_refreshes_and_opens_remote_run():
     running['remote']['scheduler_state'] = 'completed'
     running['remote']['artifacts_finalized'] = True
     host.selected = queued
-    monitor.set_runs(host.runs)
+    monitor.runs_changed()
     assert active_key + ':ppo' not in monitor.queue_preview.cards
     assert pending_key in monitor.queue_preview.cards
     assert '123:ppo' in monitor.queue_preview.cards

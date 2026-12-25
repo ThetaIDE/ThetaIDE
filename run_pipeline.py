@@ -41,6 +41,10 @@ def cli():
     try:
         if command in ("python", "test", "pip"):
             return commands.python_tool(command, args)
+        if command == "screenshot":
+            commands.select_workspace()
+            from frontend.screenshot import main as screenshot_main
+            return screenshot_main(args)
         if command in ("validate", "runs", "docs"):
             return getattr(commands, command)(args)
         if command == "workflow" and args in (["--help"], ["-h"]):
@@ -62,12 +66,15 @@ def cli():
         print(f"Initializing Theta pipeline for: {pipeline_args[0]} ...", flush=True)
         # Workers read private inputs; live components stay editable during the launch.
         from src.app.pipeline.launch_config import frozen_config
+        from src.app.sites import bundle
+        # Read before the config is frozen, so a push that lands at any later point stops the submission.
+        active = bundle.current(paths.root).get("bundle_sha256")
         with frozen_config(paths):
-            main(paths, pipeline_args)
+            main(paths, pipeline_args, bundle_sha256=active)
     return 0
 
 
-def main(paths, argv):
+def main(paths, argv, *, bundle_sha256=None):
     from omegaconf import OmegaConf
 
     from src.app.pipeline.compose import compose_experiment, validate_composed
@@ -190,7 +197,7 @@ def main(paths, argv):
     is_interactive = scheduler(cfg) == "local" or in_allocation
     if scheduler(cfg) != "local" and not in_allocation:
         from src.app.sites.execution import submit
-        submit(composed.workspace.root, composed.experiment, composed.extra_args, cfg)
+        submit(composed.workspace.root, composed.experiment, composed.extra_args, cfg, bundle_sha256=bundle_sha256)
         return
     from src.app.services.terminal_runs import RUNNER_JOB_VARIABLE, announced
 

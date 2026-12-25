@@ -43,8 +43,7 @@ Compare the same workspace, saved tabs, active pane, plugins, and cache state.
 Record process-to-first-paint, post-show event-loop latency, and validation-ready
 time separately. First paint alone does not establish that the app accepts input. Include first
 activation of deferred views in manual QA. A headless constructor time excludes
-native application setup, painting, and renderer readiness. Current measurements
-and the original diagnosis are in the [startup report](../reports/STARTUP_PERFORMANCE_20261112.md).
+native application setup, painting, and renderer readiness.
 
 ## Validation and cancellation
 

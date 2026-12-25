@@ -34,7 +34,7 @@ _EXPORTS = {
         "safe_path", "digest", "read_json", "write_json", "record_lock", "transfer_lock")},
     "prepare_bundle": "src.app.sites.bundle:prepare",
     "verify_bundle": "src.app.sites.bundle:verify",
-    "current_bundle": "src.app.sites.bundle:current",
+    "current_bundle": "src.app.sites.execution:current_bundle",
     "extract_bundle": "src.app.sites.bundle:extract",
     "BUNDLE_ARCHIVES": "src.app.sites.transfer:ARCHIVES",
     "BUNDLE_REQUIREMENTS": "src.app.sites.bundle:REQUIREMENTS",

@@ -61,27 +61,28 @@ def test_fingerprint_checks_contents_when_stat_cannot_track_changes(tmp_path, mo
 
 
 def test_one_check_scans_the_workspace_for_components_once(fixture_workspace, monkeypatch):
+    from src.app import workspace as workspace_module
     from src.app.services import config_service
 
     paths = WorkspacePaths(fixture_workspace)
     config_service.compose_report.uncached(BASE_EXPERIMENT, [], None, workspace=paths)  # import providers first
     scans = []
-    rglob = Path.rglob
+    original = workspace_module._package_manifests
 
-    def counting(self, pattern, *args, **kwargs):
-        if pattern == ".theta_component.json":
-            scans.append(self)
-        return rglob(self, pattern, *args, **kwargs)
+    def counting(root):
+        if root.is_dir():
+            scans.append(root)
+        return original(root)
 
-    monkeypatch.setattr(Path, "rglob", counting)
+    monkeypatch.setattr(workspace_module, "_package_manifests", counting)
     report = config_service.compose_report.uncached(BASE_EXPERIMENT, [], None, workspace=paths)
     assert report["valid"], report["errors"]
     roots = [root for root in paths.component_roots if root.is_dir()]
-    assert len(scans) <= len(roots), f"{len(scans)} manifest scans for {len(roots)} component roots"
+    assert 0 < len(scans) <= len(roots), f"{len(scans)} manifest scans for {len(roots)} component roots"
 
     scans.clear()
     config_service.prepare_launch(BASE_EXPERIMENT, ["++experiment_id='reuse_probe'"], workspace=paths)
-    assert len(scans) <= len(roots)
+    assert 0 < len(scans) <= len(roots)
 
 
 def test_worker_reloads_providers_only_when_their_inputs_change(tmp_path, monkeypatch):

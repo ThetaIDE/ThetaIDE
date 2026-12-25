@@ -171,8 +171,7 @@ def trash_entry(item, move_to_trash):
     """Use the platform Trash for an entry, then discard its recorded original locations."""
     item = Path(item)
     with _reserve(item):
-        if not move_to_trash(item):
-            raise OSError(f"Could not move {item} to the system Trash.")
+        move_to_trash(item)
         forget_origin(item)
 
 

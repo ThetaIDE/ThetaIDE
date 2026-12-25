@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from src.app.workspace import EXPERIMENT_GROUP, WorkspacePaths, workspace_layout
+from src.app.workspace import WorkspacePaths, workspace_layout
 
 from .installer import HubInstaller
 
@@ -119,7 +119,7 @@ class ConfigurationFiles:
         with workspace_lock(self.paths):
             resolved = self.paths.config_resolver().resolve(relative, required=True)
             # Reject symlinked destinations that would make this a package edit.
-            root = self.paths.experiments if relative.parts[0] == EXPERIMENT_GROUP else self.paths.profiles
+            root = self.paths.config_location(relative.parts[0]) if len(relative.parts) > 1 else self.paths.profiles
             if root.resolve() != root.absolute() or target.resolve() != target.absolute():
                 raise ValueError("User override destinations cannot use symbolic links")
             if target.is_file():

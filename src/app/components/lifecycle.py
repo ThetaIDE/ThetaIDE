@@ -94,7 +94,7 @@ def install(installer, component, version=None, progress_callback=None, install_
                 validate_dependencies(catalog, meta)
                 previous = existing.manifest if existing else {}
                 edited = existing is not None and installer.has_local_changes(target, previous)
-                retained_package = (paths.data_dir / "retained_packages" / component.id /
+                retained_package = (paths.state("retained_packages") / component.id /
                     (str(previous.get("version", "unknown")) + "-" + content_hash(target)[:16])) if edited else None
                 # Capabilities may be shared only through an explicit authored override.
                 from src.app.core.provider_catalog import Package
@@ -165,7 +165,7 @@ def uninstall(installer, meta):
         with FileTransaction(paths, "uninstall", package_id) as transaction:
             transaction.protect([target])
             if installer.has_local_changes(target, meta):
-                retained = paths.data_dir / "retained_packages" / package_id / (str(meta.get("version", "unknown")) + "-" + content_hash(target)[:16])
+                retained = paths.state("retained_packages") / package_id / (str(meta.get("version", "unknown")) + "-" + content_hash(target)[:16])
                 transaction.protect([retained])
                 retained.parent.mkdir(parents=True, exist_ok=True)
                 if not retained.exists(): shutil.copytree(target, retained)

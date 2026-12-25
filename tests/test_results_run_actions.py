@@ -4,6 +4,7 @@ import zipfile
 import pytest
 
 from src.app.services import catalog
+from workspace_helpers import discard
 
 
 @pytest.mark.parametrize("run_id", ["run", "path/dir/run"])
@@ -20,7 +21,7 @@ def test_archive_and_delete_run(tmp_path, monkeypatch, run_id, workspace_results
     with zipfile.ZipFile(archive) as zipped:
         assert set(zipped.namelist()) == {f"{root}/group/{run_id}/data.txt" for root in ("logs", "plots", "checkpoints")}
         assert zipped.read(f"plots/group/{run_id}/data.txt") == b"plots"
-    catalog.delete_run("group", run_id)
+    catalog.delete_run("group", run_id, discard)
     assert all(not (results / root / "group" / run_id).exists() for root in ("logs", "plots", "checkpoints"))
     assert other.exists() and archive.exists()
 
@@ -32,11 +33,11 @@ def test_run_actions_reject_unsafe_paths(tmp_path, monkeypatch, workspace_result
     (results / "logs" / "group").mkdir(parents=True)
     (results / "logs" / "group" / "run").symlink_to(outside, target_is_directory=True)
     with pytest.raises(ValueError):
-        catalog.delete_run("group", "run")
+        catalog.delete_run("group", "run", discard)
     with pytest.raises(ValueError):
         catalog.archive_run("group", "run", str(tmp_path / "run.zip"))
     with pytest.raises(ValueError):
-        catalog.delete_run("..", "run")
+        catalog.delete_run("..", "run", discard)
     assert outside.exists()
 
 
@@ -53,7 +54,7 @@ def test_group_archive_and_delete_include_all_results(tmp_path, monkeypatch, wor
     with zipfile.ZipFile(archive) as zipped:
         assert set(zipped.namelist()) == {"logs/group/run1/data.txt", "logs/group/unlisted/data.txt",
                                         "plots/group/run2/data.txt"}
-    catalog.delete_group("group")
+    catalog.delete_group("group", discard)
     assert not (results / "logs" / "group").exists()
     assert not (results / "plots" / "group").exists()
     assert other.exists() and archive.exists()
@@ -68,9 +69,9 @@ def test_group_actions_reject_symlinks_and_invalid_names(tmp_path, monkeypatch, 
     with pytest.raises(ValueError):
         catalog.archive_group("group", str(tmp_path / "group.zip"))
     with pytest.raises(ValueError):
-        catalog.delete_group("group")
+        catalog.delete_group("group", discard)
     with pytest.raises(ValueError):
-        catalog.delete_group("..")
+        catalog.delete_group("..", discard)
     assert outside.exists()
 
 
@@ -129,9 +130,9 @@ def test_delete_run_file_only_removes_the_owned_artifact(workspace_results):
     (run / "alias.txt").symlink_to(artifact)
 
     with pytest.raises(PermissionError, match="nested saved run"):
-        catalog.delete_run_file("group", "run", "logs/group/run/20261120-120000/config.yaml")
+        catalog.delete_run_file("group", "run", "logs/group/run/20261120-120000/config.yaml", discard)
     with pytest.raises(ValueError, match="symbolic links"):
-        catalog.delete_run_file("group", "run", "logs/group/run/alias.txt")
-    catalog.delete_run_file("group", "run", "logs/group/run/report.txt")
+        catalog.delete_run_file("group", "run", "logs/group/run/alias.txt", discard)
+    catalog.delete_run_file("group", "run", "logs/group/run/report.txt", discard)
     assert not artifact.exists()
     assert (nested / "config.yaml").exists() and (run / "alias.txt").is_symlink()

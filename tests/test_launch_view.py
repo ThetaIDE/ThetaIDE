@@ -39,7 +39,8 @@ def test_the_jobs_of_a_launch_list_as_one_run(tmp_path, monkeypatch):
     (folder / 'config.yaml').write_text('methods: {first: {model: dnn}, second: {model: dnn}}\n')
     for execution_id in ('1' * 32, '2' * 32):
         (tmp_path / workspace_layout('results', 'sites') / execution_id).mkdir(parents=True)
-    state = tmp_path / '.thetaide/site_sync.json'
+    state = tmp_path / '.thetaide/logs/clusters/syncs.json'
+    state.parent.mkdir(parents=True, exist_ok=True)
     state.write_text(json.dumps({'cluster': {'last_sync': 'now', 'executions': [
         job('1' * 32, 'first', 'running'), job('2' * 32, 'second', 'running')]}}))
     entries = [entry for entry in catalog.list_runs() if entry['group'] == 'group']
@@ -67,5 +68,5 @@ def test_monitor_sources_cover_every_job_of_a_launch(tmp_path):
         (executions / f'e{index}').mkdir(parents=True)
         (executions / f'e{index}/manifest.json').write_text(json.dumps({'runs': [
             {'method': method, 'agent': method, 'status': 'running', 'training_seed': index, 'version': 'version_0'}]}))
-    found, sources = synced_execution_sources(tmp_path, 'group', 'exp/' + STAMP)
+    found, sources, _ = synced_execution_sources(tmp_path, 'group', 'exp/' + STAMP)
     assert found and [label for label, *_ in sources] == ['first · seed 0', 'second · seed 1']

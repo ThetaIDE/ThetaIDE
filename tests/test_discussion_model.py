@@ -8,6 +8,7 @@ from frontend.discussion import model
 from frontend.discussion.model import FigureDoc, FigureError
 from src.app.workspace import WorkspacePaths
 from src.app.workspace import workspace_layout
+from workspace_helpers import discard
 
 
 @pytest.fixture
@@ -171,9 +172,9 @@ def test_duplicate_copies_figure_and_text_to_a_free_name_and_delete_removes_both
     assert (first.name, second.name) == ("fixture_curve_copy.yaml", "fixture_curve_copy_2.yaml")
     assert first.read_text() == figure.read_text() and model.read_discussion(first) == "Original notes"
 
-    model.delete_figure(first)
+    model.delete_figure(first, discard)
     assert not first.exists() and not model.discussion_path(first).exists()
-    model.delete_figure(second)
+    model.delete_figure(second, discard)
     assert model.figures(paths, "figs/online") == [figure]
 
 

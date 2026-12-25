@@ -50,8 +50,9 @@ def test_scoped_transfer_filters_remote_and_keeps_other_experiment_status(monkey
     identity = workspace_id(tmp_path)
     old = {'execution_id': 'other-execution', 'state': 'running'}
     selected = {'execution_id': 'selected-execution', 'state': 'completed'}
-    write_json(tmp_path / '.thetaide/site_sync.json', {'cluster': {'executions': [old]}})
+    write_json(tmp_path / '.thetaide/logs/clusters/syncs.json', {'cluster': {'executions': [old]}})
     monkeypatch.setattr(transfer, 'connection', lambda *_: {'host': 'cluster', 'remote_root': '/project'})
+    monkeypatch.setattr('src.app.sites.catalog.sync_settings', lambda *_: {'clean': True})
     calls = []
     def remote(root, site, command, *args, input=None):
         calls.append((command, args))
@@ -60,7 +61,7 @@ def test_scoped_transfer_filters_remote_and_keeps_other_experiment_status(monkey
     result = transfer.sync(tmp_path, 'cluster', 'results', execution_id='selected-execution')
     assert calls == [('_index', ('--mode', 'results', '--known', '--execution', 'selected-execution'))]
     assert result['executions'] == [selected]
-    assert read_json(tmp_path / '.thetaide/site_sync.json')['cluster']['executions'] == [old, selected]
+    assert read_json(tmp_path / '.thetaide/logs/clusters/syncs.json')['cluster']['executions'] == [old, selected]
 
 
 def test_sync_uses_the_pulled_snapshot_without_a_second_download(monkeypatch, tmp_path):
@@ -86,8 +87,9 @@ def test_experiment_filter_runs_on_the_site_and_preserves_other_experiments(monk
     identity = workspace_id(tmp_path)
     old = {'execution_id': 'other', 'experiment': 'group/other'}
     selected = {'execution_id': 'selected', 'experiment': 'group/selected', 'state': 'completed'}
-    write_json(tmp_path / '.thetaide/site_sync.json', {'cluster': {'executions': [old]}})
+    write_json(tmp_path / '.thetaide/logs/clusters/syncs.json', {'cluster': {'executions': [old]}})
     monkeypatch.setattr(transfer, 'connection', lambda *_: {'host': 'cluster', 'remote_root': '/project'})
+    monkeypatch.setattr('src.app.sites.catalog.sync_settings', lambda *_: {'clean': True})
     calls = []
     def remote(root, site, command, *args, input=None):
         calls.append((command, args))
@@ -97,7 +99,7 @@ def test_experiment_filter_runs_on_the_site_and_preserves_other_experiments(monk
     assert calls[0] == ('_index', ('--mode', 'results', '--known', '--experiment', 'group/selected'))
     assert result['transferred'] == 0
     assert result['executions'] == [selected]
-    assert read_json(tmp_path / '.thetaide/site_sync.json')['cluster']['executions'] == [old, selected]
+    assert read_json(tmp_path / '.thetaide/logs/clusters/syncs.json')['cluster']['executions'] == [old, selected]
 
 
 def remote_run(site, state, execution):
@@ -155,7 +157,7 @@ def _wait_for(condition, seconds=5.0):
 
 def test_a_sync_recorded_by_another_process_reloads_runs_once(tmp_path):
     from frontend.site_sync import SiteSyncRecords
-    write_json(tmp_path / '.thetaide/site_sync.json', {'cluster': {'last_sync': '2026-11-22T19:00:00Z'}})
+    write_json(tmp_path / '.thetaide/logs/clusters/syncs.json', {'cluster': {'last_sync': '2026-11-22T19:00:00Z'}})
     records = SiteSyncRecords(WorkspacePaths(tmp_path))
     recorded = []
     records.recorded.connect(lambda: recorded.append(True))
@@ -163,7 +165,7 @@ def test_a_sync_recorded_by_another_process_reloads_runs_once(tmp_path):
     (tmp_path / '.thetaide/settings.toml').write_text('x = 1\n')
     assert not _wait_for(lambda: recorded, 0.5)
     # A terminal `site sync` records its pull by replacing the state file.
-    write_json(tmp_path / '.thetaide/site_sync.json', {'cluster': {'last_sync': '2026-11-22T19:40:00Z'}})
+    write_json(tmp_path / '.thetaide/logs/clusters/syncs.json', {'cluster': {'last_sync': '2026-11-22T19:40:00Z'}})
     assert _wait_for(lambda: recorded)
     assert not _wait_for(lambda: len(recorded) > 1, 0.5)
     assert records.check() is False  # a control finishing for the same record reloads nothing more
@@ -177,7 +179,7 @@ def test_a_sync_control_and_the_file_notification_reload_once(monkeypatch, tmp_p
     reloads = []
     records.recorded.connect(lambda: reloads.append(True))
     def sync(root, site, mode, **kwargs):
-        write_json(tmp_path / '.thetaide/site_sync.json', {site: {'last_sync': '2026-11-22T19:40:00Z'}})
+        write_json(tmp_path / '.thetaide/logs/clusters/syncs.json', {site: {'last_sync': '2026-11-22T19:40:00Z'}})
         return {'last_sync': '2026-11-22T19:40:00Z', 'transferred': 1}
     monkeypatch.setattr(transfer, 'sync', sync)
     control = SiteSyncControl('metrics', run_provider=lambda: {'remote': {'site': 'cluster', 'execution_id': 'e'}})
@@ -213,8 +215,9 @@ def test_launch_scoped_transfer_keeps_other_launches(monkeypatch, tmp_path):
     stale = {'execution_id': 'first', 'state': 'running', 'launch': {'id': 'c' * 32}}
     first = {'execution_id': 'first', 'state': 'completed', 'launch': {'id': 'c' * 32}}
     second = {'execution_id': 'second', 'state': 'running', 'launch': {'id': 'c' * 32}}
-    write_json(tmp_path / '.thetaide/site_sync.json', {'cluster': {'executions': [other, stale]}})
+    write_json(tmp_path / '.thetaide/logs/clusters/syncs.json', {'cluster': {'executions': [other, stale]}})
     monkeypatch.setattr(transfer, 'connection', lambda *_: {'host': 'cluster', 'remote_root': '/project'})
+    monkeypatch.setattr('src.app.sites.catalog.sync_settings', lambda *_: {'clean': True})
     calls = []
     def remote(root, site, command, *args, input=None):
         calls.append((command, args))
@@ -223,4 +226,4 @@ def test_launch_scoped_transfer_keeps_other_launches(monkeypatch, tmp_path):
     result = transfer.sync(tmp_path, 'cluster', 'results', launch='c' * 32)
     assert calls[0] == ('_index', ('--mode', 'results', '--known', '--launch', 'c' * 32))
     assert result['executions'] == [first, second]
-    assert read_json(tmp_path / '.thetaide/site_sync.json')['cluster']['executions'] == [other, first, second]
+    assert read_json(tmp_path / '.thetaide/logs/clusters/syncs.json')['cluster']['executions'] == [other, first, second]

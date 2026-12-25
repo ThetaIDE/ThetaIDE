@@ -22,17 +22,16 @@ from src.app.pipeline.result_paths import iter_result_versions
 from src.app.pipeline.trial_artifacts import trial_metrics_version
 from src.app.workspace import WorkspacePaths
 from src.app.services.config_service import LaunchError, prepare_launch
+from src.app.services.job_logs import expired, log_days
 from src.app.services.job_store import JobStore
-from src.app.services.metrics import AgentFeed
-from src.app.services.processes import kill_process_tree, process_stats
+from src.app.services.processes import kill_process_tree
 from src.app.services.resource_budget import ResourceBudget, ResourcePool, host_capacity, load_training_settings, tree_memory, managed_environment
 from src.app.services.terminal_runs import RUNNER_JOB_VARIABLE, announcements, is_terminal, process_alive, read as read_announcement
-from src.app.telemetry.records import metrics_row
+from .trash import move_together_to_trash
 
 ACTIVE_STATUSES = ("pending", "running")
 FINAL_STATUSES = ("completed", "failed", "cancelled", "error", "interrupted")
 MAX_LOG_LINES = 20000
-HARDWARE_SAMPLE_SECONDS = 1.0
 
 
 def _queue_run_progress(runs):
@@ -46,9 +45,6 @@ class JobManager(QObject):
 
     job_changed = pyqtSignal(dict)  # the job's public record after any status change
     job_output = pyqtSignal(str, list)  # job_id, new log lines
-    job_metrics = pyqtSignal(str, str, list, bool)  # job_id, agent, new metric rows, reset (start over)
-    job_records = pyqtSignal(str, str, list, bool)  # job_id, agent, new telemetry records of every type, reset
-    job_hardware = pyqtSignal(str, dict)  # job_id, {"cpu_percent", "memory_mb", ...}
     queue_changed = pyqtSignal(dict)  # {"running", "active", "queued", "finished"}
 
     def __init__(self, store_path: Path | None = None, python: str | None = None,
@@ -86,13 +82,9 @@ class JobManager(QObject):
         self._logs: dict[str, list[str]] = {}
         self._log_files: dict[str, Any] = {}
         self._stream_files: dict[str, dict[str, Any]] = {}
-        self._feeds: dict[tuple[str, str], AgentFeed] = {}
-        self._focused_replicates: dict[str, str] = {}
         self._execution_signatures: dict[str, tuple] = {}
         self._queue_details: dict[str, list] = {}
         self._observed_sources: dict[str, list] = {}
-        self._last_hardware: dict[str, float] = {}
-        self._streamed_hardware: set[str] = set()  # jobs whose training process reports its own resource use
         self._followed_terminal: set[str] = set()  # terminal jobs whose result folders are watched
         self.watcher = QFileSystemWatcher(self)
         self.watcher.directoryChanged.connect(self._on_path_changed)
@@ -425,7 +417,17 @@ class JobManager(QObject):
         self._start(job)
         return self.public(job)
 
+    def trash_old_logs(self):
+        """Move the logs of long finished jobs to the system Trash. Runs whenever a job starts."""
+        unfinished = {job_id for job_id, job in self.jobs.items() if job.get("status") not in FINAL_STATUSES}
+        try:
+            move_together_to_trash(expired(self.jobs_dir, log_days(self.settings_path), unfinished),
+                                   self.jobs_dir / f"Theta job logs {datetime.now():%Y-%m-%d %H.%M.%S}")
+        except OSError as exc:  # the logs stay, and the next job tries again
+            print(f"Could not clear old job logs: {exc}", file=sys.stderr, flush=True)
+
     def _start(self, job: dict[str, Any]):
+        self.trash_old_logs()
         job_id = job["job_id"]
         request = job.get("request", {})
         process = QProcess(self)
@@ -502,8 +504,7 @@ class JobManager(QObject):
             self._partial[job_id][stream] = ""
         if lines:
             self._record(job_id, lines)
-        self._scan_metrics(job_id)
-        self._sample_hardware(job_id)
+        self._observe_sources(job_id)
 
     def _record(self, job_id: str, lines: list[str]):
         log = self._logs.setdefault(job_id, [])
@@ -518,18 +519,6 @@ class JobManager(QObject):
             log_file.write("\n".join(lines) + "\n")
             log_file.flush()
         self.job_output.emit(job_id, lines)
-
-    def _sample_hardware(self, job_id: str):
-        """Fallback for runs without a telemetry stream: sample the pipeline process from outside."""
-        if job_id in self._streamed_hardware:
-            return
-        now = time.monotonic()
-        if now - self._last_hardware.get(job_id, 0) < HARDWARE_SAMPLE_SECONDS:
-            return
-        self._last_hardware[job_id] = now
-        stats = process_stats(self.jobs[job_id].get("pid"))
-        if stats:
-            self.job_hardware.emit(job_id, stats)
 
     def _on_error(self, job_id: str, error):
         if error == QProcess.ProcessError.FailedToStart:
@@ -550,7 +539,7 @@ class JobManager(QObject):
             return
         if job.get('resource_queue_ticket'):
             self.resource_pool.dequeue(job.pop('resource_queue_ticket'))
-        self._scan_metrics(job_id)  # pick up the last rows written before exit
+        self._observe_sources(job_id)
         job["returncode"] = exit_code
         if job.get("status") != "cancelled":
             if exit_code is None:
@@ -651,9 +640,6 @@ class JobManager(QObject):
                  if any(p.startswith(root) for root in roots)]
         if stale:
             self.watcher.removePaths(stale)
-        for key in [k for k in self._feeds if k[0] == job["job_id"]]:
-            del self._feeds[key]
-        self._streamed_hardware.discard(job["job_id"])
         self._execution_signatures.pop(job["job_id"], None)
 
     def _on_path_changed(self, _path: str):
@@ -662,7 +648,7 @@ class JobManager(QObject):
             if job.get("status") == "running" and not job.get('request', {}).get('site_ticket'):
                 before = self._execution_signatures.get(job_id, ())
                 self._watch(job)  # folders created since the last change (agent, version_N, metrics.csv)
-                self._scan_metrics(job_id)
+                self._observe_sources(job_id)
                 after = self._execution_status_signature(job)
                 self._execution_signatures[job_id] = after
                 if before != after:
@@ -688,48 +674,10 @@ class JobManager(QObject):
                                     for t in summary.get("trials", []))))
         return tuple(signature)
 
-    def _scan_metrics(self, job_id: str, sources=None):
-        """Read what each agent's run appended since the last scan and signal it."""
-        job = self.jobs.get(job_id)
-        if not job:
-            return
-        if sources is None:
-            sources = self._run_sources(job)
-        if hasattr(self, "_observed_sources"):
-            self._observed_sources[job_id] = sources
-        for source in sources:
-            if source[4] in ("queued", "pending"):
-                continue
-            label, run_dir, agent_dir, version, _status = source
-            feed = self._feeds.get((job_id, label))
-            if feed is None:
-                feed_path = run_dir / agent_dir
-                self._feeds[(job_id, label)] = feed = AgentFeed(feed_path, version=version or None)
-            limits = getattr(self, "_telemetry_read_limits", None)
-            records, reset = feed.read(**limits) if limits else feed.read()
-            if not records and not reset:
-                continue
-            # A telemetry run owns its resource policy, even when it deliberately
-            # sends no system records. Do not restart external probing then.
-            if any(record.get("type") == "start" for record in records):
-                self._streamed_hardware.add(job_id)
-            self.job_records.emit(job_id, label, records, reset)
-            rows = [metrics_row(r) for r in records if r.get("type") == "metrics"]
-            rows = [row for row in rows if row]
-            if rows or reset:
-                self.job_metrics.emit(job_id, label, rows, reset)
-            samples = [r["data"] for r in records if r.get("type") == "system" and r.get("data")]
-            if samples:
-                self._streamed_hardware.add(job_id)
-                latest = dict(samples[-1])
-                if "rss_mb" in latest:
-                    latest["memory_mb"] = latest["rss_mb"]  # the name job_hardware has always used
-                self.job_hardware.emit(job_id, latest)
-
-    def focus_replicate(self, job_id: str, replicate_label: str):
-        """Follow one replicate's live feed while sibling runs continue independently."""
-        self._focused_replicates[job_id] = str(replicate_label)
-        self._scan_metrics(job_id)
+    def _observe_sources(self, job_id: str):
+        """Note which processes a job trains, and where each writes its telemetry, for the desktop to follow."""
+        if job := self.jobs.get(job_id):
+            self._observed_sources[job_id] = self._run_sources(job)
 
     # ── Stopping and the queue ───────────────────────────────────────────────
 

@@ -52,7 +52,7 @@ stops without a progress record, the panel charges that worker's reservation.
 The monitor shows the original reward and the per-seed budget. The tuner reads
 progress and artifacts from Theta's execution records.
 
-The study archive under `results/checkpoints/HPO/dehb_pendulum/` contains
+The study archive under `data/results/checkpoints/HPO/dehb_pendulum/` contains
 `tuning_summary.json` and, when eligible, `winner.json`. The winner comes from
 completed full-budget panels. To retrain it, copy the recipe, remove `tuning`
 and `methods.ppo.tune`, and set the frozen values and `total_timesteps`

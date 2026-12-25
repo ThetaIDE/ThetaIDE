@@ -17,6 +17,7 @@ from discussion_fixtures import build_discussion_workspace
 from frontend.discussion import latex, model
 from frontend.discussion.latex import DocumentError, LogEntry
 from src.app.workspace import WorkspacePaths
+from workspace_helpers import discard
 
 
 @pytest.fixture(scope="module")
@@ -86,7 +87,7 @@ def test_rename_duplicate_and_delete_documents(paths):
 
     copy = latex.duplicate_document(renamed)
     assert copy.name == "paper_copy.tex" and copy.read_text() == renamed.read_text()
-    latex.delete_document(paths, copy)
+    latex.delete_document(paths, copy, discard)
     assert not copy.exists()
     assert latex.write_document(renamed, "x") and not latex.write_document(renamed, "x")
 

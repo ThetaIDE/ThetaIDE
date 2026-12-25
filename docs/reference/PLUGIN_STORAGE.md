@@ -10,9 +10,10 @@ packages live in the workspace's `components/` folder, one folder each whatever 
 folders outside it that `theta component link` recorded in the workspace's
 `.thetaide/linked_packages.json`; a linked package is authored like any other. The
 workspace's `experiments/` holds experiment recipes and group defaults (config group `experiment`),
-`shared/profiles/` holds every other workspace profile, including explicit overrides of package
-profiles, `shared/resources/` holds the resource folders packages declare, `datasets/` holds input
-data, and `results/` holds run output. A custom data directory holds state, never implementations.
+with workflows (config group `workflow`) in `experiments/workflows/`. `overrides/configs/` holds the
+user's versions of config files the application or a package supplies, and `overrides/resources/` the
+entries they add for packages they did not author. `data/datasets/` holds input data, `data/results/`
+run output and `data/discussion/` figures and reports. A custom data directory holds state, never implementations.
 
 Use `THETA_WORKSPACE` and optionally `THETA_DATA_DIR` consistently in desktop,
 CLI and workers. `WorkspacePaths` supplies the shared policy. The installer
@@ -86,7 +87,7 @@ from the distribution inventory, never `core: true` in a third-party manifest.
 
 Store packaged profiles under `configs/<group>/<profile>.yaml` and declare each one in
 `payload.configs`, keyed by its `<group>/<profile>.yaml` selector. Profiles resolve
-from their package. Theta checks the workspace's own file first (`experiments/` for `experiment/...` selectors, `shared/profiles/` for the rest), then installed and bundled package profiles, then the
+from their package. Theta checks the workspace's own file first (`experiments/` for `experiment/...` selectors, `experiments/workflows/` for `workflow/...`, `overrides/configs/` for the rest), then installed and bundled package profiles, then the
 framework defaults, which always supply the four base paradigms. Runtime
 listings and build validation read declarations without importing provider code.
 Dependencies load when a provider is selected. Preflight verifies selected
@@ -104,7 +105,8 @@ unrelated directories.
 
 Authored files a package reads are [workspace resources](COMPATIBILITY_REQUIREMENTS.md#workspace-resources):
 `workspace_resources: {"rules": {"path": "resources/rules", "depth": 2}}` makes the
-entries under `rules` and the package's own `resources/rules` one catalog.
+entries under the workspace's `overrides/resources/rules` and the package's own `resources/rules` one catalog.
+A package owns the entries it needs; an optional `files` list names what every entry must hold.
 NSFR declares `rules`, owns the shared CartPole rules and exports `resolve_ruleset`
 (environment scoping, symbolic-name lookup and ruleset-owned valuation modules);
 NEUMANN and BlendRL use that export. MIMIC rules belong to the MIMIC experiment package.
@@ -150,7 +152,7 @@ only declared exports of an installed package resolve.
 ## Ownership and lifecycle
 
 Install/update/uninstall stage complete native packages. They never write to
-the workspace's `experiments/` or `shared/profiles/`; overrides there survive every update and uninstall. Protected application, bundled and authored roots
+the workspace's `experiments/` or `overrides/configs/`; overrides there survive every update and uninstall. Protected application, bundled and authored roots
 are never installer destinations. Dependencies have independent ownership.
 Suites compose dependency packages instead of embedding duplicate providers.
 Uninstalling a suite leaves its dependency packages installed. Remove dependents

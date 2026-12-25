@@ -238,6 +238,22 @@ def _no_hub_network(monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def _no_system_trash(monkeypatch, tmp_path_factory):
+    """Deleting in a test must not put anything in the Trash of whoever runs it."""
+    try:
+        import frontend.trash
+    except ImportError:  # no GUI stack installed
+        return
+
+    def stand_in(path):
+        path = Path(path)
+        path.rename(tmp_path_factory.mktemp("trash") / path.name)
+        return True
+
+    monkeypatch.setattr(frontend.trash, "_system_trash", stand_in)
+
+
 @pytest.fixture
 def own_workspace(tmp_path, monkeypatch):
     """Select a copy of the base workspace in ``tmp_path``, so a run's results land in ``tmp_path``."""

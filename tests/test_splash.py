@@ -94,7 +94,7 @@ def test_splash_without_the_painting_falls_back_to_the_theme(monkeypatch):
 
 def test_splash_theme_follows_saved_settings(monkeypatch):
     with tempfile.TemporaryDirectory() as temp:
-        data_dir = Path(temp) / ".thetaide" / "runs"
+        data_dir = Path(temp) / ".thetaide"
         data_dir.mkdir(parents=True)
         import frontend.settings as settings
 

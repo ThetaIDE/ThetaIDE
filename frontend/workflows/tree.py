@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import QAbstractItemView, QLineEdit, QMessageBox, QTreeWidg
 from src.app.services.knowledge_archive import move_entry
 
 from ..sidetabs import svg_icon
+from ..trash import move_to_trash
 from ..tree_tools import (TOOL_ICON_COLORS, ExplorerTree, FileTreeItem, FileTreeWidget, GroupItemDelegate,
                           refresh_tool_icons)
 
@@ -221,12 +222,12 @@ class WorkflowTree(FileTreeWidget):
     def _prompt_delete_targets(self, targets):
         path = targets[0]
         answer = QMessageBox.question(
-            self, "Delete workflow", f"Delete the saved workflow '{workflow_id(self.directory, path)}'?",
+            self, "Delete workflow", f"Move the saved workflow '{workflow_id(self.directory, path)}' to the system Trash?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
             return
         try:
-            path.unlink()
+            move_to_trash(path)
         except OSError as exc:
             QMessageBox.warning(self, "Delete failed", str(exc))
         self.populate()

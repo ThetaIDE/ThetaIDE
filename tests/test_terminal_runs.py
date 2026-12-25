@@ -30,7 +30,7 @@ def composed(tmp_path, monkeypatch):
     monkeypatch.delenv("THETA_CANCEL_DIR", raising=False)
     monkeypatch.setattr(compose, "method_plans", lambda composed: {})
     monkeypatch.setattr(config_service, "describe_launch", lambda composed, plans: dict(DESCRIPTION))
-    return SimpleNamespace(workspace=SimpleNamespace(jobs=tmp_path / "data/runs/jobs"), extra_args=["seed=1"])
+    return SimpleNamespace(workspace=SimpleNamespace(jobs=tmp_path / "data/logs/history/jobs"), extra_args=["seed=1"])
 
 
 def only_announcement(composed):
@@ -117,16 +117,15 @@ def settle(manager, predicate, timeout=10.0):
     raise AssertionError("condition not met")
 
 
-def test_runner_adopts_a_terminal_run_streams_its_metrics_and_settles_its_exit(tmp_path):
+def test_runner_adopts_a_terminal_run_notes_its_processes_and_settles_its_exit(tmp_path):
     terminal = Terminal(tmp_path)
     manager = runner(tmp_path)
-    rows = []
-    manager.job_metrics.connect(lambda job_id, agent, new, reset: rows.extend(new))
     try:
-        settle(manager, lambda: rows)
+        settle(manager, lambda: manager._observed_sources.get("terminal-a"))
         job = manager.job("terminal-a")
         assert job["status"] == "running" and job["request"]["source"] == "terminal"
-        assert rows == [{"eval/reward": 10.0, "transitions": 512.0}]
+        [(label, folder, agent, _version, status)] = manager._observed_sources["terminal-a"]
+        assert (label, folder / agent, status) == ("ppo", tmp_path / "logs/Group/exp/ppo", "running")
         assert manager.running_count() == 1
         terminal.exit(returncode=0, finished=time.time())
         settle(manager, lambda: manager.job("terminal-a")["status"] == "completed")
@@ -204,8 +203,8 @@ def test_desktop_launches_tell_their_pipeline_not_to_announce():
 
 def test_desktop_runner_and_terminal_share_one_job_folder(tmp_path):
     from src.app.workspace import WorkspacePaths
-    assert WorkspacePaths(tmp_path).jobs == (tmp_path / ".thetaide/runs/jobs").resolve()
-    assert WorkspacePaths(tmp_path, tmp_path / "state").jobs == (tmp_path / "state/runs/jobs").resolve()
+    assert WorkspacePaths(tmp_path).jobs == (tmp_path / ".thetaide/logs/history/jobs").resolve()
+    assert WorkspacePaths(tmp_path, tmp_path / "state").jobs == (tmp_path / "state/logs/history/jobs").resolve()
 
 
 def test_macos_process_identity_survives_clock_adjustment(monkeypatch):

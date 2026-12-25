@@ -60,7 +60,7 @@ plot_overrides:
 
 `data_module` and `evaluator` also accept a registered name as a string. `plots` selects figures as a list or mapping; `plot_overrides` adjusts a figure's parameters without changing that selection. Evaluators can implement Lightning's `Callback`, the `evaluate(model, data_source, cfg)` protocol, or the evaluation hook methods `on_eval_start`, `evaluate_step`, and `on_eval_end`. Evaluator parameters can include `enabled: false`; `frequency: 2` runs evaluation hooks every second validation epoch.
 
-Plots and reports are generated at the end of a run when plotting is enabled. To regenerate them for a stamped save, pass the run's full path relative to `results/logs/` and the recipe name. See the [saved result layout](RESULT_STORAGE.md).
+Plots and reports are generated at the end of a run when plotting is enabled. To regenerate them for a stamped save, pass the run's full path relative to `data/results/logs/` and the recipe name. See the [saved result layout](RESULT_STORAGE.md).
 
 ```bash
 python -m src.app.core.plotting.manager '<group>/<experiment>/<run>' --experiment '<group>/<experiment>'

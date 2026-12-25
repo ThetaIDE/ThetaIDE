@@ -5,7 +5,6 @@ unlabeled data:
 - UnsupervisedDataModule: reuses the supervised loaders and discards the labels.
 - ReconstructionEvalProtocol: label-free evaluation (reconstruction error plus
   internal clustering quality on the learned latent space).
-- UnsupervisedRunner: the standard PyTorch Lightning loop.
 
 The distinction from `supervised` is the training signal, not the data: both
 read a static dataset, but nothing here consults `y`, so the same trajectory-style
@@ -22,7 +21,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from src.app.core.interfaces import BaseEvalProtocol
-from src.app.core.paradigm_impls.base.supervised import SupervisedDataModule, SupervisedRunner
+from src.app.core.paradigm_impls.base.supervised import SupervisedDataModule
 from src.app.core.paradigm_loader import register_component
 
 log = logging.getLogger(__name__)
@@ -182,22 +181,3 @@ class ReconstructionEvalProtocol(BaseEvalProtocol):
         else:
             recon = out
         return recon, latent
-
-
-# ---------------------------------------------------------------------------
-# 3. Unsupervised Runner
-# ---------------------------------------------------------------------------
-
-
-@register_component("UnsupervisedRunner")
-class UnsupervisedRunner(SupervisedRunner):
-    """Runs the standard Lightning training loop for representation learning.
-
-    The loop is identical to the supervised one - the difference lives in the
-    model's own loss, which reconstructs its input instead of predicting a
-    label - so this subclasses rather than duplicates it.
-    """
-
-    def run(self, cfg, context):
-        from src.app.core.execution import execute_backend
-        return execute_backend(cfg, context)

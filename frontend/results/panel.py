@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (
 
 from ..tree_tools import refresh_tool_icons
 from ..breadcrumbs import BreadcrumbTitle
-from ..method_labels import RunLegendLabel
+from ..method_labels import PALETTE, RunLegendLabel
 from ..run_legend import RunLegend
 from ..widgets import label
 from .artifacts import ArtifactBrowser
@@ -33,20 +33,6 @@ from .plot_grid import PlotGrid, chart_title
 from .summary import SummaryView
 from src.app.pipeline.result_paths import SEED_NAME, TRIAL_NAME, format_run_path
 
-PALETTE = (
-    "#b8bb26",
-    "#83a598",
-    "#fabd2f",
-    "#d3869b",
-    "#8ec07c",
-    "#fe8019",
-    "#fb4934",
-    "#689d6a",
-    "#458588",
-    "#d79921",
-    "#b16286",
-    "#98971a",
-)
 # Artifact tabs: the kinds each lists, and what it says when the ticked runs have none.
 ARTIFACT_TABS = {
     "Files": (None, "Select runs to list every file they produced."),
@@ -347,7 +333,7 @@ class ResultsPanel(QWidget):
         warning = "\nSome selected runs may still be training." if live else ""
         answer = QMessageBox.question(
             self, "Delete selected folders",
-            "Permanently delete these results and their files across results folders?\n\n"
+            "Move these results and their files across results folders to the system Trash?\n\n"
             + "\n".join(names) + warning,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
         )
@@ -376,7 +362,7 @@ class ResultsPanel(QWidget):
         warning = " This run may still be training." if live else ""
         answer = QMessageBox.question(
             self, "Delete run",
-            f"Permanently delete {group}/{format_run_path(experiment)} and its files across results folders?{warning}",
+            f"Move {group}/{format_run_path(experiment)} and its files across results folders to the system Trash?{warning}",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
@@ -400,7 +386,7 @@ class ResultsPanel(QWidget):
         warning = " Some runs in this group may still be training." if live else ""
         answer = QMessageBox.question(
             self, "Delete group",
-            f"Permanently delete group {group} and all its runs and files across results folders?{warning}",
+            f"Move group {group} and all its runs and files across results folders to the system Trash?{warning}",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:

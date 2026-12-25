@@ -22,6 +22,28 @@ def results_relative(root, tail=''):
     return prefix + '/' + tail if tail else prefix
 
 
+def clusters(root, *tail):
+    """Where the workspace at `root` keeps what its syncs record and download."""
+    from src.app.workspace import WorkspacePaths
+    return WorkspacePaths(root).state('clusters', *tail)
+
+
+def syncs_path(root):
+    """Each site's last sync and the executions submitted through it, for display."""
+    return clusters(root, 'syncs.json')
+
+
+def ledger_path(root):
+    """The transfer ledger: what each synced file was when it was saved here."""
+    return clusters(root, 'transfers.json')
+
+
+def running(root, name):
+    """A lock of the workspace at `root`."""
+    from src.app.workspace import WorkspacePaths
+    return WorkspacePaths(root).running(name)
+
+
 def write_json(path, value, *, durable=True):
     """Replace `path` atomically. `durable=False` skips the forced flush: for scratch files
     that a crash may lose, since a flush is slow on a cluster's shared filesystem."""
@@ -83,7 +105,7 @@ def transfer_lock(root, *, waiting=None, timeout=None):
     """
     import fcntl
     import time
-    path = Path(root) / '.thetaide/site-transfer.lock'
+    path = running(root, 'site-transfer.lock')
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('a') as stream:
         deadline = None if timeout is None else time.monotonic() + timeout

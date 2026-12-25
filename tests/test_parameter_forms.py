@@ -576,18 +576,17 @@ def test_experiment_launch_toggles(viewer):
 
 def test_form_load_and_rebuild_share_discovery_only_within_operation(viewer, monkeypatch):
     from collections import Counter
-    from pathlib import Path
+    from src.app import workspace as workspace_module
     from src.app.core.provider_discovery import current_snapshot
 
-    original = Path.rglob
+    original = workspace_module._package_manifests
     walks = []
 
-    def walk(root, pattern):
-        if pattern == ".theta_component.json":
-            walks.append(root)
-        return original(root, pattern)
+    def walk(root):
+        walks.append(root)
+        return original(root)
 
-    monkeypatch.setattr(Path, "rglob", walk)
+    monkeypatch.setattr(workspace_module, "_package_manifests", walk)
     widget, _, root = viewer
     path = root / "test.yaml"
     path.write_text("paradigm: online_rl\nseed: 1\n")
@@ -1064,6 +1063,7 @@ def resource_menu_action(combo, *parts):
 
 def offer_entries(tree, *entries):
     tree.resource_entries = lambda name: list(entries) if name == "lemmas" else pytest.fail(f"unexpected resource {name}")
+    tree.incomplete_resource_entries = lambda name: {}
 
 
 def test_resource_menu_handles_directory_levels_cancellation_and_duplicate_names(viewer):

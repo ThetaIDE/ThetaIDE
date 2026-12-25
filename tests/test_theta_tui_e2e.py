@@ -31,16 +31,17 @@ PLUGIN = REPO / "src/plugins/app/installed/theta_mcp"
 pytestmark = [pytest.mark.slow, pytest.mark.skipif(not PLUGIN.exists(), reason="Theta MCP plugin not installed")]
 
 
-def seed_run(root: Path, run_id: str, label: str, rewards: tuple[int, int]) -> None:
+def seed_run(paths, run_id: str, label: str, rewards: tuple[int, int]) -> None:
     """A finished two-seed PPO job, laid out as the pipeline and the IDE leave it."""
     experiment_id = f"cartpole-{label}/0000-1115"
-    logs = f"results/logs/g/{experiment_id}"  # workspace-relative, as the execution manifest records it
+    root = paths.root
+    logs = f"{paths.results_relative}/logs/g/{experiment_id}"  # workspace-relative, as the execution manifest records it
     for i, reward in enumerate(rewards):
         version = root / logs / "ppo" / f"seed_{i + 1}"
         version.mkdir(parents=True)
         rows = [f"{s * 1000},{reward * s / 3},{1 - s / 10}" for s in range(4)]
         (version / "metrics.csv").write_text("\n".join(["step,eval/reward,losses/value_loss", *rows]) + "\n")
-    execution = root / "results/executions/g" / experiment_id / "exec1"
+    execution = paths.results / "executions/g" / experiment_id / "exec1"
     execution.mkdir(parents=True)
     (execution / "manifest.json").write_text(json.dumps({"runs": [
         {"method": "ppo", "training_seed": i + 1, "status": "completed", "logs": logs, "agent": "ppo",
@@ -51,7 +52,7 @@ def seed_run(root: Path, run_id: str, label: str, rewards: tuple[int, int]) -> N
         "config": {"name": "cartpole", "env": "CartPole-v1", "method_name": "ppo", "seed": 1},
         "backend": {"group": "g", "experiment_id": experiment_id, "experiment": "g/cartpole"}, "metrics": [],
     }
-    folder = root / ".thetaide/runs" / run_id
+    folder = paths.history / run_id
     folder.mkdir(parents=True)
     (folder / "record.json").write_text(json.dumps(record))
 
@@ -61,13 +62,14 @@ def daemon(tmp_path_factory):
     root = tmp_path_factory.mktemp("theta-tui-e2e")
     home = root / "home"
     home.mkdir()
-    # A workspace has an identity, and installed plugins live in the app's store (workspace layout 3).
+    # A workspace has an identity, and installed plugins live in the app's store .
     from src.app.workspace import WorkspacePaths, create_identity
     create_identity(root)
     store = root / "store"
-    shutil.copytree(PLUGIN, WorkspacePaths(root, store=store).installed_app / "theta_mcp")
-    seed_run(root, "aaaa000001", "low", (40, 60))
-    seed_run(root, "bbbb000002", "high", (300, 320))
+    paths = WorkspacePaths(root, store=store)
+    shutil.copytree(PLUGIN, paths.installed_app / "theta_mcp")
+    seed_run(paths, "aaaa000001", "low", (40, 60))
+    seed_run(paths, "bbbb000002", "high", (300, 320))
     config = home / ".config"
     env = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(config), "QT_QPA_PLATFORM": "offscreen",
            "THETA_STORE": str(store)}

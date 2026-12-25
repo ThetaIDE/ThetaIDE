@@ -5,11 +5,12 @@ import math
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QRectF, QPointF
-from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
+from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QPushButton, QFileDialog,
-    QMessageBox, QStackedWidget, QGraphicsView, QGraphicsScene, QSplitter,
+    QMessageBox, QStackedWidget, QGraphicsView, QGraphicsScene,
 )
+from .charts.strokes import stroke
 from .widgets import label
 from .theme import paint_font, theme_color
 
@@ -173,19 +174,15 @@ class PlotCanvas(QWidget):
         p.setClipRect(a)
         nearest = None
         for name, points, color in self.series:
-            path = QPainterPath()
-            for i, (x, y) in enumerate(points):
+            line = []
+            for x, y in points:
                 point = self.project(x, y)
-                if i == 0:
-                    path.moveTo(point)
-                else:
-                    path.lineTo(point)
+                line.append(point)
                 if self.hover and a.contains(point):
                     distance = (point.x() - self.hover.x()) ** 2 + (point.y() - self.hover.y()) ** 2
                     if nearest is None or distance < nearest[0]:
                         nearest = distance, point, x, y, color
-            p.setPen(QPen(QColor(theme_color(color)), 2))
-            p.drawPath(path)
+            stroke(p, line, QPen(QColor(theme_color(color)), 2))
             if len(points) == 1:
                 p.drawEllipse(self.project(*points[0]), 3, 3)
         if nearest and nearest[0] < 1600:
@@ -256,31 +253,16 @@ class ImageCanvas(QGraphicsView):
 
 
 class PlotViewer(QWidget):
-    """Plots the runs ticked in the runs list (at its left) together, or a CSV / image opened from disk.
-
-    There is no source picker: what is drawn is exactly what is ticked. An opened file is shown until the
-    ticks change, and then the ticked runs are drawn again.
-    """
+    """Shows a metrics CSV or an image opened from disk."""
 
     def __init__(self, *, workspace=None):
         super().__init__()
         self.workspace = workspace
         self._link = None
-        self.runs = []
-        self.compared: list[str] = []  # runs ticked in the runs list, in tick order
-        self.compared_colors: dict[str, str] = {}
-        self.imported = None  # (name, columns or QPixmap) of the file opened last, while it is shown
+        self.imported = None  # (name, columns or QPixmap) of the file opened last
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 18, 18, 18)
         layout.addWidget(label("Plot Viewer", "heading"))
-        # The runs list (add_runs_list) at the left, the plot and its controls beside it
-        self.body = QSplitter(Qt.Orientation.Horizontal)
-        self.body.setChildrenCollapsible(False)
-        main = QWidget()
-        outer, layout = layout, QVBoxLayout(main)
-        layout.setContentsMargins(0, 0, 0, 0)
-        self.body.addWidget(main)
-        outer.addWidget(self.body, 1)
         tools = QHBoxLayout()
         for text, callback in (("Open CSV / image…", self.open_file), ("+", lambda: self.current_canvas().zoom(.8)),
                                ("−", lambda: self.current_canvas().zoom(1.25)),
@@ -312,7 +294,7 @@ class PlotViewer(QWidget):
         layout.addLayout(axes)
         self.stack = QStackedWidget()
         self.canvas, self.image = PlotCanvas(), ImageCanvas()
-        self.canvas.empty_text = "Tick runs in the list to plot them,\nor open a metrics CSV."
+        self.canvas.empty_text = "Open a metrics CSV or an image."
         self.stack.addWidget(self.canvas)
         self.stack.addWidget(self.image)
         layout.addWidget(self.stack, 1)
@@ -324,54 +306,12 @@ class PlotViewer(QWidget):
         self.yaxis.currentTextChanged.connect(self.redraw)
         self.refresh()
 
-    def add_runs_list(self, runs_list, width=300):
-        """Place the runs list at the left: its ticks choose what is plotted (and a click, the monitor's run)."""
-        self.body.insertWidget(0, runs_list)
-        self.body.setStretchFactor(1, 1)
-        self.body.setSizes([width, 1000])
-
     def current_canvas(self):
         return self.stack.currentWidget()
 
-    def update_runs(self, runs):
-        """The app's runs changed (a new one, new metrics): redraw the ticked ones, keeping the view."""
-        self.runs = runs
-        if self.imported is None:
-            self.refresh(reset=False)
-
-    def set_compared(self, run_ids, colors):
-        """The ticks changed: plot exactly the ticked runs, each in its row's color."""
-        self.compared, self.compared_colors = list(run_ids), dict(colors)
-        self.imported = None
-        self._link = None
-        self.copy_link.setEnabled(False)
-        self.refresh()
-
-    def data_for(self, run_id):
-        for run in self.runs:
-            if run["id"] == run_id:
-                from .model import load_run_metrics
-                try:
-                    load_run_metrics(run)
-                except (OSError, ValueError):
-                    return None
-                source = "simulated" if run.get("simulated", True) else "trained"
-                return f"{run['config']['name']} [{run['id']}] · {source}", {
-                    field: [m.get(field) for m in run["metrics"]]
-                    for field in ["step"] + sorted({k for m in run["metrics"] for k in m} - {"step"})}
-        return None
-
     def sources(self):
-        """(name, columns, color) of everything to draw: the opened CSV, or the ticked runs."""
-        if self.imported is not None:
-            name, data = self.imported
-            return [(name, data, "#b8bb26")]
-        found = []
-        for run_id in self.compared:
-            entry = self.data_for(run_id)
-            if entry is not None:
-                found.append((*entry, self.compared_colors.get(run_id, "#b8bb26")))
-        return found
+        """(name, columns, color) of the opened CSV, or nothing before a file is opened."""
+        return [(*self.imported, "#b8bb26")] if self.imported is not None else []
 
     def refresh(self, reset=True):
         """Show what is chosen: an opened image, or curves; the axis lists offer every column of the sources."""
@@ -381,7 +321,7 @@ class PlotViewer(QWidget):
             self.xaxis.setEnabled(False)
             self.yaxis.setEnabled(False)
             self.image.load(data)
-            self.caption.setText(f"Local image · {data.width()} × {data.height()} pixels · tick a run to go back")
+            self.caption.setText(f"Local image · {data.width()} × {data.height()} pixels")
             return
         self.stack.setCurrentIndex(0)
         self.xaxis.setEnabled(True)
@@ -414,11 +354,7 @@ class PlotViewer(QWidget):
             series.append((title, pairs, color))
         self.canvas.set_data(series, x, y, reset=reset)
         count = sum(len(points) for _, points, _ in series)
-        if self.imported is not None:
-            provenance = "Imported CSV · session only · tick a run to go back"
-        else:
-            provenance = f"{len(series)} run{'s' * (len(series) != 1)}"
-        self.caption.setText(f"{provenance} · {count:,} points" + (" · " + "; ".join(warnings) if warnings else ""))
+        self.caption.setText(f"Imported CSV · session only · {count:,} points" + (" · " + "; ".join(warnings) if warnings else ""))
 
     def open_path(self, path):
         path = Path(path)

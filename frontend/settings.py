@@ -87,11 +87,17 @@ visible = [
     "console",
 ]
 
-# Panel shown when Theta opens: "last" returns to the panel you left, or name a
-# panel id from order (e.g. "terminal"). reopen_panel applies when you open Theta;
-# restart_panel when Theta restarts itself (Restart ThetaIDE, the Reload button).
+# A fresh launch restores the last panel saved for the workspace. For a running
+# window (reopen_panel) or Restart ThetaIDE and Reload (restart_panel), choose
+# "last" to keep the last panel or use a panel id such as "terminal".
 reopen_panel = "last"
 restart_panel = "last"
+
+# Icons chosen in Settings → Appearance → Sidebar, by panel id. Panels not listed
+# show their default icon.
+#
+#   [sidebar.icons]
+#   config = "config"
 
 [plugins]
 # List of plugin IDs that are currently enabled.
@@ -123,6 +129,10 @@ leader_timeout = 1.5
 # and shell keybindings (e.g. tmux prefix, ctrl/caps shortcuts) work uninterrupted.
 terminal_precedence = true
 
+# The action key to use in the Terminal pane while it takes precedence. It is never sent to
+# the shell. Empty = none.
+terminal_action_key = "ctrl+cmd+b"
+
 # Repeating the active pane's shortcut returns to the previous pane.
 repeat_returns_to_previous_pane = false
 
@@ -136,6 +146,7 @@ results = "Action + 4"
 terminal = "Action + 7"
 console = "Action + 8"
 "@previous_pane" = "Action + ;"
+"@key_hints" = "Action + ?"
 
 [terminal]
 # Shell for the Terminal pane, as a command line. Empty = detect automatically
@@ -163,6 +174,8 @@ memory_percent = 75
 # Maximum active training workers across experiments, seeds and trials. 0 = automatic.
 max_parallel = 0
 threads_per_job = 2
+# Days a finished job's output log is kept before it moves to the system Trash. 0 = forever.
+job_log_days = 30
 
 [shortcuts]
 # Application-wide keyboard shortcuts (customizable in Settings -> Hotkeys).
@@ -237,8 +250,11 @@ def _write_toml_file(path: Path, data: dict) -> None:
 
 # Action + <digit> pane shortcuts before the user edits them.
 PREVIOUS_PANE_BINDING = "@previous_pane"
+KEY_HINTS_BINDING = "@key_hints"
+# Bindings that act on the window instead of opening one pane, with their titles.
+ACTION_BINDINGS = {PREVIOUS_PANE_BINDING: "Previous pane", KEY_HINTS_BINDING: "Show keyboard shortcuts"}
 _DEFAULT_HOTKEY_BINDINGS = tomllib.loads(_DEFAULT_TOML)["hotkeys"]["bindings"]
-DEFAULT_HOTKEY_PANES = tuple(key for key in _DEFAULT_HOTKEY_BINDINGS if key != PREVIOUS_PANE_BINDING)
+DEFAULT_HOTKEY_PANES = tuple(key for key in _DEFAULT_HOTKEY_BINDINGS if key not in ACTION_BINDINGS)
 
 
 def default_hotkey_bindings() -> dict[str, str]:
@@ -262,9 +278,7 @@ class SettingsManager(QObject):
 
         self.session_path = None
         if data_dir is not None:
-            p = Path(data_dir)
-            state = p.parent if p.name == "runs" or p.parent.name == ".thetaide" else p
-            self.session_path = state / "settings.toml"
+            self.session_path = Path(data_dir) / "settings.toml"
         self.settings_path = user_settings_path()
         self._data: dict = {}
 
@@ -505,6 +519,12 @@ class SettingsManager(QObject):
         v = self.get("sidebar", "visible", default=[])
         return list(v) if isinstance(v, list) else []
 
+    @property
+    def sidebar_icons(self) -> dict[str, str]:
+        """The icon chosen for each panel, by panel id."""
+        v = self.get("sidebar", "icons", default={})
+        return dict(v) if isinstance(v, dict) else {}
+
     def start_panel(self, restart: bool) -> str:
         """The panel id to show when Theta opens or restarts, or "last" for the panel left open."""
         value = self.get("sidebar", "restart_panel" if restart else "reopen_panel", default="last")
@@ -552,6 +572,10 @@ class SettingsManager(QObject):
         return bool(self.get("hotkeys", "terminal_precedence", default=True))
 
     @property
+    def terminal_action_key(self) -> str:
+        return str(self.get("hotkeys", "terminal_action_key", default="ctrl+cmd+b")).strip()
+
+    @property
     def hotkeys_repeat_returns_to_previous_pane(self) -> bool:
         return bool(self.get("hotkeys", "repeat_returns_to_previous_pane", default=False))
 
@@ -582,7 +606,8 @@ class SettingsManager(QObject):
         if not isinstance(v, dict):
             return default_hotkey_bindings()
         bindings = dict(v)
-        bindings.setdefault(PREVIOUS_PANE_BINDING, _DEFAULT_HOTKEY_BINDINGS[PREVIOUS_PANE_BINDING])
+        for binding in ACTION_BINDINGS:
+            bindings.setdefault(binding, _DEFAULT_HOTKEY_BINDINGS[binding])
         return bindings
 
     @property

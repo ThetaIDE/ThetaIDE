@@ -18,11 +18,14 @@ from src.app.workspace import LAYOUT_VERSION, workspace_layout
 from . import bundle, transfer_output
 from .execution import TERMINAL, finalize, launch_files, owned_files, receipt_path, refresh_many, refresh_status
 from .storage import (
+    clusters,
     digest,
+    ledger_path,
     read_json,
     results_relative,
     results_root,
     safe_path,
+    syncs_path,
     transfer_lock,
     workspace_id,
     write_json,
@@ -30,15 +33,22 @@ from .storage import (
 from .transport import rsync_shell
 
 
-def configure(root, site, host, remote_root, python='venv/bin/python3', *, scheduler=None):
-    if not re.fullmatch(r'[A-Za-z0-9_.@-]+', host) or host.startswith('-'):
+def configure(root, site, host=None, remote_root=None, python=None, *, user=None, identity_file=None, scheduler=None):
+    if host is not None and (not re.fullmatch(r'[A-Za-z0-9_.@-]+', host) or host.startswith('-')):
         raise ValueError('Use an SSH config alias or user@hostname')
-    if remote_root == '/' or not remote_root.startswith('/') or any(part in ('.', '..') for part in remote_root.split('/')):
+    if remote_root is not None and (remote_root == '/' or not remote_root.startswith('/')
+                                    or any(part in ('.', '..') for part in remote_root.split('/'))):
         raise ValueError('Remote project directory must be an absolute path without traversal')
-    if any(c in remote_root + python for c in '\x00\n\r') or not python or python.startswith('-'):
+    if any(c in (remote_root or '') + (python or '') for c in '\x00\n\r') or python is not None and (not python or python.startswith('-')):
         raise ValueError('Invalid remote path or Python command')
+    if user is not None and (not re.fullmatch(r'[A-Za-z0-9_.@-]+', user) or user.startswith('-')):
+        raise ValueError('Invalid cluster username')
+    if identity_file is not None and (not identity_file or any(c in identity_file for c in '\x00\n\r')):
+        raise ValueError('Invalid private key path')
     from .catalog import configure as configure_component
-    return configure_component(root, site, {'host': host, 'remote_root': remote_root.rstrip('/'), 'python': python},
+    values = {'host': host, 'remote_root': remote_root and remote_root.rstrip('/'), 'python': python,
+              'user': user, 'identity_file': identity_file}
+    return configure_component(root, site, {key: value for key, value in values.items() if value is not None},
                                scheduler=scheduler)
 
 
@@ -58,7 +68,8 @@ def connection(root, site):
     config = load(root, site)
     values = config.get('connection') or {}
     if not values.get('host') or not values.get('remote_root'):
-        raise ValueError(f'Edit the connection in the {site!r} site component in Components first')
+        missing = ' and '.join(option for key, option in (('host', '--host'), ('remote_root', '--remote-root')) if not values.get(key))
+        raise ValueError(f'Set up your access to {site} first: theta site configure {site.split("/")[0]} with {missing}')
     values = dict(values)
     if config.get('execution') and not Path(values.get('python', 'venv/bin/python3')).is_absolute():
         values['python'] = str(Path(values['remote_root']) / values.get('python', 'venv/bin/python3'))
@@ -67,14 +78,16 @@ def connection(root, site):
     return {**values, '_root': str(Path(root).resolve()), '_shortcuts': config.get('shortcuts', {})}
 
 
-def ssh(config, arguments, *, input=None, log_stdout=True, binary=False):
+def ssh(config, arguments, *, input=None, log_stdout=True, binary=False, timeout=180):
     """Run a command in the remote project. `binary` returns stdout as bytes."""
     command = 'cd ' + shlex.quote(config['remote_root']) + ' && ' + shlex.join(arguments)
     from .transport import ssh_arguments
-    arguments = [*ssh_arguments(config['_root'], config), '--', config['host'], command]
+    # A command may wait in silence, for a lock or a composition; keepalives stop an idle timeout from dropping it.
+    arguments = [*ssh_arguments(config['_root'], config), '-oServerAliveInterval=15', '-oServerAliveCountMax=8',
+                 '--', config['host'], command]
     transfer_output.command(arguments)
     if binary and isinstance(input, str): input = input.encode()
-    result = subprocess.run(arguments, input=input, capture_output=True, text=not binary, timeout=180)
+    result = subprocess.run(arguments, input=input, capture_output=True, text=not binary, timeout=timeout)
     stderr = result.stderr.decode(errors='replace') if isinstance(result.stderr, bytes) else result.stderr
     if log_stdout: transfer_output.emit(result.stdout)
     transfer_output.emit(stderr)
@@ -160,6 +173,21 @@ def check(root, site):
 DATASET_ROOT = workspace_layout('datasets')
 ARCHIVES = '.thetaide/bundles'
 UPLOADS = '.thetaide/uploads'
+# An upload stays this long, so the command its push returned can still run it.
+UPLOAD_SECONDS = 7 * 86400
+# Whoever activates a bundle holds this lock, and a launch keeps it until its jobs are submitted.
+LAUNCH_LOCK = '.thetaide/site-launch.lock'
+# A push waits this long for a launch that is submitting.
+LAUNCH_LOCK_SECONDS = 600
+# Runs its arguments under the launch lock: LOCK SECONDS COMMAND...
+_WHEN_NO_LAUNCH_SUBMITS = '''
+exec 9>>"$0"
+flock -w "$1" -E 75 9; status=$?
+if [ "$status" = 75 ]; then echo 'Another launch is still submitting. Push again when it has finished.' >&2; fi
+[ "$status" = 0 ] || exit "$status"
+shift
+exec "$@"
+'''
 
 
 def _require_remote_layout(identity, remote_root):
@@ -203,6 +231,14 @@ printf '\n%s\n' "${latest##*/}"
     return bases
 
 
+def submission_python(config, manifest):
+    """The interpreter that submits a bundle: the recipe's `site.connection.python`, else the site profile's."""
+    python = manifest['experiment'].get('python')
+    if not python:
+        return config['python']
+    return str(Path(config['remote_root']) / python) if '/' in python else python
+
+
 def push(root, site, experiment, *, overrides=(), datasets=False, live_output=False, defer_activation=False):
     """Upload one experiment; optionally return a command to activate it in an allocation."""
     root = Path(root).resolve()
@@ -221,9 +257,8 @@ def push(root, site, experiment, *, overrides=(), datasets=False, live_output=Fa
         if manifest['experiment']['site'] != site:
             raise ValueError(f'{manifest["experiment"]["selector"]} runs on site {manifest["experiment"]["site"]}, not {site}')
         # Transfer a frozen list, not a tree that the user may still be editing.
-        lease_seconds = 7 * 86400 if defer_activation else 7200
         write_json(stage / '.theta-managed.json', {
-            'project_id': manifest['project_id'], 'expires_at': time.time() + lease_seconds,
+            'project_id': manifest['project_id'], 'expires_at': time.time() + UPLOAD_SECONDS,
         })
         files = [*manifest['files'], bundle.MANIFEST, '.theta-managed.json']
         # Every dataset with --include-datasets; otherwise the inputs the site declares, which its jobs stage.
@@ -254,27 +289,34 @@ def push(root, site, experiment, *, overrides=(), datasets=False, live_output=Fa
                         '--checksum', '--partial-dir=.theta-partial', *('--link-dest=' + base for base in bases),
                         '--rsync-path=' + config.get('remote_rsync', 'rsync'), '-e', rsync_shell(root, config),
                         str(stage) + '/', config['host'] + ':' + upload + '/'], live_output=live_output)
-        activate_command = [config['python'], upload + '/run_pipeline.py', 'site', '_activate',
-                            '--root', config['remote_root'], '--source', upload]
-        experiment_command = [config['python'], 'run_pipeline.py', manifest['experiment']['selector'],
+        python = submission_python(config, manifest)
+        activate_command = [python, upload + '/run_pipeline.py', 'site', '_activate',
+                            '--root', config['remote_root'], '--source', upload,
+                            '--bundle-sha256', manifest['bundle_sha256']]
+        experiment_command = [python, 'run_pipeline.py', manifest['experiment']['selector'],
                               *manifest['experiment']['overrides']]
+        # Another push may be active by the time this runs, so it activates its own upload again.
+        run = (f'[ -d {shlex.quote(upload)} ] || {{ echo "This upload has expired. Push again." >&2; exit 1; }}; '
+               + shlex.join([*activate_command, '--keep-upload']) + ' && exec ' + shlex.join(experiment_command))
         result = {'site': site, 'experiment': manifest['experiment']['selector'], 'bundle_sha256': manifest['bundle_sha256'],
                   'files': len(files), 'requirements': manifest['requirements']['providers'],
-                  'command': 'cd ' + shlex.quote(config['remote_root']) + ' && ' + shlex.join(experiment_command)}
+                  'command': 'cd ' + shlex.quote(config['remote_root']) + ' && '
+                             + shlex.join(['flock', LAUNCH_LOCK, 'bash', '-c', run])}
         if defer_activation:
             announce('Bundle staged. Verification and activation will run in the allocation.')
             result['compute_command'] = (
-                shlex.join([*activate_command, '--bundle-sha256', manifest['bundle_sha256']])
-                + ' && exec ' + shlex.join(experiment_command)
+                shlex.join(activate_command) + ' && exec ' + shlex.join(experiment_command)
             )
             return result
-        announce('Verifying the uploaded bundle and activating it...')
+        announce('Verifying the uploaded bundle and activating it, after any launch that is submitting...')
         control_python = config.get('control_python') or config['python']
-        ssh(config, [control_python, *activate_command[1:]], log_stdout=False)
-        state = read_json(root / '.thetaide/site_sync.json')
+        ssh(config, ['bash', '-c', _WHEN_NO_LAUNCH_SUBMITS, LAUNCH_LOCK, str(LAUNCH_LOCK_SECONDS),
+                     control_python, *activate_command[1:], '--keep-upload'],
+            log_stdout=False, timeout=LAUNCH_LOCK_SECONDS + 180)
+        state = read_json(syncs_path(root))
         state.setdefault(site, {}).update(last_push=now(), bundle_sha256=manifest['bundle_sha256'],
                                           experiment=manifest['experiment']['selector'])
-        write_json(root / '.thetaide/site_sync.json', state)
+        write_json(syncs_path(root), state)
         return result
 
 
@@ -330,8 +372,8 @@ REMOTE_LOCK_SECONDS = 300
 def index(root, mode, execution_id=None, diagnostics=False, *, experiment=None, launch=None, known=()):
     from .maintenance import collect
     with transfer_lock(root, timeout=REMOTE_LOCK_SECONDS):
-        # Expired leases of syncs that never released them, and staging left by failed uploads.
-        collect(root, apply=True, temporary_only=True, locked=True)
+        # Expired leases and uploads, and the bundle archives of jobs that have ended.
+        collect(root, apply=True, locked=True)
         return _index(root, mode, execution_id, diagnostics, experiment=experiment, launch=launch, known=known)
 
 
@@ -467,8 +509,9 @@ def _index(root, mode, execution_id=None, diagnostics=False, *, experiment=None,
                 files.append({'path': relative, 'source': source, 'size': info.st_size,
                               'sha256': expected, 'execution_id': record['execution_id'],
                               'finalized': bool(finalized and relative in known_files)})
-        from .maintenance import LEASE_SECONDS, collect_terminated
+        from .maintenance import LEASE_SECONDS, collect_inputs, collect_terminated
         collect_terminated(root, records)
+        collect_inputs(root)
         # The lease pins only the publications this listing offers, and in them only the objects
         # it offers, so a running publisher keeps collecting its stale objects during a transfer.
         # The project lock covers the listing itself, so cleanup cannot run before the lease exists.
@@ -486,7 +529,8 @@ def _index(root, mode, execution_id=None, diagnostics=False, *, experiment=None,
 
 
 def sync(root, site, mode='metrics', *, execution_id=None, experiment=None, launch=None, diagnostics=False, cancel_event=None, progress=None, waiting=None):
-    """Pull from a site, then free the site's copy of every terminated execution now held here in full.
+    """Pull from a site, then free the site's copy of every terminated execution now held here in full,
+    unless the site's `sync.clean` is false.
 
     A busy project lock raises, unless `waiting` is given (see transfer_lock).
     `execution_id`, `experiment` or `launch` (a launch id: every job of one launch) scope the pull;
@@ -495,11 +539,13 @@ def sync(root, site, mode='metrics', *, execution_id=None, experiment=None, laun
     if mode not in ('metrics', 'results'): raise ValueError('Unknown sync mode')
     root = Path(root).resolve()
     config = connection(root, site)
+    from .catalog import sync_settings
+    clean = sync_settings(root, site)['clean']
     from .transport import ssh_session
     with ssh_session(root, config):
         from .detached import reconcile
         reconcile(root, site)
-        return _sync(root, site, config, mode, execution_id=execution_id, experiment=experiment, launch=launch,
+        return _sync(root, site, config, mode, clean=clean, execution_id=execution_id, experiment=experiment, launch=launch,
                      diagnostics=diagnostics, cancel_event=cancel_event, progress=progress, waiting=waiting)
 
 
@@ -534,10 +580,28 @@ def _without_files(manifest):
 
 
 def _status_record(record):
-    """The record kept for display in site_sync.json: its publication state without the file list."""
+    """The record kept for display in the sync records: its publication state without the file list."""
     if isinstance(record.get('publication_manifest'), dict) and 'files' in record['publication_manifest']:
         return {**record, 'publication_manifest': _without_files(record['publication_manifest'])}
     return record
+
+
+def _record_executions(state, site, checkout, pulled, scope):
+    """File every pulled execution once, under the site profile it was submitted through.
+
+    Profiles can share a remote checkout, and a sync through one of them lists the executions of
+    all. An unscoped pull replaces what is recorded of the checkout; a scoped one keeps the rest.
+    """
+    state[site]['checkout'] = checkout
+    ids = {record['execution_id'] for record in pulled}
+    for entry in state.values():
+        if 'executions' in entry:
+            entry['executions'] = [record for record in entry['executions'] if record['execution_id'] not in ids
+                                   and not (entry.get('checkout') == checkout and in_scope(record, **scope))]
+    for record in pulled:
+        owner = state.setdefault(record.get('site') or site, {})
+        owner.update(checkout=checkout, last_sync=state[site]['last_sync'])
+        owner.setdefault('executions', []).append(_status_record(record))
 
 
 def _wanted(item, mode, diagnostics):
@@ -565,8 +629,8 @@ def _remote_index(root, site, options, known):
         raise
 
 
-def _sync(root, site, config, mode, *, execution_id=None, experiment=None, launch=None, diagnostics=False, cancel_event=None, progress=None, waiting=None):
-    state_path = root / '.thetaide/site_sync.json'
+def _sync(root, site, config, mode, *, clean=True, execution_id=None, experiment=None, launch=None, diagnostics=False, cancel_event=None, progress=None, waiting=None):
+    state_path = syncs_path(root)
     scope = {'execution_id': execution_id, 'experiment': experiment, 'launch': launch}
     with transfer_lock(root, waiting=waiting):
         state = read_json(state_path)
@@ -584,13 +648,6 @@ def _sync(root, site, config, mode, *, execution_id=None, experiment=None, launc
             listing = {**listing, 'files': [*listing['files'], *(item for record in listing['executions']
                                                                   for item in _published_files(record, mode, diagnostics))]}
             pulled = sorted([*listing['executions'], *held], key=lambda record: record['execution_id'])
-            synced_executions = pulled
-            if any(scope.values()):
-                # A scoped pull must retain discovery/status for other experiments.
-                ids = {record['execution_id'] for record in pulled}
-                synced_executions = [record for record in status.get('executions', [])
-                                     if record['execution_id'] not in ids and not in_scope(record, **scope)] + pulled
-            synced_executions = [_status_record(record) for record in synced_executions]
             transfer_output.emit(f'Found {len(listing["executions"])} executions to check and {len(listing["files"])} published files'
                                  + (f'; {len(held)} more are already downloaded.' if held else '.'))
             for record in listing['executions']:
@@ -605,10 +662,8 @@ def _sync(root, site, config, mode, *, execution_id=None, experiment=None, launc
                 result = sync_objects(root, site, config, listing, cancel_event=cancel_event, progress=progress)
             else:
                 result = _sync_files(root, site, config, listing, cancel_event=cancel_event)
-            status.update(last_sync=now(), mode=mode, executions=synced_executions, error=None)
-            for other in state.values():  # every profile's display records, not only this one's
-                if isinstance(other, dict) and other.get('executions'):
-                    other['executions'] = [_status_record(record) for record in other['executions']]
+            status.update(last_sync=now(), mode=mode, error=None)
+            _record_executions(state, site, f'{config["host"]}:{config["remote_root"]}', pulled, scope)
             write_json(state_path, state)
         except Exception as exc:
             status['error'] = str(exc)
@@ -619,12 +674,13 @@ def _sync(root, site, config, mode, *, execution_id=None, experiment=None, launc
                 try: remote(root, site, '_release', listing['generation'])
                 except Exception: pass  # Remote scratch snapshots can be released on the next visit.
         # After the release: the site refuses cleanup while a transfer lease is active.
-        cleanup = _auto_clean(root, site, config, pulled)
+        cleanup = _auto_clean(root, site, config, pulled) if clean else {'cleaned': [], 'clean_refused': []}
         prune_ledger(root)
+        prune_downloads(root)
         if cleanup['cleaned']:
             stamps = {item['execution_id']: item['remote_cleaned_at'] for item in cleanup['cleaned']}
-            status['executions'] = [{**record, 'remote_cleaned_at': stamps[record['execution_id']]}
-                                    if record['execution_id'] in stamps else record for record in status['executions']]
+            for record in (record for entry in state.values() for record in entry.get('executions', [])):
+                if record['execution_id'] in stamps: record['remote_cleaned_at'] = stamps[record['execution_id']]
             write_json(state_path, state)
         return {'site': site, 'last_sync': status['last_sync'], **result, **cleanup,
                 'executions': [_status_record(record) for record in listing['executions']]}
@@ -632,8 +688,8 @@ def _sync(root, site, config, mode, *, execution_id=None, experiment=None, launc
 
 def _sync_files(root, site, config, listing, *, cancel_event=None):
     """Pull the files of executions without a publication, from the remote project tree."""
-    ledger_path = root / '.thetaide/site_transfers.json'
-    ledger = read_json(ledger_path)
+    ledger_file = ledger_path(root)
+    ledger = read_json(ledger_file)
     pending = []
     for item in listing['files']:
         path = safe_path(root, item['path'])
@@ -651,8 +707,8 @@ def _sync_files(root, site, config, listing, *, cancel_event=None):
             if path.exists() and previous is None:
                 raise ValueError(f'Local output collision: {item["path"]}')
             pending.append(item)
-    write_json(ledger_path, ledger)
-    stage = root / '.thetaide/site-staging' / digest_name(site)
+    write_json(ledger_file, ledger)
+    stage = clusters(root, 'staging', digest_name(site))
     stage.mkdir(parents=True, exist_ok=True)
     names = stage / 'files.list'
     names.write_bytes(b''.join(item['source'].encode() + b'\0' for item in pending))
@@ -663,7 +719,7 @@ def _sync_files(root, site, config, listing, *, cancel_event=None):
                        cancel_event=cancel_event)
     for item in pending:  # claimed first, as in sync_objects
         ledger[ledger_key(config, item['path'])] = ledger_entry(item, None)
-    write_json(ledger_path, ledger)
+    write_json(ledger_file, ledger)
     for item in pending:
         source = safe_path(stage, item['source'])
         if not source.is_file() or digest(source) != item['sha256']:
@@ -673,7 +729,7 @@ def _sync_files(root, site, config, listing, *, cancel_event=None):
         os.replace(source, target)
         transfer_output.emit(f'Saved {target} ({target.stat().st_size:,} bytes)')
         ledger[ledger_key(config, item['path'])] = ledger_entry(item, [target.stat().st_size, target.stat().st_mtime_ns])
-    write_json(ledger_path, ledger)
+    write_json(ledger_file, ledger)
     shutil.rmtree(stage)
     return {'transferred': len(pending), 'skipped': len(listing['files']) - len(pending),
             'bytes': sum(item['size'] for item in pending)}
@@ -747,7 +803,7 @@ def _auto_clean(root, site, config, executions):
             candidates.append((record['execution_id'], files))
     if not candidates:
         return result
-    ledger = read_json(root / '.thetaide/site_transfers.json')
+    ledger = read_json(ledger_path(root))
     proofs = [(execution_id, files) for execution_id, files in candidates if _held_locally(root, config, ledger, files)]
     if not proofs:
         return result
@@ -877,7 +933,7 @@ def _clean_remote(root, execution_id, manifest_sha256, records, *, preview=False
     return {'execution_id': execution_id, 'removed': len(manifest['files']), 'remote_cleaned_at': record['remote_cleaned_at']}
 
 
-def activate(root, source, *, bundle_sha256=None):
+def activate(root, source, *, bundle_sha256=None, keep_upload=False):
     root, source = Path(root).resolve(), Path(source).resolve()
     # A desktop sync may be reading the project; the launch waits for it.
     with transfer_lock(root, waiting=lambda: print('Waiting for a site sync to finish...', flush=True)):
@@ -923,7 +979,7 @@ def activate(root, source, *, bundle_sha256=None):
         manifest['archive_sha256'] = digest(target)
         write_json(root / bundle.MANIFEST, manifest)
         lease = read_json(source / '.theta-managed.json')
-        if lease.get('project_id') == manifest['project_id']:
+        if not keep_upload and lease.get('project_id') == manifest['project_id']:
             lease['expires_at'] = 0
             write_json(source / '.theta-managed.json', lease)
     return {'bundle_sha256': manifest['bundle_sha256'], 'experiment': manifest['experiment']['selector']}
@@ -935,6 +991,11 @@ def release(root, generation):
     if directory.exists(): shutil.rmtree(directory)
     return {'released': generation}
 
+
+# Downloaded objects, named by their checksum, whichever site profile fetched them.
+DOWNLOADS = 'downloads'
+# A killed sync's temporary files are kept this long for a retry.
+LEFTOVER_SECONDS = 7 * 24 * 3600
 
 # Files that grow by appending: a sync downloads only the chunks past their cached prefix.
 APPEND_ONLY = ('.csv', '.jsonl', '.log', '.out', '.err')
@@ -960,13 +1021,40 @@ def prune_ledger(root):
     A file whose entry is gone and that a sync does list again is checksummed: a match is
     adopted, a difference is a collision, as for any file the ledger does not know.
     """
-    path = root / '.thetaide/site_transfers.json'
+    path = ledger_path(root)
     known = set(known_executions(root))
     ledger = read_json(path)
     kept = {key: value for key, value in ledger.items() if value.get('execution_id') not in known}
     if len(kept) != len(ledger):
         write_json(path, kept)
     return len(ledger) - len(kept)
+
+
+def prune_downloads(root):
+    """Delete the downloaded objects no later sync needs. Runs after a sync that saved every file.
+
+    The cache is transfer scratch, not a second copy of the results. Every file it built is in the
+    results, verified. Only the append-only files of an execution that may still run need their
+    objects, so that the next sync downloads just what was appended. A sync that stops half way
+    never gets here, and its objects wait for the retry.
+    """
+    from .result_state import execution_terminal
+    growing, retained = {}, set()
+    for entry in read_json(ledger_path(root)).values():
+        execution_id = entry.get('execution_id')
+        if entry.get('chunks') and execution_id not in growing:
+            receipt = read_json(receipt_path(root, execution_id)) if execution_id else {}
+            growing[execution_id] = not receipt or not execution_terminal(receipt)
+        if entry.get('chunks') and growing[execution_id]:
+            retained.update(chunk['sha256'] for chunk in entry['chunks'])
+    cache = clusters(root, DOWNLOADS)
+    if cache.is_dir():
+        for cached in cache.iterdir():
+            if re.fullmatch(r'[a-f0-9]{64}', cached.name) and cached.name not in retained and not cached.is_symlink(): cached.unlink()
+    # What syncs that were killed left behind. No other sync runs now: the caller holds the transfer lock.
+    for leftover in [*clusters(root).glob('*.json.*'), *clusters(root, 'staging').glob('*')]:
+        if time.time() - leftover.stat().st_mtime > LEFTOVER_SECONDS:
+            shutil.rmtree(leftover) if leftover.is_dir() else leftover.unlink()
 
 
 def ledger_key(config, path):
@@ -998,9 +1086,9 @@ def _listed_chunks(root, item):
 
 def sync_objects(root, site, config, listing, *, cancel_event=None, progress=None):
     """Fetch immutable missing chunks, verify, then materialize the existing result layout."""
-    ledger_path = root / '.thetaide/site_transfers.json'
-    ledger = read_json(ledger_path)
-    cache = root / '.thetaide/site-objects' / digest_name(site)
+    ledger_file = ledger_path(root)
+    ledger = read_json(ledger_file)
+    cache = clusters(root, DOWNLOADS)
     cache.mkdir(parents=True, exist_ok=True)
     pending, objects, rejected = [], {}, []
     transferred_bytes = 0
@@ -1086,7 +1174,7 @@ def sync_objects(root, site, config, listing, *, cancel_event=None, progress=Non
         # file, so it is written once here and then in batches, never once per file.
         for item, _ in pending:
             ledger[ledger_key(config, item['path'])] = ledger_entry(item, None)
-        write_json(ledger_path, ledger)
+        write_json(ledger_file, ledger)
         saved_at = time.monotonic()
         for item, chunks in pending:
             target = safe_path(root, item['path'])
@@ -1111,9 +1199,9 @@ def sync_objects(root, site, config, listing, *, cancel_event=None, progress=Non
                 temporary.unlink(missing_ok=True)
             ledger[ledger_key(config, item['path'])] = ledger_entry(item, [target.stat().st_size, target.stat().st_mtime_ns])
             if time.monotonic() - saved_at >= 10:
-                write_json(ledger_path, ledger)
+                write_json(ledger_file, ledger)
                 saved_at = time.monotonic()
-        write_json(ledger_path, ledger)
+        write_json(ledger_file, ledger)
         from .result_state import execution_terminal
         for record in listing['executions']:
             if not record.get('execution_policy'): continue
@@ -1144,15 +1232,7 @@ def sync_objects(root, site, config, listing, *, cancel_event=None, progress=Non
                     if all(path.with_suffix('.npz').exists() for path in directory.glob('snapshot_*.json')):
                         write_report(directory)
                 except Exception as exc: report_errors.append(str(exc))
-        # The cache is transfer scratch, not a second permanent results archive.
-        # Keep only latest append prefixes for incremental growth. Failed attempts
-        # retain verified objects above; collection happens after complete success.
-        retained = {chunk['sha256'] for key, value in ledger.items() if key.startswith(ledger_key(config, ''))
-                    and Path(key).suffix in APPEND_ONLY for chunk in value.get('chunks', [])}
-        for cached in cache.iterdir():
-            if re.fullmatch(r'[a-f0-9]{64}', cached.name) and cached.name not in retained and not cached.is_symlink(): cached.unlink()
-        incoming = cache / 'incoming'
-        if incoming.exists(): shutil.rmtree(incoming)
+        shutil.rmtree(cache / 'incoming', ignore_errors=True)
         return {'transferred': len(pending), 'bytes': transferred_bytes, 'skipped': len(listing['files']) - len(pending) - len(rejected),
                 'rejected': rejected, 'diagnostic_report_errors': report_errors}
     finally:

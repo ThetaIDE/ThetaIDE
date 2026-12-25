@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from src.app import workspace as workspace_module
 from src.app.core.provider_catalog import get_catalog
 from src.app.core.provider_discovery import current_snapshot, provider_discovery_snapshot
 from src.app.core.provider_loader import invalidate
@@ -31,15 +32,15 @@ def paths(tmp_path):
 
 def test_one_walk_and_catalog_check_per_operation(paths, monkeypatch):
     manifest = package(paths.components / "toy")
-    original = Path.rglob
+    original = workspace_module._package_manifests
     walks = []
 
-    def walk(root, pattern):
-        if pattern == ".theta_component.json":
+    def walk(root):
+        if root.is_dir():
             walks.append(root)
-        return original(root, pattern)
+        return original(root)
 
-    monkeypatch.setattr(Path, "rglob", walk)
+    monkeypatch.setattr(workspace_module, "_package_manifests", walk)
     with provider_discovery_snapshot():
         catalog = get_catalog(paths)
         assert catalog.package("toy") is not None
@@ -54,6 +55,26 @@ def test_one_walk_and_catalog_check_per_operation(paths, monkeypatch):
         assert get_catalog(paths) is catalog
     assert walks == [paths.components, paths.components]
     assert current_snapshot() is None
+
+
+def test_discovery_stops_at_a_package_but_looks_inside_a_folder_with_an_unreadable_manifest(paths, monkeypatch):
+    outer = package(paths.components / "group/toy")
+    package(outer.parent / "vendored/inner", "inner")
+    package(paths.components / "group/node_modules/hidden", "hidden")
+    broken = package(paths.components / "broken")
+    broken.write_text("{")
+    nested = package(broken.parent / "nested", "nested")
+    visited = []
+    original = workspace_module.os.walk
+
+    def walk(root):
+        for entry in original(root):
+            visited.append(Path(entry[0]))
+            yield entry
+
+    monkeypatch.setattr(workspace_module.os, "walk", walk)
+    assert paths.manifests() == sorted([outer, broken, nested])
+    assert outer.parent in visited and outer.parent / "vendored" not in visited
 
 
 def test_external_edits_additions_removals_and_atomic_replacement(paths):

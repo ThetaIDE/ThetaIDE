@@ -34,13 +34,14 @@ def remote_project(tmp_path, monkeypatch):
     batches = []
 
     def ssh(_config, arguments, **kwargs):
+        if '_activate' in arguments:
+            source = Path(arguments[arguments.index('--source') + 1])
+            return json.dumps(transfer.activate(remote, source, keep_upload='--keep-upload' in arguments))
         if arguments[:2] == ['bash', '-c']:
             return subprocess.run(arguments, cwd=remote, capture_output=True, text=True, check=True).stdout
-        if arguments[:2] == ['mkdir', '-p']:
-            Path(arguments[2]).mkdir(parents=True)
-            return ''
-        assert '_activate' in arguments
-        return json.dumps(transfer.activate(remote, Path(arguments[-1])))
+        assert arguments[:2] == ['mkdir', '-p']
+        Path(arguments[2]).mkdir(parents=True)
+        return ''
 
     def rsync(arguments, **kwargs):
         # Keep the real checksums/files list/link-dest behavior; replace SSH with
@@ -139,3 +140,18 @@ def test_push_uploads_the_inputs_the_site_declares_and_no_other_dataset(tmp_path
                                                          'execution': {'inputs': inputs}}}))
     with pytest.raises(ValueError, match=f"Declared site input {workspace_layout('datasets', 'missing')} does not exist"):
         transfer.push(local, 'cluster', 'group/run')
+
+
+@pytest.mark.parametrize('chosen, expected', [
+    (None, 'python3'),
+    ('envs/recipe/bin/python3', '{remote}/envs/recipe/bin/python3'),
+    ('/opt/recipe/bin/python3', '/opt/recipe/bin/python3'),
+])
+def test_a_recipe_chooses_the_interpreter_that_submits_it(tmp_path, monkeypatch, chosen, expected):
+    local, remote, _ = remote_project(tmp_path, monkeypatch)
+    from omegaconf import OmegaConf
+    fake_bundles(monkeypatch, OmegaConf.create({'site': {
+        'name': 'cluster', 'scheduler': 'batch', 'connection': {'python': chosen}}}))
+    uploaded = transfer.push(local, 'cluster', 'group/run', defer_activation=True)
+    activate, submit = uploaded['compute_command'].split(' && exec ')
+    assert [shlex.split(command)[0] for command in (activate, submit)] == [expected.format(remote=remote)] * 2

@@ -70,7 +70,7 @@ def test_update_failure_restores_package_configs_and_modes(tmp_path, monkeypatch
     with pytest.raises(RuntimeError, match="injected"): installer.install(update, install_dependencies=False)
     assert content_hash(installer.resolve_target_dir(component)) == original
     assert config.read_bytes() == before
-    assert not list((installer.paths.root / ".thetaide/transactions").glob("*/journal.json"))
+    assert not list((installer.paths.root / ".thetaide/running/transactions").glob("*/journal.json"))
 
 
 def test_success_update_invalidation_and_uninstall_keeps_user_override(tmp_path):
@@ -103,7 +103,7 @@ def test_dead_lease_is_stale_after_host_rename_but_foreign_machine_lease_is_live
     import json, socket, subprocess, sys
     from src.app.components import transactions
     installer = HubInstaller(workspace(tmp_path / "ws"), tmp_path / "state")
-    leases = installer.paths.root / ".thetaide/provider_leases"
+    leases = installer.paths.root / ".thetaide/running/provider_leases"
     monkeypatch.setattr(socket, "gethostname", lambda: "MacBookPro.lan")
     with provider_lease(installer.paths) as lease:
         record = json.loads(lease.read_text())

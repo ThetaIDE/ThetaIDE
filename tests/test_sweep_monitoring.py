@@ -104,20 +104,3 @@ def test_queue_keeps_pending_backlog_card_separate_from_study_card():
     assert 'Pending trials' in backlog.experiment_id.text()
     assert backlog.cancel_button.isHidden()
     assert backlog.elapsed.text() == 'Waiting'
-
-
-def test_trial_feeds_keep_parallel_versions_separate(tmp_path):
-    from frontend.live_run import LiveRunCache
-
-    agent = tmp_path / "m"
-    for version, value in [("version_sweep_a_trial_0", 1), ("version_sweep_a_trial_1", 2)]:
-        directory = agent / version
-        directory.mkdir(parents=True)
-        (directory / "metrics.csv").write_text(f"step,eval/reward\n1,{value}\n")
-    cache = LiveRunCache()
-    first = cache.load_version(agent, "version_sweep_a_trial_0")
-    second = cache.load_version(agent, "version_sweep_a_trial_1")
-    assert first.latest("eval/reward") == 1
-    assert second.latest("eval/reward") == 2
-
-

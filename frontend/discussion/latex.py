@@ -4,7 +4,7 @@
     discussion/<group>/<subdirs>/<name>.tex     a document beside a group, folder,
                                                 experiment or saved run's figures
 
-Documents compile in a build overlay, ``<data_dir>/cache/discussion/``, that mirrors the
+Documents compile in a build overlay, ``<state folder>/cache/discussion/``, that mirrors the
 discussion tree with symlinks (copies where symlinks are unavailable). Each figure a document
 names in ``\\includegraphics`` is exported there as ``<figure>.pdf`` beside its ``.yaml``, so
 ``\\includegraphics{convergence}`` in ``group/exp/report.tex`` finds ``group/exp/convergence.yaml``
@@ -27,7 +27,6 @@ from pathlib import Path
 from .model import FigureError, check_figure_name, figure_dir
 
 SUFFIX = ".tex"
-OVERLAY = ("cache", "discussion")
 ENGINES = {"pdflatex": "-pdf", "xelatex": "-xelatex", "lualatex": "-lualatex"}
 DEFAULT_ENGINE = "pdflatex"
 EXPORT_KEY_SUFFIX = ".figure-key"
@@ -180,8 +179,9 @@ def duplicate_document(path: Path) -> Path:
     return target
 
 
-def delete_document(paths, path: Path) -> None:
-    Path(path).unlink()
+def delete_document(paths, path: Path, discard) -> None:
+    """Remove a document with ``discard(path)``, and its build."""
+    discard(Path(path))
     discard_build(paths, path)
 
 
@@ -253,7 +253,7 @@ def relative_reference(document: Path, figure: Path) -> str:
 
 
 def overlay_root(paths) -> Path:
-    return paths.data_dir.joinpath(*OVERLAY)
+    return paths.state("cache", "discussion")
 
 
 def overlay_path(paths, source: Path) -> Path:

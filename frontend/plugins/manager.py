@@ -200,11 +200,7 @@ class PluginManager(QObject):
             plugin_cls = load_capability(package, capability, paths=self.paths)
             instance: Plugin = plugin_cls(manifest)
 
-            store = getattr(self.window, "store", None)
-            root_dir = (
-                getattr(store, "root", getattr(store, "data_dir", ".")) if store else "."
-            )
-            storage_file = Path(root_dir) / "plugins" / f"{plugin_id}.json"
+            storage_file = self.paths.state("plugins", f"{plugin_id}.json")
             context = PluginContext(plugin_id, self.window, storage_file,
                                     activated_explicitly=not self.enabled_states.get(plugin_id, False))
 

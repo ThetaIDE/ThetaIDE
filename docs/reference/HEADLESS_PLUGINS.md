@@ -34,8 +34,8 @@ class Service:
 ```
 
 - **`add_arguments(parser)`**: adds the plugin's own options to the daemon's command line, in an argument group named after the plugin. They appear in `python -m frontend.daemon --help`. Options are parsed together, so plugins must not reuse each other's or the host's names (`--workspace`, `--data-dir`, `--plugin`, `--stop`).
-- **`session`**: the `HeadlessSession` (`frontend/headless_session.py`), the window-shaped surface the window's services back: runs, the selected experiment and its validation, launching, the job runner and the Hub client. It runs on the Qt thread. In the window, the same plugin gets the window's session from `PluginContext.ide_session()` (SDK 3.12), so one code path serves both.
-- **`workspace`, `data_dir`**: the resolved workspace and the IDE's data folder (`<workspace>/.thetaide` by default).
+- **`session`**: the `HeadlessSession` (`frontend/headless_session.py`), the window-shaped surface the window's services back: runs, the selected experiment and its validation, launching, the job runner and the Hub client. It runs on the Qt thread. In the window, the same plugin gets the window's session from `PluginContext.ide_session()` (SDK 3.15), so one code path serves both.
+- **`workspace`, `data_dir`**: the resolved workspace and the workspace's state folder (`<workspace>/.thetaide` by default). A plugin keeps its own files under `plugins/<its id>/` in it.
 - **`log(message)`**: prints to the daemon's console.
 - **`on_shutdown()`**: asks the daemon to stop. It is safe to call from any thread: it only sets a flag, which the host checks on the Qt thread.
 - **`options`**: the parsed `argparse.Namespace`, with the host's options and every plugin's.
@@ -44,8 +44,8 @@ class Service:
 
 ## The host
 
-- One daemon per workspace: a `QLockFile` at `<data_dir>/daemon.lock`.
-- While it runs, `<data_dir>/daemon.json` records `pid`, `workspace`, `plugins` and `started`. `python -m frontend.daemon --stop` reads it and sends SIGTERM, without loading Qt or any plugin. A record left by a daemon that died is removed by the next `--stop`.
+- One daemon per workspace: a `QLockFile` at `.thetaide/running/daemon.lock`.
+- While it runs, `.thetaide/running/daemon.json` records `pid`, `workspace`, `plugins` and `started`. `python -m frontend.daemon --stop` reads it and sends SIGTERM, without loading Qt or any plugin. A record left by a daemon that died is removed by the next `--stop`.
 - Ctrl+C, SIGTERM, `--stop` and any plugin's `on_shutdown` stop it the same way.
 
 Tests: `tests/test_daemon_host.py` (the host) and `test_the_plugin_declares_a_headless_capability_with_its_own_daemon_options` in the Theta MCP plugin's tests.

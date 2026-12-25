@@ -232,6 +232,51 @@ def test_collection_serializes_with_submission_and_preserves_foreign_leases(tmp_
     assert foreign.exists()
 
 
+def test_a_sync_frees_what_only_ended_jobs_used(tmp_path):
+    """Code archives and staged inputs go once a job ended, whether or not it ever published anything."""
+    from component_fixtures import install_fixture
+    from src.app.sites import bundle
+    from src.app.sites.execution import receipt_path
+    from src.app.sites.policy import INPUT_OBJECTS
+    root = workspace(tmp_path / 'root')
+    install_fixture(root, 'batch-scheduler', tmp_path / 'archives')
+    work = tmp_path / 'work'
+    (root / 'data.npz').write_bytes(b'rows')
+    policy = {**DEFAULTS, 'work_root': str(work), 'inputs': [{'source': 'data.npz', 'target': workspace_layout('datasets', 'data.npz')}]}
+    store = root / transfer.ARCHIVES
+    store.mkdir(parents=True)
+    write_json(store / 'ownership.json', {'project_id': workspace_id(root)})
+
+    def archive(letter):
+        (store / (letter * 64 + '.zip')).write_bytes(b'code')
+        return letter * 64
+
+    write_json(root / bundle.MANIFEST, {'bundle_sha256': archive('a')})  # active, and used by no job yet
+    archive('b')  # replaced before any job used it
+    jobs = {'c': 'pending', 'd': 'running', 'e': 'cancelled', 'f': 'failed'}
+    for letter, state in jobs.items():
+        execution = letter * 32
+        inputs = work / 'inputs' / execution
+        inputs.mkdir(parents=True)
+        stage_inputs(root, inputs, policy)
+        # `e` was cancelled in the queue: the receipt still says submitted until this sync asks the scheduler.
+        write_json(receipt_path(root, execution), {
+            'schema_version': 1, 'scheduler_component': 'batch', 'tuner_execution': None, 'execution_id': execution,
+            'project_id': workspace_id(root), 'bundle_sha256': archive(letter), 'experiment': 'group/run', 'site': 'cluster',
+            'job_id': '1', 'state': 'submitted', 'scheduler_state': 'pending', 'execution_policy': policy, 'launch': {'id': execution}})
+        (receipt_path(root, execution).parent / 'batch-state').write_text(state)
+
+    archives = lambda: {path.name[0] for path in store.glob('*.zip')}
+    staged = lambda: {path.name[0] for path in (work / 'inputs').iterdir()}
+    transfer.index(root, 'metrics')
+    assert staged() == {'c', 'd'}
+    transfer.index(root, 'metrics')
+    assert archives() == {'a', 'c', 'd'}
+    # The queued and running jobs still link the stored dataset.
+    assert len(list((work / INPUT_OBJECTS).iterdir())) == 1
+    assert all((work / 'inputs' / (letter * 32) / workspace_layout('datasets', 'data.npz')).read_bytes() == b'rows' for letter in 'cd')
+
+
 def test_bounded_queue_finalization_drains_deferred_closed_files(tmp_path):
     runtime, work, record, logs = publisher_fixture(tmp_path)
     for index in range(20): (logs / f'closed_{index}.json').write_text(json.dumps({'index': index}))

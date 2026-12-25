@@ -82,7 +82,7 @@ class HubInstaller:
             if comp:
                 return comp
 
-        cache_index = self.data_dir / "cache" / "hub" / "index.json"
+        cache_index = self.paths.state("cache", "hub", "index.json")
         if cache_index.is_file():
             try:
                 data = json.loads(cache_index.read_text(encoding="utf-8"))

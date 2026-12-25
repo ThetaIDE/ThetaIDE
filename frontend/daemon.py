@@ -27,19 +27,19 @@ from typing import Any, Callable
 
 STOP_WAIT_SECONDS = 20
 HEADLESS = "headless"  # the capability kind a plugin declares to run in the daemon
-RECORD = "daemon.json"  # in the IDE's data folder while a daemon runs: its process and what it serves
+RECORD = "daemon.json"  # in the workspace's folder for running processes: the daemon's process and what it serves
 
 
-def record_path(workspace: Path, data_dir: Path | None = None) -> Path:
-    from .launching import data_dirs
+def record_path(workspace: Path) -> Path:
+    from src.app.workspace import WorkspacePaths
 
-    return data_dirs(workspace, data_dir)[0] / RECORD
+    return WorkspacePaths(workspace).running(RECORD)
 
 
-def stop_running(workspace: Path, data_dir: Path | None = None, *, wait: float = STOP_WAIT_SECONDS) -> tuple[bool, str]:
+def stop_running(workspace: Path, *, wait: float = STOP_WAIT_SECONDS) -> tuple[bool, str]:
     """Ask the daemon serving `workspace` to stop (SIGTERM, which it handles like Ctrl+C) and wait for it to exit.
     Reads the daemon's own record, so it needs neither its plugins nor Qt. Returns (stopped, what happened)."""
-    path = record_path(workspace.resolve(), data_dir)
+    path = record_path(workspace.resolve())
     try:
         pid = int(json.loads(path.read_text(encoding="utf-8"))["pid"])
     except (OSError, ValueError, KeyError, TypeError):
@@ -150,7 +150,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ThetaIDE daemon: {exc}", file=sys.stderr)
             return 1
     if first.stop:
-        stopped, message = stop_running(first.workspace, first.data_dir)
+        stopped, message = stop_running(first.workspace)
         print(message, file=sys.stdout if stopped else sys.stderr)
         return 0 if stopped else 1
 
@@ -159,10 +159,8 @@ def main(argv: list[str] | None = None) -> int:
     from src.app.core.provider_loader import load_capability
     from src.app.workspace import WorkspacePaths
 
-    from .launching import data_dirs
-
     workspace = first.workspace.resolve()
-    paths = WorkspacePaths(workspace, data_dirs(workspace, first.data_dir)[0])
+    paths = WorkspacePaths(workspace, first.data_dir)
     # Point this process at the workspace now, as the session will: the plugin catalog and the plugins' on/off
     # settings are read for the process's workspace.
     os.environ.update(paths.process_environment())
@@ -194,13 +192,12 @@ def serve(workspace: Path, options: argparse.Namespace, factories: list[tuple[An
     from PyQt6.QtCore import QCoreApplication, QLockFile, QTimer
 
     from .headless_session import HeadlessSession
-    from .launching import data_dirs
 
-    ide_data, _runs = data_dirs(workspace, options.data_dir)
-    ide_data.mkdir(parents=True, exist_ok=True)
+    record = record_path(workspace)
+    record.parent.mkdir(parents=True, exist_ok=True)
     app = QCoreApplication(sys.argv[:1])
     app.setApplicationName("ThetaIDE daemon")
-    lock = QLockFile(str(ide_data / "daemon.lock"))
+    lock = QLockFile(str(record.with_name("daemon.lock")))
     if not lock.tryLock(0):
         print(f"A ThetaIDE daemon already runs for {workspace}.", file=sys.stderr)
         return 1
@@ -214,7 +211,7 @@ def serve(workspace: Path, options: argparse.Namespace, factories: list[tuple[An
     services: list[tuple[Any, Any]] = []
     try:
         for package, factory in factories:
-            service = factory(session, workspace, ide_data, log=log, on_shutdown=asked_to_stop.set, options=options)
+            service = factory(session, workspace, session.data_dir, log=log, on_shutdown=asked_to_stop.set, options=options)
             service.start()
             services.append((package, service))
     except RuntimeError as exc:
@@ -225,7 +222,6 @@ def serve(workspace: Path, options: argparse.Namespace, factories: list[tuple[An
         lock.unlock()
         return 1
 
-    record = ide_data / RECORD
     record.write_text(json.dumps({
         "pid": os.getpid(), "workspace": str(workspace), "plugins": [p.id for p, _ in services],
         "started": datetime.now(timezone.utc).isoformat(timespec="seconds"),

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 
-from src.app.core.interfaces import BaseDataModule, BaseEvalProtocol, BaseParadigmRunner
+from src.app.core.interfaces import BaseDataModule, BaseEvalProtocol
 from src.app.core.paradigm_loader import register_component
 
 log = logging.getLogger(__name__)
@@ -39,15 +39,3 @@ class OfflineRLEvalProtocol(BaseEvalProtocol):
     def evaluate(self, agent, data_source, cfg) -> dict:
         # Offline RL metrics come from Lightning's validation_step / callback_metrics.
         return {}
-
-
-@register_component("OfflineRLRunner")
-class OfflineRLRunner(BaseParadigmRunner):
-    """Runs the offline RL training loop for each (dataset, agent) pair.
-
-    Executes one resolved method through its declared backend.
-    """
-
-    def run(self, cfg, context):
-        from src.app.core.execution import execute_backend
-        return execute_backend(cfg, context)

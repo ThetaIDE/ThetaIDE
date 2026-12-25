@@ -9,7 +9,7 @@ import uuid
 from collections.abc import Sequence
 from pathlib import Path
 
-from src.app.workspace import EXPERIMENT_GROUP, WorkspacePaths, workspace_layout
+from src.app.workspace import EXPERIMENT_GROUP, WORKFLOW_GROUP, WorkspacePaths, workspace_layout
 
 from . import bundle, transfer
 from .storage import digest, read_json, record_lock, safe_path, transfer_lock, workspace_id, write_json
@@ -78,7 +78,7 @@ def freeze(root, directory, site, experiment, overrides=()):
         if source.is_dir():
             # A launch's config snapshot keeps its experiments inside the profiles; they are copied apart.
             shutil.copytree(source, shadow / relative, symlinks=True, dirs_exist_ok=True,
-                            ignore=lambda folder, names: [EXPERIMENT_GROUP] if Path(folder) == paths.profiles else [])
+                            ignore=lambda folder, names: [EXPERIMENT_GROUP, WORKFLOW_GROUP] if Path(folder) == paths.profiles else [])
         elif source.is_file():
             target = shadow / relative
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -179,7 +179,7 @@ def stage_batch(root, directories):
         shutil.copyfile(Path(__file__).with_name('submission_batch.py'), batch_dir / 'submit.py')
         script = batch_dir / 'submit.sh'
         script.write_text('#!/bin/bash\ncd ' + shlex.quote(config['remote_root']) + ' || exit 1\nexec ' +
-                          shlex.join(['flock', '.thetaide/site-launch.lock', config['python'],
+                          shlex.join(['flock', transfer.LAUNCH_LOCK, config['python'],
                                       f'{remote}/{batch}/submit.py', config['python']]) + '\n')
         with transfer_lock(root, waiting=lambda: None):
             transfer.require_local_rsync(config)

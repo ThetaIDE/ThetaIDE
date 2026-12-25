@@ -1,7 +1,12 @@
 # Command-Line Workflows
 
-The desktop and terminal use the same experiment pipeline. Run `theta --help` for
-available commands and `theta launch --help` for orchestration overrides.
+The desktop and terminal use the same experiment pipeline. In a new shell, activate
+the virtual environment from the [installation guide](INSTALL.md#2-install) before
+running `theta --help` or `theta launch --help`.
+
+On macOS and Linux, use **Theta → Install 'theta' Command…** to run `theta` from any
+folder without activating the environment. The app links the command into
+`~/.local/bin`. Include that directory in your shell's `PATH`.
 
 ## Workspaces
 
@@ -25,10 +30,14 @@ any intervening subfolders. The [first experiment guide](FIRST_EXPERIMENT.md) sh
 how to install the packages for this example.
 
 ```bash
-theta validate theta_validation/success/online_smoke
 theta launch theta_validation/success/online_smoke total_timesteps=2000 seed=1
 theta runs list
+theta runs scores theta_validation/success
 ```
+
+A launch validates the recipe first and stops with any problems it finds. Use `theta validate` to check a recipe
+without launching it. `theta runs scores` shows each method's last and best `eval/reward`, averaged over its seeds,
+for every run in a folder. Add `--metric COLUMN` for another column of `metrics.csv`.
 
 Command-line runs with the same result ID replace that run's artifacts. Pass
 `experiment_id=<new name>` to keep a separate result. Repeated-seed runs get their
@@ -52,6 +61,19 @@ Use `theta component --help` for inspection, configuration, export, and installa
 The [component development guide](COMPONENT_DEVELOPMENT.md) walks through an editable
 workspace copy. Use the [cluster jobs guide](CLUSTER_JOBS.md) to configure a site,
 submit a job, and sync its results.
+
+## Screenshots
+
+`theta screenshot PANEL -o FILE.png` saves a picture of a panel, showing the current workspace, without opening the
+app. Your settings, session and jobs are left alone.
+
+```bash
+theta screenshot config --open <group>/<experiment>
+theta screenshot results --open <group>/<run> --tab Files --theme "Theta Light"
+```
+
+For a state the options cannot reach, such as an open dialog, use `preview()` and `settle()` from
+`frontend.screenshot` in a script run with `theta python`.
 
 ## Settings presets
 

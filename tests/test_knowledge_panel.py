@@ -288,10 +288,10 @@ class TestProjectDocs(unittest.TestCase):
         # Stand in for the OS Trash without touching the user's Trash during the test.
         def trash(path):
             Path(path).rename(self.root / "trashed.yaml")
-            return True, ""
+            return True
 
         with patch("frontend.project_docs.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes), \
-                patch("frontend.project_docs.QFile.moveToTrash", side_effect=trash):
+                patch("frontend.trash._system_trash", side_effect=trash):
             archive_tree.btn_delete.click()
         self.assertFalse(second.exists())
         self.assertFalse(other.exists())

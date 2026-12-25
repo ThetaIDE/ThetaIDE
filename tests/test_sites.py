@@ -82,6 +82,52 @@ def test_single_job_launch_names_its_result_folder(tmp_path, monkeypatch):
     assert not (tmp_path / workspace_layout("results")).exists()
 
 
+def test_a_launch_submits_every_job_from_the_bundle_it_started_with(tmp_path, monkeypatch):
+    from src.app.sites import scheduler_api
+
+    def activate(sha):
+        write_json(tmp_path / bundle.MANIFEST, {"bundle_sha256": sha})
+
+    cfg = OmegaConf.create({"one_job_per_method": True, "group": "demo", "experiment_id": "exp",
+                            "methods": {"first": {"model": "dnn"}, "second": {"model": "dnn"}}})
+    recipe = tmp_path / workspace_layout("experiments", "demo/exp.yaml")
+    recipe.parent.mkdir(parents=True)
+    recipe.write_text("methods: {}\n")
+    submitted = []
+
+    def submit_job(root, experiment, args, child, *, launch):
+        submitted.append(launch["method"])
+        return {"job_id": str(len(submitted))}
+
+    def submit_then_push(*args, **kwargs):
+        record = submit_job(*args, **kwargs)
+        activate("pushed later")
+        return record
+
+    def push_then_submit(root, *args, **kwargs):
+        activate("pushed later")  # After the host's own check, before the scheduler reads the bundle.
+        execution.current_bundle(root)
+        return submit_job(root, *args, **kwargs)
+
+    scheduler = SimpleNamespace(submit=submit_then_push)
+    monkeypatch.setattr(scheduler_api, "get_scheduler", lambda **_: scheduler)
+    replaced = "Another push replaced the uploaded bundle during this launch"
+    activate("launched")
+    with pytest.raises(ValueError, match=f"'second'. Submitted jobs: 1. {replaced}"):
+        execution.submit(tmp_path, "demo/exp", [], cfg)
+    assert submitted == ["first"]
+    # The bundle was replaced between the launch reading its digest and its first job.
+    with pytest.raises(ValueError, match=f"'first'. Submitted jobs: none confirmed. {replaced}"):
+        execution.submit(tmp_path, "demo/exp", [], cfg, bundle_sha256="launched")
+    scheduler.submit = push_then_submit
+    activate("launched")
+    with pytest.raises(ValueError, match=f"'first'. Submitted jobs: none confirmed. {replaced}"):
+        execution.submit(tmp_path, "demo/exp", [], cfg)
+    assert submitted == ["first"]
+    # The check ends with the launch.
+    assert execution.current_bundle(tmp_path) == {"bundle_sha256": "pushed later"}
+
+
 def test_scheduler_owns_method_split_validation(tmp_path):
     from src.app.pipeline.exceptions import ConfigurationError
 
@@ -273,7 +319,9 @@ def test_path_traversal_rejected(tmp_path, relative):
 
 
 def test_destination_symlink_rejected(tmp_path):
-    (tmp_path / workspace_layout('results')).symlink_to(tmp_path.parent)
+    results = tmp_path / workspace_layout('results')
+    results.parent.mkdir(parents=True)
+    results.symlink_to(tmp_path.parent)
     with pytest.raises(ValueError): safe_path(tmp_path, workspace_layout('results', 'file'))
 
 
@@ -314,7 +362,7 @@ def test_changed_during_transfer_never_published(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match='changed during transfer'):
         transfer.sync(local_root, 'cluster')
     assert not (local_root / (logs / 'events.jsonl').relative_to(remote_root)).exists()
-    assert read_json(local_root / '.thetaide/site_sync.json')['cluster']['error']
+    assert read_json(local_root / '.thetaide/logs/clusters/syncs.json')['cluster']['error']
 
 
 def test_remote_identity_and_local_collision_protection(tmp_path, monkeypatch):

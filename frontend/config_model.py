@@ -466,16 +466,6 @@ class ConfigTree:
         self.refresh_groups()
         return new_p
 
-    def delete_folder(self, folder_path: Path | str) -> bool:
-        """Delete an organizational folder under an experiment group."""
-        import shutil
-        folder_p = Path(folder_path)
-        if folder_p.is_dir():
-            shutil.rmtree(folder_p)
-            self.refresh_groups()
-            return True
-        return False
-
     @classmethod
     def discover(cls) -> ConfigTree:
         """The config tree of the process workspace (``WorkspacePaths.for_process()``)."""
@@ -562,7 +552,8 @@ class ConfigTree:
             names = {Path(key).parts[1] for key in self.resolver.selectors("experiment") if len(Path(key).parts) > 2}
             # A workspace group folder is a group before it holds any profile.
             own = self.workspace.experiments
-            names |= {d.name for d in own.iterdir() if d.is_dir() and not d.name.startswith((".", "_"))} if own.is_dir() else set()
+            names |= {d.name for d in own.iterdir() if d.is_dir() and d != self.workspace.workflows
+                      and not d.name.startswith((".", "_"))} if own.is_dir() else set()
             self._experiment_groups = sorted(names)
         return self._experiment_groups
 
@@ -605,6 +596,11 @@ class ConfigTree:
         """Entry IDs of a workspace resource packages declare (``x-theta-resource``)."""
         from src.app.core.workspace_resources import entries
         return list(entries(name, self.workspace))
+
+    def incomplete_resource_entries(self, name: str) -> dict[str, str]:
+        """Entry ID -> why the entry is not among ``resource_entries``."""
+        from src.app.core.workspace_resources import incomplete_entries
+        return incomplete_entries(name, self.workspace)
 
     def model_parameter_schema(self, model_name: str | None, path: tuple[str, ...] = ()) -> dict[str, Any]:
         """Return the JSON Schema node describing a model parameter or nested object."""

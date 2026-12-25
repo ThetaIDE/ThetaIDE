@@ -4,6 +4,7 @@ import base64
 import os
 import sys
 import time
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from PyQt6.QtWidgets import (
     QDockWidget,
     QGridLayout,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QMainWindow,
     QMessageBox,
@@ -33,7 +35,6 @@ from PyQt6.QtWidgets import (
     QSplitter,
     QStyle,
     QToolButton,
-    QLabel,
     QVBoxLayout,
     QWidget,
 )
@@ -42,7 +43,7 @@ from src.app.pipeline.result_paths import format_run_path
 from src.app.services.config_service import LaunchError
 from src.app.user_settings import user_themes_path
 
-from . import scrollbar_fade, wheel_guard
+from . import error_log, scrollbar_fade, wheel_guard
 from .about import AboutDialog
 from .app_icon import (
     DESKTOP_FILE_NAME,
@@ -61,7 +62,6 @@ from .editor_service import EditorService
 from .hub import HubClient, HubDialog
 from .hub.panel import ComponentHubPanel
 from .job_manager import JobManager
-from .live_run import LiveRun, LiveRunCache
 from .launching import (
     composed_facts,
     config_from_experiment,
@@ -71,6 +71,7 @@ from .launching import (
     plan_queue,
     queued_run,
     record_variant,
+    run_output,
 )
 from .local_backend import LocalBackend
 from .model import (
@@ -79,11 +80,8 @@ from .model import (
     Config,
     Store,
     disk_run,
-    remote_run_is_active,
-    metric_points,
-    metric_points_from_api,
-    reads_static_dataset,
     new_run,
+    remote_run_is_active,
     sample,
 )
 from .monitor import MonitorPanel
@@ -91,7 +89,9 @@ from .plugins import CommandRegistry, ExtensionSlotRegistry, PluginManager
 from .results.panel import ResultsPanel
 from .run_notifier import RunNotifier
 from .settings import SettingsManager
-from .sidetabs import SideTabs, svg_icon
+from .sidetabs import IconOption, SideTabs, svg_icon
+from .telemetry_reader import Monitored
+from .telemetry_store import TelemetryStore
 from .terminal import TerminalPanel
 from .theme import STYLE, TYPOGRAPHY_THEMES, ThemeManager, theme_color
 from .theme_builder import ThemeBuilder
@@ -102,11 +102,7 @@ from .workflows import WorkflowsPanel
 startup_mark("imports_complete")
 
 REPO_ROOT = Path(__file__).resolve().parent.parent  # holds venv/
-PERSIST_SECONDS = 5.0  # how often a training run's growing record is saved to the run store
 DOCUMENTATION_COMMAND = "help.documentation"
-
-# Metrics the monitor's second chart can show: key -> (card title, chart title, subtitle, value format)
-
 
 # Panes the default and restored sidebar leave hidden. Workflows run locally only, node by node.
 HIDDEN_BY_DEFAULT = {"workflows", "monitor"}
@@ -115,7 +111,7 @@ HIDDEN_BY_DEFAULT = {"workflows", "monitor"}
 PANELS = {
     "components": ("Components", "components", "Components"),
     "component_hub": ("Component Hub", "hub", "Component Hub"),
-    "config": ("Experiment", "config", "Experiment"),
+    "config": ("Experiment", "experiment", "Experiment"),
     "workflows": ("Workflows", "workflow", "Workflows"),
     "monitor": ("Training monitor", "monitor", "Monitor"),
     "results": ("Results browser", "results", "Results"),
@@ -123,6 +119,15 @@ PANELS = {
     "knowledge": ("Knowledge Base", "knowledge", "Knowledge"),
     "terminal": ("Terminal", "terminal", "Terminal"),
     "console": ("Console", "console", "Console"),
+}
+# Panels with more than one icon to choose from in Settings, the default first.
+PANEL_ICONS = {
+    "components": {
+        "components": "Building blocks",
+        "components_tubes": "Test tubes",
+    },
+    "component_hub": {"hub": "Curved globe", "hub_flat": "Flat globe"},
+    "config": {"experiment": "Orbiting flask", "config": "Config file"},
 }
 
 
@@ -242,6 +247,8 @@ class Window(QMainWindow):
     workspace_requested = pyqtSignal(object)
     closed_without_workspace = pyqtSignal()
 
+    job_manager_class = JobManager
+
     def __init__(self, data_dir, progress=None, workspace=None):
         """`progress(message, fraction)` reports startup steps (the splash screen shows them)."""
         def step(message, fraction):
@@ -259,11 +266,13 @@ class Window(QMainWindow):
             self.make_empty_frontend()
             return
         self._startup_validation_pending = True
-        self.store = Store(data_dir)
+        from src.app.workspace import WorkspacePaths
+        paths = WorkspacePaths(workspace or WorkspacePaths.for_process().root, data_dir)
+        self.store = Store(paths.history)
 
         # --- Unified settings (must be first; everything else reads from it) ---
         step("Loading settings…", 0.02)
-        self.settings_manager = SettingsManager(Path(data_dir))
+        self.settings_manager = SettingsManager(paths.data_dir)
         self.editor_service = EditorService(self.settings_manager, self)
         self.settings_manager.changed.connect(self._on_settings_changed)
         self.zoom_factor = self.settings_manager.zoom
@@ -279,11 +288,8 @@ class Window(QMainWindow):
         )
         self.pane_sliders = {}
         self.plugin_sliders = {}
-        from src.app.workspace import WorkspacePaths
-        data_p = Path(data_dir).resolve()
-        ide_data_dir = data_p.parent if data_p.name == "runs" and data_p.parent.name == ".thetaide" else data_p
-        paths = WorkspacePaths(workspace or WorkspacePaths.for_process().root, ide_data_dir)
         self.workspace_paths = paths
+        self._opened_at = time.time()
         workspace_dir = paths.root
         self.setWindowTitle(f"{workspace_dir.name or workspace_dir} · ThetaIDE")
         os.environ.update(paths.process_environment())
@@ -300,7 +306,7 @@ class Window(QMainWindow):
         self.plugin_manager.discover()
         self.hub_client = HubClient(
             workspace_dir=workspace_dir,
-            data_dir=ide_data_dir,
+            data_dir=paths.data_dir,
             on_change_callback=self._on_hub_component_changed,
             settings_manager=self.settings_manager,
         )
@@ -320,13 +326,13 @@ class Window(QMainWindow):
         self.timer.timeout.connect(self.tick)
         # Configs compose in-process and training runs as a QProcess: no server to start.
         self.backend = LocalBackend(self, isolate_validation=True, workspace=paths)
-        self.jobs = JobManager(
+        self.jobs = self.job_manager_class(
             project_root=workspace_dir,
-            logs_dir=WorkspacePaths(workspace_dir, ide_data_dir).results / "logs",
+            logs_dir=paths.results / "logs",
             store_path=paths.jobs / "jobs.db",
             settings_path=self.settings_manager.settings_path,
             enabled_plugins_provider=lambda: list(self.plugin_manager.instances),
-            defer_telemetry=True,
+            defer_following=True,
             async_snapshots=True,
             parent=self,
         )
@@ -334,15 +340,11 @@ class Window(QMainWindow):
             self.jobs.readiness_changed.connect(self._on_runner_readiness)
         self.jobs.job_changed.connect(self.on_job_changed)
         self.jobs.job_output.connect(self.on_job_output)
-        self.jobs.job_metrics.connect(self.on_job_metrics)
-        self.jobs.job_records.connect(self.on_job_records)
-        if hasattr(self.jobs, "job_tail_drained"):
-            self.jobs.job_tail_drained.connect(self.on_job_tail_drained)
-        # (job_id, agent) -> LiveRun: every record a training run reported, with its speed, ETA and events
-        self.live_runs: dict[tuple[str, str], LiveRun] = {}
-        self._persisted_at: dict[str, float] = {}  # job_id -> when its run was last saved while training
-        self.disk_lives = LiveRunCache()  # LiveRuns of runs not followed in this session, read from results/logs
-        self.jobs.job_hardware.connect(self.on_job_hardware)
+        # What every training process has reported, read by a process of its own.
+        self.telemetry = TelemetryStore(paths, self)
+        self.jobs.sources_changed.connect(self.telemetry.follow)
+        self.telemetry.reported.connect(self.on_run_events)
+        self.telemetry.failed.connect(lambda reason: self.log(f"Telemetry reader stopped; restarting it. {reason}"))
         self.jobs.queue_changed.connect(self.on_queue_changed)
         self.tray = None  # TrayController, set up by main(): closing while training hides to the tray
         self.run_notifier = RunNotifier(self)  # toast or system notification and a chime when a run ends
@@ -447,10 +449,12 @@ class Window(QMainWindow):
 
     def _create_sidebar(self):
         self.tabs = SideTabs()
+        self.tabs.set_icon_choices(self.settings_manager.sidebar_icons)
         self.setCentralWidget(self.tabs)
 
     def _add_panel(self, name, widget):
-        self.tabs.addTab(widget, *PANELS[name], tab_id=name)
+        options = [IconOption(icon, title, icon) for icon, title in PANEL_ICONS.get(name, {}).items()]
+        self.tabs.addTab(widget, *PANELS[name], tab_id=name, icon_options=options)
 
     def _create_experiment_panel(self, *, workspace_open=True):
         self.config_panel = QWidget()
@@ -627,6 +631,7 @@ class Window(QMainWindow):
         for name in MonitorPanel.EXPOSED:  # existing code and tests reach these through the window
             setattr(self, name, getattr(self.monitor, name))
         self.monitor_panel = self.monitor
+        self.telemetry.changed.connect(self.monitor.telemetry_changed)
         self._add_panel("monitor", self.monitor_panel)
 
         # 4. Results Browser Panel: every metric of the ticked runs
@@ -678,6 +683,7 @@ class Window(QMainWindow):
         candidates = sorted(
             p for p in exp_dir.rglob("*.yaml")
             if not p.name.startswith("_") and p.is_file() and "/methods/" not in p.as_posix()
+            and not p.is_relative_to(self.workspace_paths.workflows)
         ) if exp_dir.is_dir() else []
         if candidates:
             default_exp = self.workspace_paths.config_selector(candidates[0])
@@ -940,6 +946,7 @@ class Window(QMainWindow):
 
         if hasattr(self, "tabs"):
             self.tabs.set_settings_button_logo(self.settings_manager.settings_button_logo)
+            self.tabs.set_icon_choices(self.settings_manager.sidebar_icons)
 
         # --- Terminal: appearance applies immediately, shell settings on launch ---
         if hasattr(self, "terminal_panel"):
@@ -969,21 +976,6 @@ class Window(QMainWindow):
                         slider.blockSignals(False)
             if hasattr(self, "pane_sliders"):
                 self.update_pane_sliders_state()
-
-        # --- Hotkeys hot-reload ---
-        if hasattr(self, "settings_action_key_combo"):
-            cur = self.settings_manager.action_key.lower()
-            idx = self.settings_action_key_combo.findData(cur)
-            if idx >= 0:
-                if self.settings_action_key_combo.currentIndex() != idx:
-                    self.settings_action_key_combo.blockSignals(True)
-                    self.settings_action_key_combo.setCurrentIndex(idx)
-                    self.settings_action_key_combo.blockSignals(False)
-            else:
-                self.settings_action_key_combo.blockSignals(True)
-                self.settings_action_key_combo.addItem(cur.replace("_", "+").upper(), cur)
-                self.settings_action_key_combo.setCurrentIndex(self.settings_action_key_combo.count() - 1)
-                self.settings_action_key_combo.blockSignals(False)
 
         # --- Zoom factor hot-reload ---
         new_zoom = self.settings_manager.zoom
@@ -1016,14 +1008,6 @@ class Window(QMainWindow):
                     action.setShortcut(QKeySequence())
 
         # SettingsView subscribes directly to SettingsManager.changed.
-
-    def _on_action_key_changed(self, index):
-        if not hasattr(self, "settings_action_key_combo"):
-            return
-        val = self.settings_action_key_combo.itemData(index)
-        if val:
-            self.settings_manager.set("hotkeys", "action_key", val)
-            self.statusBar().showMessage(f"Action Key set to {val.replace('_', ' ').title()}", 3000)
 
     def switch_to_pane(self, target: str | int) -> bool:
         """Switch to a pane by name or numeric index [0, 1, 2, ...]."""
@@ -1454,14 +1438,15 @@ class Window(QMainWindow):
             restarting = sm.get("session", "restarting", default=False) is True
             if restarting:
                 sm.persist_key("session", "restarting", False)
-            self._select_start_panel(restart=restarting, fallback=sm.get("session", "active_pane", default="config"))
+            preferred = sm.start_panel(restart=True) if restarting else "last"
+            self._select_start_panel(preferred, fallback=sm.get("session", "active_pane", default="config"))
         except Exception as exc:
             self.log(f"Failed to restore workspace session: {exc}")
         finally:
             self._restoring_session = False
 
-    def _select_start_panel(self, *, restart=False, fallback=None):
-        pane = self.tabs.tabs.get(self.settings_manager.start_panel(restart)) or self.tabs.tabs.get(fallback)
+    def _select_start_panel(self, preferred, *, fallback=None):
+        pane = self.tabs.tabs.get(preferred) or self.tabs.tabs.get(fallback)
         if pane is not None:
             self.tabs.setCurrentWidget(pane["widget"])
 
@@ -1470,7 +1455,7 @@ class Window(QMainWindow):
         if self._shutting_down:
             return
         if reopen:
-            self._select_start_panel()
+            self._select_start_panel(self.settings_manager.start_panel(restart=False))
         if self.isMinimized():
             self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
         self.show()
@@ -1633,22 +1618,28 @@ class Window(QMainWindow):
         view_menu.addSeparator()
         view_menu.addAction("Preferences: Open Settings File", self.open_settings_file)
         help_menu = self.menuBar().addMenu("Help")
-        action = QAction("Documentation", self)
-        action.setProperty("_default_sc", "F1")
-        action.setProperty("_plugin_command", DOCUMENTATION_COMMAND)
-        sc = self.settings_manager.get("shortcuts", "open_docs", default="F1") if hasattr(self, "settings_manager") else "F1"
-        sc_norm = normalize_menu_shortcut(sc)
-        if sc_norm:
-            action.setShortcut(QKeySequence(sc_norm))
-        action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
-        action.triggered.connect(self.show_docs)
-        help_menu.addAction(action)
-        self.addAction(action)
-        self.menu_actions["open_docs"] = action
+        for aid, title, default_sc, callback, plugin_command in (
+            ("open_docs", "Documentation", "F1", self.show_docs, DOCUMENTATION_COMMAND),
+            ("show_key_hints", "Show Keyboard Shortcuts", "Shift+F1",
+             lambda: self.hotkey_manager.toggle_key_hints(), None),
+        ):
+            action = QAction(title, self)
+            action.setProperty("_default_sc", default_sc)
+            action.setProperty("_plugin_command", plugin_command)
+            sc = self.settings_manager.get("shortcuts", aid, default=default_sc) if hasattr(self, "settings_manager") else default_sc
+            sc_norm = normalize_menu_shortcut(sc)
+            if sc_norm:
+                action.setShortcut(QKeySequence(sc_norm))
+            action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
+            action.triggered.connect(callback)
+            help_menu.addAction(action)
+            self.addAction(action)
+            self.menu_actions[aid] = action
 
     def install_theta_command(self):
-        from src.app.cli import install_command
         import shutil
+
+        from src.app.cli import install_command
 
         try:
             path = install_command(Path.home() / ".local" / "bin")
@@ -1918,9 +1909,7 @@ class Window(QMainWindow):
             self._config_scan_timer.start()
             self._check_config_revision()
         self.history_loader.start()
-        start_streaming = getattr(self.jobs, "start_streaming", None)
-        if callable(start_streaming):
-            start_streaming()
+        self.jobs.start_following()
         self.reconnect_live_run()
         self.update_config()
 
@@ -1941,13 +1930,13 @@ class Window(QMainWindow):
             self.selected = None
         self.runs.extend(restored)
         self.runs.sort(key=lambda run: run.get("created", ""), reverse=True)
-        replay = getattr(self.jobs, "replay_history", None)
-        if callable(replay):
-            replay((run.get("backend") or {}).get("job_id") for run in restored)
+        jobs = [job_id for run in restored if (job_id := (run.get("backend") or {}).get("job_id"))]
+        self.jobs.replay_output(jobs)
         for error in errors:
             self.log(error)
         self.refresh_runs()
         self.reconnect_live_run()
+        self.telemetry.report_again(jobs)  # their events are heard now that the runs are known
         if self.selected is None and self.runs:
             self.selected = self.runs[0]
             if self.monitor.isVisible():
@@ -2243,8 +2232,7 @@ class Window(QMainWindow):
     def _record_workflow_job(self, workflow_id, job):
         """The run record of a queued workflow job; the queue and monitor follow it like a desktop launch."""
         run = new_run(Config(name=str(job["experiment_id"]), total_timesteps=1), simulated=False)
-        run.update(origin="workflow", workflow=workflow_id, status="queued", log_since=0, metrics_since=0,
-                   metrics_byte=0, queue_position=job.get("position"), backend={
+        run.update(origin="workflow", workflow=workflow_id, status="queued", queue_position=job.get("position"), backend={
                        key: job.get(key) for key in ("job_id", "experiment", "group", "experiment_id", "agents",
                                                      "total_timesteps", "effective_timesteps")})
         if not self.persist(run):
@@ -2358,7 +2346,7 @@ class Window(QMainWindow):
         run = new_run(self.config_for_run(config), simulated=False)
         run["description"] = self.experiment_description()
         run["paradigm"] = (getattr(self, "composed_facts", None) or {}).get("paradigm")
-        run.update(status="starting", log_since=0, metrics_since=0, metrics_byte=0, backend={
+        run.update(status="starting", backend={
             key: job.get(key) for key in ("job_id", "experiment", "group", "experiment_id", "agents", "total_timesteps",
                                           "effective_timesteps")})
         if not self.persist(run):
@@ -2385,7 +2373,7 @@ class Window(QMainWindow):
         if isinstance(started, (int, float)):
             run["created"] = datetime.fromtimestamp(started).astimezone().isoformat()
         status = {"pending": "starting"}.get(job.get("status"), job.get("status"))
-        run.update(origin="cli", status=status, log_since=0, metrics_since=0, metrics_byte=0, backend={
+        run.update(origin="cli", status=status, backend={
             key: job.get(key) for key in ("job_id", "experiment", "group", "experiment_id", "agents", "total_timesteps",
                                           "effective_timesteps")})
         if not self.persist(run):
@@ -2446,115 +2434,63 @@ class Window(QMainWindow):
         if any("Auto-Generating" in line for line in lines):
             run["phase"] = "plotting"
 
-    def on_job_metrics(self, job_id, agent, rows, reset):
+    def on_run_events(self, job_id, agent, events):
+        """Echo what the active runs report to the console."""
         run = self.run_for_job(job_id)
-        if run is None:
+        if active := run is not None and any(r is run for r in self.active_runs):
+            source = agent
+        elif (run := self.by_id(job_id)) is not None and remote_run_is_active(run):  # one synced from a cluster
+            source = f"{format_run_path(run['backend'].get('experiment_id') or run['id'])} {agent}"
+        else:
             return
-        if " · seed " in str(agent) or " · trial " in str(agent):
-            return  # replicate and trial processes are drawn from their LiveRuns (on_job_records)
-        if reset:
-            run.pop("_metrics_deferred", None)
-            run.pop("_metric_summary", None)
-            run["metrics"] = []
-        elif run.get("_metrics_deferred"):
-            from .model import load_run_metrics
-            load_run_metrics(run)
-        if rows:
-            run["metrics"].extend(metric_points(rows, by_updates=reads_static_dataset(run.get("paradigm"))))
-        if self.selected is run:
-            self.render_run()
-        elif hasattr(self, "monitor"):
-            self.monitor.update_run_row(run)  # its sidebar sparkline
-        # Rows now arrive as they are logged (the telemetry stream), not in CSV batches: save a training
-        # run every few seconds rather than on every row. finish() saves it once more at the end.
-        now = time.monotonic()
-        if rows and run["status"] == "running" and now - self._persisted_at.get(job_id, 0) >= PERSIST_SECONDS:
-            self._persisted_at[job_id] = now
-            Window._persist_history_later(self, run)
+        marks = {"warning": "⚠", "error": "✖"}
+        for event in events:
+            mark = marks.get(event.get("level"))
+            if active or mark:
+                self.log(f"{mark or '◆'} {source}: {event.get('message', '')}")
+            if mark and (event.get("t") or 0) >= self._opened_at:  # older ones were noted then
+                backend = run["backend"]
+                error_log.note(self.workspace_paths, f"{event['level']} {backend.get('group')}/"
+                               f"{backend.get('experiment_id')} {agent}: {event.get('message', '')}")
 
-    def on_job_records(self, job_id, agent, records, reset):
-        """Keep each agent's LiveRun current, and echo the active run's events to the console."""
-        live = self.live_runs.get((job_id, agent))
-        if live is None:
-            job = self.jobs.job(job_id) or {}
-            budget = job.get("effective_timesteps") or job.get("total_timesteps")
-            live = self.live_runs[(job_id, agent)] = LiveRun(budget=budget)
-        events = live.add(records, reset)
-        run = self.run_for_job(job_id)
-        selected_job = (self.selected or {}).get("backend", {}).get("job_id")
-        if run is not None and (run is self.selected or selected_job == job_id) and hasattr(self, "monitor"):
-            self.monitor.live_changed()
-        if run is not None and any(r is run for r in self.active_runs):
-            marks = {"warning": "⚠", "error": "✖"}
-            for event in events:
-                self.log(f"{marks.get(event.get('level'), '◆')} {agent}: {event.get('message', '')}")
+    def job_lives(self, job_id):
+        """label -> run, for each process of a job that is training and has reported something."""
+        return {label: live for label, live in self.telemetry.runs(job_id).items()
+                if live.has_data and not live.is_finished()}
 
-    def on_job_tail_drained(self, job_id):
-        run = self.run_for_job(job_id)
-        if run is not None and run["status"] in FINAL_STATUSES:
-            self._persist_history_later(run)
+    def monitored(self, run):
+        """(tuning studies, label -> process, whether they are still being looked up) of the run being shown.
 
-    def live_runs_for_job(self, job_id) -> dict[str, LiveRun]:
-        """agent -> LiveRun for one job."""
-        return {agent: live for (job, agent), live in self.live_runs.items() if job == job_id}
+        Every other active run is followed as well, so that switching to one shows it at once."""
+        shown = run["id"] if run is not None and not run["simulated"] else None
+        finished = [each for each in (self.monitor.pinned_run(run), self.monitor.ended_run())
+                    if each is not None and not each["simulated"]]
+        self.telemetry.watch([self._watched(each) for each in self.monitor.active_runs() if not each["simulated"]]
+                             + [replace(self._watched(each), owned=False, finished=True) for each in finished], shown)
+        return self.telemetry.monitored(shown) if shown else ([], {}, False)
 
-    def live_for_run(self, run, load=True) -> dict[str, LiveRun]:
-        """agent -> LiveRun for a run: followed in this session, or read from results/logs (when `load`)."""
-        if not run or run.get("simulated"):
-            return {}
-        backend = run.get("backend") or {}
-        followed = self.live_runs_for_job(backend.get("job_id"))
-        job = self.jobs.job(backend.get("job_id"))
-        if job is not None and run.get("status") in (*LIVE_STATUSES, "queued"):
-            # The runner owns source identity. Never fill gaps with older disk versions.
-            labels = getattr(self.jobs, "active_source_labels", None)
-            active = labels(backend.get("job_id")) if callable(labels) else {
-                label for label, *_path, status in self.jobs._run_sources(job) if status == "running"}
-            return {label: live for label, live in followed.items()
-                    if label in active and (live.start or live.rows) and not live.is_finished()}
-        if load and run.get('remote') and backend.get('group') and backend.get('experiment_id'):
-            from src.app.pipeline.execution_data import synced_execution_sources
-            found, sources = synced_execution_sources(self.jobs.project_root, backend['group'], backend['experiment_id'])
-            if found:
-                active = {}
-                for label, directory, version in sources:
-                    live = self.disk_lives.load_version(directory, version)
-                    if live and (live.start or live.rows) and not live.is_finished():
-                        active[label] = live
-                return active
-        if load and backend.get("group") and backend.get("experiment_id"):
-            from src.app.pipeline.tuning_monitor import study_summaries
-            for method, study in study_summaries(self.jobs.project_root, run):
-                for trial in study.get("trials", []):
-                    version = trial.get("log_version")
-                    label = f"{method} · {study['study']} · trial {trial['id']}"
-                    if version and label not in followed:
-                        directory = self.jobs.logs_dir / backend["group"] / backend["experiment_id"] / (study.get("log_method") or method)
-                        live = self.disk_lives.load_version(directory, version)
-                        if live:
-                            followed[label] = live
-        if followed or not (backend.get("group") and backend.get("experiment_id")):
-            return followed
-        agents = backend.get("agents") or []
-        if not load:
-            return self.disk_lives.cached(self.jobs.logs_dir, backend["group"], backend["experiment_id"], agents)
-        return self.disk_lives.load(self.jobs.logs_dir, backend["group"], backend["experiment_id"], agents)
+    def run_processes(self, run):
+        """(tuning studies, label -> process, how many have not started) of any active run `monitored` asked for."""
+        if run["simulated"]:
+            return [], {}, 0
+        studies, processes, _ = self.telemetry.monitored(run["id"])
+        job_id = run["backend"].get("job_id")
+        owned = not run.get("remote") and self.jobs.job(job_id) is not None
+        return studies, processes, self.jobs.waiting_processes(job_id) if owned else self.telemetry.waiting(run["id"])
 
-    def log_lines_for_run(self, run) -> tuple[list[str], str]:
-        """(the pipeline output of a run, what to say when there is none)."""
-        if not run or run.get("simulated"):
-            return [], "Simulated demo runs have no pipeline output."
-        job_id = (run.get("backend") or {}).get("job_id")
-        if not job_id:
-            return [], "This run was started outside ThetaIDE (command line or Slurm): its output was not captured."
-        lines = self.jobs.log_lines(job_id)
-        if lines:
-            return lines, ""
-        path = self.jobs.jobs_dir / f"{job_id}.log"
-        try:
-            return path.read_text(encoding="utf-8", errors="replace").splitlines(), ""
-        except OSError:
-            return [], f"No output was saved for this run ({path.name} is missing)."
+    def finished_processes(self, run):
+        """label -> process of a finished run that `monitored` has asked for."""
+        return self.telemetry.monitored(run["id"])[1]
+
+    def averages(self, run, groups):
+        """name -> one run standing for each of these groups of seeds of the run being shown."""
+        return self.telemetry.averages(run["id"], groups)
+
+    def _watched(self, run):
+        backend, remote = run.get("backend") or {}, run.get("remote") or {}
+        job = None if remote else self.jobs.job(backend.get("job_id"))
+        return Monitored(run["id"], str(self.jobs.logs_dir), dict(backend), dict(remote), job is not None,
+                         job.get("started") if job is not None else None)
 
     def run_folder(self, run):
         backend = (run or {}).get("backend") or {}
@@ -2562,10 +2498,9 @@ class Window(QMainWindow):
             return None
         return self.jobs.logs_dir / backend["group"] / backend["experiment_id"]
 
-    def on_job_hardware(self, job_id, hardware):
-        run = self.run_for_job(job_id)
-        if run is not None and run is self.selected and hardware.get("cpu_percent") is not None:
-            self.monitor.show_hardware(hardware)
+    def log_lines_for_run(self, run):
+        """(a run's pipeline output, what to say when there is none), for plugins that drive the IDE."""
+        return run_output(self.jobs, run)
 
     def on_job_changed(self, job):
         if job.get('request', {}).get('site_ticket'):
@@ -2739,6 +2674,8 @@ class Window(QMainWindow):
         self._queue_has_active_jobs = active
         entry = self.tabs.tabs.get("monitor")
         visible = active or (entry is not None and self.tabs.currentWidget() is entry["widget"])
+        if not visible and entry is not None and entry["visible"]:
+            visible = self.monitor.ended_run() is not None  # it stays to be looked at, unless the tab was closed
         self.tabs.set_tab_visible("monitor", visible)
         slider = self.pane_sliders.get("monitor")
         if slider:
@@ -2825,7 +2762,6 @@ class Window(QMainWindow):
             self.monitor.focus_sweep(method_name.removeprefix("sweep:"))
         else:
             self.monitor.focus_agent(method_name or "")
-            self.monitor.show_view("Overview")
         self._set_monitor_active(True)
         self.tabs.setCurrentWidget(self.monitor_panel)
 
@@ -2910,30 +2846,7 @@ class Window(QMainWindow):
 
     def select_run(self, run):
         self.selected = run
-        if hasattr(self, "monitor"):
-            self.monitor.show_selected(run)
         self.render_run()
-        path = run.get("_metrics_deferred")
-        if path and hasattr(self, "history_loader"):
-            def received(points, error):
-                if error:
-                    self.log(f"Could not load run metrics: {error}")
-                elif run.get("_metrics_deferred") == path:
-                    run["metrics"] = points
-                    run.pop("_metrics_deferred", None)
-                    run.pop("_metric_summary", None)
-                    if self.selected is run:
-                        self.render_run()
-
-            self.history_loader.load_metrics(run, received)
-        elif path:
-            from .model import load_run_metrics
-            try:
-                load_run_metrics(run)
-            except (OSError, ValueError) as exc:
-                self.log(f"Could not load run metrics: {exc}")
-        self.backfill_metrics(run)
-        self.load_disk_metrics(run)
 
     # ── Training monitor (widgets and drawing live in MonitorPanel) ──────────
 
@@ -2941,39 +2854,12 @@ class Window(QMainWindow):
         if hasattr(self, "monitor"):
             self.monitor.render()
 
-    def backfill_metrics(self, run):
-        """Fetch the full metrics of a finished trained run recorded before all metrics were kept."""
-        if run["simulated"] or run["status"] not in FINAL_STATUSES or run.get("metrics_backfilled"):
-            return
-        # A job may have finished while the desktop was closed. Fetch its
-        # complete archival metrics only when selected, on the backend worker.
-        backend = run["backend"]
-        agents = backend.get("agents") or []
-        if not agents:
-            return
-        agent = agents[0]
-        self.backend.run_metrics(backend["group"], backend["experiment_id"], agent,
-                                 lambda data, error: self.backfill_received(run, data, error))
-
-    def backfill_received(self, run, data, error):
-        run["metrics_backfilled"] = True  # try once; the results folder may have been deleted
-        if error:
-            return
-        points = metric_points_from_api(data["metrics"], by_updates=reads_static_dataset(run.get("paradigm")))
-        if points:
-            run.pop("_metrics_deferred", None)
-            run.pop("_metric_summary", None)
-            run["metrics"] = points
-            self.persist(run)
-            if self.selected is run:
-                self.render_run()
-
     def refresh_runs(self, *_):
         if hasattr(self, "settings_runs_count_label"):
             self.settings_runs_count_label.setText(str(len(self.runs)))
         # Sync the Monitor's run selector
         if hasattr(self, "monitor"):
-            self.monitor.set_runs(self.runs)
+            self.monitor.runs_changed()
 
     def site_synced(self, *_):
         """A Sync control finished; reload runs unless the recorded sync was already handled."""
@@ -3031,12 +2917,8 @@ class Window(QMainWindow):
             run = previous.get(fresh["id"])
             if run is None:
                 run = fresh
-            else:  # keep the same record (and any metrics already loaded) so selections stay valid
-                previous_remote = run.get("remote") or {}
+            else:  # keep the same record so selections stay valid
                 run.update({k: v for k, v in fresh.items() if k not in ("metrics", "notes")})
-                if run.get("remote") and (entry.get("remote") or {}) != previous_remote:
-                    run["metrics"] = []
-                    run.pop("metrics_requested", None)
             self.runs.append(run)
         self.runs.sort(key=lambda r: r.get("created") or "", reverse=True)
         if self.selected is not None and not any(run is self.selected for run in self.runs):
@@ -3052,32 +2934,6 @@ class Window(QMainWindow):
         if ended:
             last = self.selected if any(run is self.selected for run in ended) else ended[0]
             QTimer.singleShot(0, lambda: self._open_last_run_results(last))
-
-    def load_disk_metrics(self, run):
-        """Fetch the metrics of a run found in results/logs (the app has none recorded for it)."""
-        if run.get("origin") != "cli" or run["backend"].get("job_id") or run["metrics"] or run.get("metrics_requested"):
-            return
-        agents = run["backend"].get("agents") or []
-        if not agents:
-            return
-        run["metrics_requested"] = True
-        self.backend.run_metrics(run["backend"]["group"], run["backend"]["experiment_id"], agents[0],
-                                 lambda data, error: self.disk_metrics_received(run, data, error))
-
-    def disk_metrics_received(self, run, data, error):
-        if error:
-            run["metrics_requested"] = False  # allow a retry on the next selection
-            self.log(f"Could not load metrics for {format_run_path(run['backend']['experiment_id'])}: {error}")
-            return
-        run.pop("_metrics_deferred", None)
-        run.pop("_metric_summary", None)
-        run["metrics"] = metric_points_from_api(data["metrics"],
-                                                by_updates=reads_static_dataset(run.get("paradigm")))
-        if not run.get("transient"):
-            self.persist(run)
-        if self.selected is run:
-            self.render_run()
-        self.refresh_runs()
 
     def by_id(self, run_id):
         return next((run for run in self.runs if run["id"] == run_id), None)
@@ -3311,6 +3167,7 @@ class Window(QMainWindow):
             elif not getattr(self, "_draining_run_saves", False):
                 self.persist(run)
         self.jobs.shutdown()
+        self.telemetry.shutdown()
         if hasattr(self, "plugin_manager") and self.plugin_manager is not None:
             self.plugin_manager.shutdown(check=False)
         if hasattr(self, "reloader") and self.reloader is not None:
@@ -3456,20 +3313,24 @@ def main():
         if args.workspace is None:
             return 0
 
-    paths = WorkspacePaths(args.workspace)
+    paths = WorkspacePaths(args.workspace, args.data_dir)
     app.aboutToQuit.connect(lock.unlock)
     from src.app.workspace_guidance import refresh_guidance
     refresh_guidance(paths)
-    if args.data_dir is None:
-        args.data_dir = paths.data_dir / "runs" if paths.data_dir.name == ".thetaide" else paths.data_dir
-    from . import error_log
-    error_log.install(paths.data_dir)
+    error_log.install(paths)
 
+    from .splash import SplashScreen, splash_theme
+
+    splash = SplashScreen(splash_theme(paths.data_dir))
+    splash.show()
+    app.processEvents()  # Paint before building the main window.
     try:
-        window = Window(args.data_dir, workspace=args.workspace)
+        window = Window(paths.data_dir, progress=splash.set_progress, workspace=args.workspace)
     except OSError as exc:
+        splash.close()
         QMessageBox.critical(empty, "Workspace unavailable", f"Could not open local run storage:\n{exc}")
         return 1
+    splash.set_progress("Opening window…", 0.88)
     window.release_workspace = lock.unlock
     if QApplication.platformName() != "offscreen":
         remember_workspace(paths.root)
@@ -3482,6 +3343,7 @@ def main():
     app.aboutToQuit.connect(lambda: error_log.set_reporter(None))
     window.setWindowIcon(window_icon())
     window.show()
+    splash.finish(window)
     if empty is not None:
         empty.close()
     if args.startup_diagnostics:

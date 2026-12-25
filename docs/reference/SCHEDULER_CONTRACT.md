@@ -9,7 +9,7 @@ A site profile names its scheduler with `site.scheduler`: either `local`, or the
 - `site.scheduler: local` runs in the current process (also inside an allocation).
 - Any other nonempty string is resolved through the provider catalog when it is used. Absent, disabled, unconfigured or incompatible schedulers raise an error naming the selector and workspace; there is no fallback.
 - A non-local profile that omits `site.scheduler` is rejected. Theta never runs it locally and never chooses an installed scheduler implicitly.
-- `create(..., scheduler=…)` and `site configure SITE --scheduler ID` record the scheduler when a new site component is authored. Without one, the generated profile carries `scheduler: null` and launch reports the missing selection.
+- `create(..., scheduler=…)` and `site configure SITE --scheduler ID` record the scheduler when a new site component is authored. A site's `_user.yaml` holds one person's settings: a package ships it blank, and `site configure` fills in a workspace override that exports leave out. Without a scheduler, the generated profile carries `scheduler: null` and launch reports the missing selection.
 
 Receipts record `scheduler_component`; a receipt without one is rejected.
 
@@ -65,11 +65,11 @@ A remote job runs from a bundle built from its composed experiment (`src/app/sit
 
 Contents: the application (`run_pipeline.py`, packaging metadata, `hydra_plugins/`, `src/app/`, the bundled component packages and inventory), the selected installed and authored packages with their declared component dependencies, the workspace configuration outside `experiment/` plus the experiment files the composition read, authored rules, and `.thetaide/{workspace,provider_overrides,extensions}.json`. Never included: `frontend/`, app plugins, `results`, `datasets`, other experiments, unselected packages and the rest of `.thetaide/`. Verification rejects any other schema, a changed or missing file, and a listed path in an excluded tree.
 
-Schedulers use the SDK (`src.app.api.sites`): `prepare_bundle(root, experiment, overrides, destination)` composes, builds and checks that the experiment composes inside the bundle; `current_bundle(root)` is the bundle `site push` activated (archived under `BUNDLE_ARCHIVES` by digest); `verify_bundle(directory)` and `extract_bundle(archive, destination)` return a verified manifest. `BUNDLE_REQUIREMENTS` is the requirements file's bundle path.
+Schedulers use the SDK (`src.app.api.sites`): `prepare_bundle(root, experiment, overrides, destination)` composes, builds and checks that the experiment composes inside the bundle; `current_bundle(root)` is the active bundle (archived under `BUNDLE_ARCHIVES` by digest), and during a launch it raises if another push has replaced the bundle that launch started with. Call it for every job, while holding `transfer_lock`, which activation also holds; `verify_bundle(directory)` and `extract_bundle(archive, destination)` return a verified manifest. `BUNDLE_REQUIREMENTS` is the requirements file's bundle path.
 
 ## Receipts
 
-Receipts live in `results/sites/<execution>` for every scheduler. Each records the `scheduler_component` that owns it and its `tuner_execution` plan (or `null`); a receipt without either is refused. Scripts use the installed scheduler through these runtime methods; SSH shortcuts use `run_pipeline.py site ssh`.
+Receipts live in `data/results/sites/<execution>` for every scheduler. Each records the `scheduler_component` that owns it and its `tuner_execution` plan (or `null`); a receipt without either is refused. Scripts use the installed scheduler through these runtime methods; SSH shortcuts use `run_pipeline.py site ssh`.
 Schedulers can add `submission_files` to the receipt to include named files next to it in incremental publication and metrics sync. Keep entries to basenames, such as the generated submission script.
 
 ## Installing a scheduler

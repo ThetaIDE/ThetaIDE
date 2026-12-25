@@ -6,7 +6,8 @@ import pytest
 from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtWidgets import QApplication
 
-from frontend.headless_session import HeadlessSession, data_dirs
+from frontend.app import Window  # before the QApplication: it loads Qt WebEngine
+from frontend.headless_session import HeadlessSession
 from frontend.model import Config, Store, new_run
 from src.app.services.config_service import LaunchError
 
@@ -82,8 +83,20 @@ def select(session):
 
 
 def test_runs_live_where_the_desktop_keeps_them(tmp_path):
-    assert data_dirs(tmp_path, tmp_path / ".thetaide") == (tmp_path / ".thetaide", tmp_path / ".thetaide" / "runs")
-    assert data_dirs(tmp_path, tmp_path / "custom") == (tmp_path / "custom", tmp_path / "custom")
+    from src.app.workspace import WorkspacePaths
+    for data_dir in (None, tmp_path / "custom"):
+        s = HeadlessSession(tmp_path, data_dir, jobs=FakeJobs(tmp_path / str(data_dir and "b" or "a")),
+                            backend=FakeBackend(), hub_client=object(), configure=False)
+        assert s.store.root == WorkspacePaths(tmp_path, data_dir).history
+        s.shutdown()
+
+
+def test_a_runs_output_comes_from_its_log_once_the_runner_forgot_it(session):
+    run = {"backend": {"job_id": "j9"}}
+    assert session.log_lines_for_run(run) == ([], "No output was saved for this run (j9.log is missing).")
+    (session.jobs.jobs_dir / "j9.log").write_text("epoch 1\nepoch 2\n", encoding="utf-8")
+    assert session.log_lines_for_run(run) == (["epoch 1", "epoch 2"], "")
+    assert "outside ThetaIDE" in session.log_lines_for_run({"backend": {}})[1]
 
 
 def test_selecting_an_experiment_validates_it_like_the_window(session):
@@ -152,3 +165,9 @@ def test_unfinished_runs_whose_job_is_gone_are_interrupted(session):
     session.store.save(run)
     session.reload_runs()
     assert next(r for r in session.runs if r["id"] == run["id"])["status"] == "interrupted"
+
+
+def test_the_window_offers_what_plugins_call_on_either_session():
+    """A plugin gets the window from ide_session() or this session from the daemon, and calls the same methods."""
+    for name in ("on_config_file_selected", "queue_current", "log_lines_for_run", "run_folder"):
+        assert callable(getattr(Window, name, None)) and callable(getattr(HeadlessSession, name, None)), name

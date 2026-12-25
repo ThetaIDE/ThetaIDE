@@ -97,7 +97,7 @@ def test_listing_holds_each_manifest_once_and_a_metrics_sync_picks_from_it(site)
     assert result['transferred'] == 1 and not result['cleaned']
     assert (local / workspace_layout('results', 'logs/demo') / ('exp__' + 'a' * 32) / 'metrics.csv').is_file()
     assert not read_json(execution.receipt_path(local, 'a' * 32)).get('results_synced_at')
-    status = read_json(local / '.thetaide/site_sync.json')['cluster']['executions'][0]
+    status = read_json(local / '.thetaide/logs/clusters/syncs.json')['cluster']['executions'][0]
     assert status['publication_manifest']['sealed'] and 'files' not in status['publication_manifest']
 
 
@@ -124,7 +124,7 @@ def test_results_sync_frees_finished_work_and_lists_it_as_a_stub_after(site):
     # The downloaded manifests of the cleaned execution stay intact.
     assert len(read_json(execution.receipt_path(local, finished).parent / 'artifacts.json')['files']) == 2
     assert read_json(execution.receipt_path(local, finished).parent / 'publication.json')['sealed']
-    status = read_json(local / '.thetaide/site_sync.json')['cluster']['executions']
+    status = read_json(local / '.thetaide/logs/clusters/syncs.json')['cluster']['executions']
     assert [record['execution_id'] for record in status] == [finished, running]
     assert status[0]['remote_cleaned_at'] and status[0]['publication_manifest']['sealed']
 
@@ -174,6 +174,7 @@ def test_a_cleaned_record_never_overwrites_downloaded_manifests(site):
 def test_an_outdated_site_asks_for_a_push(tmp_path, monkeypatch):
     write_json(tmp_path / workspace_layout('identity'), {'id': 'x', 'layout': LAYOUT_VERSION})
     monkeypatch.setattr(transfer, 'connection', lambda *_: {'host': 'cluster', 'remote_root': '/project'})
+    monkeypatch.setattr('src.app.sites.catalog.sync_settings', lambda *_: {'clean': True})
     def remote(*_args, **_kwargs):
         raise RuntimeError('usage: __main__.py _index\n__main__.py: error: unrecognized arguments: --known')
     monkeypatch.setattr(transfer, 'remote', remote)
@@ -186,7 +187,7 @@ def test_the_ledger_keeps_little_and_forgets_executions_held_in_full(site):
     finished, running = 'a' * 32, 'b' * 32
     managed(remote, finished)
     managed(remote, running, state='running', sealed=False)
-    ledger_path = local / '.thetaide/site_transfers.json'
+    ledger_path = local / '.thetaide/logs/clusters/transfers.json'
     transfer.sync(local, 'cluster', 'metrics')
     entries = read_json(ledger_path)
     metrics = next(value for key, value in entries.items() if key.endswith('metrics.csv'))
@@ -205,21 +206,11 @@ def test_a_relisted_file_without_a_ledger_entry_is_adopted_when_it_matches(site)
     execution_id = 'a' * 32
     managed(remote, execution_id, state='running', sealed=False)
     transfer.sync(local, 'cluster', 'results')
-    ledger_path = local / '.thetaide/site_transfers.json'
+    ledger_path = local / '.thetaide/logs/clusters/transfers.json'
     write_json(ledger_path, {})
     again = transfer.sync(local, 'cluster', 'results')
     assert again['transferred'] == 0
     assert any(key.endswith('model.ckpt') for key in read_json(ledger_path))
-
-
-def test_a_sync_drops_file_lists_from_every_profiles_status(site):
-    remote, local, _ = site
-    managed(remote, 'a' * 32)
-    stale = {'execution_id': 'b' * 32, 'publication_manifest': {'sealed': True, 'files': [{'path': 'x'}]}}
-    write_json(local / '.thetaide/site_sync.json', {'cluster/other': {'executions': [stale]}})
-    transfer.sync(local, 'cluster', 'metrics')
-    state = read_json(local / '.thetaide/site_sync.json')
-    assert state['cluster/other']['executions'] == [{'execution_id': 'b' * 32, 'publication_manifest': {'sealed': True}}]
 
 
 def test_a_lease_pins_only_the_publications_its_listing_offered(site):

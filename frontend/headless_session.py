@@ -2,7 +2,7 @@
 
 The Theta MCP Server plugin drives the IDE through a window-shaped object: its run list, the selected experiment
 and its validation, the job runner, the Hub client. `HeadlessSession` offers the same surface from the services
-the window itself uses: the run store (.thetaide/runs), the detached job runner, the private validation
+the window itself uses: the run store, the detached job runner, the private validation
 interpreter and the Hub client. Runs it queues are recorded exactly as the window records them (frontend.launching),
 so the desktop shows them when it opens, and the desktop's runs show up here.
 
@@ -23,12 +23,12 @@ from .launching import (
     composed_facts,
     config_from_experiment,
     config_with_facts,
-    data_dirs,
     launch_group,
     next_experiment_id,
     plan_queue,
     queued_run,
     record_variant,
+    run_output,
 )
 from .model import Store
 
@@ -60,26 +60,25 @@ class HeadlessSession(QObject):
         from src.app.services import configure_workspace
         from src.app.workspace import WorkspacePaths
 
-        ide_data, runs_dir = data_dirs(Path(workspace), data_dir)
-        self.workspace_paths = WorkspacePaths(Path(workspace), ide_data)
+        self.workspace_paths = paths = WorkspacePaths(Path(workspace), data_dir)
         if configure:  # point the services (results, configs) at this workspace, as the window does
             os.environ.update(self.workspace_paths.process_environment())
             configure_workspace(self.workspace_paths)
-        self.data_dir = ide_data
-        self.store = Store(runs_dir)
+        self.data_dir = paths.data_dir
+        self.store = Store(paths.history)
 
         settings = None
         if jobs is None or hub_client is None:
             from .settings import SettingsManager
-            settings = SettingsManager(ide_data)
+            settings = SettingsManager(paths.data_dir)
         if jobs is None:
             from .job_manager import JobManager
             jobs = JobManager(
                 project_root=self.workspace_paths.root,
-                logs_dir=self.workspace_paths.results / "logs",
-                store_path=runs_dir / "jobs" / "jobs.db",
+                logs_dir=paths.results / "logs",
+                store_path=paths.jobs / "jobs.db",
                 settings_path=settings.settings_path,  # the user's settings.toml, as the window passes
-                defer_telemetry=True,  # the daemon reads metrics from disk when asked; it never streams them
+                defer_following=True,  # the daemon reads output and metrics from disk when asked; it never follows them
                 parent=self,
             )
         self.jobs = jobs
@@ -90,7 +89,7 @@ class HeadlessSession(QObject):
         if hub_client is None:
             try:
                 from .hub import HubClient
-                hub_client = HubClient(workspace_dir=self.workspace_paths.root, data_dir=ide_data, settings_manager=settings)
+                hub_client = HubClient(workspace_dir=self.workspace_paths.root, data_dir=paths.data_dir, settings_manager=settings)
             except Exception as exc:  # the Hub tools report it; everything else works
                 self.log(f"Component Hub unavailable: {exc}")
         self.hub_client = hub_client
@@ -186,19 +185,7 @@ class HeadlessSession(QObject):
         return Path(self.jobs.logs_dir) / backend["group"] / backend["experiment_id"]
 
     def log_lines_for_run(self, run: dict | None) -> tuple[list[str], str]:
-        if not run or run.get("simulated"):
-            return [], "Simulated demo runs have no pipeline output."
-        job_id = (run.get("backend") or {}).get("job_id")
-        if not job_id:
-            return [], "This run was started outside ThetaIDE (command line or Slurm): its output was not captured."
-        lines = self.jobs.log_lines(job_id) if hasattr(self.jobs, "log_lines") else []
-        if lines:
-            return lines, ""
-        path = Path(self.jobs.jobs_dir) / f"{job_id}.log"
-        try:
-            return path.read_text(encoding="utf-8", errors="replace").splitlines(), ""
-        except OSError:
-            return [], f"No output was saved for this run ({path.name} is missing)."
+        return run_output(self.jobs, run)
 
     # ── The selected experiment and its validation ──────────────────────────
 

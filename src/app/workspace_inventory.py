@@ -35,8 +35,8 @@ def inventory(paths: WorkspacePaths) -> dict:
     """Record input/source/config bytes, symlinks, ownership state and references (run output is not an input)."""
     application_roots = (paths.application / "src/app", paths.application / "frontend", *paths.bundled_roots)
     roots = [paths.root, *paths.managed_roots, *application_roots]
-    state = [paths.data_dir / name for name in ("components", "provider_overrides.json", "workspace.json",
-                                               "config_overrides.json", "retained_packages")]
+    state = [paths.collection, paths.state("retained_packages"),
+             *(paths.data_dir / name for name in ("provider_overrides.json", "workspace.json", "config_overrides.json"))]
     excluded = set()
     files = sorted(set(file for root in [*roots, *state] for file in _files(root, excluded, (paths.results, paths.root / workspace_layout("state")))))
     tracked = set()

@@ -3,7 +3,7 @@
 Unique saved runs live inside their experiment folder:
 
 ```text
-results/<artifact-root>/<group>/<experimentID>/<run>/...
+data/results/<artifact-root>/<group>/<experimentID>/<run>/...
 ```
 
 `experimentID` retains recipe subdirectories. The IDE's **Timestamp experiment** option creates a timestamped run folder on every launch, with a counter for collisions. The stamp is the launch time as `"%H%M-%m%d"`, in local time. A folder named `1111-1130` appears in the IDE as **11:11 Nov, 30**. Additional launches of the same experiment in that minute appear as **11:11 Nov, 30 (1)**, **11:11 Nov, 30 (2)**, and so on. Repeated-seed executions use a timestamp plus a UUID suffix. Cluster submissions use their execution UUID. A repeated-seed execution launched with an already unique IDE or cluster result ID reuses that run folder. Logs, checkpoints, plots, and other artifacts share the same result ID. Recovery keeps its selected result ID.
@@ -14,4 +14,4 @@ Runs that use the configured experiment ID without a launch suffix write directl
 
 ## Recorded parameters
 
-A tuner that declares winner promotion writes `best_params.yaml` under `results/checkpoints/<group>/<resultID>/<method>/`. The result ID includes the launch suffix for a stamped run. The file stores a flat mapping of overrides (`agent.<key>`, `model.<key>`, or a bare agent key). To reuse it, set `from_study` on a method to `<group>/<resultID>`. Append `/<method>` to name a different source method. An unqualified result ID without a slash can also resolve within its own group.
+A tuner that declares winner promotion writes `best_params.yaml` under `data/results/checkpoints/<group>/<resultID>/<method>/`. The result ID includes the launch suffix for a stamped run. The file stores a flat mapping of overrides (`agent.<key>`, `model.<key>`, or a bare agent key). To reuse it, set `from_study` on a method to `<group>/<resultID>`. Append `/<method>` to name a different source method. An unqualified result ID without a slash can also resolve within its own group.

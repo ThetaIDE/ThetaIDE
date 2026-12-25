@@ -1,4 +1,5 @@
 """Read-only queue cards for allocations discovered by manual site sync."""
+from ..live_run import format_ago
 from ..model import remote_run_is_active
 
 
@@ -22,7 +23,7 @@ def queue_jobs(runs):
         config = remote.get('config') or {}
         methods = list(backend.get('agents') or (config.get('methods') or {}).keys())
         note = f'{remote.get("site")} · scheduler job {remote.get("job_id") or "unknown"}'
-        note += f' · last synced {remote.get("last_sync") or "unknown"}'
+        note += f' · synced {format_ago(remote.get("last_sync"))}'
         if run.get('description'): note += '\n' + run['description']
         job = jobs.setdefault(key, {
             'job_id': key, 'remote': remote, 'status': run['status'],

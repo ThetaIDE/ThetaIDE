@@ -73,7 +73,7 @@ def test_remote_failed_run_opens_nonempty_log_without_local_job_id(tmp_path, mon
     directory.mkdir(parents=True)
     for name, text in files.items():
         (directory / name).write_text(text)
-    write_json(tmp_path / '.thetaide/site_sync.json', {'cluster': {'executions': [dict(
+    write_json(tmp_path / '.thetaide/logs/clusters/syncs.json', {'cluster': {'executions': [dict(
         execution_id='execution', group='demo', result_experiment_id='run', state='failed',
         publication_manifest={'sealed': True})]}})
     # Real catalog and backend dispatch, synchronous only to keep the UI check deterministic.

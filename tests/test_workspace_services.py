@@ -9,6 +9,7 @@ from src.app.services import catalog, executions
 from src.app.services.result_rename import rename_results
 from src.app.pipeline.experiment_snapshot import save_run_config, save_experiment_snapshot
 from workspace_helpers import workspace_paths
+from workspace_helpers import discard
 
 
 def make_run(paths, value):
@@ -42,7 +43,7 @@ def test_result_services_are_isolated_in_concurrent_workspaces(tmp_path, monkeyp
     rename_results('run', 'g', 'run', 'renamed', workspace=workspaces[0])
     assert (workspaces[0].results / 'logs/g/renamed').is_dir()
     assert (workspaces[1].results / 'logs/g/run').is_dir()
-    catalog.delete_run('g', 'renamed', workspace=workspaces[0])
+    catalog.delete_run('g', 'renamed', discard, workspace=workspaces[0])
     assert (workspaces[1].results / 'logs/g/run').is_dir()
     assert not list(unrelated.iterdir())
 

@@ -1,7 +1,7 @@
 """A launch composes every method, trial and replicate from the config tree as it was at launch.
 
 Hydra re-composes the experiment for each sweep trial, so without a snapshot an edit to the
-workspace's experiments or profiles while a launch runs would reach its later trials. The launch copies both once and exports ``THETA_CONFIG_SNAPSHOT``; ``WorkspacePaths.profiles``
+workspace's experiments or overrides while a launch runs would reach its later trials. The launch copies both once and exports ``THETA_CONFIG_SNAPSHOT``; ``WorkspacePaths.profiles``
 and ``WorkspacePaths.experiments`` resolve to the copy in the launch's process tree, while the IDE
 keeps editing the live files.
 Provider packages, their profiles, and declared workspace resources are copied too.
@@ -16,14 +16,14 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from src.app.workspace import CONFIG_SNAPSHOT_ENV, EXPERIMENT_GROUP, workspace_layout
+from src.app.workspace import CONFIG_SNAPSHOT_ENV, EXPERIMENT_GROUP, WORKFLOW_GROUP, workspace_layout
 
 STALE_SECONDS = 7 * 24 * 3600
 """Snapshots left by launches that were killed outright are removed after this long."""
 
 
 def _snapshots(paths):
-    return paths.data_dir / "launches"
+    return paths.running("launches")
 
 
 @contextmanager
@@ -42,14 +42,18 @@ def frozen_config(paths):
         from src.app.components.transactions import machine_id, workspace_lock, write_json
         with workspace_lock(paths, wait=True):
             write_json(launch / "owner.json", {"pid": os.getpid(), "machine": machine_id()})
-            # The snapshot is laid out by selector: the profiles, with the experiments as `experiment/`.
-            profiles, experiments = paths.root / workspace_layout("profiles"), paths.root / workspace_layout("experiments")
+            # The snapshot is laid out by selector: the overrides, with the experiments as `experiment/`
+            # and the workflows as `workflow/`.
+            profiles, experiments, workflows = (paths.root / workspace_layout(name) for name in ("profiles", "experiments", "workflows"))
             if profiles.exists():
-                shutil.copytree(profiles, target, ignore=lambda folder, names: [EXPERIMENT_GROUP] if Path(folder) == profiles else [])
+                shutil.copytree(profiles, target, ignore=lambda folder, names: [EXPERIMENT_GROUP, WORKFLOW_GROUP] if Path(folder) == profiles else [])
             else:
                 target.mkdir()
             if experiments.exists():
-                shutil.copytree(experiments, target / EXPERIMENT_GROUP)
+                shutil.copytree(experiments, target / EXPERIMENT_GROUP,
+                                ignore=lambda folder, names: [workflows.name] if Path(folder) == workflows.parent else [])
+            if workflows.exists():
+                shutil.copytree(workflows, target / WORKFLOW_GROUP)
             inputs = capture_inputs(paths, launch)
         from src.app.core.provider_loader import invalidate
         invalidate(paths, include_bundled=True)

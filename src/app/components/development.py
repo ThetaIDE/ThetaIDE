@@ -7,6 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from src.app.core.provider_discovery import provider_discovery_snapshot
 from src.app.workspace import WorkspacePaths
 
 from .configuration import ConfigurationFiles
@@ -136,10 +137,12 @@ class ComponentDevelopment:
                 "capabilities": [f"{c.get('kind')}:{c.get('id')}" for c in meta.get("capabilities", [])],
                 "problems": problems}
 
+    @provider_discovery_snapshot()
     def list(self):
         ids = sorted({data["id"] for _, data in self._records()})
         return [self.inspect(component_id) for component_id in ids]
 
+    @provider_discovery_snapshot()
     def inspect(self, reference):
         manifest, meta = self._resolve(reference)
         configs = list(meta.get("payload", {}).get("configs", {}))
@@ -178,6 +181,7 @@ class ComponentDevelopment:
         from src.app.components.forking import fork_package
         return fork_package(self.paths, meta["id"], new_id, name)
 
+    @provider_discovery_snapshot()
     def validate_profile(self, path, *, effective_data=None):
         """Validate YAML/schema and report the exact source for a model selector.
 
@@ -221,6 +225,7 @@ class ComponentDevelopment:
                 result["components"].append(self.inspect(resolved.package.id))
         return result
 
+    @provider_discovery_snapshot()
     def validate_experiment(self, experiment, overrides=()):
         from src.app.pipeline.compose import compose_experiment, effective_config, method_plans, validate_composed
 

@@ -17,16 +17,6 @@ from .model import Config, new_run
 BACKEND_FIELDS = ("job_id", "experiment", "group", "experiment_id", "agents", "total_timesteps", "effective_timesteps")
 
 
-def data_dirs(workspace: Path, data_dir: Path | None = None) -> tuple[Path, Path]:
-    """(the IDE's data folder, the run store) for a workspace, as `python -m frontend` picks them. Here rather than
-    in the headless session so `python -m frontend.daemon --stop` finds the daemon without loading Qt."""
-    from src.app.workspace import WorkspacePaths
-    state = Path(data_dir) if data_dir else WorkspacePaths(workspace).data_dir
-    runs = state / "runs" if state.name == ".thetaide" else state
-    ide_data = runs.parent if runs.name == "runs" and runs.parent.name == ".thetaide" else runs
-    return ide_data, runs
-
-
 def config_from_experiment(data: dict | None, fallback_name: str = "default_experiment") -> Config:
     """The run-list record of an experiment, from its YAML as loaded (Config() when there is none)."""
     if not data:
@@ -135,7 +125,7 @@ def queued_run(config: Config, job: dict, *, description: str = "", paradigm: st
     run = new_run(config, simulated=False)
     run["description"] = description
     run["paradigm"] = paradigm
-    run.update(status="queued", log_since=0, metrics_since=0, metrics_byte=0, queue_position=job.get("position"),
+    run.update(status="queued", queue_position=job.get("position"),
                backend={key: job.get(key) for key in BACKEND_FIELDS})
     return run
 
@@ -147,3 +137,20 @@ def record_variant(run: dict, extra: list[str], label: str) -> bool:
     run["overrides"] = list(extra)
     run["label"] = label or None
     return True
+
+
+def run_output(jobs: Any, run: dict | None) -> tuple[list[str], str]:
+    """(the pipeline output of a run, what to say when there is none)."""
+    if not run or run.get("simulated"):
+        return [], "Simulated demo runs have no pipeline output."
+    job_id = (run.get("backend") or {}).get("job_id")
+    if not job_id:
+        return [], "This run was started outside ThetaIDE (command line or Slurm): its output was not captured."
+    lines = jobs.log_lines(job_id) if hasattr(jobs, "log_lines") else []
+    if lines:
+        return lines, ""
+    path = Path(jobs.jobs_dir) / f"{job_id}.log"
+    try:
+        return path.read_text(encoding="utf-8", errors="replace").splitlines(), ""
+    except OSError:
+        return [], f"No output was saved for this run ({path.name} is missing)."

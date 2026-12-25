@@ -48,9 +48,9 @@ Everything the GUI used to request over HTTP is now a direct call. The pure-Pyth
 | `config_service.config_schema()` | Health/catalog information for an available valid recipe, or a clean-setup composition check; it does not synthesize the editor's parameter forms | former `GET /api/config/schema` |
 | `config_service.compose_report(experiment, overrides)` | `{valid, argv, config, config_yaml, methods, methods_yaml, notices, errors}`, composed exactly as `run_pipeline.py` would | `POST /api/config/compose` |
 | `config_service.prepare_launch(experiment, overrides, overwrite, active_jobs)` | The job description (group, experiment ID, agents, effective timesteps); raises `LaunchError` (`.conflict` for existing results or a clashing job) | launch validation |
-| `catalog.list_runs()` | Every `results/logs/<group>/<id>` run folder, including nested IDs, with config summary and per-agent timing/reward | `GET /api/runs` |
+| `catalog.list_runs()` | Every `data/results/logs/<group>/<id>` run folder, including nested IDs, with config summary and per-agent timing/reward | `GET /api/runs` |
 | `catalog.run_metrics(group, experiment_id, agent)` | All rows of the newest `metrics.csv`; raises `FileNotFoundError` | `GET /api/runs/.../metrics` |
-| `catalog.list_plots(group, experiment_id)` | Plot file names under `results/plots/` | `GET /api/runs/.../plots` |
+| `catalog.list_plots(group, experiment_id)` | Plot file names under `data/results/plots/` | `GET /api/runs/.../plots` |
 | `catalog.list_environments()`, `list_experiments()`, `list_methods()` | Config catalog | `GET /api/environments`, `/experiments`, `/methods` |
 | `metrics.MetricsTail(path).read()` | `(new rows, reset)`: only rows appended since the last read; `reset` when Lightning rewrote the file | incremental telemetry |
 | `processes.kill_process_tree(pid)` | Stops the pipeline and every training/plotting subprocess it started | cancel |
@@ -59,7 +59,7 @@ Everything the GUI used to request over HTTP is now a direct call. The pure-Pyth
 Run identities preserve the recipe hierarchy: `experiment/group/path/dir/run.yaml`
 resolves to group `group` and experiment ID `path/dir/run`. Logs, checkpoints,
 plots, and execution records retain those subdirectories below their respective
-`results/<kind>/group/` roots. A custom leaf `experiment_id` or timestamp changes
+`data/results/<kind>/group/` roots. A custom leaf `experiment_id` or timestamp changes
 the final directory name while preserving the recipe's parent subdirectories;
 an ID containing `/` is treated as an explicit path relative to the group.
 This resolution is shared by GUI and CLI launches and forwarded to every runner,
@@ -99,8 +99,7 @@ the worker. A multi-seed trial may have pending seeds while its admitted seeds c
 |---|---|
 | `job_changed` | the job's public record after any status change (`pending` → `running` → `completed` / `failed` / `cancelled` / `error`) |
 | `job_output` | `job_id`, new log lines (also written to `<data dir>/runs/jobs/<job_id>.log`) |
-| `job_metrics` | `job_id`, agent, new metric rows, `reset` |
-| `job_hardware` | `job_id`, `{cpu_percent, memory_mb}`, sampled at most once a second while output arrives |
+| `sources_changed` | `job_id`, `{label: Source}`: where each process training now writes its telemetry (empty when the job ends) |
 | `queue_changed` | the same dictionary as `queue_state()` |
 
 Jobs belong to the detached runner. The desktop can reconnect to persisted jobs after reopening; queued

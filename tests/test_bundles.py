@@ -89,7 +89,7 @@ def providers(manifest):
 def test_bundle_holds_what_the_experiment_selects(selected, tmp_path):
     manifest = bundle.prepare(selected, 'thetaide/cartpole_ppo_reference', [], tmp_path / 'bundle')
     assert manifest['schema'] == 'theta.bundle/v1'
-    assert manifest['experiment'] == {'selector': 'thetaide/cartpole_ppo_reference', 'overrides': [], 'site': 'local/default'}
+    assert manifest['experiment'] == {'selector': 'thetaide/cartpole_ppo_reference', 'overrides': [], 'site': 'local/default', 'python': 'venv/bin/python3'}
     # The algorithm, environment and model the recipe names, and nothing it does not.
     assert {'sb3-dev', 'test-models', 'gym_classic_control_dev'} <= providers(manifest)
     assert not {'search-tuner', 'unrelated-models'} & providers(manifest)

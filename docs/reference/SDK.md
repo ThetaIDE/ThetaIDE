@@ -1,6 +1,6 @@
-# Theta SDK (version 3.12)
+# Theta SDK (version 3.15)
 
-Packages import host functionality only from `src.app.api`. That covers components, app plugins and authored user packages. Everything else under `src.app` or `frontend` is private host implementation and may change without notice. The SDK became the supported surface in phase 3 of the [layer boundary plan](../archive/plans/LAYER_BOUNDARY_IMPLEMENTATION_PLAN.md).
+Packages import host functionality only from `src.app.api`. That covers components, app plugins and authored user packages. Everything else under `src.app` or `frontend` is private host implementation and may change without notice.
 
 Every export is the canonical host object, so identity checks and pickles behave as before. Exports load on first attribute access: importing a headless SDK module never imports Qt, Optuna or SQLAlchemy. Lookups are not cached, so a host object patched on its defining module is what the next lookup returns.
 
@@ -36,12 +36,12 @@ Discussion passes the selected experiment or stamped run's full result identity 
 
 | Services | Use |
 | --- | --- |
-| `add_sidebar_tab`, `remove_sidebar_tab`, `select_sidebar_tab`, `contribute_to_slot`, `remove_from_slot` | Contribute panels and slot actions. `add_sidebar_tab(..., visible=False)` starts a panel hidden until the user shows it in Settings; the host names no plugin panel in its own defaults, so this is how a plugin keeps a seldom-used panel out of the sidebar. `add_sidebar_tab(..., knowledge="One line")` also lists the panel as a space in the Knowledge Base, after the core spaces |
+| `add_sidebar_tab`, `remove_sidebar_tab`, `select_sidebar_tab`, `contribute_to_slot`, `remove_from_slot` | Contribute panels and slot actions. `add_sidebar_tab(..., visible=False)` starts a panel hidden until the user shows it in Settings; the host names no plugin panel in its own defaults, so this is how a plugin keeps a seldom-used panel out of the sidebar. `add_sidebar_tab(..., knowledge="One line")` also lists the panel as a space in the Knowledge Base, after the core spaces. `add_sidebar_tab(..., icon_options={"notes": "Notebook", "notes_pen": "Pen"})` lets the user choose the panel's icon in Settings; `icon_name` is the default and must be one of them |
 | `register_command`, `unregister_command`, `command_hotkey` | Launcher commands with an application-wide hotkey. `default_hotkey` applies until the user sets `[shortcuts] <command_id>` (a dotted ID nests); the binding follows settings changes, and an empty setting disables it |
 | `add_dock_widget`, `remove_dock_widget` | Dock a panel beside the editor area (right side by default). The plugin may show, hide and resize the returned `QDockWidget`; removing it detaches the plugin's widget without deleting it |
 | `get_setting`, `set_setting` | Plugin-scoped persistent values |
 | `spawn_process`, `track_process`, `parent_widget` | Supervised child processes; a parent for dialogs and Qt objects |
-| `workspace_paths`, `get_workspace_dir`, `get_data_dir` | The host's selected workspace and state directory |
+| `workspace_paths`, `get_workspace_dir`, `get_data_dir` | The host's selected workspace and state directory. A plugin keeps its files in `plugins/` in the state directory |
 | `register_editor`, `unregister_editor`, `activated_explicitly` | Offer a text editor for host file actions. Pass `actions=(panel, callback)` to handle document menu actions while that pane is active. Pass `make_default=context.activated_explicitly` to preserve the user's default editor when restoring a session |
 | `editor_preference`, `set_editor_preference`, `ui_zoom`, `ui_text_styles`, `add_appearance_listener`, `remove_appearance_listener` | Follow the user's editor and appearance settings. `ui_text_styles(*roles)` returns a font family and display-pixel size for each typography role, including display scale. |
 | `config_catalog`, `notify_config_files_changed`, `is_managed_file` | Read the parsed configuration catalog, report edited config files, and avoid editing installed package files |
@@ -60,7 +60,7 @@ handler. A conflicting declaration is reported. **Help → Documentation** uses
 
 ## Versioning and compatibility checks
 
-`src.app.api.SDK_VERSION` is `3.12`. Minor versions only add exports or context services; a major version may remove them.
+`src.app.api.SDK_VERSION` is `3.15`. Minor versions only add exports or context services; a major version may remove them.
 
 Every app plugin declares the range it was written for, such as `"sdk": ">=3.0,<4"`, in `plugin.json` or in its capability metadata. Before importing any plugin code, the host checks the range and refuses activation with a logged reason when it is missing, malformed or unsatisfied. All four bundled plugins declare `>=3.0,<4`.
 
@@ -84,7 +84,10 @@ Backend-specific glue, such as the SB3 post-update monitor hook, belongs to the 
 | 3.9 | A scheduler capability's `experiment_settings` apply to every experiment that runs on a site naming that scheduler (`site.scheduler`). The core config is Theta's own: a workspace's `config/config.yaml` stops composition, and workspace-wide defaults go in `config/experiment/_base.yaml`. The core no longer defines `resources`, `partition` or `consolidate`: a scheduler that reads an experiment's allocation declares it. A scheduler that declares `experiment_settings` needs `"sdk": ">=3.9,<4"`, because earlier hosts check its settings only against the core's. |
 | 3.10 | Added `knowledge` to `PluginContext.add_sidebar_tab`: a one-line description that lists the panel in the Knowledge Base, which no longer names any plugin. A plugin that passes it needs `"sdk": ">=3.10,<4"`. The arXiv Papers, TensorBoard and Zotero packages left the application for the Hub. |
 | 3.11 | Added the manifest field `references`, the [papers a component is tied to](REFERENCES.md), and `component_references`, `experiment_references` and `bibtex` in `src.app.api.packages`. Earlier hosts reject a manifest that declares `references`. |
-| 3.12 | Added `LaunchError` to `src.app.api.errors`, `Toast` to `src.app.api.desktop` and `PluginContext.ide_session()` for plugins that drive the IDE, such as the AI assistant and the Theta MCP Server (see [headless plugins](HEADLESS_PLUGINS.md)). A plugin that uses them needs `"sdk": ">=3.12,<4"`. |
+| 3.12 | Added `files` to a `workspace_resources` declaration: the [files every entry must hold](COMPATIBILITY_REQUIREMENTS.md#workspace-resources). Earlier hosts reject a manifest that declares it. |
+| 3.13 | Added `icon_options` to `PluginContext.add_sidebar_tab`: icons the user can choose from for the panel. A plugin that passes it needs `"sdk": ">=3.13,<4"`. |
+| 3.14 | A site package ships a blank `_user.yaml` for [one person's settings](SCHEDULER_CONTRACT.md), and its `connection.ssh_config` may be a `package://` resource. A package that uses either needs `"sdk": ">=3.14,<4"`. |
+| 3.15 | Added `LaunchError` to `src.app.api.errors`, `Toast` to `src.app.api.desktop` and `PluginContext.ide_session()` for plugins that drive the IDE, such as the AI assistant and the Theta MCP Server (see [headless plugins](HEADLESS_PLUGINS.md)). A plugin that uses them needs `"sdk": ">=3.15,<4"`. |
 
 ## Enforcement
 

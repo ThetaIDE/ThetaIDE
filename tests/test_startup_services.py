@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import QApplication
 
 from frontend.job_manager import JobManager
 from frontend.local_backend import LocalBackend
-from frontend.model import Config, Store, latest, load_run_metrics, new_run, result_row
+from frontend.model import Config, Store, load_run_metrics, new_run
 
 
 @pytest.fixture
@@ -47,8 +47,7 @@ def test_store_summaries_skip_history_and_preserve_it_on_note_save(tmp_path, mon
     assert not errors and len(summaries) == 1
     summary = summaries[0]
     assert 'record.json' not in reads
-    assert summary['metrics'] == [] and latest(summary, 'reward') == 999 % 17
-    assert result_row(summary) == result_row(run)
+    assert summary['metrics'] == []
     summary['notes'] = 'keep all metric points'
     store.save(summary)
     persisted = json.loads((tmp_path / run['id'] / 'record.json').read_text())
@@ -68,14 +67,12 @@ def test_missing_or_corrupt_summaries_are_rebuilt_and_follow_replacements(tmp_pa
     assert not errors and (folder / 'summary.json').exists()
     assert load_run_metrics(summaries[0]) == run['metrics']
     (folder / 'summary.json').write_text('[]')
-    assert store.load_summaries()[0][0]['_metric_summary']['step'] == 42
+    assert load_run_metrics(store.load_summaries()[0][0]) == run['metrics']
     replacement = folder / 'replacement.json'
     run['metrics'].append({'step': 123, 'reward': 20})
     replacement.write_text(json.dumps(run))
     replacement.replace(record)
     summary = store.load_summaries()[0][0]
-    assert summary['_metric_summary']['step'] == 123
-    assert latest(summary, 'reward') == 20
     assert load_run_metrics(summary) == run['metrics']
 
 
@@ -127,39 +124,6 @@ def test_live_saves_coalesce_and_keep_the_latest_final_record(app, tmp_path, mon
     assert record["status"] == "completed" and record["metrics"] == run["metrics"]
     assert outcomes == [None, None]
     worker.shutdown()
-
-
-def test_live_checkpoints_append_recover_and_keep_final_exports(tmp_path):
-    store = Store(tmp_path)
-    run = new_run(Config(), simulated=False)
-    store.save(run)
-    folder = tmp_path / run["id"]
-    original_record = (folder / "record.json").read_bytes()
-    points = run["metrics"]
-    points.append({"step": 1, "reward": 2})
-    store.checkpoint_live(run, points, len(points), store.reserve_save(run["id"]))
-    marker = json.loads((folder / "live.json").read_text())
-    journal = folder / marker["file"]
-    with journal.open("ab") as stream:
-        stream.write(b'{"interrupted":')
-    restored = Store(tmp_path).load_summaries()[0][0]
-    assert restored["_metric_summary"]["count"] == 1
-    assert load_run_metrics(restored) == points
-
-    points.append({"step": 2, "reward": 4})
-    store.checkpoint_live(run, points, len(points), store.reserve_save(run["id"]))
-    assert (folder / "record.json").read_bytes() == original_record
-    assert [json.loads(line) for line in journal.read_bytes().splitlines()] == points
-    assert Store(tmp_path).load()[0][0]["metrics"] == points
-
-    run["metrics"] = [{"step": 1, "reward": 7}]
-    store.checkpoint_live(run, run["metrics"], 1, store.reserve_save(run["id"]))
-    assert Store(tmp_path).load()[0][0]["metrics"] == run["metrics"]
-    run["status"] = "completed"
-    store.save(run)
-    assert not (folder / "live.json").exists()
-    assert json.loads((folder / "record.json").read_text())["metrics"] == run["metrics"]
-    assert (folder / "metrics.csv").read_text().splitlines()[-1] == "1,7"
 
 
 def test_runner_heartbeat_leaves_an_unchanged_snapshot_unwritten(app, tmp_path, monkeypatch):
@@ -391,14 +355,12 @@ def test_not_ready_runner_does_not_interrupt_saved_jobs():
     assert run['status'] == 'running'
 
 
-def test_replaying_late_loaded_records_resets_only_their_feeds(app, tmp_path, monkeypatch):
+def test_replaying_late_loaded_records_resets_only_their_output(app, tmp_path, monkeypatch):
     monkeypatch.setattr('frontend.runner_client.subprocess.Popen', Mock())
     manager = JobManager(store_path=tmp_path / 'jobs.db')
-    manager._feeds = {('restore', 'agent'): object(), ('new', 'agent'): object()}
     manager._finished_scanned = {'restore', 'new'}
     manager._logs = {'restore': ['old'], 'new': ['keep']}
-    manager.replay_history(['restore'])
-    assert ('restore', 'agent') not in manager._feeds and ('new', 'agent') in manager._feeds
+    manager.replay_output(['restore'])
     assert manager._finished_scanned == {'new'} and manager._logs == {'new': ['keep']}
     manager.shutdown()
 
@@ -462,7 +424,7 @@ def test_history_merge_preserves_new_runs_and_replaces_only_duplicate_transients
                  'backend': {'group': 'g', 'experiment_id': 'e'}}
     fresh = {'id': 'fresh', 'created': '2026', 'simulated': True, 'notes': 'keep these edits'}
     host = SimpleNamespace(_shutting_down=False, runs=[fresh, transient], selected=transient,
-        jobs=SimpleNamespace(replay_history=Mock()), _mark_services_ready=Mock(),
+        jobs=SimpleNamespace(replay_output=Mock()), telemetry=SimpleNamespace(report_again=Mock()), _mark_services_ready=Mock(),
         log=Mock(), refresh_runs=Mock(), reconnect_live_run=Mock(),
         monitor=SimpleNamespace(isVisible=lambda: False), plot_viewer=SimpleNamespace(isVisible=lambda: False))
     Window._history_loaded(host, [persisted, dict(fresh, notes='old notes')], [])
@@ -518,19 +480,6 @@ assert process.poll() is not None and not directory.exists()
                                  'THETA_WORKSPACE': str(fixture_workspace), 'THETA_DATA_DIR': str(tmp_path / 'state')},
                             capture_output=True, text=True, timeout=90)
     assert result.returncode == 0, result.stdout + result.stderr
-
-
-def test_fresh_metric_reply_replaces_a_deferred_history_before_persistence(tmp_path):
-    from frontend.app import Window
-    store = Store(tmp_path)
-    run = new_run(Config())
-    run['metrics'] = [{'step': 1, 'reward': 3}]
-    store.save(run)
-    summary = store.load_summaries()[0][0]
-    host = SimpleNamespace(persist=store.save, selected=None, refresh_runs=Mock())
-    Window.disk_metrics_received(host, summary, {'metrics': [{'transitions': '99', 'eval/reward': '42'}]}, None)
-    assert '_metrics_deferred' not in summary
-    assert store.load()[0][0]['metrics'][0]['step'] == 99
 
 
 def test_results_work_is_not_queued_behind_isolated_validation(app, monkeypatch):
@@ -602,34 +551,36 @@ def test_telemetry_error_does_not_disconnect_a_healthy_runner(app, tmp_path, mon
     manager._poll()
     manager.timer.stop()
     (manager.ipc_dir / 'state.json').write_text(json.dumps(data))
-    monkeypatch.setattr(manager, '_scan_metrics', Mock(side_effect=ValueError('bad telemetry')))
+    monkeypatch.setattr(manager, '_publish_sources', Mock(side_effect=ValueError('bad manifest')))
     manager._poll()
     assert manager.ready and manager.job('live')['status'] == 'running'
     manager.shutdown()
 
 
-def test_startup_never_replays_finished_job_archives(app, tmp_path, monkeypatch):
+def test_startup_never_follows_finished_jobs(app, tmp_path, monkeypatch):
     monkeypatch.setattr('frontend.runner_client.subprocess.Popen', Mock())
-    manager = JobManager(store_path=tmp_path / 'jobs.db', defer_telemetry=True)
+    manager = JobManager(store_path=tmp_path / 'jobs.db', defer_following=True)
     manager.timer.stop()
     jobs = [{'job_id': str(i), 'status': 'completed', 'started': 1} for i in range(128)]
+    for job in jobs:
+        (manager.jobs_dir / f"{job['job_id']}.log").write_text('old output\n')
     data = snapshot(jobs)
     manager._readiness_request.with_suffix('.reply').write_text(json.dumps({'result': data}))
     manager._poll()
     manager.timer.stop()
     (manager.ipc_dir / 'state.json').write_text(json.dumps(data))
-    scan = Mock(side_effect=AssertionError('archive replay on GUI thread'))
-    monkeypatch.setattr(manager, '_scan_metrics', scan)
+    followed, output = [], []
+    manager.sources_changed.connect(lambda *args: followed.append(args))
+    manager.job_output.connect(lambda *args: output.append(args))
     manager._poll()
-    manager.start_streaming()
-    manager.replay_history([str(i) for i in range(128)])
+    manager.start_following()
+    manager.replay_output([str(i) for i in range(128)])
     manager._poll()
-    scan.assert_not_called()
-    assert manager.ready
+    assert manager.ready and not followed and not output
     manager.shutdown()
 
 
-def test_final_live_tail_drains_across_bounded_batches(app, tmp_path, monkeypatch):
+def test_a_finished_jobs_output_is_read_to_its_end_in_bounded_batches(app, tmp_path, monkeypatch):
     monkeypatch.setattr('frontend.runner_client.subprocess.Popen', Mock())
     manager = JobManager(store_path=tmp_path / 'jobs.db')
     manager.timer.stop()
@@ -637,45 +588,16 @@ def test_final_live_tail_drains_across_bounded_batches(app, tmp_path, monkeypatc
     manager.ready = True
     data = snapshot([{'job_id': 'live', 'status': 'completed', 'started': 1}])
     (manager.ipc_dir / 'state.json').write_text(json.dumps(data))
-    calls = []
-    drained = []
-    manager.job_tail_drained.connect(drained.append)
-    def scan(job_id, deadline=None):
-        calls.append(job_id)
-        manager._telemetry_pending[job_id] = len(calls) == 1
-    monkeypatch.setattr(manager, '_scan_metrics', scan)
-    monkeypatch.setattr(manager, '_sample_hardware', lambda *_: None)
+    written = [f'line {i} ' + 'x' * 100 for i in range(1000)]  # more than one 64 KB batch
+    (manager.jobs_dir / 'live.log').write_text('\n'.join(written) + '\n')
+    batches = []
+    manager.job_output.connect(lambda _job_id, lines: batches.append(lines))
     manager._poll()
-    assert 'live' not in manager._finished_scanned
-    manager._poll()
+    assert batches and 'live' not in manager._finished_scanned
+    for _ in range(3):
+        manager._poll()
     assert 'live' in manager._finished_scanned
-    manager._poll()
-    assert calls == ['live', 'live']
-    assert drained == ['live']
-    manager.shutdown()
-
-
-def test_budgeted_source_reads_finish_initial_resets_before_delivering_metrics(app, tmp_path, monkeypatch):
-    from frontend.runner_manager import JobManager as RunnerManager
-
-    monkeypatch.setattr("frontend.runner_client.subprocess.Popen", Mock())
-    manager = JobManager(store_path=tmp_path / "jobs.db")
-    manager.timer.stop()
-    manager.jobs["live"] = {"job_id": "live"}
-    manager._runner_sources["live"] = [(name, str(tmp_path), name, "", "running") for name in ("a", "b")]
-    actions = []
-    manager.job_metrics.connect(lambda _, name, _rows, reset: actions.append(("reset", name)) if reset else None)
-
-    def read(client, job, sources):
-        [source] = sources
-        actions.append(("read", source[0]))
-        client._feeds[(job, source[0])] = SimpleNamespace(pending=False)
-
-    monkeypatch.setattr(RunnerManager, "_scan_metrics", read)
-    for _ in range(4):
-        manager._scan_metrics("live", deadline=0)
-    assert actions == [("reset", "a"), ("reset", "b"), ("read", "a"), ("read", "b")]
-    assert not manager._telemetry_pending["live"]
+    assert sum(batches, []) == written
     manager.shutdown()
 
 

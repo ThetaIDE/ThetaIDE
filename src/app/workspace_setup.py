@@ -19,6 +19,8 @@ GITIGNORE = f"""\
 !/{WORKSPACE_LAYOUT["identity"]}
 !/{WORKSPACE_LAYOUT["state"]}/provider_overrides.json
 !/{WORKSPACE_LAYOUT["state"]}/extensions.json
+# Your own cluster settings: username, key, paths and sync choices.
+/{workspace_layout("profiles")}/site/*/_user.yaml
 __pycache__/
 .DS_Store
 """

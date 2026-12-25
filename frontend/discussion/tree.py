@@ -14,6 +14,7 @@ from src.app.services.knowledge_archive import move_entry
 
 from ..document_tabs import DocumentTree
 from ..sidetabs import svg_icon
+from ..trash import move_to_trash
 from ..tree_tools import (TOOL_ICON_COLORS, FileTreeItem, FileTreeWidget, GroupItemDelegate,
                           folder_icon,
                           refresh_tool_icons, style_tool_button)
@@ -110,6 +111,7 @@ class DiscussionTree(FileTreeWidget):
         self.tree.currentItemChanged.connect(self._current_changed)
         self._connect_file_tree(self.tree)
         shortcut = QShortcut(QKeySequence(Qt.Key.Key_F2), self.tree)
+        shortcut.setWhatsThis("Rename the selected document")
         shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
         shortcut.activated.connect(self._rename_selected)
         layout.addWidget(self.tree, 1)
@@ -382,7 +384,7 @@ class DiscussionTree(FileTreeWidget):
                  ((count - documents, "figure"), (documents, "document")) if n]
         answer = QMessageBox.question(
             self, "Delete discussion folder",
-            f"Delete '{folder}' and all {' and '.join(parts)} and associated discussion text inside it?",
+            f"Move '{folder}' with all {' and '.join(parts)} and associated discussion text to the system Trash?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
             return
@@ -420,10 +422,10 @@ class DiscussionTree(FileTreeWidget):
     def prompt_delete(self, path: Path) -> bool:
         path = Path(path)
         if path.suffix == latex.SUFFIX:
-            title, text = "Delete document", f"Delete the document '{path.stem}'?"
+            title, text = "Delete document", f"Move the document '{path.stem}' to the system Trash?"
         else:
             extra = " and its discussion" if model.discussion_path(path).is_file() else ""
-            title, text = "Delete figure", f"Delete the figure '{path.stem}'{extra}?"
+            title, text = "Delete figure", f"Move the figure '{path.stem}'{extra} to the system Trash?"
         answer = QMessageBox.question(
             self, title, text,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
@@ -448,9 +450,9 @@ class DiscussionTree(FileTreeWidget):
             self.about_to_modify.emit(path)
             try:
                 if path.suffix == latex.SUFFIX:
-                    latex.delete_document(self.paths, path)
+                    latex.delete_document(self.paths, path, move_to_trash)
                 else:
-                    model.delete_figure(path)
+                    model.delete_figure(path, move_to_trash)
             except OSError as exc:
                 errors.append((path, exc))
         if selected is not None and selected in paths and not selected.is_file():

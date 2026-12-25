@@ -44,7 +44,7 @@ PRESET_GROUPS = (
     PresetGroup("appearance", "Appearance",
                 "Theme and its colors, typography, zoom and display options", {"appearance": None}),
     PresetGroup("layout", "Sidebar layout",
-                "Panel order, shown panels, bins and the panel Theta opens on", {"sidebar": None}),
+                "Panel order, shown panels, panel icons, bins and the panel Theta opens on", {"sidebar": None}),
     PresetGroup("plugins", "Plugins",
                 "Which app plugins are on. Plugins you don't have install from Theta Hub.",
                 {"plugins": frozenset({"enabled"})}),

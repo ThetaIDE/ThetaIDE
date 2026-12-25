@@ -16,7 +16,7 @@ from pathlib import Path
 from src.app.core.provider_catalog import DuplicateProvider, get_catalog, owner_selected
 from src.app.core.provider_discovery import current_snapshot
 from src.app.pipeline.exceptions import ConfigurationError
-from src.app.workspace import EXPERIMENT_GROUP, WorkspacePaths
+from src.app.workspace import EXPERIMENT_GROUP, WORKFLOW_GROUP, WorkspacePaths
 
 # Group defaults: one file per experiment folder, at any depth. An experiment gets the group defaults
 # of its own folder and of every folder above it, nearest last (so nearest wins), before its own
@@ -113,12 +113,13 @@ _COMPOSITION_SOURCE = ContextVar("theta_composition_source", default=None)
 _RECORDING = ContextVar("theta_config_recording", default=None)
 
 
-def _resolver(paths, config_root):
-    """Hydra rebuilds its sources several times per composition; one discovery read shares their resolver."""
+def shared_resolver(paths, config_root=None):
+    """The resolver for a workspace. One discovery read shares it: building one maps every package profile,
+    and Hydra alone rebuilds its sources several times per composition."""
     snapshot = current_snapshot()
     if snapshot is None:
         return ConfigResolver(paths, config_root=config_root)
-    key = ("config_resolver", paths, str(config_root or ""))
+    key = ("config_resolver", paths, str(config_root or paths.profiles))
     if key not in snapshot.values:
         snapshot.values[key] = ConfigResolver(paths, config_root=config_root)
     return snapshot.values[key]
@@ -132,10 +133,11 @@ def configuration_context(paths, config_root=None):
         if (paths.profiles / CORE_CONFIG).is_file():
             raise ConfigurationError(f"{paths.profiles / CORE_CONFIG} is Theta's own config; "
                                      f"move your defaults to {paths.relative(paths.experiments)}/{GROUP_DEFAULTS} and delete it.")
-        if (paths.profiles / EXPERIMENT_GROUP).exists():
-            raise ConfigurationError(f"{paths.profiles / EXPERIMENT_GROUP} is not read: experiments live in "
-                                     f"{paths.relative(paths.experiments)}/. Move its contents there.")
-    resolver = _resolver(paths, config_root)
+        for group, folder in ((EXPERIMENT_GROUP, paths.experiments), (WORKFLOW_GROUP, paths.workflows)):
+            if (paths.profiles / group).exists():
+                raise ConfigurationError(f"{paths.profiles / group} is not read: config group {group} lives in "
+                                         f"{paths.relative(folder)}/. Move its contents there.")
+    resolver = shared_resolver(paths, config_root)
     resolver.validate()
     token = _COMPOSITION_SOURCE.set(resolver.search_uri())
     try:
@@ -268,7 +270,18 @@ class ConfigResolver:
         """Where the workspace's own copy of selector ``relative`` can be, first found wins."""
         for prefix, root in self.user_trees:
             if relative.startswith(prefix):
-                yield root / relative[len(prefix):]
+                file = root / relative[len(prefix):]
+                if self._listed_under(prefix, root, file):
+                    yield file
+
+    def _listed_under(self, prefix, root, file):
+        """Whether ``file`` belongs to the config folder ``root``. Of the live workspace, workflows are not
+        experiments although their folder is among them, and the overrides hold neither group."""
+        if prefix == EXPERIMENT_GROUP + "/":
+            return not file.is_relative_to(self.paths.workflows)
+        if not prefix and root == self.paths.profiles and self.paths.launch_config_snapshot() is None:
+            return file.relative_to(root).parts[0] not in (EXPERIMENT_GROUP, WORKFLOW_GROUP)
+        return True
 
     def _user_selectors(self):
         """Selectors of the workspace's own config files."""
@@ -277,12 +290,8 @@ class ConfigResolver:
                 continue
             for file in root.rglob("*"):
                 if file.is_file() and file.suffix in (".yaml", ".yml"):
-                    relative = file.relative_to(root).as_posix()
-                    # The experiments of the live workspace come from their own tree only.
-                    if not prefix and root == self.paths.profiles and relative.startswith(EXPERIMENT_GROUP + "/") \
-                            and self.paths.launch_config_snapshot() is None:
-                        continue
-                    yield prefix + relative
+                    if self._listed_under(prefix, root, file):
+                        yield prefix + file.relative_to(root).as_posix()
 
     def resolve_file(self, file):
         """Find the effective selector for a file using config roots and declared sources."""
@@ -333,7 +342,7 @@ class ConfigResolver:
 def resolver_from_uri(value):
     context = json.loads(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)))
     config_root = context.pop("config_root", None)
-    return _resolver(WorkspacePaths(**context), config_root)
+    return shared_resolver(WorkspacePaths(**context), config_root)
 
 
 def register_results_resolver():

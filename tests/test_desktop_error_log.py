@@ -11,10 +11,11 @@ from pathlib import Path
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication
 from frontend import error_log
+from src.app.workspace import WorkspacePaths
 
 state = Path(sys.argv[1])
 app = QApplication([])
-path = error_log.install(state)
+path = error_log.install(WorkspacePaths(state, state))
 reported = []
 error_log.set_reporter(lambda message, where: reported.append((message, where)))
 
@@ -36,13 +37,13 @@ def test_raising_slot_is_logged_reported_and_survived(tmp_path):
                                                          "HOME": str(tmp_path)})
     assert result.returncode == 0, result.stderr
     assert "still running" in result.stdout
-    log = (tmp_path / "logs" / "desktop-errors.log").read_text()
+    log = (tmp_path / "logs" / "app" / "desktop-errors.log").read_text()
     assert "RuntimeError: slot failed on purpose" in log and "in broken" in log
 
 
 def test_without_the_hook_pyqt_aborts(tmp_path):
     """Documents why the hook exists: PyQt's default turns a raising slot into an abort."""
-    program = PROGRAM.replace("path = error_log.install(state)", "path = None")
+    program = PROGRAM.replace("path = error_log.install(WorkspacePaths(state, state))", "path = None")
     result = subprocess.run([sys.executable, "-c", program, str(tmp_path)], cwd=ROOT, capture_output=True,
                             text=True, timeout=120, env={"QT_QPA_PLATFORM": "offscreen", "PATH": "/usr/bin:/bin",
                                                          "HOME": str(tmp_path)})

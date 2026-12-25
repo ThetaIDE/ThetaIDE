@@ -71,10 +71,9 @@ def test_plugins_add_their_own_options_and_the_host_hands_them_over(tmp_path, mo
 
 
 def test_stop_reads_the_daemons_own_record(tmp_path, monkeypatch):
-    data = tmp_path / ".thetaide"
-    assert daemon.stop_running(tmp_path, data, wait=0) == (False, f"No ThetaIDE daemon is running for {tmp_path}.")
-    data.mkdir(exist_ok=True)  # tmp_path is a workspace, so it may have its state folder already
-    record = data / daemon.RECORD
+    assert daemon.stop_running(tmp_path, wait=0) == (False, f"No ThetaIDE daemon is running for {tmp_path}.")
+    record = daemon.record_path(tmp_path)
+    record.parent.mkdir(parents=True, exist_ok=True)
     record.write_text(json.dumps({"pid": 999_999_999}))
     killed = []
 
@@ -83,7 +82,7 @@ def test_stop_reads_the_daemons_own_record(tmp_path, monkeypatch):
         raise ProcessLookupError
 
     monkeypatch.setattr(daemon.os, "kill", kill)
-    stopped, message = daemon.stop_running(tmp_path, data, wait=0)
+    stopped, message = daemon.stop_running(tmp_path, wait=0)
     assert stopped and "already exited" in message
     assert not record.exists()  # a dead daemon's record is cleared
     assert killed[0][0] == 999_999_999
@@ -94,7 +93,7 @@ def test_stopping_needs_no_qt():
     import sys
 
     code = ("import sys; from frontend import daemon; from pathlib import Path; "
-            "daemon.stop_running(Path('/nonexistent-ws'), Path('/nonexistent-ws/.thetaide'), wait=0); "
+            "daemon.stop_running(Path('/nonexistent-ws'), wait=0); "
             "print(any(m.startswith('PyQt6') for m in sys.modules))")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=Path(__file__).parents[1])
     assert out.stdout.strip() == "False", out.stderr

@@ -72,7 +72,7 @@ class TestSettingsViewStructureAndNavigation(unittest.TestCase):
 
         # Window attributes bound
         self.assertIsNotNone(self.settings.theme_gallery)
-        self.assertIsNotNone(self.window.settings_action_key_combo)
+        self.assertIsNotNone(self.settings.action_key_edit)
         self.assertIsNotNone(self.window.settings_backend_status)  # Training pipeline page
         self.assertIsNotNone(self.window.settings_backend_status)
         self.assertIsNotNone(self.window.settings_runs_count_label)
@@ -137,9 +137,11 @@ class TestSettingsViewStructureAndNavigation(unittest.TestCase):
         page = self.settings.page_widgets["appearance"]
         sections = [page.layout().itemAt(index).widget() for index in range(page.layout().count())]
         self.assertEqual([section.title_label.text() for section in sections],
-                         ["Themes", "Typography", "Layout"])
+                         ["Themes", "Typography", "Sidebar", "Layout"])
         self.assertTrue(sections[1].isAncestorOf(self.window.zoom_percent_label))
-        self.assertTrue(sections[2].isAncestorOf(self.settings.reload_button_toggle))
+        self.assertTrue(sections[3].isAncestorOf(self.settings.reload_button_toggle))
+        for pane_slider in self.window.pane_sliders.values():
+            self.assertTrue(sections[2].isAncestorOf(pane_slider))
 
         slider = next(iter(self.window.pane_sliders.values()))
         row = slider.parentWidget()
@@ -148,6 +150,23 @@ class TestSettingsViewStructureAndNavigation(unittest.TestCase):
         self.assertTrue(row.property("configBoxBody"))
         self.assertEqual(caption.x(), 0)
         self.assertEqual(slider.geometry().right(), row.rect().right())
+
+    def test_choosing_a_panel_icon_updates_the_sidebar_and_settings(self):
+        sm, tabs = self.window.settings_manager, self.window.tabs
+        self.assertEqual({pid for pid, buttons in self.settings.pane_icon_buttons.items() if buttons},
+                         {pid for pid, entry in tabs.tabs.items() if entry["icon_options"]})
+        buttons = self.settings.pane_icon_buttons["config"]
+        self.assertTrue(buttons["experiment"].isChecked())  # the default
+        before = tabs.tabs["config"]["button"].icon().cacheKey()
+        buttons["config"].click()
+        self.assertEqual(sm.sidebar_icons, {"config": "config"})
+        self.assertEqual(tabs.tabs["config"]["icon"], "config")
+        self.assertNotEqual(tabs.tabs["config"]["button"].icon().cacheKey(), before)
+        self.assertEqual([name for name, button in buttons.items() if button.isChecked()], ["config"])
+
+        sm.set("sidebar", "icons", {})  # settings.toml edited, or a preset applied
+        self.assertEqual(tabs.tabs["config"]["icon"], "experiment")
+        self.assertEqual([name for name, button in buttons.items() if button.isChecked()], ["experiment"])
 
     def test_clicking_the_active_tab_keeps_its_page(self):
         btn = self.settings.tab_buttons["hotkeys"]
@@ -182,7 +201,7 @@ class TestSettingsViewStructureAndNavigation(unittest.TestCase):
             name = entry.get("text") or entry.get("short")
             self.assertLessEqual(visible.count(name), 1, name)
 
-    def test_reopen_and_restart_each_choose_their_own_panel(self):
+    def test_fresh_launch_reopen_and_restart_choose_their_own_panels(self):
         sm, tabs = self.window.settings_manager, self.window.tabs
         reopen = self.settings.start_panel_combos["reopen_panel"]
         restart = self.settings.start_panel_combos["restart_panel"]
@@ -194,8 +213,12 @@ class TestSettingsViewStructureAndNavigation(unittest.TestCase):
         tabs.setCurrentWidget(tabs.tabs["results"]["widget"])
         self.window.save_session()
         self.assertFalse(sm.get("session", "restarting"))
+        tabs.setCurrentWidget(tabs.tabs["config"]["widget"])
         self.window.restore_session()
-        self.assertIs(tabs.currentWidget(), tabs.tabs["terminal"]["widget"])  # a reopen
+        self.assertIs(tabs.currentWidget(), tabs.tabs["results"]["widget"])
+
+        self.window.show_window()
+        self.assertIs(tabs.currentWidget(), tabs.tabs["terminal"]["widget"])
 
         tabs.setCurrentWidget(tabs.tabs["results"]["widget"])
         self.window._frontend_reload_pending = True
@@ -207,7 +230,7 @@ class TestSettingsViewStructureAndNavigation(unittest.TestCase):
         tabs.setCurrentWidget(tabs.tabs["config"]["widget"])
         self.window.restore_session()
         self.assertIs(tabs.currentWidget(), tabs.tabs["results"]["widget"])  # a restart: the last panel
-        self.assertFalse(sm.get("session", "restarting"))  # the next start is a reopen again
+        self.assertFalse(sm.get("session", "restarting"))
 
     def test_startup_zoom_posts_no_status_message_but_user_zoom_does(self):
         """A message posted before the window is visible doesn't hide the status bar's own widgets,
@@ -249,7 +272,7 @@ class TestLogoAndF1OpenTheDocs(unittest.TestCase):
         self.assertFalse(hasattr(self.window, "about_panel"))
         self.assertFalse(hasattr(self.window, "show_about"))
         help_menu = next(a.menu() for a in self.window.menuBar().actions() if a.text() == "Help")
-        self.assertEqual([a.text() for a in help_menu.actions()], ["Documentation"])
+        self.assertEqual([a.text() for a in help_menu.actions()], ["Documentation", "Show Keyboard Shortcuts"])
 
     def test_f1_opens_the_docs_switching_the_plugin_on_if_needed(self):
         action = self.window.menu_actions["open_docs"]
@@ -368,9 +391,9 @@ class TestHotkeysSettingsPage(unittest.TestCase):
         self.temp_dir.cleanup()
 
     def test_hotkeys_page_components_and_minimal_card_1(self):
-        """Card 1 has only the Action Key selector and Terminal Precedence slider."""
+        """Card 1 has only the Action Key field and Terminal Precedence slider."""
         # Kept in Card 1
-        self.assertIsNotNone(self.window.settings_action_key_combo)
+        self.assertIsNotNone(self.settings.action_key_edit)
         self.assertIsNotNone(self.settings.slider_term)
 
         # Removed from Card 1 (no clutter)
@@ -493,13 +516,59 @@ class TestHotkeysSettingsPage(unittest.TestCase):
         self.assertEqual(self.window.settings_manager.hotkey_bindings.get("components"), "Action + 1")
         self.assertFalse(self.settings.conflict_banner.isVisible())
 
-    def test_action_key_preset_and_terminal_precedence(self):
-        """Action key combo and terminal precedence slider persist changes."""
-        # Select Caps Lock preset
-        idx_caps = self.window.settings_action_key_combo.findData("caps_lock")
-        self.assertGreaterEqual(idx_caps, 0)
-        self.window.settings_action_key_combo.setCurrentIndex(idx_caps)
-        self.assertEqual(self.window.settings_manager.action_key, "caps_lock")
+    def test_record_action_key_and_toggle_terminal_precedence(self):
+        from PyQt6.QtGui import QAction, QKeySequence
+        from PyQt6.QtTest import QTest
+
+        from frontend.hotkeys import get_ctrl_key, get_ctrl_modifier
+
+        edit = self.settings.action_key_edit
+        modifiers = get_ctrl_modifier() | Qt.KeyboardModifier.ShiftModifier
+        sequence = QKeySequence(Qt.Key.Key_PageDown | modifiers)
+        competing_action = QAction(self.window)
+        competing_action.setShortcut(sequence)
+        self.window.addAction(competing_action)
+        triggered = []
+        competing_action.triggered.connect(lambda: triggered.append(True))
+
+        self.window.activateWindow()
+        app.processEvents()
+        edit.setFocus()
+        QTest.keyClick(edit, Qt.Key.Key_PageDown, modifiers)
+        self.assertEqual(self.window.settings_manager.action_key, "ctrl+shift+pagedown")
+        self.assertEqual(edit.text(), sequence.toString(QKeySequence.SequenceFormat.NativeText))
+
+        QTest.keyClick(self.window, Qt.Key.Key_PageDown, get_ctrl_modifier())
+        QTest.keyClick(self.window, Qt.Key.Key_1)
+        self.assertIs(self.window.tabs.currentWidget(), self.settings)
+        QTest.keyClick(self.window, Qt.Key.Key_PageDown, modifiers)
+        QTest.keyClick(self.window, Qt.Key.Key_1)
+        self.assertIs(self.window.tabs.currentWidget(), self.window.components_panel)
+        self.assertEqual(triggered, [])
+
+        self.window.tabs.setCurrentWidget(self.settings)
+        edit.setFocus()
+        QTest.keyPress(edit, get_ctrl_key())
+        self.assertEqual(self.window.settings_manager.action_key, "ctrl+shift+pagedown")
+        QTest.keyRelease(edit, get_ctrl_key())
+        self.assertEqual(self.window.settings_manager.action_key, "ctrl")
+
+        edit.setFocus()
+        QTest.keyClick(edit, Qt.Key.Key_9)
+        self.assertEqual(self.window.settings_manager.action_key, "9")
+        QTest.keyClick(self.window, Qt.Key.Key_9)
+        QTest.keyClick(self.window, Qt.Key.Key_1)
+        self.assertIs(self.window.tabs.currentWidget(), self.window.components_panel)
+
+        self.window.settings_manager.set("hotkeys", "action_key", "tab")
+        self.assertEqual(edit.text(), QKeySequence("Tab").toString(QKeySequence.SequenceFormat.NativeText))
+
+        terminal_edit = self.settings.terminal_action_key_edit
+        self.assertEqual(self.window.settings_manager.terminal_action_key, "ctrl+cmd+b")
+        terminal_edit.setFocus()
+        QTest.keyClick(terminal_edit, Qt.Key.Key_F8)
+        self.assertEqual(self.window.settings_manager.terminal_action_key, "f8")
+        self.assertEqual(self.window.settings_manager.action_key, "tab")
 
         # Toggle terminal precedence
         init_term = self.window.settings_manager.hotkeys_terminal_precedence
@@ -550,8 +619,8 @@ class TestHotkeysSettingsPage(unittest.TestCase):
 
     def test_rebind_open_launcher_overwrites_combo_and_updates_action(self):
         """Clicking open_launcher edit listens and overwrites previous combo with single new combo."""
-        from PyQt6.QtCore import Qt, QEvent
-        from PyQt6.QtGui import QKeyEvent
+        from PyQt6.QtCore import QEvent, Qt
+        from PyQt6.QtGui import QKeyEvent, QKeySequence
 
         self.settings.show_tab("hotkeys")
         edit_launcher = self.settings.menu_shortcut_edits["open_launcher"]
@@ -574,6 +643,8 @@ class TestHotkeysSettingsPage(unittest.TestCase):
 
         # Combo overwrites previous value completely (not appended as a list of keys)
         self.assertEqual(edit_launcher.keySequence().toString(), "Ctrl+Shift+L")
+        native_label = QKeySequence("Ctrl+Shift+L").toString(QKeySequence.SequenceFormat.NativeText)
+        self.assertEqual(edit_launcher.text(), native_label)
         self.assertEqual(self.window.settings_manager.get("shortcuts", "open_launcher"), "Ctrl+Shift+L")
         if "open_launcher" in self.window.menu_actions:
             self.assertEqual(self.window.menu_actions["open_launcher"].shortcut().toString(), "Ctrl+Shift+L")

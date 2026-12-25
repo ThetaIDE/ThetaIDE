@@ -80,9 +80,9 @@ The **+** in the Results tree toolbar opens Discussion's **Add figure** box for 
 
 The box omits candidates with block findings and shows warn findings inline on the card, as `controls.compatibility_status` does for configuration selections. A card shows the capability's optional `label` (else its ID), optional `description`, package and version, and its parameter and live-parameter counts.
 
-When a saved run is selected, compatibility reads its saved `results/logs/<group>/<experiment>/<stamp>/config.yaml`. The picker requires that file to offer figures for the run. Saved runs remain selectable in Results after their current recipe is removed.
+When a saved run is selected, compatibility reads its saved `data/results/logs/<group>/<experiment>/<stamp>/config.yaml`. The picker requires that file to offer figures for the run. Saved runs remain selectable in Results after their current recipe is removed.
 
-The desktop loads run listings lazily through the same backend as Results. Run figures and discussion text live under `discussion/<group>/<experiment>/<stamp>/`; the full target path is passed unchanged to the provider. Specs remain derived and parameter values remain solely in the figure YAML.
+The desktop loads run listings lazily through the same backend as Results. Run figures and discussion text live under `data/discussion/<group>/<experiment>/<stamp>/`; the full target path is passed unchanged to the provider. Specs remain derived and parameter values remain solely in the figure YAML.
 
 ## Rendering
 

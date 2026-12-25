@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from src.app.workspace import EXPERIMENT_GROUP, workspace_layout
+from src.app.workspace import EXPERIMENT_GROUP, WORKFLOW_GROUP, workspace_layout
 
 from .storage import digest, read_json, safe_path, workspace_id, write_json
 
@@ -202,11 +202,12 @@ def build(selection, destination):
         requirements.update((package.manifest.get('dependencies') or {}).get('pip') or [])
         providers.append({**entry, 'digest': provider_hash(package), 'path': root})
     configs = []
-    # Every profile goes; of the experiments, only the files the selected one reads (below).
-    experiments = paths.profiles / EXPERIMENT_GROUP
+    # Every override goes; of the experiments, only the files the selected one reads (below). A job runs
+    # one experiment, so workflows stay home.
+    apart = (paths.profiles / EXPERIMENT_GROUP, paths.profiles / WORKFLOW_GROUP)
     if paths.profiles.is_dir():
         for current, children, names in os.walk(paths.profiles):
-            children[:] = [c for c in children if c not in EXCLUDED and Path(current, c) != experiments]
+            children[:] = [c for c in children if c not in EXCLUDED and Path(current, c) not in apart]
             for name in names:
                 path = Path(current) / name
                 if name in EXCLUDED: continue
@@ -251,7 +252,9 @@ def build(selection, destination):
         'project_id': workspace_id(paths.root),
         'created_at': datetime.now(timezone.utc).isoformat(),
         'experiment': {'selector': selection.experiment, 'overrides': list(selection.overrides),
-                       'site': site_name(selection.cfg)},
+                       'site': site_name(selection.cfg),
+                       # The recipe may choose another environment than its site profile.
+                       'python': (site.get('connection') or {}).get('python')},
         'application': {**identity,
                         'sha256': _set_digest({name: hashes[name] for name in application})},
         'providers': providers,

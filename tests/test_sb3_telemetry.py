@@ -154,8 +154,7 @@ def test_final_evaluation_uses_last_update_and_best_checkpoint_survives(own_work
 
 
 def test_episode_metrics_reach_live_monitor_points(tmp_path):
-    import csv
-    from frontend.model import metric_points_from_api
+    from frontend.telemetry_reader import Follower, Source
     from src.app.telemetry.run import Run
     from src.app.telemetry.sinks import CsvSink
 
@@ -163,7 +162,7 @@ def test_episode_metrics_reach_live_monitor_points(tmp_path):
     run = Run(tmp_path / "version_0", sinks=[sink], system_interval=0)
     runner.EpisodeMetrics(run).record([{"episode": {"r": 31, "l": 31}}], 31)
     run.finish()
-    with (tmp_path / "version_0" / "metrics.csv").open() as f:
-        points = metric_points_from_api(list(csv.DictReader(f)))
-    assert points[0]["train/episode_reward"] == 31
-    assert points[0]["train/reward"] == 31
+    follower = Follower(Source(str(tmp_path)))
+    follower.read()
+    assert follower.run.latest("train/episode_reward") == 31
+    assert follower.run.latest("train/reward") == 31

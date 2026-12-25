@@ -85,7 +85,7 @@ def test_loader_resolves_all_three_components():
 
 
 def test_runner_reuses_the_supervised_training_loop():
-    from src.app.core.paradigm_impls.base.supervised import SupervisedRunner
+    from src.app.core.paradigm_impls.base.runners import SupervisedRunner
 
     assert issubclass(load_paradigm_definition(PARADIGM).runner_cls, SupervisedRunner)
 

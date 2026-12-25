@@ -17,9 +17,11 @@ def main(argv=None):
         command.add_argument('--root', type=Path, help='Selected workspace or remote root')
         if name in ('configure', 'check', 'ssh', 'push', 'launch', 'sync', 'status', 'clean'): command.add_argument('site')
         if name == 'configure':
-            command.add_argument('--host', required=True)
-            command.add_argument('--remote-root', required=True)
-            command.add_argument('--python', default='venv/bin/python3')
+            command.add_argument('--host', help="The cluster's address or SSH alias; required for a new site")
+            command.add_argument('--remote-root', help='Your Theta folder on the cluster; required for a new site')
+            command.add_argument('--user', help='Your username on the cluster')
+            command.add_argument('--identity-file', help='Your private key for the cluster')
+            command.add_argument('--python', help='The Python that submits, relative to the remote root')
             command.add_argument('--scheduler', help='Installed scheduler capability for a newly created site')
         if name in ('clean', '_clean'): command.add_argument('--preview', action='store_true')
         if name == 'maintenance': command.add_argument('--apply', action='store_true')
@@ -35,11 +37,11 @@ def main(argv=None):
         if name == 'status':
             command.add_argument('--ticket', help='Show this detached launch ticket')
         if name in ('sync', '_index'):
-            command.add_argument('--mode', choices=('metrics', 'results'), default='metrics')
+            command.add_argument('--mode', choices=('metrics', 'results'), help="Default: the site's sync.mode" if name == 'sync' else None)
             command.add_argument('--execution')
             command.add_argument('--experiment', help='Only this experiment selector')
             command.add_argument('--launch', help='Only the jobs of this launch id')
-            command.add_argument('--diagnostics', action='store_true')
+            command.add_argument('--diagnostics', action=argparse.BooleanOptionalAction, help="Default: the site's sync.diagnostics" if name == 'sync' else None)
         if name == '_index':
             command.add_argument('--known', action='store_true',
                                  help='Read a JSON list of execution ids the caller holds in full from stdin')
@@ -47,6 +49,7 @@ def main(argv=None):
         if name == '_activate':
             command.add_argument('--source', type=Path, required=True)
             command.add_argument('--bundle-sha256')
+            command.add_argument('--keep-upload', action='store_true')
     args = parser.parse_args(argv)
     from . import transfer
     from .execution import finalize, receipt_path, refresh_status, run
@@ -61,7 +64,9 @@ def main(argv=None):
             from .execution import cancel
             result = cancel(args.root, read_json(receipt_path(args.root, args.execution_id)))
         elif args.command == 'list': result = transfer.connections(args.root)
-        elif args.command == 'configure': result = transfer.configure(args.root, args.site, args.host, args.remote_root, args.python, scheduler=args.scheduler)
+        elif args.command == 'configure':
+            result = transfer.configure(args.root, args.site, args.host, args.remote_root, args.python, user=args.user,
+                                        identity_file=args.identity_file, scheduler=args.scheduler)
         elif args.command == 'check': result = transfer.check(args.root, args.site)
         elif args.command == 'ssh':
             # Interactive login using the site's managed SSH options; replaces this process.
@@ -90,9 +95,13 @@ def main(argv=None):
         elif args.command == 'push': result = transfer.push(args.root, args.site, args.experiment, overrides=args.overrides, datasets=args.include_datasets)
         elif args.command == 'sync':
             from . import sync_queue, transfer_output
+            from .catalog import sync_settings
+            chosen = sync_settings(args.root, args.site)
+            mode = args.mode or chosen['mode']
+            diagnostics = chosen['diagnostics'] if args.diagnostics is None else args.diagnostics
             with transfer_output.output_to(lambda line: print(line, file=sys.stderr, flush=True)):
-                result = sync_queue.run(args.root, args.site, args.mode, execution_id=args.execution, experiment=args.experiment,
-                                        launch=args.launch, diagnostics=args.diagnostics)
+                result = sync_queue.run(args.root, args.site, mode, execution_id=args.execution, experiment=args.experiment,
+                                        launch=args.launch, diagnostics=diagnostics)
         elif args.command == 'sync-queue':
             from .sync_queue import queued
             result = queued(args.root)
@@ -120,13 +129,14 @@ def main(argv=None):
         elif args.command == 'clean': result = transfer.clean(args.root, args.site, args.execution_id, preview=args.preview)
         elif args.command == '_status': result = transfer.status_local(args.root)
         elif args.command == '_index':
-            result = transfer.index(args.root, args.mode, args.execution, args.diagnostics, experiment=args.experiment,
+            result = transfer.index(args.root, args.mode or 'metrics', args.execution, bool(args.diagnostics), experiment=args.experiment,
                                     launch=args.launch, known=json.load(sys.stdin) if args.known else ())
         elif args.command == '_clean': result = transfer.clean_remote(args.root, json.load(sys.stdin), preview=args.preview)
         elif args.command == '_run': return run(args.root, args.execution_id)
         elif args.command == '_renew': result = transfer.renew(args.root, args.execution_id)
         elif args.command == '_release': result = transfer.release(args.root, args.execution_id)
-        elif args.command == '_activate': result = transfer.activate(args.root, args.source, bundle_sha256=args.bundle_sha256)
+        elif args.command == '_activate': result = transfer.activate(args.root, args.source, bundle_sha256=args.bundle_sha256,
+                                                                           keep_upload=args.keep_upload)
         else:
             refresh_status(args.root, read_json(receipt_path(args.root, args.execution_id)))
             result = finalize(args.root, args.execution_id)

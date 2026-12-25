@@ -272,44 +272,6 @@ def thin(points: list[dict], metric: str, limit: int = MAX_DRAWN_POINTS) -> list
     return thin_by(points, lambda point: point[metric], limit)
 
 
-class IncrementalXYThinner:
-    """The same extrema buckets as thin_xy, reused for an append-only sorted series.
-
-    A bucket-width change rebuilds the sample; ordinary appends revisit only the
-    last partial bucket and new points. Callers discard this cache after a reorder.
-    """
-
-    def __init__(self, limit: int = MAX_DRAWN_POINTS):
-        self.limit = limit
-        self._points = None
-        self._size = self._count = 0
-        self._buckets = []
-
-    def sample(self, points: list[Point]) -> list[Point]:
-        if len(points) <= self.limit:
-            self._points = None
-            self._buckets = []
-            self._count = 0
-            return points
-        size = math.ceil(len(points) / (self.limit // 2))
-        if points is not self._points or size != self._size or len(points) < self._count:
-            self._buckets = []
-            start = 0
-        else:
-            start = (self._count // size) * size
-            del self._buckets[start // size:]
-        for offset in range(start, len(points), size):
-            bucket = points[offset:offset + size]
-            low = min(range(len(bucket)), key=lambda i: bucket[i][1])
-            high = max(range(len(bucket)), key=lambda i: bucket[i][1])
-            self._buckets.append([bucket[i] for i in sorted({low, high})])
-        self._points, self._size, self._count = points, size, len(points)
-        kept = [point for bucket in self._buckets for point in bucket]
-        if kept[-1] is not points[-1]:
-            kept.append(points[-1])
-        return kept
-
-
 def chart_points(points: list[Point], metric: str) -> list[dict]:
     """(x, y) points in the shape the shared Chart widget draws: {"step": x, metric: y}."""
     return [{"step": x, metric: y} for x, y in points]
@@ -422,4 +384,3 @@ def summary_rows(entries: list[tuple[str, str, list[Point]]], threshold: float |
             row.append(first_reaching(points, threshold, higher))
         rows.append(row)
     return rows
-

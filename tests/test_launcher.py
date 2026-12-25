@@ -64,7 +64,7 @@ def window():
     from frontend.app import Window
 
     temp = tempfile.TemporaryDirectory()
-    win = Window(Path(temp.name) / ".thetaide" / "runs")
+    win = Window(Path(temp.name) / ".thetaide")
     win.resize(1200, 800)
     win.show()
     app.processEvents()

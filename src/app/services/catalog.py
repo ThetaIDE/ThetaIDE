@@ -11,8 +11,10 @@ import csv
 import fnmatch
 import io
 import json
+import math
 import os
 import shutil
+import statistics
 import tempfile
 import threading
 import zipfile
@@ -253,7 +255,7 @@ def _read_agent_summary(agent_dir: Path, runtime_file: Path | None, metrics_file
         try:
             with open(metrics_file, encoding="utf-8") as f:
                 for row in csv.DictReader(f):
-                    # Only rows with a step count, as the GUI's charts (metric_points) use: Lightning also
+                    # Only rows with a step count, as the monitor's curves use: Lightning also
                     # repeats each evaluation in an epoch row without one.
                     transitions = _float(row.get("transitions"))
                     if transitions is None:
@@ -382,7 +384,8 @@ def _remote_result_record(run_dir: Path, *, workspace=None):
 def _remote_launches(workspace=None):
     """Synced site executions as remote runs: the jobs of one launch share a result folder and one view."""
     from src.app.sites.result_state import launch_view
-    state = _read_json(_workspace(workspace).data_dir / 'site_sync.json')
+    from src.app.sites.storage import syncs_path
+    state = _read_json(syncs_path(_workspace(workspace).root))
     launches = {}
     for site, sync in state.items():
         for record in sync.get('executions', []):
@@ -640,6 +643,71 @@ def run_metrics(
     }
 
 
+def _metric_summary(path: Path, metrics) -> tuple[dict[str, dict], list[str]]:
+    """The last and highest value of each of ``metrics`` in one metrics.csv, with the steps it covers, and its columns."""
+    with open(path, encoding="utf-8", newline="") as stream:
+        rows = csv.reader(stream)
+        header = next(rows, [])
+        columns = {name: index for index, name in enumerate(header)}
+        position = columns.get("transitions", columns.get("step"))
+        wanted = [(metric, columns[metric]) for metric in metrics if metric in columns]
+        found: dict[str, dict] = {}
+        for row in rows:
+            for metric, index in wanted:
+                value = _float(row[index]) if index < len(row) else None
+                if value is None:
+                    continue
+                entry = found.setdefault(metric, {"last": value, "best": value, "step": None})
+                entry["last"], entry["best"] = value, max(entry["best"], value)
+                if position is not None and (step := _float(row[position])) is not None:
+                    entry["step"] = round(step)
+    return found, header
+
+
+def method_scores(folder: str, metrics=("eval/reward",), *, workspace=None) -> list[dict[str, Any]]:
+    """Each method's scores averaged over its seeds, for every run at or below ``folder`` (a group, a folder or a run).
+
+    An entry covers one metric of one method, and each trial of a tuned method has its own. `last` and `best` average
+    each seed's final and highest value, with the standard deviation over seeds beside them; `step` is the earliest
+    final step among the seeds, so a seed that is behind shows. A metric that no seed logged has no `seeds` and lists
+    the `columns` that exist. Only metrics below ``folder`` are read.
+    """
+    check_result_path(folder)
+    logs_dir = _logs_dir(workspace)
+    start = logs_dir / folder
+    if not start.is_dir() or not start.resolve().is_relative_to(logs_dir.resolve()):
+        raise FileNotFoundError(f"No results under {folder!r}")
+    scores = []
+    for run_dir in iter_run_dirs(logs_dir, start):
+        saved = nested_run_names(run_dir)
+        for method in sorted(p for p in run_dir.iterdir() if p.is_dir() and not p.is_symlink() and p.name not in saved):
+            replicates: dict[str | None, list[Path]] = {}
+            for version in sorted(iter_result_versions(method),
+                                  key=lambda p: result_version_order(p.relative_to(method).as_posix())):
+                trial = version.relative_to(method).parts[0]
+                if (version / "metrics.csv").is_file():
+                    replicates.setdefault(trial if TRIAL_NAME.fullmatch(trial) else None, []).append(version)
+            for trial, versions in replicates.items():
+                # A trial's own metrics.csv aggregates its seeds; count the seeds when it has them.
+                versions = [v for v in versions if is_seed_version(v.relative_to(method).as_posix())] or versions[-1:]
+                read = [_metric_summary(version / "metrics.csv", metrics) for version in versions]
+                for metric in metrics:
+                    values = [found[metric] for found, _ in read if metric in found]
+                    entry = {"run": run_dir.relative_to(logs_dir).as_posix(), "method": method.name,
+                             **({"trial": trial} if trial else {}), "metric": metric, "seeds": len(values)}
+                    if values:
+                        for key in ("last", "best"):
+                            numbers = [value[key] for value in values]
+                            entry[key] = statistics.fmean(numbers)
+                            finite = all(map(math.isfinite, numbers))  # stdev() rejects a diverged seed's nan
+                            entry[f"{key}_sd"] = statistics.stdev(numbers) if finite and len(numbers) > 1 else None
+                        entry["step"] = min((v["step"] for v in values if v["step"] is not None), default=None)
+                    else:
+                        entry["columns"] = sorted({name for _, header in read for name in header})
+                    scores.append(entry)
+    return scores
+
+
 class _MetricsTail:
     """Where the last read of one metrics.csv stopped, so a later read can start there."""
 
@@ -795,7 +863,6 @@ def _run_dirs(group: str, experiment_id: str, *, workspace=None) -> dict[str, Pa
     return {root: path for root, path in dirs.items() if path.is_dir()}
 
 
-
 def _mutable_run_dirs(group: str, experiment_id: str, *, workspace=None) -> dict[str, Path]:
     """Locate run folders without following links outside the results tree."""
     dirs = _run_dirs(group, experiment_id, workspace=workspace)
@@ -859,27 +926,25 @@ def archive_group(group: str, destination: str, *, workspace=None) -> None:
     _archive_dirs(_mutable_group_dirs(group, workspace=workspace), destination, workspace=workspace)
 
 
-def delete_group(group: str, *, workspace=None) -> None:
-    """Delete all of a group's folders across the results roots."""
+def delete_group(group: str, discard, *, workspace=None) -> None:
+    """Remove all of a group's folders across the results roots. ``discard(path)`` removes one of them:
+    the desktop moves it to the system Trash."""
     for path in _mutable_group_dirs(group, workspace=workspace).values():
-        shutil.rmtree(path)
+        discard(path)
 
 
-def delete_run(group: str, experiment_id: str, *, workspace=None) -> None:
-    """Delete the run's folders across the results roots."""
+def delete_run(group: str, experiment_id: str, discard, *, workspace=None) -> None:
+    """Remove the run's folders across the results roots, each with ``discard(path)``."""
     logs_dir = _logs_dir(workspace)
     dirs = _mutable_run_dirs(group, experiment_id, workspace=workspace)
     saved = nested_run_names(logs_dir / group / experiment_id)
     for path in dirs.values():
         if not saved:
-            shutil.rmtree(path)
+            discard(path)
             continue
-        for child in path.iterdir():
+        for child in list(path.iterdir()):
             if child.name not in saved:
-                if child.is_dir() and not child.is_symlink():
-                    shutil.rmtree(child)
-                else:
-                    child.unlink()
+                discard(child)
 
 def _readable_run_dirs(group: str, experiment_id: str, *, workspace=None):
     logs_dir = _logs_dir(workspace)
@@ -1034,9 +1099,9 @@ def rename_run_file(group: str, experiment_id: str, path: str, new_name: str, *,
     return (PurePosixPath(path).parent / new_name).as_posix()
 
 
-def delete_run_file(group: str, experiment_id: str, path: str, *, workspace=None) -> None:
-    """Delete a single local artifact belonging to this run."""
-    _mutable_run_file(group, experiment_id, path, workspace=workspace).unlink()
+def delete_run_file(group: str, experiment_id: str, path: str, discard, *, workspace=None) -> None:
+    """Remove a single local artifact belonging to this run with ``discard(path)``."""
+    discard(_mutable_run_file(group, experiment_id, path, workspace=workspace))
 
 
 def read_run_file(group: str, experiment_id: str, path: str, *, workspace=None) -> bytes:

@@ -23,14 +23,15 @@ def test_init_creates_the_experiments_and_components_folders(tmp_path):
     assert identity["layout"] == LAYOUT_VERSION and identity["id"]
     paths = WorkspacePaths(root)
     assert paths.experiments == root / "experiments" and paths.components == root / "components"
-    assert paths.profiles == root / "shared/profiles" and paths.resource("rules") == root / "shared/resources/rules"
-    assert paths.results == root / "results"
+    assert paths.workflows == root / "experiments/workflows"
+    assert paths.profiles == root / "overrides/configs" and paths.resource("rules") == root / "overrides/resources/rules"
+    assert [paths.datasets, paths.results, paths.discussion] == [root / "data" / name for name in ("datasets", "results", "discussion")]
     assert {path.name for path in root.iterdir()} == {
         ".gitignore", ".thetaide", "AGENTS.md", "CLAUDE.md", "THETA.md", "experiments", "components",
     }
     assert not any(paths.experiments.iterdir()) and not any(paths.components.iterdir())
     ignored = (root / ".gitignore").read_text().splitlines()
-    assert "/results/" in ignored and f"!/{workspace_layout('identity')}" in ignored
+    assert "/data/results/" in ignored and "/data/datasets/" in ignored and f"!/{workspace_layout('identity')}" in ignored
     assert WorkspacePaths.is_workspace(root)
     guide = (root / "THETA.md").read_text()
     assert "theta validate" in guide and "`experiments/`" in guide and "`components/`" in guide
@@ -65,7 +66,7 @@ def test_init_refuses_a_folder_with_files(tmp_path):
         init(folder)
 
 
-@pytest.mark.parametrize("identity", [{"id": "abc"}, {"id": "abc", "layout": 2}, {"id": "abc", "layout": 3, "extra": 1}])
+@pytest.mark.parametrize("identity", [{"id": "abc"}, {"id": "abc", "layout": 3}, {"id": "abc", "layout": 4, "extra": 1}])
 def test_identity_of_another_layout_is_not_a_workspace(tmp_path, identity):
     root = tmp_path / "other"
     (root / ".thetaide").mkdir(parents=True)

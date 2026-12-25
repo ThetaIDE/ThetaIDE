@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional, Set
 
 import yaml
 
+from src.app.sites.catalog import is_user_settings, private_values
 from src.app.workspace import WorkspacePaths
 
 log = logging.getLogger(__name__)
@@ -157,13 +158,18 @@ class ComponentExporter:
             original_configs=owner.manifest.get('payload',{}).get('configs',{})
             canonical={}
             for dest,relative in manifest['payload']['configs'].items():
-                # Export the effective profile, including a user override.
+                # Export the effective profile, including a user override. A site's personal settings
+                # stay here: the package goes out with its blank file.
                 active=self.paths.resolve_config(dest)
                 selected='configs/'+dest
-                files[selected]=active if active.is_file() else owner.resource(original_configs.get(dest,relative))
+                shipped=owner.resource(original_configs.get(dest,relative))
+                files[selected]=active if active.is_file() and not is_user_settings(dest) else shipped
                 canonical[dest]=selected
             manifest['payload']['configs']=canonical
             # Validate the exact export, including active profiles, before creating the output.
+            if personal := self._personal_information(owner, files):
+                raise ValueError('The package contains your personal cluster settings: ' + '; '.join(personal[:10])
+                                 + '. Move them to your copy of _user.yaml (theta site configure SITE)')
             with tempfile.TemporaryDirectory(prefix='theta-export-') as temporary:
                 stage = Path(temporary)
                 for relative, source in files.items():
@@ -184,6 +190,26 @@ class ComponentExporter:
         except Exception as exc:
             log.exception('Component export failed')
             return ComponentExportResult(success=False, error=f'Export failed: {exc}')
+
+    def _personal_information(self, owner, files):
+        """Where a site package's files hold a person's settings: a `_user.yaml` that is not blank, or
+        a value of this user's own settings anywhere in the text."""
+        import re
+        found, values = [], {}
+        for selector in owner.manifest['payload']['configs']:
+            if not is_user_settings(selector): continue
+            shipped = yaml.safe_load(files['configs/' + selector].read_text()) if 'configs/' + selector in files else {}
+            found += [f'{key} is set in configs/{selector}' for key in private_values(shipped or {})]
+            mine = self.paths.resolve_config(selector)
+            if mine.is_file():
+                values.update(private_values(yaml.safe_load(mine.read_text()) or {}))
+        for relative, path in sorted(files.items()):
+            try: lines = path.read_text(encoding='utf-8').splitlines()
+            except UnicodeDecodeError: continue
+            for number, line in enumerate(lines, 1):
+                found += [f'{key} on line {number} of {relative}' for key, value in values.items()
+                          if re.search(r'(?<![A-Za-z0-9_])' + re.escape(value) + r'(?![A-Za-z0-9_])', line)]
+        return found
 
     def _resolve_config_path(self, target: str | Path) -> tuple[Path, str]:
         """Resolve arbitrary input to an absolute Path and workspace-relative string."""

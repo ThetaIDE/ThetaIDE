@@ -36,7 +36,7 @@ Group defaults apply on their own. `experiments/_base.yaml` holds the defaults o
 
 An experiment the file inherits from does not bring its own folder's group defaults. They would apply after the experiment's nearer ones and undo them. Put settings that several folders share in the group defaults of a folder above them all.
 
-The core config is Theta's own. It declares the launch switches so that `key=value` needs no `+`, and holds Hydra's run directories. A workspace cannot replace it: a `shared/profiles/config.yaml` stops every launch until its settings move to `experiments/_base.yaml`.
+The core config is Theta's own. It declares the launch switches so that `key=value` needs no `+`, and holds Hydra's run directories. A workspace cannot replace it: an `overrides/configs/config.yaml` stops every launch until its settings move to `experiments/_base.yaml`.
 
 ## Naming a component
 

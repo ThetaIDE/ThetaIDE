@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import QDockWidget, QMainWindow, QWidget
 from src.app.services.processes import kill_process_tree
 from .commands import Command
 from .slots import ExtensionSlot
+from ..sidetabs import IconOption
 from ..theme import typography_style
 
 if TYPE_CHECKING:
@@ -98,6 +99,7 @@ class PluginContext:
         short_label: Optional[str] = None,
         visible: bool = True,
         knowledge: Optional[str] = None,
+        icon_options: Optional[Dict[str, str]] = None,
     ) -> None:
         """Add a panel to the IDE's primary vertical sidebar.
         
@@ -111,36 +113,40 @@ class PluginContext:
                 user's saved layout decide after that.
             knowledge: A one-line description. With one, the panel is also a space in the Knowledge
                 Base, after the core spaces, for panels of reading and reference (papers, notes).
+            icon_options: Icons the user can choose from in Settings, as {icon name: label}. Names
+                resolve like ``icon_name``, the default, which must be one of them.
         """
-        resolved_icon = icon_name
-        if resolved_icon and hasattr(self._window, "plugin_manager"):
-            manifest = self._window.plugin_manager.manifests.get(self.plugin_id)
-            if manifest and manifest.plugin_dir:
-                p_cand = Path(resolved_icon)
-                builtin_icon_dir = Path(__file__).resolve().parent.parent / "icons"
-                if not (p_cand.is_file() or (builtin_icon_dir / f"{resolved_icon}.svg").is_file()):
-                    for cand in [
-                        manifest.plugin_dir / resolved_icon,
-                        manifest.plugin_dir / f"{resolved_icon}.svg",
-                        manifest.plugin_dir / f"{self.plugin_id}.svg",
-                        manifest.plugin_dir / f"{manifest.id}.svg",
-                    ]:
-                        if cand.is_file():
-                            resolved_icon = str(cand)
-                            break
+        if icon_options and icon_name not in icon_options:
+            raise ValueError(f"icon_options for {tab_id!r} must include its icon_name {icon_name!r}")
+        options = [IconOption(name, label, self._resolve_icon(name)) for name, label in (icon_options or {}).items()]
 
         if hasattr(self._window, "tabs") and self._window.tabs is not None:
             self._window.tabs.addTab(
                 widget=widget,
                 text=title,
-                icon=resolved_icon,
+                icon=self._resolve_icon(icon_name),
                 short=short_label or title,
                 tab_id=tab_id,
                 visible=visible,
                 knowledge=knowledge,
+                icon_options=options,
             )
             if tab_id not in self._registered_tabs:
                 self._registered_tabs.append(tab_id)
+
+    def _resolve_icon(self, icon_name: Optional[str]) -> Optional[str]:
+        """A bundled icon's name or a file, looking in the plugin's own folder for a name the host lacks."""
+        if not icon_name or not hasattr(self._window, "plugin_manager"):
+            return icon_name
+        manifest = self._window.plugin_manager.manifests.get(self.plugin_id)
+        builtin_icon_dir = Path(__file__).resolve().parent.parent / "icons"
+        if (not manifest or not manifest.plugin_dir or Path(icon_name).is_file()
+                or (builtin_icon_dir / f"{icon_name}.svg").is_file()):
+            return icon_name
+        for candidate in (icon_name, f"{icon_name}.svg", f"{self.plugin_id}.svg", f"{manifest.id}.svg"):
+            if (manifest.plugin_dir / candidate).is_file():
+                return str(manifest.plugin_dir / candidate)
+        return icon_name
 
     def remove_sidebar_tab(self, tab_id: str) -> None:
         """Remove a contributed panel from the sidebar."""
@@ -366,7 +372,7 @@ class PluginContext:
         return self.workspace_paths().root
 
     def get_data_dir(self) -> Path:
-        """Return the ThetaIDE internal data/storage directory."""
+        """Return the workspace's state folder. A plugin keeps its own files under ``plugins/`` in it."""
         return self.workspace_paths().data_dir
 
     def log(self, message: str) -> None:

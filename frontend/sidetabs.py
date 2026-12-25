@@ -9,6 +9,7 @@ The bar's structure is `entries`, the top-level items in order: tab ids and bin 
 """
 import functools
 from pathlib import Path
+from typing import NamedTuple
 
 from PyQt6.QtCore import QByteArray, QEvent, QMimeData, QPoint, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QCursor, QDrag, QIcon, QPainter, QPainterPath, QPen, QPixmap
@@ -83,6 +84,13 @@ TAB_ICON_COLORS = {
     (QIcon.Mode.Normal, QIcon.State.On): "text",
     (QIcon.Mode.Active, QIcon.State.On): "text",
 }
+
+
+class IconOption(NamedTuple):
+    """One of the icons a panel offers. ``name`` is what settings.toml stores."""
+    name: str
+    title: str
+    source: str  # what svg_icon renders: a bundled icon's name or a path
 
 
 class DraggableTabButton(QToolButton):
@@ -423,6 +431,7 @@ class SideTabs(QWidget):
     settingsClicked = pyqtSignal()  # the gear opens Settings
     tabOrderChanged = pyqtSignal(list)  # also emitted when bins change, so the layout is saved
     tabVisibilityChanged = pyqtSignal(str, bool)
+    tabIconChanged = pyqtSignal(str, str)  # tab id, icon name
     tabsChanged = pyqtSignal()  # a tab was added or removed (plugins add theirs after the window is built)
     autoHideChanged = pyqtSignal(bool)
 
@@ -480,6 +489,7 @@ class SideTabs(QWidget):
         self.entries = []  # top level, in order: tab ids and bin ids
         self.bins = {}  # bin id -> {"name", "members", "expanded", "header"}
         self._bin_serial = 0
+        self.icon_choices = {}  # tab id -> the icon name the user chose; kept for tabs plugins add later
         self.settings_widget = None
         self.settings_index = -1
         self._lent = {}  # tab id -> callback that detaches the widget from whoever borrowed it
@@ -492,11 +502,13 @@ class SideTabs(QWidget):
     def icon_names(self):
         return [self.tabs[tid]["icon"] for tid in self.tab_order]
 
-    def addTab(self, widget, text, icon=None, short=None, tab_id=None, visible=True, knowledge=None):
+    def addTab(self, widget, text, icon=None, short=None, tab_id=None, visible=True, knowledge=None,
+               icon_options=()):
         """Add a panel with an SVG icon and a tooltip drawn from its full title.
 
         ``visible`` is whether it shows before the user chooses; a saved layout decides after that.
         ``knowledge`` is a one-line description that also lists the panel in the Knowledge Base.
+        ``icon_options`` are the IconOptions the user can choose from, ``icon`` among them.
         """
         if tab_id is None:
             tab_id = icon or (short or text).lower().replace(" ", "_")
@@ -518,6 +530,8 @@ class SideTabs(QWidget):
             "text": text,
             "short": short or text,
             "icon": icon,
+            "default_icon": icon,
+            "icon_options": tuple(icon_options),
             "button": button,
             "visible": True,
             "shown_by_default": visible,
@@ -526,6 +540,7 @@ class SideTabs(QWidget):
         self.entries.append(tab_id)
         if icon:
             button.setIcon(svg_icon(icon, TAB_ICON_COLORS, size=PANEL_ICON_SIZE))
+        self._apply_icon_choice(tab_id)
         self._rebuild(emit=False)
         if not visible:
             self.set_tab_visible(tab_id, False)
@@ -918,6 +933,23 @@ class SideTabs(QWidget):
         self.entries = entries
         self._rebuild(emit=False)
 
+    def set_icon_choices(self, choices):
+        """Show the icon chosen for each tab ({tab id: icon name}); a tab without a choice shows its default."""
+        self.icon_choices = dict(choices)
+        for tab_id in self.tabs:
+            self._apply_icon_choice(tab_id)
+
+    def _apply_icon_choice(self, tab_id):
+        item = self.tabs[tab_id]
+        options = {option.name: option for option in item["icon_options"]}
+        chosen = options.get(self.icon_choices.get(tab_id))
+        source = chosen.source if chosen else item["default_icon"]
+        if source == item["icon"]:
+            return
+        item["icon"] = source
+        item["button"].setIcon(svg_icon(source, TAB_ICON_COLORS, size=PANEL_ICON_SIZE))
+        self.tabIconChanged.emit(tab_id, next(name for name, option in options.items() if option.source == source))
+
     def refresh_icons(self):
         """Re-render icons in the current theme's colors."""
         for item in self.tabs.values():
@@ -981,6 +1013,15 @@ class SideTabs(QWidget):
         self.bar.setGeometry(0, 0, width, self.height())
         self.bar.show()
         self.bar.raise_()
+
+    def hold_bar(self, shown):
+        """Keep an auto-hidden bar out while something points at it, then let it go."""
+        if not self.auto_hide:
+            return
+        if shown:
+            self._reveal_bar()
+        else:
+            self._tuck_bar()
 
     def _tuck_bar(self):
         # Stay open while the pointer is still over the bar (e.g. coming back from a tooltip)

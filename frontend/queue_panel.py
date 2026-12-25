@@ -167,22 +167,21 @@ class ProcessCard(QFrame):
     def update_progress(self, lives):
         if not self.show_progress:
             return
-        from .monitor.pipeline_strip import pipeline_segments
         live = lives.get(self.method_name)
-        segment = pipeline_segments([self.method_name], {self.method_name: live} if live else {})[0]
+        phase = live.phase() if live else "pending"
         self.status.setText({"running": "Training", "testing": "Testing", "starting": "Starting",
                              "diagnostics": "Diagnostics", "done": "Completed", "failed": "Failed"}.get(
-                                 segment.state, "Starting" if self._execution_started else "Waiting"))
+                                 phase, "Starting" if self._execution_started else "Waiting"))
         self._set_progress(live.progress() if live else 0, live.budget if live else self._training_budget, 'steps')
-        self.progress_fraction = segment.fraction
-        if segment.state == "pending":
+        self.progress_fraction = live.fraction() if live else None
+        if phase == "pending":
             self.elapsed.setText("Starting training" if self._execution_started else "Waiting")
             self.speed.setText("Speed: —")
             self.eta.setText("Time left: —")
             self._speed = self._speed_live = None
         else:
-            self.elapsed.setText(f"Elapsed: {format_duration(segment.duration)}")
-            rate = live.rate() if segment.state == "running" else None
+            self.elapsed.setText(f"Elapsed: {format_duration(live.elapsed())}")
+            rate = live.rate() if phase == "running" else None
             if rate and self._speed and live is self._speed_live:
                 rate = 0.7 * self._speed + 0.3 * rate
             self._speed, self._speed_live = rate, live

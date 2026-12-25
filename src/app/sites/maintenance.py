@@ -15,7 +15,13 @@ def inventory(root):
             'note': 'Paths without a Theta lease are preserved. Export live studies on their owning compute node; do not open NFS WAL from login.'}
 
 
-def collect(root, *, apply=False, temporary_only=False, locked=False):
+def ended(record):
+    """Whether the scheduler confirmed that a job ended. It then reads neither its bundle archive nor its inputs again."""
+    from .execution import TERMINAL
+    return record.get('state') in TERMINAL and record.get('scheduler_state') in TERMINAL
+
+
+def collect(root, *, apply=False, locked=False):
     """Only expired owned leases and unreferenced managed archives are candidates.
 
     `locked` says the caller already holds the project's transfer lock.
@@ -23,10 +29,11 @@ def collect(root, *, apply=False, temporary_only=False, locked=False):
     root = Path(root)
     if not locked:
         with transfer_lock(root):
-            return collect(root, apply=apply, temporary_only=temporary_only, locked=True)
+            return collect(root, apply=apply, locked=True)
     project = workspace_id(root)
     records = [read_json(path) for path in (results_root(root) / 'sites').glob('*/submission.json')]
-    pinned = {record.get('bundle_sha256') for record in records if not record.get('remote_cleaned_at') and record.get('state') != 'submission_failed'}
+    pinned = {record.get('bundle_sha256') for record in records
+              if not record.get('remote_cleaned_at') and record.get('state') != 'submission_failed' and not ended(record)}
     pinned.add(read_json(root / MANIFEST).get('bundle_sha256'))
     candidates = []
     for directory in (list((results_root(root) / 'sites/.sync').glob('*')) + list((root / '.thetaide/uploads').glob('*')))[:100]:
@@ -36,7 +43,7 @@ def collect(root, *, apply=False, temporary_only=False, locked=False):
         if lease.get('project_id') == project and lease.get('expires_at', float('inf')) < time.time():
             candidates.append(directory)
     store_owned = read_json(root / '.thetaide/bundles/ownership.json').get('project_id') == project
-    for archive in ([] if temporary_only or not store_owned else (root / '.thetaide/bundles').glob('*.zip')):
+    for archive in ([] if not store_owned else (root / '.thetaide/bundles').glob('*.zip')):
         if not archive.is_symlink() and re.fullmatch(r'[a-f0-9]{64}', archive.stem) and archive.stem not in pinned:
             # Only the archive store is managed; no generic source-tree collection.
             candidates.append(archive)
@@ -114,14 +121,12 @@ def collect_terminated(root, records, limit=COLLECT_BATCH_FILES):
     never will. A terminated publication never changes again, so what its manifest does not
     reference, and no live lease pins, is garbage. The caller holds the project's transfer lock.
     """
-    from .execution import TERMINAL
     removed = freed = 0
     for record in records:
         if removed >= limit:
             break
         policy = record.get('execution_policy')
-        if (not policy or record.get('remote_cleaned_at') or record.get('state') not in TERMINAL
-                or record.get('scheduler_state') not in TERMINAL):
+        if not policy or record.get('remote_cleaned_at') or not ended(record):
             continue
         directory = results_root(policy['work_root']) / 'sites' / record['execution_id']
         publication = read_json(directory / 'publication.json')
@@ -135,3 +140,24 @@ def collect_terminated(root, records, limit=COLLECT_BATCH_FILES):
         removed += files
         freed += size
     return {'files': removed, 'bytes': freed}
+
+
+def collect_inputs(root):
+    """Free the staged inputs of every ended job, and the stored datasets no job links any more.
+
+    A job copies its inputs to its node when it starts. One cancelled in the queue publishes no
+    results whose cleanup would free them. The caller holds the project's transfer lock.
+    """
+    from .policy import INPUT_OBJECTS, collect_input_objects
+    removed, stores = 0, set()
+    for path in (results_root(root) / 'sites').glob('*/submission.json'):
+        record = read_json(path)
+        if not record.get('execution_policy'):
+            continue
+        work = Path(record['execution_policy']['work_root'])
+        stores.add(work / INPUT_OBJECTS)
+        inputs = work / 'inputs' / path.parent.name
+        if ended(record) and inputs.is_dir() and not inputs.is_symlink():
+            shutil.rmtree(inputs)
+            removed += 1
+    return {'executions': removed, 'objects': sum(collect_input_objects(store) for store in stores)}

@@ -5,6 +5,7 @@ import pytest
 
 from src.app.core.manifest_schema import (
     COMPONENT_MANIFEST_SCHEMA,
+    schema_error,
     validate_manifest_data,
     validate_manifest_file,
 )
@@ -29,6 +30,25 @@ def test_valid_manifest():
     is_valid, err = validate_manifest_data(valid)
     assert is_valid is True
     assert err is None
+
+
+@pytest.mark.parametrize("instance", [
+    native(id="a", name="A", kind="model", version="1.0.0"),
+    native(id="a", name="A", kind="model"),
+    native(id="", name=3, kind="nonsense", version="x"),
+    native(id="a", name="A", kind="model", version="1.0.0", capabilities="none"),
+])
+def test_schema_error_matches_jsonschema_validate(instance):
+    """The reused validator reports what ``jsonschema.validate`` raises, on first and later use."""
+    import jsonschema
+    try:
+        jsonschema.validate(instance, COMPONENT_MANIFEST_SCHEMA)
+        expected = None
+    except jsonschema.ValidationError as error:
+        expected = (error.message, list(error.path))
+    for _ in range(2):
+        error = schema_error(instance, COMPONENT_MANIFEST_SCHEMA)
+        assert (error and (error.message, list(error.path))) == expected
 
 
 def test_missing_required_fields():

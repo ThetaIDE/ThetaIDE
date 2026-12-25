@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from src.app.core.workspace_resources import entries, entry, roots, workspace_directories
+from src.app.core.workspace_resources import entries, entry, incomplete_entries, roots, workspace_directories
 from src.app.workspace import WorkspacePaths, workspace_layout
 
 
@@ -72,10 +72,35 @@ def test_packages_must_agree_on_depth(tmp_path):
         entries("lemmas", paths)
 
 
-def test_resources_live_together_under_shared(tmp_path):
+def test_the_users_entries_live_together_in_the_overrides(tmp_path):
     paths = WorkspacePaths(tmp_path)
     assert paths.resource("rules") == tmp_path / workspace_layout("resources", "rules")
     assert paths.resource("config") == tmp_path / workspace_layout("resources", "config")
+
+
+def test_an_entry_without_the_files_a_package_needs_is_not_offered(tmp_path):
+    paths = WorkspacePaths(tmp_path)
+    manifest = logic_package(paths) / ".theta_component.json"
+    data = json.loads(manifest.read_text())
+    data["workspace_resources"]["lemmas"]["files"] = ["facts.txt", "terms.txt"]
+    manifest.write_text(json.dumps(data))
+    (paths.components / "prover/resources/lemmas/arith/basic/terms.txt").write_text("x\n")
+    authored(paths, "lemmas", "arith/mine")
+    assert list(entries("lemmas", paths)) == ["arith/basic"]
+    message = "The lemmas entry 'arith/mine' is incomplete: prover needs terms.txt"
+    assert incomplete_entries("lemmas", paths) == {"arith/mine": message}
+    with pytest.raises(ValueError, match=message):
+        entry("lemmas", "arith/mine", paths)
+    (paths.resource("lemmas") / "arith/mine/terms.txt").write_text("y\n")
+    assert list(entries("lemmas", paths)) == ["arith/basic", "arith/mine"] and incomplete_entries("lemmas", paths) == {}
+
+
+@pytest.mark.parametrize("files,valid", [(["facts.txt"], True), ([], False), (["../facts.txt"], False)])
+def test_required_files_are_names_inside_the_entry(tmp_path, files, valid):
+    from src.app.core.manifest_schema import validate_manifest_data
+    data = json.loads((logic_package(WorkspacePaths(tmp_path)) / ".theta_component.json").read_text())
+    data["workspace_resources"]["lemmas"]["files"] = files
+    assert validate_manifest_data(data)[0] is valid
 
 
 def test_editor_action_opens_the_selected_entry_or_the_users_directory(tmp_path):

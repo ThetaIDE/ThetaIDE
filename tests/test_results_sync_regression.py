@@ -17,7 +17,8 @@ app = QApplication.instance() or QApplication([])
 
 
 def save_remote(tmp_path, remote):
-    path = tmp_path / '.thetaide/site_sync.json'
+    path = tmp_path / '.thetaide/logs/clusters/syncs.json'
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps({'cluster': {'executions': [remote]}}))
 
