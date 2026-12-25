@@ -13,6 +13,7 @@ import yaml
 from src.app.components.transactions import FileTransaction, assert_idle, workspace_lock
 from src.app.core.provider_catalog import get_catalog, kind_name
 from src.app.core.provider_loader import invalidate
+from src.app.sites.catalog import is_user_settings
 from src.app.verifier.language import COMPONENT_KEYS, profile_identity
 
 NAMING_KEYS = COMPONENT_KEYS | {"component"}
@@ -119,7 +120,8 @@ def fork_package(paths, reference, new_id, name=None):
                 config_map[dest]=relative;destination_map[dest]=dest
             for dest, relative in config_map.items():
                 # The copy starts from the effective profile, including a user override.
-                old = paths.resolve_config(dest)
+                # A site's personal settings stay with their owner: the copy gets the blank file.
+                old = owner.resource(relative) if is_user_settings(dest) else paths.resolve_config(dest)
                 relative = str(relative)
                 if old.is_file() and old != stage / relative: shutil.copy2(old, stage / relative)
                 profile_text = (stage / relative).read_text()

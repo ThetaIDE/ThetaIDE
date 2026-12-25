@@ -6,11 +6,27 @@ Install **Slurm scheduler** from the Hub first ([instructions](../reference/SCHE
 
 ## Set up a site
 
-A cluster is a site package you author under `components/SITE`. Create it, check the connection, and upload an experiment's bundle:
+Settings are in layers, each shared with a different audience:
+
+| Layer | Where | Share it with |
+| --- | --- | --- |
+| Scheduler | the Slurm package from the Hub | anyone |
+| Cluster: address, partitions, storage, login rules | a site package, `site/SITE/_defaults.yaml` | people who use that cluster |
+| You: username, key, folder, mail, account, sync choices | `overrides/configs/site/SITE/_user.yaml` | nobody |
+| Job: partition, cores, time, datasets | the experiment | anyone |
+
+If someone shared a package for your cluster, install it and add your access. Otherwise the first command creates one under `components/SITE`:
 
 ```bash
-theta site configure cluster/cpu --scheduler slurm --host ALIAS \
-  --remote-root /home/USER/ThetaIDE --python /home/USER/ThetaIDE/venv/bin/python3
+theta component install arc-site-3.0.0.zip                       # a shared package, or:
+theta site configure cluster --scheduler slurm --host ADDRESS --remote-root /home/USER/ThetaIDE
+
+theta site configure cluster --user USER --identity-file ~/.ssh/KEY --remote-root /home/USER/ThetaIDE
+```
+
+Then check the connection and upload an experiment's bundle:
+
+```bash
 theta site check cluster/cpu
 theta site push cluster/cpu GROUP/EXPERIMENT
 ```
@@ -26,18 +42,21 @@ venv/bin/python -m pip install -r .thetaide/requirements.txt   # after the first
 
 **Requirements.** Both ends need rsync 3 or newer, and the login node needs `sacct`. Transfers use SSH BatchMode, so authenticate in a separate terminal first. macOS ships an rsync that is too old: `brew install rsync` and set `connection.rsync_executable` to its absolute path (`/opt/homebrew/bin/rsync` on Apple Silicon).
 
-**Profiles.** Site defaults live in `site/SITE/_defaults.yaml` and variants such as `site/SITE/cpu.yaml`; one profile is enough. An experiment can change `resources` (partition, cores, time) and, under `site`, settings such as `threads_per_worker`, `extra_env_vars` and `execution.inputs`. The rest of `connection`, `submission_shell` and `auto_submit` always come from the profile.
+**Your settings.** `_user.yaml` lists what you can set and wins over the cluster's defaults, so any site setting can go there. The package ships the file blank; `theta site configure` or `theta component config override site/SITE/_user` creates your copy. Export a package with `theta component export SITE-site --out FILE.zip`: your copy stays out, and the export stops if your username, key, folder, mail address or account appears in any of the package's files.
+
+**Profiles.** Variants such as `site/SITE/cpu.yaml` build on the defaults; one profile is enough. An experiment can change `resources` (partition, cores, time) and, under `site`, settings such as `threads_per_worker`, `extra_env_vars` and `execution.inputs`. The rest of `connection`, `submission_shell` and `auto_submit` always come from the profile.
 
 | Setting | Use |
 | --- | --- |
 | `resources.partition`, `resources.gpus`, `resources.time` | Allocation defaults. Set `time` for long runs: omitting it inherits the partition's default |
+| `connection.user`, `connection.identity_file` | Your username and private key. Unset, your SSH config decides |
 | `connection.remote_root` | The remote workspace. Keep it in home storage, not scratch or work. After a workspace layout change, use a new directory |
 | `connection.python`, `site.venv_dir` | The Python that submits, and the environment the job uses. Set both to change environments |
 | `connection.control_python` | A Python for the login node, when `connection.python` exists only on compute nodes |
 | `connection.ssh_connect_timeout_seconds` | Time allowed to connect (default 60) |
 | `connection.remote_rsync` | The rsync executable on the cluster |
 
-SSH aliases go in the site package's `ssh_config`; Theta never edits your own.
+SSH aliases of the cluster go in the site package's `ssh_config`, without usernames or keys; Theta never edits your own.
 
 ### Clusters that allow only scheduler commands on the login node
 
@@ -124,7 +143,7 @@ theta site sync cluster/cpu --mode metrics --execution EXECUTION_ID
 theta site status cluster/cpu
 ```
 
-Scope a sync with `--execution`, `--experiment` or `--launch`. `metrics` mode pulls scalars, status and logs; add `--diagnostics` for monitor arrays. The desktop always pulls full results. Close the sync log to cancel a transfer. Launches and syncs of one project wait for each other.
+Without `--mode` and `--diagnostics`, `site sync` uses your `sync.mode` and `sync.diagnostics`. Scope a sync with `--execution`, `--experiment` or `--launch`. `metrics` mode pulls scalars, status and logs; add `--diagnostics` for monitor arrays. The desktop always pulls full results. Close the sync log to cancel a transfer. Launches and syncs of one project wait for each other.
 
 A run whose job ended but whose publication failed appears in Results as **incomplete results**. Python errors are in `data/results/sites/<execution_id>/pipeline.err`, in Slurm's stderr, and under Results → Files. If the scheduler's status is unknown, sync again.
 
@@ -146,7 +165,7 @@ Finished trials keep their history, and trials that were running are marked fail
 
 ## Cleanup
 
-After each successful full sync, Theta removes from the cluster every ended run that is completely downloaded and verified here. It keeps failed tuning runs, runs synced only with `--mode metrics`, and runs on a site without an execution policy. A removed run cannot be continued on the cluster. Every sync also frees staged inputs and code that only ended jobs used.
+After each successful full sync, Theta removes from the cluster every ended run that is completely downloaded and verified here. Set `sync.clean: false` in your settings to keep them; you then free the space yourself with `site clean`. Theta always keeps failed tuning runs, runs synced only with `--mode metrics`, and runs on a site without an execution policy. A removed run cannot be continued on the cluster. Every sync also frees staged inputs and code that only ended jobs used.
 
 Two execution policy limits protect the shared quota: `max_published_bytes` caps what one execution publishes, and `max_work_bytes` (default 10 GB) refuses a launch while the work root holds more. If a launch is refused, sync and launch again.
 

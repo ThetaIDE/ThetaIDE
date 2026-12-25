@@ -136,6 +136,7 @@ def test_failed_sync_releases_lease_in_same_ssh_session(tmp_path, monkeypatch):
     def fail(*args, **kwargs):
         raise RuntimeError('download failed')
 
+    monkeypatch.setattr('src.app.sites.catalog.sync_settings', lambda *_: {'clean': True})
     monkeypatch.setattr(transfer, 'connection', lambda *args: config)
     monkeypatch.setattr(transfer, 'remote', remote)
     monkeypatch.setattr(transfer, 'sync_objects', fail)

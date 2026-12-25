@@ -1012,7 +1012,7 @@ class ConfigTreeWidget(FileTreeWidget):
             if group not in groups:
                 groups[group] = add_folder(heading, group, f"site/{group}")
             name = Path(profile or selector).name
-            self._add_file_node(groups[group], path, custom_display_name="Defaults" if name == "_defaults" else name)
+            self._add_file_node(groups[group], path, custom_display_name={"_defaults": "Defaults", "_user": "Your settings"}.get(name, name))
         for group, item in groups.items():
             item.setExpanded(f"site/{group}" in expanded)
         heading.setExpanded("site" in expanded)

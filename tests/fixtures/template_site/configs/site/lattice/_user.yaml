@@ -1,0 +1,6 @@
+# @package site
+# Your settings for this cluster.
+connection:
+  user: null
+  identity_file: null
+  remote_root: null

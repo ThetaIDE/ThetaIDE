@@ -9,7 +9,7 @@ A site profile names its scheduler with `site.scheduler`: either `local`, or the
 - `site.scheduler: local` runs in the current process (also inside an allocation).
 - Any other nonempty string is resolved through the provider catalog when it is used. Absent, disabled, unconfigured or incompatible schedulers raise an error naming the selector and workspace; there is no fallback.
 - A non-local profile that omits `site.scheduler` is rejected. Theta never runs it locally and never chooses an installed scheduler implicitly.
-- `create(..., scheduler=…)` and `site configure SITE --scheduler ID` record the scheduler when a new site component is authored. Without one, the generated profile carries `scheduler: null` and launch reports the missing selection.
+- `create(..., scheduler=…)` and `site configure SITE --scheduler ID` record the scheduler when a new site component is authored. A site's `_user.yaml` holds one person's settings: a package ships it blank, and `site configure` fills in a workspace override that exports leave out. Without a scheduler, the generated profile carries `scheduler: null` and launch reports the missing selection.
 
 Receipts record `scheduler_component`; a receipt without one is rejected.
 

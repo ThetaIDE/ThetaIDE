@@ -33,15 +33,22 @@ from .storage import (
 from .transport import rsync_shell
 
 
-def configure(root, site, host, remote_root, python='venv/bin/python3', *, scheduler=None):
-    if not re.fullmatch(r'[A-Za-z0-9_.@-]+', host) or host.startswith('-'):
+def configure(root, site, host=None, remote_root=None, python=None, *, user=None, identity_file=None, scheduler=None):
+    if host is not None and (not re.fullmatch(r'[A-Za-z0-9_.@-]+', host) or host.startswith('-')):
         raise ValueError('Use an SSH config alias or user@hostname')
-    if remote_root == '/' or not remote_root.startswith('/') or any(part in ('.', '..') for part in remote_root.split('/')):
+    if remote_root is not None and (remote_root == '/' or not remote_root.startswith('/')
+                                    or any(part in ('.', '..') for part in remote_root.split('/'))):
         raise ValueError('Remote project directory must be an absolute path without traversal')
-    if any(c in remote_root + python for c in '\x00\n\r') or not python or python.startswith('-'):
+    if any(c in (remote_root or '') + (python or '') for c in '\x00\n\r') or python is not None and (not python or python.startswith('-')):
         raise ValueError('Invalid remote path or Python command')
+    if user is not None and (not re.fullmatch(r'[A-Za-z0-9_.@-]+', user) or user.startswith('-')):
+        raise ValueError('Invalid cluster username')
+    if identity_file is not None and (not identity_file or any(c in identity_file for c in '\x00\n\r')):
+        raise ValueError('Invalid private key path')
     from .catalog import configure as configure_component
-    return configure_component(root, site, {'host': host, 'remote_root': remote_root.rstrip('/'), 'python': python},
+    values = {'host': host, 'remote_root': remote_root and remote_root.rstrip('/'), 'python': python,
+              'user': user, 'identity_file': identity_file}
+    return configure_component(root, site, {key: value for key, value in values.items() if value is not None},
                                scheduler=scheduler)
 
 
@@ -61,7 +68,8 @@ def connection(root, site):
     config = load(root, site)
     values = config.get('connection') or {}
     if not values.get('host') or not values.get('remote_root'):
-        raise ValueError(f'Edit the connection in the {site!r} site component in Components first')
+        missing = ' and '.join(option for key, option in (('host', '--host'), ('remote_root', '--remote-root')) if not values.get(key))
+        raise ValueError(f'Set up your access to {site} first: theta site configure {site.split("/")[0]} with {missing}')
     values = dict(values)
     if config.get('execution') and not Path(values.get('python', 'venv/bin/python3')).is_absolute():
         values['python'] = str(Path(values['remote_root']) / values.get('python', 'venv/bin/python3'))
@@ -521,7 +529,8 @@ def _index(root, mode, execution_id=None, diagnostics=False, *, experiment=None,
 
 
 def sync(root, site, mode='metrics', *, execution_id=None, experiment=None, launch=None, diagnostics=False, cancel_event=None, progress=None, waiting=None):
-    """Pull from a site, then free the site's copy of every terminated execution now held here in full.
+    """Pull from a site, then free the site's copy of every terminated execution now held here in full,
+    unless the site's `sync.clean` is false.
 
     A busy project lock raises, unless `waiting` is given (see transfer_lock).
     `execution_id`, `experiment` or `launch` (a launch id: every job of one launch) scope the pull;
@@ -530,11 +539,13 @@ def sync(root, site, mode='metrics', *, execution_id=None, experiment=None, laun
     if mode not in ('metrics', 'results'): raise ValueError('Unknown sync mode')
     root = Path(root).resolve()
     config = connection(root, site)
+    from .catalog import sync_settings
+    clean = sync_settings(root, site)['clean']
     from .transport import ssh_session
     with ssh_session(root, config):
         from .detached import reconcile
         reconcile(root, site)
-        return _sync(root, site, config, mode, execution_id=execution_id, experiment=experiment, launch=launch,
+        return _sync(root, site, config, mode, clean=clean, execution_id=execution_id, experiment=experiment, launch=launch,
                      diagnostics=diagnostics, cancel_event=cancel_event, progress=progress, waiting=waiting)
 
 
@@ -618,7 +629,7 @@ def _remote_index(root, site, options, known):
         raise
 
 
-def _sync(root, site, config, mode, *, execution_id=None, experiment=None, launch=None, diagnostics=False, cancel_event=None, progress=None, waiting=None):
+def _sync(root, site, config, mode, *, clean=True, execution_id=None, experiment=None, launch=None, diagnostics=False, cancel_event=None, progress=None, waiting=None):
     state_path = syncs_path(root)
     scope = {'execution_id': execution_id, 'experiment': experiment, 'launch': launch}
     with transfer_lock(root, waiting=waiting):
@@ -663,7 +674,7 @@ def _sync(root, site, config, mode, *, execution_id=None, experiment=None, launc
                 try: remote(root, site, '_release', listing['generation'])
                 except Exception: pass  # Remote scratch snapshots can be released on the next visit.
         # After the release: the site refuses cleanup while a transfer lease is active.
-        cleanup = _auto_clean(root, site, config, pulled)
+        cleanup = _auto_clean(root, site, config, pulled) if clean else {'cleaned': [], 'clean_refused': []}
         prune_ledger(root)
         prune_downloads(root)
         if cleanup['cleaned']:

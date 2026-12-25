@@ -719,7 +719,8 @@ the current pane's shortcut again. The repeat setting is off by default.</p>
 <h3>Site Profiles (<code>site</code>)</h3>
 <ul>
   <li><code>site=local/default</code> (default): Interactive local execution inside subprocesses.</li>
-  <li><code>site=SITE/VARIANT</code>: a cluster site you author under <code>sites/SITE</code>, for example <code>site=cluster/cpu</code> or <code>site=cluster/gpu</code>. Create one with <code>run_pipeline.py site configure SITE --scheduler slurm --host ALIAS --remote-root PATH</code>, then edit its profiles in Components.</li>
+  <li><code>site=SITE/VARIANT</code>: a cluster package, for example <code>site=cluster/cpu</code> or <code>site=cluster/gpu</code>. Install one that someone shared, or create one with <code>theta site configure SITE --scheduler slurm --host ADDRESS --remote-root PATH</code>, then edit its profiles in Components.</li>
+  <li><b>Your settings</b> (<code>_user.yaml</code>): your username, key, folder on the cluster and sync choices, set with <code>theta site configure SITE --user NAME --remote-root PATH</code>. They stay in your workspace when you export the cluster package. Set <code>sync.clean: false</code> there to keep finished runs on the cluster after a sync.</li>
 </ul>
 <p>Every non-local site profile names its scheduler with <code>site.scheduler</code>. Slurm submission needs the Slurm scheduler component from Components → Hub; it ships no site profiles. The Slurm scheduler reads <code>consolidate</code>: add <code>++consolidate=true</code> to put every method into one allocation.</p>
 

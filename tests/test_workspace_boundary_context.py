@@ -111,7 +111,9 @@ def test_site_template_configuration_creates_user_override(tmp_path):
     original = resolved.file.read_bytes()
     configure(paths, 'lattice/default', {'host': 'test-alias', 'remote_root': '/scratch/test'})
     assert resolved.file.read_bytes() == original
-    assert defaults_path(paths, 'lattice/default') == paths.profiles / 'site/lattice/_defaults.yaml'
+    # Only your own settings are copied: the cluster's still come from the package and its updates.
+    assert (paths.profiles / 'site/lattice/_user.yaml').is_file()
+    assert defaults_path(paths, 'lattice/default') == resolved.file
     assert load(paths, 'lattice/default')['connection']['host'] == 'test-alias'
     assert not paths.components.exists()
 

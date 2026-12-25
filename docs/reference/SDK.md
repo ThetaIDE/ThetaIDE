@@ -59,7 +59,7 @@ handler. A conflicting declaration is reported. **Help → Documentation** uses
 
 ## Versioning and compatibility checks
 
-`src.app.api.SDK_VERSION` is `3.13`. Minor versions only add exports or context services; a major version may remove them.
+`src.app.api.SDK_VERSION` is `3.14`. Minor versions only add exports or context services; a major version may remove them.
 
 Every app plugin declares the range it was written for, such as `"sdk": ">=3.0,<4"`, in `plugin.json` or in its capability metadata. Before importing any plugin code, the host checks the range and refuses activation with a logged reason when it is missing, malformed or unsatisfied. All four bundled plugins declare `>=3.0,<4`.
 
@@ -85,6 +85,7 @@ Backend-specific glue, such as the SB3 post-update monitor hook, belongs to the 
 | 3.11 | Added the manifest field `references`, the [papers a component is tied to](REFERENCES.md), and `component_references`, `experiment_references` and `bibtex` in `src.app.api.packages`. Earlier hosts reject a manifest that declares `references`. |
 | 3.12 | Added `files` to a `workspace_resources` declaration: the [files every entry must hold](COMPATIBILITY_REQUIREMENTS.md#workspace-resources). Earlier hosts reject a manifest that declares it. |
 | 3.13 | Added `icon_options` to `PluginContext.add_sidebar_tab`: icons the user can choose from for the panel. A plugin that passes it needs `"sdk": ">=3.13,<4"`. |
+| 3.14 | A site package ships a blank `_user.yaml` for [one person's settings](SCHEDULER_CONTRACT.md), and its `connection.ssh_config` may be a `package://` resource. A package that uses either needs `"sdk": ">=3.14,<4"`. |
 
 ## Enforcement
 

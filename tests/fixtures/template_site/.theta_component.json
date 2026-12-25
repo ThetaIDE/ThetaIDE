@@ -12,8 +12,9 @@
     "resources": [],
     "configs": {
       "site/lattice/_defaults.yaml": "configs/site/lattice/_defaults.yaml",
+      "site/lattice/_user.yaml": "configs/site/lattice/_user.yaml",
       "site/lattice/default.yaml": "configs/site/lattice/default.yaml"
     }
   },
-  "config_paths": ["site/lattice/_defaults.yaml", "site/lattice/default.yaml"]
+  "config_paths": ["site/lattice/_defaults.yaml", "site/lattice/_user.yaml", "site/lattice/default.yaml"]
 }

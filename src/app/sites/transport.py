@@ -37,10 +37,21 @@ def ssh_session(root, config):
                 _session.reset(token)
 
 
+def _ssh_config(root, value):
+    """A site's SSH config: a file of its package (``package://ID/ssh_config``) or of the workspace."""
+    if not value.startswith('package://'):
+        return safe_path(root, value)
+    from src.app.core.provider_loader import resolve_resource
+    from src.app.workspace import WorkspacePaths
+    return resolve_resource(value, WorkspacePaths(root))
+
+
 def ssh_arguments(root, config, interactive=False):
     args = ['ssh']
     if config.get('ssh_config'):
-        args += ['-F', str(safe_path(root, config['ssh_config']))]
+        args += ['-F', str(_ssh_config(root, config['ssh_config']))]
+    if config.get('user'): args += ['-oUser=' + config['user']]
+    if config.get('identity_file'): args += ['-oIdentityFile=' + config['identity_file']]
     if interactive: args += ['-t']
     else:
         timeout = config.get('ssh_connect_timeout_seconds', 60)

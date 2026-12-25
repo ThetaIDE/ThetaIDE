@@ -174,6 +174,7 @@ def test_a_cleaned_record_never_overwrites_downloaded_manifests(site):
 def test_an_outdated_site_asks_for_a_push(tmp_path, monkeypatch):
     write_json(tmp_path / workspace_layout('identity'), {'id': 'x', 'layout': LAYOUT_VERSION})
     monkeypatch.setattr(transfer, 'connection', lambda *_: {'host': 'cluster', 'remote_root': '/project'})
+    monkeypatch.setattr('src.app.sites.catalog.sync_settings', lambda *_: {'clean': True})
     def remote(*_args, **_kwargs):
         raise RuntimeError('usage: __main__.py _index\n__main__.py: error: unrecognized arguments: --known')
     monkeypatch.setattr(transfer, 'remote', remote)

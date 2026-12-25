@@ -52,6 +52,7 @@ def test_scoped_transfer_filters_remote_and_keeps_other_experiment_status(monkey
     selected = {'execution_id': 'selected-execution', 'state': 'completed'}
     write_json(tmp_path / '.thetaide/logs/clusters/syncs.json', {'cluster': {'executions': [old]}})
     monkeypatch.setattr(transfer, 'connection', lambda *_: {'host': 'cluster', 'remote_root': '/project'})
+    monkeypatch.setattr('src.app.sites.catalog.sync_settings', lambda *_: {'clean': True})
     calls = []
     def remote(root, site, command, *args, input=None):
         calls.append((command, args))
@@ -88,6 +89,7 @@ def test_experiment_filter_runs_on_the_site_and_preserves_other_experiments(monk
     selected = {'execution_id': 'selected', 'experiment': 'group/selected', 'state': 'completed'}
     write_json(tmp_path / '.thetaide/logs/clusters/syncs.json', {'cluster': {'executions': [old]}})
     monkeypatch.setattr(transfer, 'connection', lambda *_: {'host': 'cluster', 'remote_root': '/project'})
+    monkeypatch.setattr('src.app.sites.catalog.sync_settings', lambda *_: {'clean': True})
     calls = []
     def remote(root, site, command, *args, input=None):
         calls.append((command, args))
@@ -215,6 +217,7 @@ def test_launch_scoped_transfer_keeps_other_launches(monkeypatch, tmp_path):
     second = {'execution_id': 'second', 'state': 'running', 'launch': {'id': 'c' * 32}}
     write_json(tmp_path / '.thetaide/logs/clusters/syncs.json', {'cluster': {'executions': [other, stale]}})
     monkeypatch.setattr(transfer, 'connection', lambda *_: {'host': 'cluster', 'remote_root': '/project'})
+    monkeypatch.setattr('src.app.sites.catalog.sync_settings', lambda *_: {'clean': True})
     calls = []
     def remote(root, site, command, *args, input=None):
         calls.append((command, args))

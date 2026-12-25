@@ -23,6 +23,10 @@ def extract(archive, destination):
             if stat.S_ISLNK(item.external_attr >> 16): raise ValueError(f"Archive symlinks are unsupported: {rel}")
             if not (destination / str(rel)).resolve().is_relative_to(destination.resolve()): raise ValueError(str(rel))
         zf.extractall(destination)
+        for item in zf.infolist():  # extractall drops the mode; a package's scripts stay executable
+            if not item.is_dir() and (item.external_attr >> 16) & 0o111:
+                file = destination / item.filename
+                file.chmod(file.stat().st_mode | 0o111)
     items = list(destination.iterdir())
     return items[0] if len(items) == 1 and items[0].is_dir() and items[0].name not in ("src", "configs") else destination
 

@@ -122,6 +122,8 @@ SITE = {
     # Variables have any name, so a recipe may add some that its site profile does not set.
     "extra_env_vars": {**OPEN, "additionalProperties": True}, "dataset_search_dirs": items(),
     "execution": OPEN, "shortcuts": OPEN, "connection": OPEN,
+    "sync": _block("How results come back. Read from the site's profiles, not from an experiment.",
+                   mode={"enum": ["metrics", "results", None]}, diagnostics=flag(), clean=flag()),
 }
 
 CHECKPOINT = {"anyOf": [{"enum": [False, None]}, _block(
