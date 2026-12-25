@@ -517,6 +517,8 @@ class HubComponentCard(QFrame):
 
         if unmanaged:
             badge = {"user": "Your source", "bundled": "Bundled"}.get(comp.installed_origin, "Not managed")
+        elif comp.installed_problem:
+            badge = "Can't load"
         elif comp.has_update:
             badge = "Update available"
         elif comp.extra.get("local_source") == "local":
@@ -525,6 +527,7 @@ class HubComponentCard(QFrame):
             badge = ""
         tips = {"Your source": "Your own component in the workspace; edit it in the Components panel.",
                 "Bundled": "Ships with ThetaIDE.", "Local": "A retained local copy, not from the registry.",
+                "Can't load": f"Theta cannot use the installed copy: {comp.installed_problem}",
                 "Update available": f"Installed: v{comp.installed_version}"}
         self.source_label.setToolTip(tips.get(badge, ""))
         self.source_label.setText(badge)

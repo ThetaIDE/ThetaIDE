@@ -352,7 +352,7 @@ class WorkspacePaths:
             try:
                 if json.loads(path.read_text()).get("storage_version") == STORAGE_VERSION:
                     package_roots.append(path.parent)
-            except (ValueError, OSError): pass
+            except (ValueError, OSError, AttributeError): pass
         result = sorted(result)
         if snapshot is not None:
             snapshot.manifests[self] = tuple(result)

@@ -136,7 +136,8 @@ class TestDocumentationPlugin(unittest.TestCase):
         manifest = manager.manifests["documentation"]
         plugin_dir = manifest.plugin_dir
 
-        manager.uninstall_plugin("documentation")
+        with self.assertRaises(ValueError):
+            manager.uninstall_plugin("documentation")
 
         # Must still exist on disk and in manifests
         self.assertTrue(plugin_dir.exists())

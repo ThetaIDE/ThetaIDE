@@ -8,5 +8,8 @@ class SidePanelPlugin(Plugin):
         self.panel = label("Side panel")
         context.add_sidebar_tab("side_panel", self.panel, "Side Panel", short_label="Side", visible=False)
 
+    def get_settings_widget(self, context):
+        return label("Side panel settings")
+
     def deactivate(self):
         self.panel.deleteLater()

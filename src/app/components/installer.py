@@ -103,7 +103,21 @@ class HubInstaller:
             component.installed_origin = None
             return False,None
         component.installed_origin = owner.origin if owner else None
-        return (True,owner.version) if owner else (False,None)
+        component.installed_problem = None
+        if owner: return True, owner.version
+        try: target = self.resolve_target_dir(component)
+        except ValueError: return False, None
+        if not target.is_dir(): return False, None
+        # Installed, but discovery cannot use it. It can still be uninstalled, or replaced by a release.
+        component.installed_problem = get_catalog(self.paths).unreadable.get(target.resolve(), "Its package record is missing.")
+        return True, self.installed_record(target).get("version")
+
+    @staticmethod
+    def installed_record(target: Path) -> Dict[str, Any]:
+        """An installed folder's own manifest, or only its identity when that cannot be read."""
+        try: meta = json.loads((target / ".theta_component.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError): meta = {}
+        return {**(meta if isinstance(meta, dict) else {}), "id": target.name, "target_dir": str(target)}
 
     def download_and_verify(
         self,
@@ -265,11 +279,11 @@ class HubInstaller:
 
     def uninstall(self, component: HubComponent) -> bool:
         target = self.resolve_target_dir(component)
-        manifest = target / ".theta_component.json"
-        if not manifest.is_file():
+        if not (target / ".theta_component.json").is_file():
             from src.app.core.provider_catalog import ProviderCatalog
             owner = ProviderCatalog(self.paths).package(component.id)
             if owner:
                 raise ValueError(f"{component.id} belongs to {owner.origin} at {owner.root}; ordinary uninstall only manages installed packages")
-            return False
-        return self.uninstall_by_metadata({**json.loads(manifest.read_text()), "target_dir": str(target)})
+            if not target.is_dir():
+                return False
+        return self.uninstall_by_metadata(self.installed_record(target))

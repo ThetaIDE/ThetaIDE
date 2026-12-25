@@ -37,7 +37,8 @@ class Plugin(ABC):
         """Invoked when the plugin is activated by the PluginManager.
         
         Use the provided context to contribute UI components, tabs,
-        menu actions, or listen to IDE events.
+        menu actions, or listen to IDE events. If this raises, everything added
+        through the context is withdrawn and `deactivate` is not called.
         """
         pass
 

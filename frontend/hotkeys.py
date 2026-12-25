@@ -29,6 +29,7 @@ mappings in settings.toml under [hotkeys].
 from __future__ import annotations
 
 import logging
+import re
 import sys
 from typing import TYPE_CHECKING, Optional
 
@@ -45,6 +46,13 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 DOUBLE_ACTION_SHORTCUT = "Action + Action"
+COMMAND_BINDING = "@command:"  # precedes a plugin command's ID where a pane ID would be
+
+
+def action_shortcut_key(combo: str) -> str | None:
+    """The key pressed after the action key in "Action + <key>", or None for any other shortcut."""
+    match = re.fullmatch(r"\s*action\s*\+\s*(\S+)\s*", combo, re.IGNORECASE)
+    return match[1].upper() if match else None
 
 # ---------------------------------------------------------------------------
 # Launcher keywords for panes
@@ -676,6 +684,12 @@ class HotkeyManager(QObject):
         if pane_id == KEY_HINTS_BINDING:
             self.toggle_key_hints()
             return True
+        if pane_id.startswith(COMMAND_BINDING):
+            command = self.window.command_registry.get_command(pane_id.removeprefix(COMMAND_BINDING))
+            if command is None:
+                return False
+            command.callback()
+            return True
         if self.repeat_returns_to_previous_pane and self._current_pane is not None:
             target = (self.window.settings_panel if pane_id == "settings"
                       else self.window.tabs.tabs.get(pane_id, {}).get("widget"))
@@ -684,7 +698,7 @@ class HotkeyManager(QObject):
         return self.switch_to_pane(pane_id)
 
     def _bound_pane(self, key: str) -> Optional[str]:
-        """The pane bound to ``Action + key`` in ``hotkeys.bindings``, if any."""
+        """The pane bound to ``Action + key`` in ``hotkeys.bindings``, else the plugin command that asks for it."""
         target = f"ACTION + {key}".upper()
         for pid, combo in self.settings_manager.hotkey_bindings.items():
             normalized = str(combo).strip().upper()
@@ -692,6 +706,9 @@ class HotkeyManager(QObject):
                 normalized = f"ACTION + {normalized}"
             if normalized == target:
                 return pid
+        for context in getattr(getattr(self.window, "plugin_manager", None), "contexts", {}).values():
+            if command_id := context.action_key_commands().get(key.upper()):
+                return COMMAND_BINDING + command_id
         return None
 
     def get_pane_id_by_index(self, index: int) -> Optional[str]:
@@ -706,7 +723,7 @@ class HotkeyManager(QObject):
             if sb:
                 sb.showMessage(f"No pane mapped to Action + {index}", 2500)
             return False
-        if pane_id in ACTION_BINDINGS:
+        if pane_id in ACTION_BINDINGS or pane_id.startswith(COMMAND_BINDING):
             return self._activate_pane_binding(pane_id)
         return self.switch_to_pane(pane_id, index=index)
 

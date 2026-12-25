@@ -6,7 +6,7 @@ import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 from PyQt6.QtCore import QObject, QThread, Qt, pyqtSignal, pyqtSlot
 
@@ -38,6 +38,8 @@ class HubClient(QObject):
         settings_manager=None,
     ):
         super().__init__()
+        # Called with a component ID before its files change; a returned message refuses the change.
+        self.before_change: Callable[[str], Optional[str]] | None = None
         self._operation_lock = threading.RLock()
         self._worker_state = threading.local()
         self._busy = set()
@@ -341,6 +343,9 @@ class HubClient(QObject):
         if component.id in self._busy:
             return
         self._busy.add(component.id)
+        if self.before_change is not None and (refusal := self.before_change(component.id)):
+            self._safe_emit(self._operationDone, component.id, action, False, refusal, [])
+            return
 
         def progress_cb(downloaded, total):
             if total > 0:

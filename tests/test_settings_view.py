@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
@@ -114,7 +115,9 @@ class TestSettingsViewStructureAndNavigation(unittest.TestCase):
 
         page = self.settings.page_widgets["plugins"]
         manifest = PluginManifest(id="example", name="Example Plugin")
-        with patch.dict(self.window.plugin_manager.manifests, {manifest.id: manifest}):
+        installed = SimpleNamespace(managed=True, root=Path("example"))
+        with (patch.dict(self.window.plugin_manager.manifests, {manifest.id: manifest}),
+              patch.dict(self.window.plugin_manager._provider_packages, {manifest.id: (installed, None)})):
             self.window.refresh_plugins_ui()
         cards = self.window.plugin_cards
         self.assertIs(page.layout().itemAt(0).layout(), cards)

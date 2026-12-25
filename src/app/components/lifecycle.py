@@ -86,14 +86,15 @@ def install(installer, component, version=None, progress_callback=None, install_
                 # Recheck after dependencies/downloads and concurrent installations.
                 catalog = ProviderCatalog(paths)
                 existing = catalog.package(component.id)
-                if target.exists() and (existing is None or existing.root != target):
-                    raise ValueError(f"Destination exists without matching package ownership: {target}")
+                if any(package.root == target and package is not existing for package in catalog.packages):
+                    raise ValueError(f"Destination belongs to another package: {target}")
                 case_collisions = [p for p in catalog.packages if p.id.casefold() == component.id.casefold() and p.id != component.id]
                 if case_collisions: raise ValueError(f"Case-insensitive package ID collision: {[(p.id, str(p.root)) for p in case_collisions]}")
                 if existing and existing.root != target: raise ValueError(f"Package ownership collision: {component.id} at {existing.root}")
                 validate_dependencies(catalog, meta)
                 previous = existing.manifest if existing else {}
-                edited = existing is not None and installer.has_local_changes(target, previous)
+                # A folder whose own record cannot be read is replaced too, after keeping a copy of it.
+                edited = target.exists() and installer.has_local_changes(target, previous)
                 retained_package = (paths.state("retained_packages") / component.id /
                     (str(previous.get("version", "unknown")) + "-" + content_hash(target)[:16])) if edited else None
                 # Capabilities may be shared only through an explicit authored override.

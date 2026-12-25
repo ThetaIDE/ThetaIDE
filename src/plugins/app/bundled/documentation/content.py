@@ -311,7 +311,7 @@ ARTICLES: List[DocArticle] = [
 </ul>
 
 <h3>Component Hub (<code>component_hub</code>)</h3>
-<p>Open the <a href="ide://component_hub">Component Hub</a> with the globe in the sidebar or the globe button in Components. It lists experiment components: algorithms, models, environments, data loaders, tuners, suites and experiments. App plugins are in <b>Settings → Plugins → Browse plugins on the Hub</b>; both read the same registry. Choose a category from the list on the left to narrow the results. <b>Sites</b> lists site components and scheduler packages. The toolbar above the categories has icons for search, layout, sort and filter, and reloading the registry. The layout icon switches between one column and a grid of up to three columns. Installed components appear by default. Use the filter menu to hide them or show only local components. At the bottom right of each card, use the download icon to install, the trash icon to uninstall, or <b>Update</b> when a newer version is available. Icons at the bottom left open the editor, create an editable copy, open the repository or uninstall a package that has an update available. <b>Contents</b> on a suite or experiment lists the packages it includes, each installable on its own. Uninstall removes the selected managed package and keeps workspace overrides and authored component source.</p>
+<p>Open the <a href="ide://component_hub">Component Hub</a> with the globe in the sidebar or the globe button in Components. It lists experiment components: algorithms, models, environments, data loaders, tuners, suites and experiments. App plugins are in <b>Settings → Plugins → Browse plugins on the Hub</b>; both read the same registry. Choose a category from the list on the left to narrow the results. <b>Sites</b> lists site components and scheduler packages. The toolbar above the categories has icons for search, layout, sort and filter, and reloading the registry. The layout icon switches between one column and a grid of up to three columns. Installed components appear by default. Use the filter menu to hide them or show only local components. At the bottom right of each card, use the download icon to install, the trash icon to uninstall, or <b>Update</b> when a newer version is available. Icons at the bottom left open the editor, create an editable copy, open the repository or uninstall a package that has an update available. A running plugin stops while its package updates, then starts again in the same place. <b>Can't load</b> marks an installed package Theta cannot use; rest on it for the reason, then uninstall it or install a newer release. <b>Contents</b> on a suite or experiment lists the packages it includes, each installable on its own. Uninstall removes the selected managed package and keeps workspace overrides and authored component source.</p>
 
 <h3>6. Results Browser (<code>results</code>)</h3>
 <p>Every metric, value and file your runs produced: tick runs to chart every metric they logged, compare them, and open their tables, figures, reports and configs. See <a href="results_browser">Results Browser</a>.</p>
@@ -606,7 +606,7 @@ the current pane's shortcut again. The repeat setting is off by default.</p>
     <td>Show the shortcuts on the current screen</td>
   </tr>
 </table>
-<p>Plugins bind keys for their own panels; the TensorBoard plugin uses <code>Action + 6</code>. Change a plugin's key with <code>[shortcuts] &lt;command id&gt;</code> in <code>settings.toml</code>, for example <code>tensorboard.open</code>; an empty value turns it off.</p>
+<p>Plugins bind keys for their own panels; the TensorBoard plugin uses <code>Action + 6</code>. Change a plugin's key with <code>[shortcuts] &lt;command id&gt;</code> in <code>settings.toml</code>, for example <code>tensorboard.open</code>; an empty value turns it off. If a pane and a plugin command use the same Action key, the pane opens.</p>
 
 
 <h3>Menu Shortcuts</h3>
@@ -767,7 +767,7 @@ the current pane's shortcut again. The repeat setting is off by default.</p>
   <tr>
     <td><b>Uninstallable</b></td>
     <td><b>No</b> &mdash; core features cannot be deleted from the filesystem</td>
-    <td><b>Yes</b> &mdash; can be uninstalled and removed via trash button</td>
+    <td><b>Yes</b> &mdash; with the trash button in <b>Settings &rarr; Plugins</b> or on the Hub. For a linked plugin the button removes the link and keeps the folder</td>
   </tr>
   <tr>
     <td><b>System Impact</b></td>

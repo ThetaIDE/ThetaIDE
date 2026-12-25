@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import QDockWidget, QMainWindow, QWidget
 from src.app.services.processes import kill_process_tree
 from .commands import Command
 from .slots import ExtensionSlot
+from ..hotkeys import action_shortcut_key
 from ..sidetabs import IconOption
 from ..theme import typography_style
 
@@ -93,7 +94,7 @@ class PluginContext:
         """Add a panel to the IDE's primary vertical sidebar.
         
         Args:
-            tab_id: Unique string identifier for this tab.
+            tab_id: Unique string identifier for this tab. One that another panel has raises ValueError.
             widget: QWidget to display when tab is selected.
             title: Full display title (and tooltip).
             icon_name: SVG icon name in frontend/icons/ or absolute path to an .svg.
@@ -108,6 +109,8 @@ class PluginContext:
         if icon_options and icon_name not in icon_options:
             raise ValueError(f"icon_options for {tab_id!r} must include its icon_name {icon_name!r}")
         options = [IconOption(name, label, self._resolve_icon(name)) for name, label in (icon_options or {}).items()]
+        if owner := self._panel_owner(tab_id):
+            raise ValueError(f"its panel ID {tab_id!r} is already used by {owner}; only one of them can be on")
 
         if hasattr(self._window, "tabs") and self._window.tabs is not None:
             self._window.tabs.addTab(
@@ -122,6 +125,19 @@ class PluginContext:
             )
             if tab_id not in self._registered_tabs:
                 self._registered_tabs.append(tab_id)
+
+    def _panel_owner(self, tab_id: str) -> Optional[str]:
+        """Who already has a panel under this ID: a plugin's name, or Theta. None when it is free."""
+        tabs = getattr(self._window, "tabs", None)
+        if tabs is None or tab_id not in getattr(tabs, "tabs", ()):
+            return None
+        if tab_id in self._registered_tabs:
+            return "this plugin"
+        manager = getattr(self._window, "plugin_manager", None)
+        for plugin_id, context in getattr(manager, "contexts", {}).items():
+            if tab_id in context._registered_tabs:
+                return manager.manifests[plugin_id].name if plugin_id in manager.manifests else plugin_id
+        return "Theta"
 
     def _resolve_icon(self, icon_name: Optional[str]) -> Optional[str]:
         """A bundled icon's name or a file, looking in the plugin's own folder for a name the host lacks."""
@@ -243,6 +259,7 @@ class PluginContext:
 
         `default_hotkey` (for example "Ctrl+Shift+Space") applies until the user sets a
         `[shortcuts] <command_id>` value in Settings; an empty value there disables it.
+        "Action + <key>" answers to the user's action key, unless they gave that key to a panel.
         Rebinding follows settings changes; `command_hotkey` reports the effective hotkey.
         """
         cmd = Command(
@@ -261,6 +278,7 @@ class PluginContext:
             if command_id not in self._registered_commands:
                 self._registered_commands.append(command_id)
         self._command_hotkeys[command_id] = (default_hotkey or "", callback)
+        self._follow_settings()
         self._bind_hotkey(command_id)
         return cmd
 
@@ -291,14 +309,31 @@ class PluginContext:
         sequence = re.sub(r"(?i)\b(cmd|command)\b", "Ctrl", self.command_hotkey(command_id).strip())
         if entry is None or not sequence or not isinstance(self._window, QWidget):
             return
+        if action_shortcut_key(sequence):
+            return  # HotkeyManager answers these; see action_key_commands
         shortcut = QShortcut(QKeySequence(sequence), self._window)
         shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
         shortcut.activated.connect(entry[1])
         self._hotkey_shortcuts[command_id] = shortcut
+
+    def action_key_commands(self) -> Dict[str, str]:
+        """The commands bound to the action key, as {second key: command ID}."""
+        keys = {command_id: action_shortcut_key(self.command_hotkey(command_id)) for command_id in self._command_hotkeys}
+        return {key: command_id for command_id, key in keys.items() if key}
+
+    def _follow_settings(self) -> None:
         settings = getattr(self._window, "settings_manager", None)
         if not self._hotkeys_follow_settings and settings is not None and hasattr(settings, "changed"):
             settings.changed.connect(self._rebind_hotkeys)
             self._hotkeys_follow_settings = True
+
+    def _stop_following_settings(self) -> None:
+        if self._hotkeys_follow_settings:
+            try:
+                self._window.settings_manager.changed.disconnect(self._rebind_hotkeys)
+            except (TypeError, RuntimeError):
+                pass
+            self._hotkeys_follow_settings = False
 
     def _unbind_hotkey(self, command_id: str) -> None:
         shortcut = self._hotkey_shortcuts.pop(command_id, None)
@@ -610,73 +645,74 @@ class PluginContext:
     # ── Cleanup ──────────────────────────────────────────────────────────────
 
     def cleanup(self) -> None:
-        """Remove any remaining tabs, slots, commands, and safely terminate tracked processes."""
+        """Withdraw everything the plugin added and end its processes.
+
+        One step that fails does not keep the others from running; what went wrong is raised at the end.
+        """
+        errors = []
+
+        def attempt(step, *args):
+            try:
+                step(*args)
+            except Exception as exc:
+                errors.append(str(exc) or type(exc).__name__)
+
+        for process in list(self._tracked_processes):
+            attempt(self._end_process, process)
+        self._tracked_processes.clear()
+        for tab_id in list(self._registered_tabs):
+            attempt(self.remove_sidebar_tab, tab_id)
+        for slot_id, action_id in list(self._contributed_actions):
+            attempt(self.remove_from_slot, slot_id, action_id)
+        for command_id in dict.fromkeys([*self._registered_commands, *self._command_hotkeys]):
+            attempt(self.unregister_command, command_id)
+        attempt(self._stop_following_settings)
+        for dock_id in list(self._docks):
+            attempt(self.remove_dock_widget, dock_id)
+        attempt(self.unregister_editor)
+        for callback in list(self._appearance_listeners):
+            attempt(self.remove_appearance_listener, callback)
+        for callback in list(self._hub_listeners):
+            attempt(self.remove_hub_index_listener, callback)
+        self._experiment_listeners.clear()
+        self._storage_cache = None
+        if errors:
+            raise RuntimeError("; ".join(errors))
+
+    def _end_process(self, proc: QProcess) -> None:
+        """Kill a tracked process and everything it started."""
         try:
             import psutil
         except ImportError:
             psutil = None
-
-        for proc in list(self._tracked_processes):
-            if proc.state() == QProcess.ProcessState.NotRunning:
-                continue
-            pid = int(proc.processId())
-            if pid > 0 and psutil is not None:
-                try:
-                    parent = psutil.Process(pid)
-                    for child in parent.children(recursive=True):
-                        try:
-                            child.kill()
-                        except Exception:
-                            pass
+        if proc.state() == QProcess.ProcessState.NotRunning:
+            return
+        pid = int(proc.processId())
+        if pid > 0 and psutil is not None:
+            try:
+                parent = psutil.Process(pid)
+                for child in parent.children(recursive=True):
                     try:
-                        parent.kill()
+                        child.kill()
                     except Exception:
                         pass
-                except Exception:
-                    pass
-            elif pid > 0:
                 try:
-                    import signal
-                    os.kill(pid, signal.SIGKILL)
+                    parent.kill()
                 except Exception:
                     pass
-            try:
-                if proc.state() != QProcess.ProcessState.NotRunning:
-                    if proc.parent() is not self._window and proc.parent() is not QCoreApplication.instance():
-                        proc.setParent(QCoreApplication.instance())
-                        proc.finished.connect(proc.deleteLater)
-                    proc.kill()
-            except Exception as exc:
-                self.log(f"Error terminating child process via Qt: {exc}")
-        self._tracked_processes.clear()
-
-        # 2. Unregister UI tabs
-        for tab_id in list(self._registered_tabs):
-            self.remove_sidebar_tab(tab_id)
-
-        # 3. Remove contributed slot actions
-        for slot_id, action_id in list(self._contributed_actions):
-            self.remove_from_slot(slot_id, action_id)
-
-        # 4. Remove registered commands, their hotkeys and docks
-        for cmd_id in list(self._registered_commands) + list(self._command_hotkeys):
-            self.unregister_command(cmd_id)
-        if self._hotkeys_follow_settings:
-            try:
-                self._window.settings_manager.changed.disconnect(self._rebind_hotkeys)
-            except (TypeError, RuntimeError):
+            except Exception:
                 pass
-            self._hotkeys_follow_settings = False
-        for dock_id in list(self._docks):
-            self.remove_dock_widget(dock_id)
-
-        # 5. Withdraw editor providers and appearance listeners
-        self.unregister_editor()
-        for callback in list(self._appearance_listeners):
-            self.remove_appearance_listener(callback)
-        for callback in list(self._hub_listeners):
-            self.remove_hub_index_listener(callback)
-
-        # 6. Clear listeners and caches
-        self._experiment_listeners.clear()
-        self._storage_cache = None
+        elif pid > 0:
+            try:
+                import signal
+                os.kill(pid, signal.SIGKILL)
+            except Exception:
+                pass
+        try:
+            if proc.state() != QProcess.ProcessState.NotRunning:
+                if proc.parent() is not self._window and proc.parent() is not QCoreApplication.instance():
+                    proc.setParent(QCoreApplication.instance())
+                    proc.finished.connect(proc.deleteLater)
+                proc.kill()
+        except Exception as exc:
+            self.log(f"Error terminating child process via Qt: {exc}")
