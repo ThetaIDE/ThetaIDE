@@ -2504,6 +2504,22 @@ class Window(QMainWindow):
             return None
         return self.jobs.logs_dir / backend["group"] / backend["experiment_id"]
 
+    def log_lines_for_run(self, run):
+        """(a run's pipeline output, what to say when there is none), for plugins that drive the IDE."""
+        if not run or run.get("simulated"):
+            return [], "Simulated demo runs have no pipeline output."
+        job_id = (run.get("backend") or {}).get("job_id")
+        if not job_id:
+            return [], "This run was started outside ThetaIDE (command line or Slurm): its output was not captured."
+        lines = self.jobs.log_lines(job_id)
+        if lines:
+            return lines, ""
+        path = self.jobs.jobs_dir / f"{job_id}.log"
+        try:
+            return path.read_text(encoding="utf-8", errors="replace").splitlines(), ""
+        except OSError:
+            return [], f"No output was saved for this run ({path.name} is missing)."
+
     def on_job_changed(self, job):
         if job.get('request', {}).get('site_ticket'):
             return
